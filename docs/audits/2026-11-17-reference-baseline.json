@@ -1,0 +1,193 @@
+{
+  "format_version": 1,
+  "project_root": "E:/RLA",
+  "reference_root": "Research-Library-Automation-Integrated",
+  "scope": "all regular files including existing __pycache__; before root documentation writes",
+  "files": [
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/.gitignore",
+      "bytes": 262,
+      "sha256": "27df3f0535f9fd7128be19bc5e63810569073d1536780991c63660c0e83435c1"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/AGENTS.md",
+      "bytes": 4953,
+      "sha256": "ad09102ea77583cfd492391b65abaeb090becae43160e97fd9e7736579f23f27"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/config/plugins.example.yaml",
+      "bytes": 22892,
+      "sha256": "1d566a4d3bb87f3537f653abefde907c0537fb8e91ef3e529b8df2774bef1ec2"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/config/plugins.lock.example.yaml",
+      "bytes": 6550,
+      "sha256": "2a9ee54c966c6cc647e76938bc3b41de8001997fe687e71cc736c37ffdd12c19"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/audits/2026-11-17-local-plugin-audit.json",
+      "bytes": 24990,
+      "sha256": "61b1650c05d782a8e3f6c62b7f2484275f083bc6cd2500e92b38c94b46a3095b"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/audits/2026-11-17-plugin-integration-acceptance.md",
+      "bytes": 4619,
+      "sha256": "1e6f96ceef01d31d83cf0fb6fba0266fbbf7c0dccd5e42d66d9355f18315a246"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/audits/2026-11-17-plugin-sources.json",
+      "bytes": 17630,
+      "sha256": "c89e88e84426ef4aaf25188b05e1fa6ce8e621d7ef9dc0904b547eb368f61c37"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/DECISIONS.md",
+      "bytes": 3981,
+      "sha256": "b15cb2e487096d74b021b5e9a2282a0d12e5be6ea73aead9aff8df91cd1b18fe"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/IMPLEMENTATION_PLAN.md",
+      "bytes": 5372,
+      "sha256": "79966c3698ee07b92946ef12429bd82c052044a3c340138e73d6e858514627a0"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/OBSIDIAN_UX_SPEC.md",
+      "bytes": 2578,
+      "sha256": "801d21bb0c970bb18cd024626fe98dc2c2d3a4ebcd87b5a7f1979a5189ff4310"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/PLUGIN_CAPABILITY_MATRIX.md",
+      "bytes": 25064,
+      "sha256": "50df633f9e2821419b524f58350f21d5c8d9b25ac601909289d3bbf887a958fe"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/PLUGIN_FIELD_OWNERSHIP.md",
+      "bytes": 9364,
+      "sha256": "0840ee81d8c09371a158db343636b7c130b3fa81aca4ae7e457841b0c818d40f"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/PLUGIN_INTEGRATION_SPEC.md",
+      "bytes": 11921,
+      "sha256": "9f81cb76ea85b7121a5162eb1a8b5aa483c43906a1ef85004bb316089090212f"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/PREDEVELOPMENT_REVIEW.md",
+      "bytes": 21868,
+      "sha256": "6eb0078e6b36d7241edb014f923dcc85ab476b4f0e0fb911e8940b0529b6cadb"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/docs/WORKFLOWS.md",
+      "bytes": 6438,
+      "sha256": "fa34bfeb353d906c10a36f3f1b8e4eb29db03643d63aacd5957818f165b6b410"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/PROJECT_SPEC.md",
+      "bytes": 16234,
+      "sha256": "bca50d599bb5269c60dc568b0fd6c02173446e195cc1b0c8524ae6c66a1187d1"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/prompts/CODEX_IMPLEMENTATION_PROMPT.md",
+      "bytes": 2269,
+      "sha256": "ef8148e220d36e5f430b88885ed6a737b4b9709079d21d941134811df21e58cf"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/README.md",
+      "bytes": 2746,
+      "sha256": "752217eedd49ecad4818554b20aa5a286619809db9221ac5015e1182e5a7720d"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/change-plan.schema.json",
+      "bytes": 3139,
+      "sha256": "0bc902c843938c12b1fa0b304e933a3a7463ec2f0b206033ab4bdb92afc9dc87"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/ingestion-candidate.schema.json",
+      "bytes": 1454,
+      "sha256": "a410746be2a4fe2c7fca6576c0e9d55f0df86995e44bd41fd0e511ecfae2ecd0"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/paper.schema.json",
+      "bytes": 21041,
+      "sha256": "6de11c6c5e1a983440ee02b232c9ba4cbab6e0046997866a8af6e8556a960f51"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/plugins-lock.schema.json",
+      "bytes": 4235,
+      "sha256": "b769ffff877222fee1af24e8f636d411ba2912ed5cfc026c4eb6f52ad3b09861"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/plugins.schema.json",
+      "bytes": 9129,
+      "sha256": "3d4b641a6e652ae5e862ac8ca211dd85d01ec1943aa4a241ed86280571f15d9a"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/reading-event.schema.json",
+      "bytes": 1203,
+      "sha256": "7ddc3bcc46f03a14c7f8b40f49343ed0544ef947e8b31ad6b077dc707a68596f"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/README.md",
+      "bytes": 4101,
+      "sha256": "fdeac26e98c5e0a5a36be8a9786335a8fde33bb285114f995fcef97ccb4e4bfc"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/task.schema.json",
+      "bytes": 22594,
+      "sha256": "3882cf09834671dce1ef4410715b41972010aabf0e0bf4c4fe51580ad2b19080"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/schemas/taxonomy.example.yaml",
+      "bytes": 656,
+      "sha256": "67217e86578453f5d30b5c3f313972998652105a987e6460b99143c6cd304c6e"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/__pycache__/audit_readonly.cpython-313.pyc",
+      "bytes": 23332,
+      "sha256": "eb7f871367d4bc1644fd6b718e1747630ef9414adf7b5cf1c3dc7e553107afb5"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/__pycache__/contracts.cpython-313.pyc",
+      "bytes": 16865,
+      "sha256": "8ec6ba50b43441c98dcccc6b68a4aa85e9ab578ed18926fd069d5b2c3c812664"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/__pycache__/fixtures.cpython-313.pyc",
+      "bytes": 6294,
+      "sha256": "5b89aa04bc53afa5d27c5eb2c50991378fa8d8178f3c9fcf2c628e445a3ad270"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/__pycache__/test_contracts.cpython-313.pyc",
+      "bytes": 46639,
+      "sha256": "d0380ae342ac439d5938a66e2e0c378cb4957850791425ba6e4bec28ffc2b70d"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/audit_readonly.py",
+      "bytes": 13931,
+      "sha256": "c4692a20ba612d467acab1dc06f7c135ef0d047c469b287b803cbd6add0c820e"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/contracts.py",
+      "bytes": 12029,
+      "sha256": "1d35dd9e0aff83b35b943ac56981f2d0c575c6ab84632f7a93c6cce542554ba6"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/fixtures.py",
+      "bytes": 5396,
+      "sha256": "bbfa8fc305a7f18f911c54770ac8fa1b2b4179e3171abe537872bebd67e7e4f4"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/README.md",
+      "bytes": 3932,
+      "sha256": "ce7bf534be1ec0e3ec78ea77c073255af249fc1ac1a194139e6f4d1c8811649f"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/requirements-dev.txt",
+      "bytes": 97,
+      "sha256": "99a9825a9cf47b35dc82e10858726dcd544d929f107171136a123588da544466"
+    },
+    {
+      "path": "Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins/test_contracts.py",
+      "bytes": 22233,
+      "sha256": "a6c99fb94038f115723b5d1eac06d46a1f4d97fa986ecc72f658faa320e83794"
+    }
+  ]
+}

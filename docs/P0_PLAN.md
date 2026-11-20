@@ -1,0 +1,189 @@
+# P0 计划
+
+## 总体状态
+
+**整体 P0 进行中。P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验和 P0-TEST 本地验收已完成。** 托管 CI、真实资料接入、写入与部署按阶段门禁推进。
+
+| 编号 | 工作 | 依赖 | 验收条件 | 状态 |
+| --- | --- | --- | --- | --- |
+| P0-DOC | 根指令、入口、规格、架构、贡献指南、兼容性、参考索引与 ADR 基线 | 用户确认根目录与只读参考边界 | 文档职责一致；检查参考树以外全部根 Markdown 的本地链接与标题片段；核对 37 项基线；tester 和 reviewer 各自记录结论 | 已完成（2026-11-17）；tester 检查通过，reviewer 问题关闭，主 Agent 最终检查通过 |
+| P0-ENV | 决定首个验收场景的工程环境、依赖策略、入口与交付形态，并验证实际环境 | P0-DOC；首验方向确认 | 目标解释器、隔离环境、哈希依赖重建、pip check 与本地 wheel 有证据；独立环境安装/导入由 tester 验收，reviewer 独立复核 | 已完成；独立工程验收、文档核验与 reviewer 复核通过 |
+| P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 首验合成 v1 已审定。更广对象和外部接口仍待决。 |
+| P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
+| P0-TEST | 根项目回归测试、本地离线验证入口与 CI 方案 | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。CI 方案使用合成数据与隔离目录。 | 单命令本地验收通过（2026-11-20）。托管 CI 待接入。 |
+| P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 未开始；未运行；无写入授权 |
+| P0-INTEGRATION | 评估并接入 Obsidian、插件、附件及部署工作流 | 上述阶段通过；各系统权限与兼容性核验 | 每个适配器有独立权限、兼容矩阵、模拟测试和恢复证据 | 未开始；未运行 |
+
+## Git 协作与仓库范围
+
+2026-11-20 经用户授权，`E:\RLA` 初始化 Git 并配置私有 `origin`，默认分支为 `main`。仓库范围包括根源码、测试、离线验证脚本、依赖锁和清单、项目文档及 37 项参考基线。参考树、工具环境、构建产物和本机原始验证记录由本地工作区保留。托管 CI 待接入。 [Git 协作](../AGENTS.md#git-协作) · [仓库](https://github.com/dlam12138/RLA)
+
+tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测试发现 83 项，82 项通过，1 项因 Windows 符号链接权限（WinError 1314）跳过。正式工作区和导出副本的文档链接、标题片段与 Claude 文本导入通过，正式工作区的 37 项参考基线一致。原始命令与输出保存在本机 `.tools/git-onboarding-tester-20261120T133635Z-3f18fa5f/`。
+
+## P0-CONTRACT 首验契约状态
+
+2026-11-18 提出合成清单、机器核对摘要和 Markdown 报告的字段与验证规则。草案区分完成度和发现项，说明重复分组、附件声明、输出边界与错误结果，附三份可对照的合成示例。七份参考 Schema 的适用差异、字段所有权和历史接口证据已作静态对照。JSON 与标准库是候选依赖方向。 [首验合成核对契约](CONTRACT.md) · [ADR-0003](adr/0003-synthetic-audit-contract.md)
+
+交付文件为新增的 `docs/CONTRACT.md`、`docs/adr/0003-synthetic-audit-contract.md`，以及更新的 `docs/adr/README.md`、`docs/P0_PLAN.md`、`docs/PROJECT_SPEC.md`、`ARCHITECTURE.md`、`docs/ENVIRONMENT.md`、`README.md`、`CHANGELOG.md`。该阶段验收时尚无 Git 仓库，使用文件集合与摘要核对改动范围。 [文档验证入口](../CONTRIBUTING.md#文档验证)
+
+- tester 于 2026-11-18 10:32:23–10:32:34 UTC 执行贡献指南三个原文检查块，均退出 0。19 份 Markdown 的 200 个本地链接与 8 个标题片段、`CLAUDE.md` 导入及 37 项参考基线通过。10:35:12 UTC 的示例综合检查退出 0，两个 JSON 围栏可解析，摘要与报告各自匹配输入的手算结果。长命令截断与标签正则误写在辅助脚本中修正，成功运行的证据和重跑时间见会话。 [tester 原始记录](lody://session/23998d52-5063-4f6e-8030-5a2b89757444?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+- reviewer 独立复核九份文档的契约及阶段说明，未发现需修复的问题。主 Agent 对照 tester 的命令块、样例及草案 SHA-256，并用根项目文件集合和摘要确认改动范围。 [reviewer 审查记录](lody://session/53431c5c-d9bf-448b-bf9f-18ec39a64971?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+依用户继续推进的请求审定合成 v1。真实文献身份、笔记、任务、权限、字段级外部接口与迁移策略保留为后续决策。 [ADR-0003](adr/0003-synthetic-audit-contract.md)
+
+## P0-READ 合成核对验收
+
+本轮交付 `0.0.0.dev1` 的合成核对命令、根合成测试和接口文档。CLI 使用可信本地合成目录与直属文件名。合成清单限 1 MiB、10,000 条。两种视图从同一摘要交付，文件输出使用排他创建。 [命令行接口](../API.md) · [架构](../ARCHITECTURE.md) · [根测试入口](../CONTRIBUTING.md#根项目合成测试)
+
+### 离线验收与独立审查
+
+- 首轮独立构建、安装及项目外 CLI 核验有原始日志。根 `unittest` 退出 `0`，发现 80 项，79 项通过、1 项跳过。验收脚本一度将带 ANSI 颜色的 `OK` 判为失败，随后按原始记录修正解析。reviewer 发现 `--help` 仍经文本标准输出，主 Agent 在首轮 wheel 上复现断管退出 `120` 和解释器诊断。coder 将帮助接入报告的字节输出路径并补充回归。首轮证据保存在 `.tools/p0-read-verify-20261118T135705Z-2d8b/logs/`。
+- tester 记录复验首次编排缺少合成目录，补建后重跑。最终验收于 2026-11-18 14:09:13–14:09:41 UTC 从源码快照执行，新建了构建和运行 venv。哈希锁离线安装、两个 `pip check`、wheel 构建和离线安装均退出 `0`。从项目外 `E:\` 以 `-I -B` 核对已安装入口，两种视图均返回 `1` 和 `partial`，4 条中核对 3 条、跳过 1 条，发现项均为 7 条。已有输出冲突、报告断管和帮助断管返回 `4`。stderr 可写时断管诊断为 `output_error`。 [tester 会话](lody://session/898afaf0-e355-45da-9293-eba453b371ec?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+- 最终 wheel 为 `dist/p0-read-20261118T140735Z-r2/rla-0.0.0.dev1-py3-none-any.whl`，9,740 字节，SHA-256 `0b06165059eb413c03d77a9726eb1aeb902288a228432fd20ce3037ef27319ba`。主 Agent 核对 ZIP 与 RECORD、五个模块的源码及安装字节、`site-packages` 安装来源，并对照合成示例的原始输出与测试快照指纹。
+- 在项目根用最终 wheel 的解释器运行 `python -I -B -m unittest discover -s tests -v`，退出 `0`。发现 81 项，80 项通过、1 项跳过，unittest 用时 10.024 秒。硬链接和 junction 已实测。文件符号链接夹具因当前 Windows 权限（WinError 1314）跳过。最终验收共 69 项检查通过，逐条命令、时间、退出码和原始输出保存在 `.tools/p0-read-verify-20261118T140735Z-r2/logs/` 的 `commands.jsonl` 及对应捕获文件。
+- reviewer 静态复核关闭唯一 P2，确认正常帮助、预断管回归与 API 约定一致。主 Agent 又从同一最终安装验证了帮助单断管的退出 `4` 和固定 stderr，以及双断管的退出 `4`。根项目仍非 Git 仓库，文件范围以 SHA-256 清单核对。 [独立审查](lody://session/1574bfb9-ddb1-4132-b6e7-92b8294a5d54?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+- 主 Agent 于 2026-11-18 14:14:27–14:14:28 UTC 执行贡献指南的三段原文检查，退出码均为 `0`。20 份 Markdown 的 242 个本地链接及 21 个标题片段有效，`CLAUDE.md` 单一导入通过，37 项参考文件的集合、大小和 SHA-256 与基线一致。
+
+### 交付文件与后续范围
+
+- 新建 `API.md`、`src/rla/__main__.py`、`src/rla/_audit.py`、`src/rla/_files.py`、`src/rla/_report.py`、`tests/_support.py`、`tests/test_audit.py`、`tests/test_cli.py`。更新 `src/rla/__init__.py` 和 `pyproject.toml` 的开发版本及说明。
+- 更新 `AGENTS.md`、`ARCHITECTURE.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`README.md`、`docs/AGENT_COMPATIBILITY.md`、`docs/CONTRACT.md`、`docs/ENVIRONMENT.md`、`docs/P0_PLAN.md`、`docs/PROJECT_SPEC.md`、`docs/adr/0002-offline-cli-environment.md`、`docs/adr/0003-synthetic-audit-contract.md` 和 `docs/adr/README.md`。
+- 首验边界为可信本地合成目录。远程映射盘判定由 mock 覆盖，真实远程盘和恶意目录并发替换仍待单独设计与验证。CI、真实资料读写、插件接入、备份恢复、部署和 Agent 自动加载探针均属后续验证范围。下一阶段可从已有根测试扩展 P0-TEST 的覆盖和 CI 方案。
+
+## P0-TEST 本地验证与 CI 方案
+
+验收目标为用现有 Windows x64 / CPython 3.14.10 环境，从当前根源码离线重建 wheel，在新运行 venv 中验证安装来源，再运行根合成测试。`dist/` 中有多份同名的 `0.0.0.dev1` wheel，首轮包与当前源码的 `__main__.py` 字节有差异。验收需核对源码、wheel 与安装记录，并防止 `RLA_TEST_USE_SRC=1` 将测试切回源码路径。 [构建和根测试入口](../CONTRIBUTING.md#工程环境与构建) · [planner](lody://session/3db4f111-6ca5-4182-9ad9-f1b716b79302?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+新增回归用例覆盖普通文件的路径与句柄身份不符、以及报告写入成功后关闭失败。静态编译覆盖 `src/rla` 和 `tests` 的 Python 源文件。CI 方案复用本地验证顺序，托管作业及运行权限待后续决定。
+
+- tester 于 2026-11-20 01:00:05–01:00:29 UTC 从 `E:\RLA` 执行当时贡献指南中的五段原文，退出码均为 `0`。静态编译覆盖 5 个源码文件和 3 个测试文件。从现有 wheelhouse 按哈希锁安装 5 个构建依赖，构建和运行两个新 venv 的 `pip check` 均通过。用 `python -I -B -m unittest discover -s tests -v` 验收新装 wheel，发现 83 项，82 项通过，1 项跳过，用时 8.273 秒。两条新增用例均通过。文件符号链接夹具因 WinError 1314 跳过，硬链接与 junction 用例通过。 [tester 会话](lody://session/73696f99-79a0-4891-8bf0-7af22651a109?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+- 新 wheel 为 `.tools/p0-test-20261120T010005Z-9e24e594be3a46f28f1644daa150a0b5/dist/rla-0.0.0.dev1-py3-none-any.whl`，9,740 字节，SHA-256 为 `2632a329aa7c30c7f3c56b5a7cdb12d1bf05a9170785e6cc57296beef1a4025c`。主 Agent 对照构建快照、根源码、ZIP 和安装字节，从 `E:\` 实际导入 `rla` 并核对新运行 venv 的 `site-packages`。wheel 摘要与 pip 安装记录一致。同名首轮旧 wheel 的来源核对退出 `1`，报告 `__main__.py` 字节差异和 wheel SHA-256 不匹配。`RLA_TEST_USE_SRC=1` 在独立 PowerShell 进程中退出 `1`，未启动 unittest。
+- 原文块、逐段时间、退出码和原始输出位于 `.tools/p0-test-tester-20261120T005800Z-f33a3823/`，对应 `blocks-control.jsonl` 与 `doc-checks-control.jsonl`。tester 的三项文档检查均退出 `0`，覆盖 20 份 Markdown 的 247 个本地链接、26 个标题片段、Claude 文本导入及 37 项参考文件基线。主 Agent 独立执行两条定向回归并核对原始日志及文件摘要。pip 配置恢复另用未设置、空值和给定值测试成功及失败路径。主 Agent 的记录位于 `.tools/p0-test-primary-20261120T003814Z-d223d030/`。
+- reviewer 独立检查两个回归夹具、离线流程和 CI 边界，未发现阻塞问题。根项目仍非 Git 仓库，主 Agent 以文件集合和 SHA-256 核对交付范围。交付文件为 `tests/test_cli.py`、`CONTRIBUTING.md`、`CHANGELOG.md` 和本计划。 [独立审查](lody://session/6a602e53-397c-4dca-b6b1-203df3617cb3?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+### 单命令本地离线验证入口
+
+`scripts/verify_p0_test.py` 将五段验收合并为一条命令。入口在 Windows x64 CPython 3.14.10 上执行静态编译、按哈希锁离线构建、新 venv 安装与来源核对及根合成测试。每次调用保留独立的工作目录、wheel、命令清单和原始日志。 [贡献指南](../CONTRIBUTING.md#工程环境与构建)
+
+- 2026-11-20 01:55:40–01:56:02 UTC，tester 从项目根运行最终文档命令，退出 `0`。01:56:15–01:56:38 UTC，从副本外调用中文空格路径下的项目和指定 wheelhouse，退出 `0`。两次均发现 83 项，82 项通过，1 项因 Windows 文件符号链接权限（WinError 1314）跳过。
+- 根运行生成的 wheel 为 9,740 字节，SHA-256 为 `d923a631c7a43067267bf25235b72150ebefe3964568d34ac2eabdb5c1810025`。主 Agent 对照两次的命令清单、原始测试输出、实际导入路径、pip 安装记录和五个模块的三方字节。根运行记录位于 `.tools/verify-p0-test-20261120T015540Z-fa64fae5f701/`。
+- 缺少锁定的 `setuptools==84.2.1` 时退出 `1`，执行停在构建依赖安装。平台及路径检查用模拟的 ARM64、UNC 和远程盘结果复验。实际子进程注入摘要写入错误后退出 `1`，阶段日志可查。独立验收的原始日志与模拟记录在 `.tools/p0-test-reverify-20261120T015539Z-8f73e083/`。 [独立验收](lody://session/783a1e52-a053-4358-a98e-7b7fbc164813?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [独立审查](lody://session/7b17794c-51b8-441d-8273-8e25352e5157?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+托管 CI、真实资料与插件集成、写入与恢复及 Agent 自动加载仍待验证。本轮未重跑参考树离线契约测试。获准接入托管 CI 后，使用同一入口核验 Windows x64 运行器、wheelhouse 预置和文件符号链接权限。 [CI 方案](../CONTRIBUTING.md#ci-方案proposed)
+
+## P0-ENV 工程验收状态
+
+本地只读核对报告方向和工程目标已接受，详见 [环境决策](ENVIRONMENT.md) 与 [ADR-0002](adr/0002-offline-cli-environment.md)。tester 的 [P0-ENV 验证记录](audits/2026-11-17-p0-env-verification.json)保存早期只读观察；主 Agent 的安装器与 venv 证据在各自原始 JSON 中，依赖、构建命令和阶段摘要见 [P0-ENV 工程执行报告](audits/2026-11-17-p0-env-execution.md) 和 `.tools/logs/stage-b.jsonl`。tester replacement 验收已通过；本轮文档交付检查和 reviewer 最终复核已通过。
+
+| 验收项 | 状态 | 证据或限制 |
+| --- | --- | --- |
+| 首个本地只读合成核对报告方向 | Accepted | 目标为显式合成文献清单输入，生成机器可读摘要和可审阅 Markdown 报告；不授权读取真实资料 |
+| 平台、CPython 版本目标、环境/打包/依赖策略 | Accepted（目标） | Windows x64、首轮 CPython 3.14.10、标准 venv、src/rla、pyproject.toml、setuptools.build_meta 与本地 wheel；执行状态见本表后续项及 ADR-0002 |
+| 本机 PATH 解释器观察 | Pass（只读观察） | 记录发现 CPython 3.13.9 x64 与 3.13.3 x64；3.14/3.15 未在候选中发现且未测试。不是项目兼容性结果 |
+| CPython 3.14.10 Windows x64 解释器 | Pass（工程身份） | 安装器和目标解释器结果见主 Agent 原始安装/环境记录；不表示业务兼容矩阵已验证 |
+| `.venv-build` 与 pip 26.2.2 | Pass（环境身份） | CPython 3.14.10 x64；目标解释器与 venv 的八个标准库导入成功；原始输出见 `target-environment-primary.json` |
+| 构建依赖锁、wheelhouse 文件摘要 | Pass | 5 个 wheel 的大小和 SHA-256 与精确 PyPI JSON 文件记录匹配；清单与 lock 见 `requirements/` |
+| 哈希锁离线安装与 `pip check` | Pass | 仅用本地 wheelhouse、`--no-index --require-hashes`；安装 exit 0，pip check 无 broken requirements，exit 0 |
+| 根最小工程 wheel 构建与内容检查 | Pass（未发布） | 阶段 B 构建 exit 0；wheel 仅含 `rla/__init__.py` 和元数据；ZIP CRC、RECORD 哈希/大小通过。阶段 B 未安装；tester 后续安装见下一行 |
+| 独立 `.venv-check` 作者 wheel 安装与导入 | Pass（tester） | [独立验收记录](audits/2026-11-17-p0-env-execution-tester.json)：离线 hash 安装成功；从 `.tools/test-cwd` 以 `-I` 导入，命中 `site-packages`；依赖和 entry point 为空，版本约束语义正确 |
+| replacement F2 锁重建、`pip check` 与隔离 wheel 构建 | Pass（tester） | 四条命令均 exit 0，重建内容检查通过；五个 ZIP 成员内容字节相同、时间戳不同；两份 1,333-byte wheel 的 SHA-256 不同，整体字节一致为 False |
+| 初次独立重建 harness 失败记录 | 保留；已由 replacement 替代验收 | tester JSON 顶层状态 `completed_with_recovered_harness_failure` 保留；`replacement_run.status=passed`。初次失败不从历史中删除，细节与资源残留见执行报告及 tester JSON |
+| 合成清单核对、摘要/报告、错误与部分结果行为 | P0-ENV 未运行 | 合成 CLI 的当前验收见 [P0-READ](#p0-read-合成核对验收) |
+| 上一批环境文档检查与独立静态审查快照 | Pass（历史快照） | tester 的 16 份 Markdown、115 个本地链接与 2 个片段检查通过；reviewer 四项问题均关闭。计数对应 03:05 UTC 快照，不覆盖本轮新增内容 |
+| 历史 ENVIRONMENT 只读身份检查示例 | Pass（现有解释器的历史记录） | 主 Agent 于 03:18 UTC 执行原文块，退出码 0；CPython 3.13.9 x64 的七个标准库实际导入成功，Python 与 pip 的即时失败检查均通过。本轮静态对照确认命令块未变，未重跑；这些结果不验证 3.14 或新执行提案 |
+| 上一批执行准备文档验收快照（链接/片段与静态复核） | Pass（历史快照） | tester 当时检查 16 份 Markdown、118 个本地链接与 3 个片段通过；reviewer 确认 P1 阶段依赖闭环关闭。该结果不覆盖本轮阶段 A–C 新增或修改的文档 |
+| 本轮阶段 A–C 文档与执行报告核验 | Pass | tester 本轮核验 17 份 Markdown、167 个本地链接、3 个片段、Claude 导入、37 项参考基线及 10 个保护文件均通过；reviewer 最终静态复核未发现剩余实质问题 |
+| 真实资料读取、插件/外部服务、写入与恢复 | Not run | 没有业务实现；不在本阶段授权范围 |
+
+## P0-DOC 历史证据快照（2026-11-17）
+
+| 项目 | 状态 | 证据口径 |
+| --- | --- | --- |
+| 根项目业务单元/集成测试 | N/A | 根没有业务实现和根级测试套件 |
+| 参考树离线契约测试 | Pass | tester 记录 58 项通过，5.361 秒，exit code 0；完整 argv/stdout/stderr/时间见验证 JSON |
+| 参考树 37 文件完整性 | Pass | tester 记录测试前后集合、大小和 SHA-256 均无变化；02:14 UTC 检查再次确认；本阶段基线文件不重生成 |
+| 根项目全部 Markdown 链接/标题片段 | Pass | tester 于 02:14 UTC、主 Agent 于 02:27 UTC 分别检查通过：14 份根 Markdown、91 个本地链接和 2 个片段，exit code 0；数量对应检查快照，后续文档变更需重新检查 |
+| CLAUDE.md 文本入口 | Pass（02:14 UTC） | tester 确认只导入 AGENTS.md；不代表 Claude 会话端到端自动加载已验证 |
+| 真实 Zotero、插件或用户资料集成 | Not run | 不属于文档任务验证 |
+| 备份/恢复演练、写入或部署 | Not run | 需要独立阶段与具体授权 |
+| 独立 ACP、Agent 自动加载探针 | Not run | 官方机制与文件可读不构成本机端到端证据 |
+| 根文档独立 reviewer 审查 | Pass（窄范围静态复核） | 首轮问题均关闭，未发现剩余实质问题；范围与限制见交付报告，不代表自动加载或真实集成通过 |
+
+参考 unittest 使用 `-B` 避免字节码缓存变化，但仍可能在系统临时目录写入文件；测试不属于绝对零写入。
+
+## P0-DOC 历史文档验收
+
+本轮已按下列范围完成检查，证据与限制见建设报告和验证记录：
+
+- P0-DOC 历史交付共 16 个新文件：12 个主体 Markdown、主 Agent 创建的 3 份审计/交付文件（Phase 1 审计、建设报告、37 项基线）和 tester 创建的 1 份验证 JSON。该数量是历史范围快照，不代表当前项目文件总数或 P0-ENV 交付数量；参考树 37 个基线文件均保留原位。
+- 说明当前无源码、依赖、构建、根测试、CI、API 与运行命令；规划与实现明确分开。
+- 全根 Markdown 链接和标题片段检查覆盖根项目与 docs/audits，排除参考树；`CLAUDE.md` 只导入 `AGENTS.md`；基线检查覆盖清单中的全部 37 项并核验大小与 SHA-256。
+- 参考 unittest 命令如被执行，只报告参考树离线合成契约；不运行 `audit_readonly.py` 或真实采集。
+- Codex、Claude、Lody、DSH 的自动加载与嵌套行为按实际证据报告；未实测不写成通过。
+
+参考测试由 tester 独立执行，第一批结果见 [验证记录](audits/2026-11-17-verification.json)：58 项通过，5.361 秒，exit code 0；测试仅对应合成输入、mock 和临时偏好文件，不构成根项目测试或文档独立审查。验证记录也报告 37 个参考文件测试前后集合、大小和 SHA-256 均未变化。主 Agent 的最终轻检及 reviewer 的静态复核结论已记录在交付报告中。本轮没有运行自动加载探针。
+
+P0-DOC 收口时的根业务测试为 **N/A**；真实业务集成、备份恢复演练和 ACP/自动加载探针为 **Not run**。参考测试成绩和完整性状态见该历史批次上表及 [验证记录](audits/2026-11-17-verification.json)。这些结果不验证本轮 P0-ENV 文档。
+
+## P0-ENV 前一批文档交付与验证快照（2026-11-17）
+
+本轮新增 3 份文件：[环境决策](ENVIRONMENT.md)、[ADR-0002](adr/0002-offline-cli-environment.md) 和 `docs/audits/2026-11-17-p0-env-verification.json`。修改 8 份 Markdown：`AGENTS.md`、`README.md`、`ARCHITECTURE.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`docs/PROJECT_SPEC.md`、`docs/P0_PLAN.md`、`docs/adr/README.md`。它们分别承载共享指令与阅读路由、用户入口、架构边界、验证流程、变更记录、首验范围、阶段验收与决策导航。没有删除文件，也未创建源码、依赖配置、环境、Schema、API、CI 或业务测试。
+
+本轮文档检查及静态审查已完成，证据按执行者和快照分别记录：
+
+- tester 于 03:05:04–03:05:07 UTC 执行贡献指南中的链接/片段、Claude 文本导入与参考完整性检查，退出码均为 0：16 份 Markdown、115 个本地链接、2 个标题片段有效，37 个参考文件的集合、大小和 SHA-256 与冻结基线一致。检查前后 Markdown 摘要未变，8 份受保护旧文件摘要一致；根项目清单为 19 文件（16 Markdown、3 JSON）。这些数量对应当次快照。
+- reviewer 于 03:01 UTC 对修订后的文件独立静态复核，四项发现均关闭，未发现剩余实质问题；没有执行命令或验证真实集成。主 Agent 对照会话结论、文档内容及 tester 原始记录核对，不把角色声明替代为运行证据。
+- tester 保存的早期环境块记录含身份和 pip 输出，但子命令状态采集不完整；该历史记录仍标为未确认，不补填推测退出码。后续源码对照确认执行块与当前文档一致，不将其称为旧版文档。
+- 主 Agent 于 03:18:05.2885611–03:18:06.0117158 UTC 直接从 `docs/ENVIRONMENT.md` 提取并执行完整原文 PowerShell 块，外层仅增加错误终止、计时及失败检查。工具返回退出码 0，输出 CPython 3.13.9 x64、pip 25.3，`json`、`argparse`、`pathlib`、`tomllib`、`unittest`、`venv`、`ensurepip` 的实际导入均为 true；原文中 Python 与 pip 的即时非零检查均通过。这是主 Agent 补充检查，不是 tester 的子命令采集结果。
+- 主 Agent 状态归档后，于 03:19:57.5782562–03:19:57.7308597 UTC 从贡献指南提取并执行链接/片段原文块，退出码 0：16 份 Markdown、115 个本地链接、2 个标题片段通过。本条仅补记该次结果，未增加链接或改变检查命令。
+- tester 随后在 03:22:27.2662813–03:22:28.6503689 UTC 记录了当前环境块的一次独立补验：即时捕获的 Python、pip 退出码及 runner 退出码均为 0，七个标准库导入成功；执行前后 ENVIRONMENT 文件摘要一致。该条保存在同一验证 JSON 的第三批记录，明确标注 Get-Command 格式化输出缺失、路径脱敏等限制；早期未确认记录继续保留。主 Agent 已核对参数、输出和状态字段，后续验证会话结束，不再重跑检查。
+
+本轮查阅的关键资料为根 AGENTS、项目规格、架构、贡献指南、环境决策、ADR-0002、P0 计划、README、ADR 索引及相关验证记录；沿用 P0-DOC 受保护证据，不回写历史成绩。实际文件差异与 3 新增、8 修改的范围一致，根仍非 Git 仓库。58 项参考测试本轮未重跑。
+
+**上一批文档结束时，P0-ENV 与整体 P0 继续保持进行中。** 当时 CPython、venv、构建依赖和 wheel 尚未验证；这段历史快照不描述当前工程执行。当前状态见下方阶段 A–C 记录。根业务测试仍为 N/A，真实资料读取、外部集成、备份恢复、写入、部署与 Agent 自动加载仍为 Not run。
+
+## P0-ENV 上一轮执行准备文档快照（2026-11-17）
+
+以下提案和检查结果记录的是上一批文档交付当时的状态；它们不描述后来安装与构建的结果。当前工程执行状态见下方“P0-ENV 阶段 A–C”。
+
+本轮仅修改现有 [ENVIRONMENT](ENVIRONMENT.md)、本计划与 [CHANGELOG](../CHANGELOG.md)。下一次目标环境步骤整理为 [目标环境执行准备](ENVIRONMENT.md#target-environment-execution-preparation)，实施方案仍为 Proposed/未执行；文档检查与独立静态复核已完成。
+
+- CPython 3.14.10 是基于 2026-11-17 已核官方发布资料的安装候选，不称为最新版本。发布页大小和 SHA-256 是网页值，不是下载文件实测；执行前须重查，变化时停止报告。
+- 安装器、Sigstore bundle/客户端、第三方闭包、签名验证服务端点及网络 allowlist 尚未准备。工件获取和安装均需针对精确计划取得授权。
+- 只读候选查找仅覆盖命令名及两条显式路径；未递归搜索、未运行解释器，不能推断整机没有 CPython 3.14。
+- 所列 8 条词法绝对路径在 2026-11-17T04:21:58.8189660Z 的有限 Test-Path 检查中均为 False，未创建或执行；这不验证权限、父目录链、真实解析边界或磁盘空间。实施前必须重查，任何路径越界或已存在都停止，不覆盖或复用。
+- venv、锁定依赖及 wheelhouse 重建尚未运行。根项目仍没有 pyproject 或业务包；P0-ENV 获得单独代码范围授权后，可做不含领域对象、公共业务 API、CLI 或报告行为的最小工程骨架与根 wheel 安装/导入验收。领域/业务契约和真实报告实现仍须通过后续 P0-CONTRACT 门禁。
+- 此计划没有授权下载、安装、修改用户设置、提权、重启、联网到未列来源或执行清理；所有这些动作仍为 Not run。
+
+本轮实际验证与审查：
+
+- tester 从根目录分别执行 CONTRIBUTING 的“全根项目 Markdown 链接与片段”和“参考树完整性”原文块。该来源文件 SHA-256 为 `38e395accbb75f71072b3a733c2e6c887c8680f4808a74eb8bf4ba3c74ed3ce4`，未修改。
+- 链接检查于 04:28:21–04:28:35 UTC 完成，tool exit 0，stdout 为 `PASS: 118 local links and 3 fragments in 16 root Markdown files`，stderr 为空。参考检查于 04:28:47–04:29:01 UTC 完成，tool exit 0，stdout 为 `PASS: 37 reference files match baseline`，stderr 为空。首次围栏提取解析失败时检查未执行；正式结果来自修正提取后的两次独立调用。
+- reviewer 初审发现 P1 阶段依赖闭环；coder 修订后，独立窄复核确认已关闭，未发现新的实质问题。原有 P0-ENV wheel 验收与 P0-CONTRACT 依赖均保留；纯工程工件与业务契约的范围已明确。静态复核没有运行测试或安装软件。
+- 主 Agent 核对文档内容、官方原文和上述执行记录。根文件集合仍为 19 个，仅本节列出的 3 份 Markdown 有修改，另 16 份文件摘要与本轮修改前一致；没有新增或删除。对照历史证据中的命令文本，现有身份检查块未变。本轮未重跑身份探针或 58 项参考测试，未修改任何审计 JSON。
+- 主 Agent 状态归档后于 04:34:26.5370290–04:34:26.7343608 UTC 执行贡献指南中的链接/片段原文块，退出码 0：16 份 Markdown、118 个本地链接、3 个标题片段通过。本条仅补记实际结果，不增加链接或修改检查命令。
+
+## P0-ENV 阶段 A–C 工程执行状态（2026-11-17）
+
+本阶段把已批准的最小工程环境目标落地；汇总证据与限制见 [P0-ENV 工程执行报告](audits/2026-11-17-p0-env-execution.md)。原始安装器与目标环境记录归主 Agent；依赖下载、PyPI 摘要核对、离线安装、pip check、wheel 构建及静态检查的逐条命令和输出见 `.tools/logs/stage-b.jsonl` 与对应 stdout/stderr 文件。
+
+- CPython 3.14.10 安装器退出码 0；目标解释器及 `.venv-build` 均为 x64，pip 26.2.2，八个标准库模块实导成功。安装器配置未追加 PATH、文件关联或快捷方式，未包含 launcher；未提权、未重启。安装器传统行为仍可能涉及用户级登记或共享组件，不能声称全局零写入。
+- 首次 Sigstore 默认 TUF 路径验签后，主 Agent 观察到 `%USERPROFILE%\AppData\Local\sigstore\sigstore-python\Cache\tuf` 两份文件。无运行前基线，不能判断原本状态或断言由该次运行创建。后续显式 ClientTrustConfig 离线验签返回 `OK`，绕开默认缓存路径；离线验签不更新撤销信息。文件没有清理；主 Agent 后续报告集合、大小、mtime 未变，本轮未独立复查。
+- 构建依赖直接要求为 `build==1.6.1`、`setuptools==84.2.1`，解析得到 colorama 0.4.6、packaging 26.3、pyproject-hooks 1.3.3。5 个 wheel 都与 PyPI 精确 JSON 文件摘要匹配，锁和 manifest 已生成。参数顺序错误曾导致 pip exit 2，未下载；更正后成功。首次 metadata 检查因 setuptools wheel 内多个 METADATA 退出 1，未写锁；修正为按 Name/Version 匹配后成功。这些失败和修复均保留在 stage-B 日志。
+- 离线 `--no-index --require-hashes` 安装 exit 0，`pip check` exit 0。`python -m build --wheel --no-isolation --outdir dist` exit 0；开发 wheel 为 `rla-0.0.0.dev0-py3-none-any.whl`（1,333 bytes），ZIP CRC 与 RECORD 内容检查通过。阶段 B 构建步骤没有安装或发布该 wheel；随后 tester 独立安装验收通过。构建 stderr 有 `NO_COLOR` 与 `FORCE_COLOR` 同时设置的提示，不影响 exit 0。
+- tester 已在 `.venv-check` 离线 hash 安装作者 wheel，并从 `.tools/test-cwd` 以 `-I` 导入，来源命中 `site-packages`；依赖、entry point 和版本语义检查通过。replacement F2 于 05:44:07.3451511–05:44:16.4388377 UTC 在 `.tools/venv-build-repro-20261117T054014Z` 创建新环境，并从两份核对副本构建；hash 锁离线安装、`pip check` 和隔离 wheel 构建四条命令均 exit 0，内容检查通过。作者 wheel 和重建 wheel 的 SHA-256 不同，整体字节一致为 False。
+- tester JSON 顶层保留 `completed_with_recovered_harness_failure`，replacement_run 为 passed；初次失败与约 120,059,245-byte REPL stderr 残留未抹除或复用。P0-ENV 工程验收通过；R1 唯一 P3 日志歧义已追加纠正并经 reviewer 复核关闭，本轮文档链接/片段核验及 reviewer 最终复核均通过。根业务测试 N/A；合成报告、真实资料、外部服务、写入、备份恢复、部署与自动加载均未运行。
+
+本阶段查阅根 AGENTS、ENVIRONMENT、ADR-0002、P0_PLAN、项目规格、架构、CONTRIBUTING 及历史环境证据；新增事实按原始日志或交接观察注明来源与限制。根仍非 Git 仓库。P0-ENV 的工程、文档和独立审查验收均已完成。下一步是明确 P0-CONTRACT 的对象、字段、所有权与验证规则；阶段完成不自动授权业务实现或真实资料读取。
+
+## 后续阶段门禁
+
+1. P0-ENV、P0-CONTRACT 首验范围和 P0-READ 合成首验已通过。真实资料访问依单独授权。
+2. 对每份参考规格、Schema、适配器和历史结论做差异审查；不要直接复制旧文件。
+3. P0-READ 交付合成 CLI 和根测试。覆盖、静态检查和 CI 方案验收见 [P0-TEST](#p0-test-本地验证与-ci-方案)。
+4. 写入前需有隔离环境、可验证备份与恢复流程、精确变更计划、单独用户授权、版本/租约校验和写后对账。
+5. 删除、覆盖、迁移、扩大权限、部署或高成本操作须另行具体授权。通过某阶段不自动批准下一阶段。
+
+## 文档与 API 触发
+
+架构或决策变化时，同步更新 [ARCHITECTURE.md](../ARCHITECTURE.md)、相应 ADR、[README.md](../README.md) 和 [CHANGELOG.md](../CHANGELOG.md)。公共接口变化时同步更新 [API.md](../API.md)、契约与根测试。文档验证命令见 [CONTRIBUTING.md](../CONTRIBUTING.md)。

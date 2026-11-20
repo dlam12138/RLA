@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-17T05:18:26.626463Z",
+  "target": {
+    "platform": "Windows x64",
+    "python_implementation": "CPython",
+    "python_version": "3.14.10",
+    "pip_version": "26.2.2"
+  },
+  "resolver": {
+    "kind": "pip download resolver under the target .venv-build interpreter",
+    "direct_requirements": [
+      "build==1.6.1",
+      "setuptools==84.2.1"
+    ],
+    "index_url": "https://pypi.org/simple",
+    "allowed_hosts": [
+      "pypi.org",
+      "files.pythonhosted.org"
+    ],
+    "download_transcript": ".tools/logs/pip-download-build-corrected-order.stdout.txt",
+    "download_transcript_sha256": "f8f2b4903f0e3d83632a4ebc42e0b2896011a788843f3a1481bfd53672bdca87"
+  },
+  "artifacts": [
+    {
+      "name": "build",
+      "canonical_name": "build",
+      "version": "1.6.1",
+      "requires_dist": [
+        "packaging >= 24.0",
+        "pyproject_hooks",
+        "colorama; os_name == \"nt\"",
+        "importlib-metadata >= 4.6; python_full_version < \"3.10.2\"",
+        "tomli >= 1.1.0; python_version < \"3.11\"",
+        "keyring ; extra == \"keyring\"",
+        "uv >= 0.1.18 ; extra == \"uv\"",
+        "virtualenv >= 20.36.1 ; extra == \"virtualenv\""
+      ],
+      "filename": "build-1.6.1-py3-none-any.whl",
+      "bytes": 31179,
+      "sha256": "ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7",
+      "pypi": {
+        "metadata_url": "https://pypi.org/pypi/build/1.6.1/json",
+        "final_url": "https://pypi.org/pypi/build/1.6.1/json",
+        "http_status": 200,
+        "response_sha256": "064e9dcb80e948b5de7a841c3fd9b5644a980eb27bb644fb7f562b7d773b157b",
+        "file_sha256": "ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7",
+        "file_size": 31179,
+        "upload_time_iso_8601": "2026-09-10T07:55:59.148398Z",
+        "yanked": false
+      },
+      "source_host": "files.pythonhosted.org",
+      "direct_requirement": true
+    },
+    {
+      "name": "colorama",
+      "canonical_name": "colorama",
+      "version": "0.4.6",
+      "requires_dist": [],
+      "filename": "colorama-0.4.6-py2.py3-none-any.whl",
+      "bytes": 25335,
+      "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+      "pypi": {
+        "metadata_url": "https://pypi.org/pypi/colorama/0.4.6/json",
+        "final_url": "https://pypi.org/pypi/colorama/0.4.6/json",
+        "http_status": 200,
+        "response_sha256": "43fb351344384a44c2b7d7fff1c63496b89ac830aea714301525c1f3718addd1",
+        "file_sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+        "file_size": 25335,
+        "upload_time_iso_8601": "2022-10-25T02:36:20.889702Z",
+        "yanked": false
+      },
+      "source_host": "files.pythonhosted.org",
+      "direct_requirement": false
+    },
+    {
+      "name": "packaging",
+      "canonical_name": "packaging",
+      "version": "26.3",
+      "requires_dist": [],
+      "filename": "packaging-26.3-py3-none-any.whl",
+      "bytes": 129956,
+      "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+      "pypi": {
+        "metadata_url": "https://pypi.org/pypi/packaging/26.3/json",
+        "final_url": "https://pypi.org/pypi/packaging/26.3/json",
+        "http_status": 200,
+        "response_sha256": "4f190d2f0b312b3086058cee64ab4333bf3ce67fb78b4c2bdb43899049b29f4d",
+        "file_sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+        "file_size": 129956,
+        "upload_time_iso_8601": "2026-08-04T18:15:27.159957Z",
+        "yanked": false
+      },
+      "source_host": "files.pythonhosted.org",
+      "direct_requirement": false
+    },
+    {
+      "name": "pyproject_hooks",
+      "canonical_name": "pyproject-hooks",
+      "version": "1.3.3",
+      "requires_dist": [],
+      "filename": "pyproject_hooks-1.3.3-py3-none-any.whl",
+      "bytes": 10724,
+      "sha256": "5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b",
+      "pypi": {
+        "metadata_url": "https://pypi.org/pypi/pyproject_hooks/1.3.3/json",
+        "final_url": "https://pypi.org/pypi/pyproject_hooks/1.3.3/json",
+        "http_status": 200,
+        "response_sha256": "ef47170935f8a098c070a3cd65d637d5bbf646158d9559eebac9c465b83d0401",
+        "file_sha256": "5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b",
+        "file_size": 10724,
+        "upload_time_iso_8601": "2026-09-16T08:58:02.960279Z",
+        "yanked": false
+      },
+      "source_host": "files.pythonhosted.org",
+      "direct_requirement": false
+    },
+    {
+      "name": "setuptools",
+      "canonical_name": "setuptools",
+      "version": "84.2.1",
+      "requires_dist": [
+        "pytest!=8.1.*,>=6; extra == \"test\"",
+        "virtualenv>=13.0.0; extra == \"test\"",
+        "wheel>=0.44.0; extra == \"test\"",
+        "pip>=19.1; extra == \"test\"",
+        "packaging>=26.3; extra == \"test\"",
+        "jaraco.envs>=2.2; extra == \"test\"",
+        "pytest-xdist>=3; extra == \"test\"",
+        "jaraco.path>=3.7.2; extra == \"test\"",
+        "build[virtualenv]>=1.0.3; extra == \"test\"",
+        "filelock>=3.4.0; extra == \"test\"",
+        "ini2toml[lite]>=0.14; extra == \"test\"",
+        "tomli-w>=1.0.0; extra == \"test\"",
+        "pytest-timeout; extra == \"test\"",
+        "pytest-perf; sys_platform != \"cygwin\" and extra == \"test\"",
+        "jaraco.develop>=7.21; (python_version >= \"3.9\" and sys_platform != \"cygwin\") and extra == \"test\"",
+        "pytest-home>=0.5; extra == \"test\"",
+        "pytest-subprocess; extra == \"test\"",
+        "pyproject-hooks!=1.1; extra == \"test\"",
+        "jaraco.test>=5.5; extra == \"test\"",
+        "sphinx>=3.5; extra == \"doc\"",
+        "jaraco.packaging>=9.3; extra == \"doc\"",
+        "rst.linker>=1.9; extra == \"doc\"",
+        "furo; extra == \"doc\"",
+        "sphinx-lint; extra == \"doc\"",
+        "jaraco.tidelift>=1.4; extra == \"doc\"",
+        "pygments-github-lexers==0.0.5; extra == \"doc\"",
+        "sphinx-favicon; extra == \"doc\"",
+        "sphinx-inline-tabs; extra == \"doc\"",
+        "sphinx-reredirects; extra == \"doc\"",
+        "sphinxcontrib-towncrier; extra == \"doc\"",
+        "sphinx-notfound-page<2,>=1; extra == \"doc\"",
+        "pyproject-hooks!=1.1; extra == \"doc\"",
+        "towncrier<24.7; extra == \"doc\"",
+        "packaging>=26.3; extra == \"core\"",
+        "more_itertools>=8.8; extra == \"core\"",
+        "jaraco.text>=3.7; extra == \"core\"",
+        "importlib_metadata>=6; python_version < \"3.10\" and extra == \"core\"",
+        "tomli>=2.0.1; python_version < \"3.11\" and extra == \"core\"",
+        "wheel>=0.43.0; extra == \"core\"",
+        "jaraco.functools>=4; extra == \"core\"",
+        "more_itertools; extra == \"core\"",
+        "pytest-checkdocs>=2.14; extra == \"check\"",
+        "pytest-ruff>=0.2.1; sys_platform != \"cygwin\" and extra == \"check\"",
+        "ruff>=0.13.0; sys_platform != \"cygwin\" and extra == \"check\"",
+        "pytest-cov; extra == \"cover\"",
+        "pytest-enabler>=3.4; extra == \"enabler\"",
+        "pytest-mypy>=1.0.1; platform_python_implementation != \"PyPy\" and extra == \"type\"",
+        "mypy==1.18.*; extra == \"type\"",
+        "importlib_metadata>=7.0.2; python_version < \"3.10\" and extra == \"type\"",
+        "jaraco.develop>=7.21; sys_platform != \"cygwin\" and extra == \"type\""
+      ],
+      "filename": "setuptools-84.2.1-py3-none-any.whl",
+      "bytes": 876263,
+      "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+      "pypi": {
+        "metadata_url": "https://pypi.org/pypi/setuptools/84.2.1/json",
+        "final_url": "https://pypi.org/pypi/setuptools/84.2.1/json",
+        "http_status": 200,
+        "response_sha256": "d75de8ba0d3304a3d74484fb9f340edb87ef02712da4fa02a2ed92e71b0572dd",
+        "file_sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+        "file_size": 876263,
+        "upload_time_iso_8601": "2026-10-20T19:01:35.678013Z",
+        "yanked": false
+      },
+      "source_host": "files.pythonhosted.org",
+      "direct_requirement": true
+    }
+  ],
+  "lock_file": "requirements/build-win-py314.lock",
+  "wheelhouse": ".tools/wheelhouse/build",
+  "notes": [
+    "The closure is the target interpreter's pip resolution of the two direct build requirements.",
+    "Each selected wheel's size and SHA-256 were compared with its exact PyPI JSON file record.",
+    "The hash lock constrains files; it does not imply byte-identical wheel builds."
+  ]
+}

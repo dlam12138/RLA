@@ -1,0 +1,321 @@
+# 贡献与验证
+
+## 范围
+
+从 `E:\RLA` 根目录开始工作。当前工程入口是合成核对 CLI，根测试使用合成数据，构建依赖固定版本与哈希。不要为文档任务安装依赖或触发真实采集。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
+
+修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
+
+## 角色与修改
+
+简单修改可直接进行；复杂工作先拆解计划；需要时效或外部事实时由 researcher 核对一手来源；代码工作由 coder 实现。重要变更需要 tester 与 reviewer 分别独立检查，主 Agent 核对原始证据。失败项交 coder 修复，不让作者和 reviewer 并写同一文件。
+
+每次改动前确认影响范围和适用的嵌套指令。合成 CLI 和根测试沿用根指令。参考树内文件不可修改；文档应以明确的相对链接引用它们。引用旧项目设计、代码、Schema 或测试结果时标明来源及历史范围。
+
+## 当前环境快照
+
+首验使用 `.tools/cpython-3.14.10` 和 `.venv-build`（CPython 3.14.10 x64、pip 26.2.2）。P0-ENV 已核验占位 wheel 的离线安装、隔离导入和依赖锁重建。2026-11-17 的 PowerShell、全局 Python 与 Agent 工具版本见环境快照。 [P0-ENV 工程执行报告](docs/audits/2026-11-17-p0-env-execution.md)
+
+## 工程环境与构建
+
+验收入口按脚本位置确定项目根。可从任意工作目录用基础解释器启动。每次运行在 `.tools/` 下创建独立的 `verify-p0-test-<UTC 时间>-<随机后缀>/`，保存源码快照、构建和运行 venv、本次 wheel 及验证记录。 [验证脚本](scripts/verify_p0_test.py)
+
+运行前准备以下本地工件。
+
+- CPython 3.14.10 Windows x64 基础解释器。使用 `-I -B` 启动，入口校验 `win-amd64` 平台和隔离模式。
+- `requirements/build-win-py314.lock` 和包含全部锁定 wheel 的本地 wheelhouse。
+- wheelhouse 默认位于 `.tools/wheelhouse/build`。也可用 `--wheelhouse` 指向本机盘符目录，相对路径以调用目录为基准。入口在路径解析前后校验盘符与卷类型，拒绝 UNC 路径和远程映射盘。
+
+~~~powershell
+& 'E:\RLA\.tools\cpython-3.14.10\python.exe' -I -B 'E:\RLA\scripts\verify_p0_test.py'
+~~~
+
+wheelhouse 预置在其他本机目录时，可按下例指定绝对路径。
+
+~~~powershell
+& 'E:\RLA\.tools\cpython-3.14.10\python.exe' -I -B 'E:\RLA\scripts\verify_p0_test.py' --wheelhouse 'D:\offline\rla-wheelhouse\build'
+~~~
+
+以下五个阶段按顺序执行。首个失败使入口退出。
+
+1. 在内存中编译 `src/rla` 和 `tests` 的 `.py` 文件，两侧均须有源码。将 `pyproject.toml` 和 `src/rla` 下的 `.py` 复制到独立快照，保留相对路径并核对复制字节。
+2. 新建构建 venv。从本地 wheelhouse 以 `--no-index --require-hashes` 按锁安装，执行 `pip check`。
+3. 在快照中用构建 venv 执行 `build --wheel --no-isolation`，只从本次产物目录选择唯一 wheel。
+4. 新建运行 venv，从本次 wheel 离线安装（`--no-index --no-deps`），执行 `pip check`。核对根源码、wheel 和安装包的 `.py` 集合及字节、`rla` 的实际导入位置，以及 pip `direct_url.json` 记录的 wheel SHA-256。
+5. 从项目根用运行解释器执行 `python -I -B -X utf8 -m unittest discover -s tests -v`。
+
+子命令使用各自的工作目录和清理后的进程环境。入口移除继承的 Python、pip 和 venv 设置，避免构建后端继承 `PYTHONPATH` 或 `PYTHONHOME`。pip 使用 `PIP_CONFIG_FILE=os.devnull` 和 `--isolated --disable-pip-version-check --no-cache-dir`，构建使用本次按哈希锁安装的工具。
+
+### 日志、退出码与运行解释器
+
+退出码 `0` 表示全部阶段通过并写出摘要。`1` 表示前置检查、执行阶段或摘要写入失败。`2` 表示命令行用法错误。设置 `RLA_TEST_USE_SRC=1` 时，退出码为 `1`，检查停在创建工作目录前。工作目录创建后的失败会打印原因和已有日志路径。
+
+工作目录中的 `summary.json` 记录执行结果、wheel 路径和 SHA-256、运行解释器及清单路径。`logs/commands.jsonl` 记录每个子命令的参数、工作目录、时间、退出码和原始日志文件名。`logs/` 下的 stdout 与 stderr 文件保留原始输出及 unittest 跳过项。
+
+成功后，从 `run_python:` 输出中复制本次运行解释器的绝对路径，按下例赋值后即可运行核对示例。 [README](README.md#运行首个合成核对) · [命令行接口](API.md#调用)
+
+~~~powershell
+$rlaRunPython = 'E:\RLA\.tools\verify-p0-test-<时间>-<后缀>\venv-run\Scripts\python.exe'
+~~~
+
+## 根项目合成测试
+
+验收入口最后用本次安装的 wheel 运行根合成测试。用例在临时目录使用合成数据验证契约、命令退出码和文件边界。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
+
+## CI 方案（Proposed）
+
+托管 CI 的供应商、运行权限和接入方式待定。
+
+1. 为每个作业分配独立工作区和 Windows x64 运行器。预置 CPython 3.14.10 基础解释器和锁定 wheelhouse，调用同一个 `scripts/verify_p0_test.py`。
+2. 作业输入为根源码、验证脚本、根测试、构建锁、本地 wheelhouse 和合成测试数据。
+3. 以脚本退出码判定成功。保留本次运行的 `logs/`、`summary.json` 和生成的 wheel，报告 unittest 原始输出中的跳过项。
+4. 接入时验证运行器身份、wheelhouse 预置与校验方式、工作区生命周期和文件系统权限。
+
+## 文档验证
+
+以下检查从 PowerShell 在项目根目录运行。命令只读取文件或列出路径，不写验证脚本。文档检查以当前工作树根（`Path.cwd()`）为范围，在包含全部被跟踪文件的干净检出中同样运行，不依赖本机忽略目录是否存在。
+
+### 根路径、版本与文件导航
+
+~~~powershell
+Set-Location E:\RLA
+if ((Get-Location).Path -ne 'E:\RLA') { throw '必须从 E:\RLA 根目录验证' }
+git status --short --branch
+$PSVersionTable.PSVersion
+python --version
+codex --version
+claude --version
+rg --files -g '*.md' -g '!Research-Library-Automation-Integrated/**'
+~~~
+
+`git status --short --branch` 返回当前分支与工作树状态。最后一条只列根项目 Markdown，并排除整棵历史参考树；`rg` 同时不会列出被 `.gitignore` 排除的本机路径。
+
+### 全根项目 Markdown 链接与片段
+
+此命令扫描当前工作树根的项目自有 Markdown，包括根文档、模块文档及 `docs/audits/` 中的审计和交付报告；使用 `os.walk` 在进入目录前剪除顶层只读参考树、`.tools/`、`.venv*`、`build/`、`dist/`、`.git/`，以及生成的 `*.egg-info/` 和 `__pycache__/`。它不依赖 `.gitignore` 或 Git 索引来界定扫描范围或豁免链接。命令检查本地目标文件和 Markdown 标题片段，忽略 fenced code block、inline code 与 HTML 注释，避免把命令示例当作实际链接。
+
+仅按解析后的根内路径跳过确实缺席的本机工件，并在结尾单独报告 SKIP 计数：`.tools/` 与 `dist/` 下的目标、`docs/audits/` 下四份主机原始 JSON（`2026-11-17-p0-env-execution-primary.json`、`2026-11-17-p0-env-execution-tester.json`、`2026-11-17-p0-env-verification.json`、`2026-11-17-verification.json`），以及整棵只读参考树缺席时指向该树的链接。参考树存在时其中目标缺失仍失败；已有的本机目标仍按普通链接检查。任何普通仓库内目标或片段缺失仍以非零退出。
+
+~~~powershell
+@'
+from html import unescape
+from pathlib import Path
+from urllib.parse import unquote
+import os
+import re
+import sys
+
+root = Path.cwd()
+reference_name = "Research-Library-Automation-Integrated"
+documents = []
+top_level_generated = {reference_name, ".tools", ".git", "build", "dist"}
+for directory, subdirectories, filenames in os.walk(root, topdown=True, followlinks=False):
+    current = Path(directory)
+    relative_parts = current.relative_to(root).parts
+    if not relative_parts:
+        subdirectories[:] = [
+            name for name in subdirectories
+            if name not in top_level_generated and not name.startswith(".venv")
+        ]
+    subdirectories[:] = [
+        name for name in subdirectories
+        if name not in {".git", "__pycache__"}
+        and not name.endswith(".egg-info")
+        and not name.startswith(".venv")
+    ]
+    documents.extend(
+        current / name for name in filenames if name.lower().endswith(".md")
+    )
+documents.sort()
+tick = chr(96)
+inline_code = re.compile("(" + re.escape(tick) + r"+)(.*?)\1", re.S)
+links = re.compile(r"(?<!!)\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(?:\s+[^)]*)?\)")
+headings = re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+missing = []
+checked_links = 0
+checked_fragments = 0
+anchor_cache = {}
+reference_root = root / reference_name
+reference_present = reference_root.exists()
+host_only_json = {
+    "docs/audits/2026-11-17-p0-env-execution-primary.json",
+    "docs/audits/2026-11-17-p0-env-execution-tester.json",
+    "docs/audits/2026-11-17-p0-env-verification.json",
+    "docs/audits/2026-11-17-verification.json",
+}
+skipped_tools = 0
+skipped_dist = 0
+skipped_json = 0
+skipped_reference = 0
+
+def root_relative(path):
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return None
+
+def under(relative, top):
+    return relative is not None and (relative == top or relative.startswith(top + "/"))
+
+def without_fences(text):
+    visible = []
+    marker = None
+    fence_length = 0
+    for line in text.splitlines():
+        candidate = line.lstrip()
+        if marker is None:
+            if candidate.startswith(tick * 3) or candidate.startswith("~~~"):
+                marker = candidate[0]
+                fence_length = len(candidate) - len(candidate.lstrip(marker))
+                continue
+            visible.append(line)
+        elif candidate.startswith(marker * fence_length):
+            remainder = candidate[fence_length:]
+            if not remainder.strip(marker + " \t"):
+                marker = None
+                fence_length = 0
+    return re.sub(r"(?s)<!--.*?-->", "", "\n".join(visible))
+
+def slug_heading(title):
+    title = inline_code.sub(lambda match: match.group(2), title)
+    title = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", title)
+    title = re.sub(r"<[^>]+>", "", title)
+    title = unescape(title).strip().lower()
+    title = re.sub(r"[^\w\- ]", "", title, flags=re.UNICODE)
+    return re.sub(r"\s+", "-", title.strip())
+
+def anchors_for(path):
+    path = path.resolve()
+    if path not in anchor_cache:
+        text = without_fences(path.read_text(encoding="utf-8"))
+        anchors = set()
+        duplicates = {}
+        for match in headings.finditer(text):
+            base = slug_heading(match.group(1))
+            index = duplicates.get(base, 0)
+            slug = base if index == 0 else f"{base}-{index}"
+            duplicates[base] = index + 1
+            anchors.add(slug)
+        for match in re.finditer(r"\bid\s*=\s*([\"'])(.*?)\1", text, re.I):
+            anchors.add(unescape(match.group(2)).lower())
+        for match in re.finditer(r"<a\s+[^>]*name\s*=\s*([\"'])(.*?)\1", text, re.I):
+            anchors.add(unescape(match.group(2)).lower())
+        anchor_cache[path] = anchors
+    return anchor_cache[path]
+
+for source in documents:
+    visible = without_fences(source.read_text(encoding="utf-8"))
+    visible = inline_code.sub("", visible)
+    for match in links.finditer(visible):
+        destination = match.group(2).strip("<>")
+        if not destination or destination.startswith("//"):
+            continue
+        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", destination):
+            continue
+        path_part, separator, fragment = destination.partition("#")
+        path_part = path_part.split("?", 1)[0]
+        target = source if not path_part else (source.parent / unquote(path_part)).resolve()
+        if not target.exists():
+            relative_target = root_relative(target)
+            if under(relative_target, ".tools"):
+                skipped_tools += 1
+                continue
+            if under(relative_target, "dist"):
+                skipped_dist += 1
+                continue
+            if relative_target in host_only_json:
+                skipped_json += 1
+                continue
+            if not reference_present and under(relative_target, reference_name):
+                skipped_reference += 1
+                continue
+            missing.append(f"BROKEN PATH {source.relative_to(root)}: {destination}")
+            continue
+        checked_links += 1
+        if not separator or not fragment:
+            continue
+        if target.is_dir():
+            candidates = [target / "README.md", target / "index.md"]
+            target = next((candidate for candidate in candidates if candidate.is_file()), target)
+        if target.suffix.lower() != ".md":
+            continue
+        checked_fragments += 1
+        if unquote(fragment).lower() not in anchors_for(target):
+            missing.append(f"BROKEN FRAGMENT {source.relative_to(root)}: {destination}")
+
+if missing:
+    print("\n".join(missing))
+    sys.exit(1)
+skipped_host = skipped_tools + skipped_dist + skipped_json
+print(f"PASS: {checked_links} local links and {checked_fragments} fragments in {len(documents)} root Markdown files")
+print(
+    f"SKIP: {skipped_host} host-only links "
+    f"(.tools {skipped_tools}, dist {skipped_dist}, raw JSON {skipped_json}); "
+    f"{skipped_reference} reference-tree links skipped "
+    f"({'tree present' if reference_present else 'whole tree absent'})"
+)
+'@ | python -B -
+~~~
+
+### Claude 导入与参考树完整性
+
+确认 `CLAUDE.md` 只有规范导入，不复制第二份规则：
+
+~~~powershell
+if ((Get-Content -Raw -LiteralPath 'CLAUDE.md').Trim() -ne '@AGENTS.md') { throw 'CLAUDE.md 应只包含 @AGENTS.md 导入' }
+~~~
+
+核对参考树全部文件集合、大小和 SHA-256，包括已有 `__pycache__`。此检查依据根目录的 [37 项基线](docs/audits/2026-11-17-reference-baseline.json)，不会排除参考 Markdown 或其他文件。它只在包含完整只读参考树的正式本机工作区运行；干净检出不含参考树，脚本会报告 `MISSING` 并失败。
+
+~~~powershell
+@'
+from pathlib import Path
+import hashlib
+import json
+import sys
+
+root = Path.cwd()
+baseline = json.loads((root / "docs/audits/2026-11-17-reference-baseline.json").read_text(encoding="utf-8"))
+expected = {entry["path"]: entry for entry in baseline["files"]}
+reference = root / baseline["reference_root"]
+actual = {
+    path.relative_to(root).as_posix(): path
+    for path in reference.rglob("*")
+    if path.is_file()
+}
+errors = []
+for name in sorted(expected.keys() - actual.keys()):
+    errors.append(f"MISSING {name}")
+for name in sorted(actual.keys() - expected.keys()):
+    errors.append(f"UNLISTED {name}")
+for name in sorted(expected.keys() & actual.keys()):
+    data = actual[name].read_bytes()
+    record = expected[name]
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) != record["bytes"] or digest != record["sha256"]:
+        errors.append(f"CHANGED {name}")
+
+if errors:
+    print("\n".join(errors))
+    sys.exit(1)
+print(f"PASS: {len(expected)} reference files match baseline")
+'@ | python -B -
+~~~
+
+### 参考树离线合成契约测试
+
+这是参考项目的离线合成契约测试，不是根项目业务测试，也不证明真实插件、用户资料或外部服务可用。tester 首批实际运行的结果见 [验证记录](docs/audits/2026-11-17-verification.json)：58 项通过、5.361 秒、exit code 0。静态计数的 58 个方法本身不能证明测试执行通过。
+
+如未来任务明确安排重跑，仅从 `E:\RLA` 根目录运行下面的原样命令。与其他参考树检查一样，它只在包含只读参考树的正式本机工作区运行；干净检出不含参考树。`-B` 避免 Python 写入字节码缓存；tester 首批实际命令和完整输出以验证记录为准：
+
+~~~powershell
+python -B -m unittest discover -s Research-Library-Automation-Integrated/Research-Library-Automation/tests/integration/plugins -p "test_*.py" -v
+~~~
+
+`-B` 只避免生成或改写 Python 字节码缓存；unittest 和测试夹具仍可能在系统临时目录创建文件。因此这不是零文件写入的检查，也不等于真实用户资料或服务测试。
+
+不要把 `tests/integration/plugins/audit_readonly.py` 当离线测试运行：其默认路径即使不带 `--live` 也会读取本机 profile/Vault，并可能写出报告。真实采集、插件调用、写入和恢复演练不属于文档验证。
+
+## 报告要求
+
+交付时列明实际改动的文件、确实执行的检查及结果、未运行项、未验证的自动加载/集成行为和剩余风险。未执行的测试必须写成“未运行”，不能推断为通过。业务行为或数据流改变时同步架构、相关 ADR、README 与 CHANGELOG。公共接口变更时同步 `API.md`、契约和测试。

@@ -1,0 +1,23 @@
+# 变更记录
+
+本文件只记录正式项目根 `E:\RLA` 的变更。参考树中的旧版本号和变更记录不代表根项目发布。
+
+## Unreleased
+
+### 新增
+
+- 建立根项目 Agent 指令、README、架构、贡献指南、项目规格、P0 计划、参考资料和 Agent 兼容性文档。
+- 建立根 ADR 治理入口，并记录项目根、参考树边界和单一指令源。
+- 记录首个本地只读合成核对报告的环境与依赖目标及安全边界；该决策记录不代表环境已经建立，也不授权真实资料访问。
+- 建立最小 `src/rla` 工程包和 pyproject 构建配置；固定 CPython 3.14.10 Windows x64 构建环境的依赖哈希，并生成未发布的开发 wheel。
+- 审定合成清单和核对结果 v1，记录字段版本、核对状态和历史 Schema 差异。 [首验合成核对契约](docs/CONTRACT.md) · [ADR-0003](docs/adr/0003-synthetic-audit-contract.md)
+- 开发版本 `0.0.0.dev1` 提供 `python -m rla`，支持生成 JSON 摘要和 Markdown 报告，采用受限本地输入和排他文件输出。同步交付 CLI 文档和根合成测试。 [接口](API.md) · [验证入口](CONTRIBUTING.md#根项目合成测试)
+- 根测试新增两条回归用例。第一条确认核对拒绝读取身份不符的输入句柄、关闭句柄并返回错误摘要。第二条确认报告写入后关闭失败时返回退出码 `4`、提示可能部分输出并保留输入字节。
+- 贡献指南增加 CPython 3.14.10 内存静态编译检查、按相对路径复制的源码快照、以 `PIP_CONFIG_FILE=os.devnull` 和本地 wheelhouse 隔离的构建/安装来源核对流程，以及提供方中立的 CI 方案（Proposed，尚未接入）。 [工程环境与构建](CONTRIBUTING.md#工程环境与构建) · [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
+- 新增供本地与未来 CI 共用的 Windows x64 离线验证入口 `scripts/verify_p0_test.py`。一条命令完成静态编译、离线构建、安装来源核对和根合成测试，并保留日志和工件。 [工程环境与构建](CONTRIBUTING.md#工程环境与构建) · [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
+- 接入 Git 和 GitHub 私有仓库。在根指令中约定改动前核对上游文件，完成验证后提交并推送。只读参考树、工具环境和本机原始验证证据保留在本地。 [Git 协作](AGENTS.md#git-协作)
+
+### 状态
+
+- P0-DOC 和 P0-ENV 已完成，合成 v1 已审定。P0-READ 的合成首验与后续测试阶段按实际证据记录。 [P0 计划](docs/P0_PLAN.md)
+- P0-TEST 的根合成用例和本地验证流程已通过独立验收。托管 CI 待接入。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)

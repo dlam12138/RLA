@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rla"
+version = "0.0.0.dev1"
+description = "RLA synthetic read-only manifest audit CLI"
+requires-python = ">=3.14,<3.15"
+dependencies = []
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["rla", "rla.*"]
+namespaces = false

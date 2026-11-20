@@ -1,0 +1,42 @@
+# 合成核对命令行接口
+
+首验入口为 Windows x64 上已安装开发 wheel 的 CPython 3.14.10。输入、摘要和 Markdown 报告采用合成 v1 契约。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md)
+
+## 调用
+
+~~~text
+python -m rla --root ROOT --input INPUT [--format json|markdown] [--output OUTPUT]
+~~~
+
+| 参数 | 含义 |
+| --- | --- |
+| `--root` | 必填。专用于本次合成核对的可信本地绝对目录。 |
+| `--input` | 必填。该目录直属普通文件的文件名。清单上限为 1 MiB、10,000 条记录。 |
+| `--format` | 默认 `json`，可选 `markdown`。一次调用输出一种视图。 |
+| `--output` | 可选。该目录直属新文件的文件名。省略时写入 stdout。 |
+| `--help` | 显示用法。 |
+
+将契约中的合成清单保存为 `E:\synthetic\manifest.json`。运行本地离线验收入口，将成功输出中的 `run_python:` 路径赋给 `$rlaRunPython`，再运行下面的命令。示例中的 `report.md` 应是新文件。 [本地离线验收入口](CONTRIBUTING.md#工程环境与构建)
+
+~~~powershell
+& $rlaRunPython -I -B -m rla --root 'E:\synthetic' --input manifest.json
+& $rlaRunPython -I -B -m rla --root 'E:\synthetic' --input manifest.json --format markdown --output report.md
+~~~
+
+## 结果与退出码
+
+| 退出码 | 结果 |
+| --- | --- |
+| `0` | 已交付 `complete` 结果，全部记录均已核对。发现项可包含确定的缺失和未知。 |
+| `1` | 已交付 `partial` 结果，部分无效记录被跳过。 |
+| `2` | 命令行用法错误，包括根目录不可用或文件名违反参数约束。stderr 可写时报告 `usage_error`。 |
+| `3` | 已交付 `error` 结果，包含清单级错误或全部记录无效的诊断。 |
+| `4` | 输出无法交付。stderr 可写时报告 `output_error`。已创建目标的写入或关闭失败时，另提示 `partial_output_possible`。 |
+
+调用者应读取退出码并结合相应视图处理。`--help` 成功时返回 `0`。帮助和报告使用 UTF-8、无 BOM 和 LF 换行。文件输出采用排他创建，若交付失败则以退出码 `4` 为准。检查可能部分写入的文件后，重试时选择新的文件名。
+
+## 文件与数据边界
+
+`--root` 使用普通盘符路径。CLI 检查本地盘、目录链和所打开输入的身份；输入限直属单硬链接普通文件。文件名采用普通 Windows 单级名称。路径分隔符、设备名、数据流及保留名称不属于支持范围，目录和输入不得是链接或可见重解析点。
+
+核对处理选定清单中的合成声明，附件状态和额外字段仅作为数据。结果使用经校验的清单标识、记录索引及固定诊断。调用者负责提供可信目录；针对恶意进程并发替换目录的防护留待单独设计。CLI 是首验的公共入口，包内 Python 函数和模块属于实现细节。 [架构与数据流](ARCHITECTURE.md#工程环境与首验边界)

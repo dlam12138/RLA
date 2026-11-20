@@ -1,0 +1,46 @@
+# Research Library Automation（RLA）
+
+RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。正式项目根为 `E:\RLA`。当前入口核对一份明确指定的本地合成清单，并生成 JSON 摘要或 Markdown 报告。
+
+## 当前状态
+
+- P0-DOC、P0-ENV 和 P0-CONTRACT 首验范围已完成。P0-READ 的验收状态和证据见 [P0 计划](docs/P0_PLAN.md)。
+- 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
+- 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
+
+## 从项目根开始
+
+将工作目录设为正式项目根 `E:\RLA`，按根指令核对远端变化并同步已验证的改动。[AGENTS.md](AGENTS.md) 是主指令，[CLAUDE.md](CLAUDE.md) 导入该文件。 [Git 协作](AGENTS.md#git-协作)
+
+## 运行首个合成核对
+
+先运行本地离线验收入口。成功后，将 `run_python:` 输出中的路径赋给 `$rlaRunPython`。将合成示例保存为可信本地目录中的 UTF-8 无 BOM 文件，再将路径和文件名换成自己的合成样本。默认交付 JSON 到 stdout。 [构建与安装](CONTRIBUTING.md#工程环境与构建) · [合成示例](docs/CONTRACT.md#合成示例)
+
+~~~powershell
+& $rlaRunPython -I -B -m rla --root 'E:\synthetic' --input manifest.json
+~~~
+
+使用 `--format markdown` 查看报告，或加 `--output report.md` 将所选视图写到同一合成目录的新文件。示例清单含一条无效记录，返回 `1` 并交付部分结果。 [参数和退出码](API.md#结果与退出码)
+
+## 文档导航
+
+- [项目规格](docs/PROJECT_SPEC.md)：目标、首版边界和待决事项
+- [架构](ARCHITECTURE.md)：合成核对数据流、实现边界和拟议产品架构
+- [P0 计划](docs/P0_PLAN.md)：本轮范围、后续依赖、验收条件和状态
+- [首验合成核对契约](docs/CONTRACT.md)：已审定的合成清单、核对摘要和 Markdown 报告 v1
+- [命令行接口](API.md)：调用、退出码和文件边界
+- [环境与依赖决策](docs/ENVIRONMENT.md)：工程目标、本机证据和验证范围
+- [ADR-0002](docs/adr/0002-offline-cli-environment.md)：本地离线核对报告的环境决策
+- [贡献与验证](CONTRIBUTING.md)：离线构建、根测试、文档和参考完整性检查
+- [参考资料](docs/REFERENCES.md)：旧项目材料的类别、主题和具体链接
+- [Agent 兼容性](docs/AGENT_COMPATIBILITY.md)：指令文件与 Skill 的官方机制、本机版本和未验证项
+- [ADR 索引](docs/adr/README.md)：根项目决策记录
+- [CHANGELOG](CHANGELOG.md)：根项目变更
+- [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 与 [参考文件基线](docs/audits/2026-11-17-reference-baseline.json)：建文档前的只读事实记录与 37 项 SHA-256 清单
+- 本机保留的 [P0-ENV 验证记录](docs/audits/2026-11-17-p0-env-verification.json) 记录解释器观察及该次核对的限制。
+- [P0-ENV 执行报告](docs/audits/2026-11-17-p0-env-execution.md)：安装器、隔离环境、依赖闭包、wheel 构建及限制的本轮证据
+- [Agent-Native 建设报告](docs/audits/2026-11-17-agent-native-delivery.md) 与本机保留的 [tester 验证记录](docs/audits/2026-11-17-verification.json) 记录建设状态、测试输出和参考树前后对比。
+
+## 参考项目
+
+历史材料保留在正式工作区的 [Research-Library-Automation-Integrated/](Research-Library-Automation-Integrated/)，仅供本机只读查阅。通过 GitHub 克隆可获取根项目文件。使用旧设计、参考代码或历史证据时，先查阅 [参考资料索引](docs/REFERENCES.md)。
