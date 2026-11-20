@@ -7,7 +7,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P0-DOC、P0-ENV 和 P0-CONTRACT 首验范围已完成。P0-READ 的验收状态和证据见 [P0 计划](docs/P0_PLAN.md)。
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
-- GitHub Actions 已接入 Windows x64 手动验收工作流，首次托管运行待授权。 [托管验收](CONTRIBUTING.md#github-actions-托管验收)
+- GitHub Actions 的 Windows x64 手动验收已通过首次托管试跑，83 项合成测试通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [首次运行](https://github.com/dlam12138/RLA/actions/runs/44753438677)
 
 ## 从项目根开始
 
