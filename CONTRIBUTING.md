@@ -4,7 +4,7 @@
 
 从 `E:\RLA` 根目录开始工作。当前工程入口是合成核对 CLI，根测试使用合成数据，构建依赖固定版本与哈希。不要为文档任务安装依赖或触发真实采集。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
 
-修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
+修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、CI 草案、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
 
 ## 角色与修改
 
@@ -64,12 +64,12 @@ $rlaRunPython = 'E:\RLA\.tools\verify-p0-test-<时间>-<后缀>\venv-run\Scripts
 
 ## CI 方案（Proposed）
 
-托管 CI 的供应商、运行权限和接入方式待定。
+首个托管验收的候选方案为 GitHub Actions。YAML 草案保存在 `docs/ci/`，GitHub Actions 从 `.github/workflows/` 加载工作流。现有本地离线验收命令可继续用于开发与验收。 [Windows 验收草案](docs/ci/p0-test-windows.yml) · [GitHub 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 
-1. 为每个作业分配独立工作区和 Windows x64 运行器。预置 CPython 3.14.10 基础解释器和锁定 wheelhouse，调用同一个 `scripts/verify_p0_test.py`。
-2. 作业输入为根源码、验证脚本、根测试、构建锁、本地 wheelhouse 和合成测试数据。
-3. 以脚本退出码判定成功。保留本次运行的 `logs/`、`summary.json` 和生成的 wheel，报告 unittest 原始输出中的跳过项。
-4. 接入时验证运行器身份、wheelhouse 预置与校验方式、工作区生命周期和文件系统权限。
+1. 手动作业使用独立的 `windows-2025` x64 运行器，固定 CPython `3.14.10` 和三个官方 action 的完整提交 SHA。检出使用 `contents: read`，检出完成后不保留认证凭据。运行器标签、Python 发行包和 action 发布于 2026-11-20 核对。 [运行器规格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [CPython Windows x64 发行包](https://github.com/actions/python-versions/releases/tag/3.14.10-40336797752) · [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1) · [setup-python](https://github.com/actions/setup-python/releases/tag/v7.1.0) · [upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.2)
+2. 预置步骤通过公开 PyPI 下载构建锁中的 wheel，要求二进制分发包及 SHA-256 匹配，写入本次作业的本地 wheelhouse。随后调用同一个 `scripts/verify_p0_test.py` 完成离线构建、安装来源检查和根合成测试。 [pip download](https://pip.pypa.io/en/stable/cli/pip_download/)
+3. 单个作业限时 15 分钟。验收步骤以脚本退出码判定成功。验收成功或失败后上传本次可用的 `logs/`、`summary.json` 和 `rla-*.whl`，保留 7 天。根用例跳过情况以 unittest 原始输出为准。作业输入为根仓库中的工程文件和合成测试数据，参考树和本机原始记录留在本机。
+4. 接入和首次运行须分别有明确授权。接入前核对仓库 Actions 策略、允许的 action、运行权限、计算与存储额度。工作流需要进入默认分支才可手动触发，触发者须有仓库写权限。首次运行核对实际运行器与解释器、锁下载、退出码、符号链接用例和工件内容。 [手动运行规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [私有仓库计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 
 ## 文档验证
 

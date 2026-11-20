@@ -16,6 +16,7 @@
 - 贡献指南增加 CPython 3.14.10 内存静态编译检查、按相对路径复制的源码快照、以 `PIP_CONFIG_FILE=os.devnull` 和本地 wheelhouse 隔离的构建/安装来源核对流程，以及提供方中立的 CI 方案（Proposed，尚未接入）。 [工程环境与构建](CONTRIBUTING.md#工程环境与构建) · [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
 - 新增供本地与未来 CI 共用的 Windows x64 离线验证入口 `scripts/verify_p0_test.py`。一条命令完成静态编译、离线构建、安装来源核对和根合成测试，并保留日志和工件。 [工程环境与构建](CONTRIBUTING.md#工程环境与构建) · [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
 - 接入 Git 和 GitHub 私有仓库。在根指令中约定改动前核对上游文件，完成验证后提交并推送。只读参考树、工具环境和本机原始验证证据保留在本地。 [Git 协作](AGENTS.md#git-协作)
+- 增加 GitHub Actions Windows x64 手动验收草案，复用哈希构建锁与 P0-TEST 离线入口。草案保存在 `docs/ci/`，实际接入与首次运行待授权。 [CI 方案](CONTRIBUTING.md#ci-方案proposed)
 
 ### 状态
 
