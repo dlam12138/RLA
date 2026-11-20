@@ -1,6 +1,5 @@
 name: P0-TEST Windows
 
-# Candidate workflow kept outside .github/workflows so GitHub does not register it.
 on:
   workflow_dispatch:
 

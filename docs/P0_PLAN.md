@@ -10,13 +10,13 @@
 | P0-ENV | 决定首个验收场景的工程环境、依赖策略、入口与交付形态，并验证实际环境 | P0-DOC；首验方向确认 | 目标解释器、隔离环境、哈希依赖重建、pip check 与本地 wheel 有证据；独立环境安装/导入由 tester 验收，reviewer 独立复核 | 已完成；独立工程验收、文档核验与 reviewer 复核通过 |
 | P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 首验合成 v1 已审定。更广对象和外部接口仍待决。 |
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
-| P0-TEST | 根项目回归测试、本地离线验证入口与 CI 方案 | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。CI 方案使用合成数据与隔离目录。 | 单命令本地验收通过（2026-11-20）。Windows 托管草案已准备，接入与首次运行待授权。 |
+| P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 单命令本地验收通过（2026-11-20）。Windows 手动工作流已接入，首次运行待授权。 |
 | P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 未开始；未运行；无写入授权 |
 | P0-INTEGRATION | 评估并接入 Obsidian、插件、附件及部署工作流 | 上述阶段通过；各系统权限与兼容性核验 | 每个适配器有独立权限、兼容矩阵、模拟测试和恢复证据 | 未开始；未运行 |
 
 ## Git 协作与仓库范围
 
-2026-11-20 经用户授权，`E:\RLA` 初始化 Git 并配置私有 `origin`，默认分支为 `main`。仓库范围包括根源码、测试、离线验证脚本、依赖锁和清单、项目文档及 37 项参考基线。参考树、工具环境、构建产物和本机原始验证记录由本地工作区保留。托管 CI 待接入。 [Git 协作](../AGENTS.md#git-协作) · [仓库](https://github.com/dlam12138/RLA)
+2026-11-20 经用户授权，`E:\RLA` 初始化 Git 并配置私有 `origin`，默认分支为 `main`。仓库范围包括根源码、测试、离线验证脚本、依赖锁和清单、CI 工作流、项目文档及 37 项参考基线。参考树、工具环境、构建产物和本机原始验证记录由本地工作区保留。 [Git 协作](../AGENTS.md#git-协作) · [仓库](https://github.com/dlam12138/RLA)
 
 tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测试发现 83 项，82 项通过，1 项因 Windows 符号链接权限（WinError 1314）跳过。正式工作区和导出副本的文档链接、标题片段与 Claude 文本导入通过，正式工作区的 37 项参考基线一致。原始命令与输出保存在本机 `.tools/git-onboarding-tester-20261120T133635Z-3f18fa5f/`。
 
@@ -54,7 +54,7 @@ tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测
 
 验收目标为用现有 Windows x64 / CPython 3.14.10 环境，从当前根源码离线重建 wheel，在新运行 venv 中验证安装来源，再运行根合成测试。`dist/` 中有多份同名的 `0.0.0.dev1` wheel，首轮包与当前源码的 `__main__.py` 字节有差异。验收需核对源码、wheel 与安装记录，并防止 `RLA_TEST_USE_SRC=1` 将测试切回源码路径。 [构建和根测试入口](../CONTRIBUTING.md#工程环境与构建) · [planner](lody://session/3db4f111-6ca5-4182-9ad9-f1b716b79302?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 
-新增回归用例覆盖普通文件的路径与句柄身份不符、以及报告写入成功后关闭失败。静态编译覆盖 `src/rla` 和 `tests` 的 Python 源文件。CI 方案复用本地验证顺序，托管作业及运行权限待后续决定。
+新增回归用例覆盖普通文件的路径与句柄身份不符、以及报告写入成功后关闭失败。静态编译覆盖 `src/rla` 和 `tests` 的 Python 源文件。托管工作流复用本地验证顺序。
 
 - tester 于 2026-11-20 01:00:05–01:00:29 UTC 从 `E:\RLA` 执行当时贡献指南中的五段原文，退出码均为 `0`。静态编译覆盖 5 个源码文件和 3 个测试文件。从现有 wheelhouse 按哈希锁安装 5 个构建依赖，构建和运行两个新 venv 的 `pip check` 均通过。用 `python -I -B -m unittest discover -s tests -v` 验收新装 wheel，发现 83 项，82 项通过，1 项跳过，用时 8.273 秒。两条新增用例均通过。文件符号链接夹具因 WinError 1314 跳过，硬链接与 junction 用例通过。 [tester 会话](lody://session/73696f99-79a0-4891-8bf0-7af22651a109?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 - 新 wheel 为 `.tools/p0-test-20261120T010005Z-9e24e594be3a46f28f1644daa150a0b5/dist/rla-0.0.0.dev1-py3-none-any.whl`，9,740 字节，SHA-256 为 `2632a329aa7c30c7f3c56b5a7cdb12d1bf05a9170785e6cc57296beef1a4025c`。主 Agent 对照构建快照、根源码、ZIP 和安装字节，从 `E:\` 实际导入 `rla` 并核对新运行 venv 的 `site-packages`。wheel 摘要与 pip 安装记录一致。同名首轮旧 wheel 的来源核对退出 `1`，报告 `__main__.py` 字节差异和 wheel SHA-256 不匹配。`RLA_TEST_USE_SRC=1` 在独立 PowerShell 进程中退出 `1`，未启动 unittest。
@@ -69,13 +69,13 @@ tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测
 - 根运行生成的 wheel 为 9,740 字节，SHA-256 为 `d923a631c7a43067267bf25235b72150ebefe3964568d34ac2eabdb5c1810025`。主 Agent 对照两次的命令清单、原始测试输出、实际导入路径、pip 安装记录和五个模块的三方字节。根运行记录位于 `.tools/verify-p0-test-20261120T015540Z-fa64fae5f701/`。
 - 缺少锁定的 `setuptools==84.2.1` 时退出 `1`，执行停在构建依赖安装。平台及路径检查用模拟的 ARM64、UNC 和远程盘结果复验。实际子进程注入摘要写入错误后退出 `1`，阶段日志可查。独立验收的原始日志与模拟记录在 `.tools/p0-test-reverify-20261120T015539Z-8f73e083/`。 [独立验收](lody://session/783a1e52-a053-4358-a98e-7b7fbc164813?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [独立审查](lody://session/7b17794c-51b8-441d-8273-8e25352e5157?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 
-### Windows 托管验收草案（2026-11-20）
+### Windows 托管工作流接入（2026-11-20）
 
-候选工作流保存在 `docs/ci/`。计划先运行一次仅手动触发的 Windows x64 作业，预置按哈希锁定的 wheelhouse，使用现有离线入口验证合成 CLI。接入前核对私有仓库 Actions 策略、权限及预算。获准运行后，记录执行引用、运行器、Python 版本、锁下载、退出码、文件符号链接用例及工件范围。 [候选工作流](ci/p0-test-windows.yml) · [试运行边界](../CONTRIBUTING.md#ci-方案proposed)
+经用户授权，将 `15ecb31` 中已审的工作流移入 `.github/workflows/`，保留仅 `workflow_dispatch` 的触发配置。接入前通过 GitHub API 确认私有仓库默认分支为 `main`、Actions 已启用且允许所用 action。接入沿用现有仓库设置。 [工作流](../.github/workflows/p0-test-windows.yml) · [GitHub Actions](https://github.com/dlam12138/RLA/actions/workflows/p0-test-windows.yml)
 
-主 Agent 从 `6187d1c` 的干净导出运行同一验收入口，使用本机已锁定的 wheelhouse，退出 `0`。源码、wheel、安装位置及安装记录核对通过。根测试发现 83 项，82 项通过，1 项因 Windows 文件符号链接权限（WinError 1314）跳过。 [本机原始命令与输出](../.tools/ci-draft-primary-4f671f4d/clean/.tools/verify-p0-test-20261120T135320Z-17a1fe881f45/logs/)
+草案阶段，主 Agent 从 `6187d1c` 的干净导出运行同一验收入口，使用本机已锁定的 wheelhouse，退出 `0`。源码、wheel、安装位置及安装记录核对通过。根测试发现 83 项，82 项通过，1 项因 Windows 文件符号链接权限（WinError 1314）跳过。独立 tester 另验证了缺 wheel 失败路径和工件路径范围。 [本机原始命令与输出](../.tools/ci-draft-primary-4f671f4d/clean/.tools/verify-p0-test-20261120T135320Z-17a1fe881f45/logs/) · [草案独立测试](../.tools/ci-tester-20261120T135721Z-7c4e1a2b/REPORT.md)
 
-托管 CI、真实资料与插件集成、写入与恢复及 Agent 自动加载仍待验证。参考树离线契约测试按单独安排运行。 [参考测试入口](../CONTRIBUTING.md#参考树离线合成契约测试)
+首次托管运行待单独授权。先核对计算与存储额度，再按获准的 `main` 提交手动试跑一次，检查实际运行器、PyPI 下载、符号链接用例和工件上传。真实资料与插件集成、写入与恢复及 Agent 自动加载仍待验证。 [试运行边界](../CONTRIBUTING.md#github-actions-托管验收)
 
 ## P0-ENV 工程验收状态
 
