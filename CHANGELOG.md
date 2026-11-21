@@ -6,6 +6,8 @@
 
 ### 新增
 
+- 开发版本 `0.0.0.dev2` 提供公共命令 `python -m rla csl-report`。Markdown 报告升级到 `rla-csl-intake-v2`，报告头记录原始导出 SHA-256，空导出也可追溯。 [命令行接口](API.md#离线-csl-json-核对) · [CSL 契约](docs/CSL_INTAKE.md)
+- 建立内部合成组合验收。夹具从显式声明读取附件样本，生成带出处的笔记预览，并通过现有网关验证备份恢复、提交和对账。 [ADR-0006](docs/adr/0006-synthetic-review-composition.md)
 - 建立根项目 Agent 指令、README、架构、贡献指南、项目规格、P0 计划、参考资料和 Agent 兼容性文档。
 - 建立根 ADR 治理入口，并记录项目根、参考树边界和单一指令源。
 - 记录首个本地只读合成核对报告的环境与依赖目标及安全边界；该决策记录不代表环境已经建立，也不授权真实资料访问。

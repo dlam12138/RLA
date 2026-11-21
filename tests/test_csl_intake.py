@@ -19,7 +19,7 @@ from rla import _audit, _files
 from rla import _csl_intake as intake
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "csl-synthetic.json"
-END_MARKER = b"<!-- rla-csl-intake-v1:end -->\n"
+END_MARKER = b"<!-- rla-csl-intake-v2:end -->\n"
 
 
 def _fixture_bytes() -> bytes:
@@ -86,7 +86,8 @@ class FixtureReportTests(IntakeCase):
         digest = hashlib.sha256(data).hexdigest()
 
         self.assertIn("# RLA 离线 CSL JSON 核对报告", text)
-        self.assertIn("- 报告版本 rla-csl-intake-v1", text)
+        self.assertIn("- 报告版本 rla-csl-intake-v2", text)
+        self.assertIn(f"- 输入字节 sha256 {digest}", text)
         self.assertIn("- 记录数 4", text)
         self.assertEqual(text.count(f"sha256={digest}"), 4)
         for index in range(4):
@@ -180,6 +181,9 @@ class FixtureReportTests(IntakeCase):
         self.assert_clean_bytes(payload)
         self.assertTrue(payload.endswith(END_MARKER))
         text = payload.decode("utf-8")
+        self.assertIn(
+            f"- 输入字节 sha256 {hashlib.sha256(b'[]').hexdigest()}", text
+        )
         self.assertIn("- 记录数 0", text)
         self.assertIn("    未发现重复线索。", text)
         self.assertNotIn("### 记录", text)
@@ -581,6 +585,155 @@ class CliShapeTests(IntakeCase):
             "--input", "export.json", "--output", "sub\\report.md"
         )
         self.assert_failure(result, 2, b"usage_error\n")
+
+
+class PublicCommandTests(IntakeCase):
+    def run_public(self, *args):
+        return _support.run_cli(
+            "csl-report", "--root", str(self.root), *args
+        )
+
+    def test_public_command_writes_the_private_report(self):
+        data = _fixture_bytes()
+        self.write("export.json", data)
+        private = self.run_intake(
+            "--input", "export.json", "--output", "private.md"
+        )
+        public = self.run_public(
+            "--input", "export.json", "--output", "public.md"
+        )
+        self.assertEqual(private.returncode, 0, private.stderr)
+        self.assertEqual(public.returncode, 0, public.stderr)
+        self.assertEqual(public.stdout, b"")
+        self.assertEqual(public.stderr, b"")
+
+        expected = (self.root / "private.md").read_bytes()
+        payload = (self.root / "public.md").read_bytes()
+        self.assertEqual(payload, expected)
+        self.assertTrue(payload.endswith(END_MARKER))
+        text = payload.decode("utf-8")
+        self.assertIn(
+            f"- 输入字节 sha256 {hashlib.sha256(data).hexdigest()}", text
+        )
+
+    def test_public_empty_export_records_the_raw_digest(self):
+        self.write("empty.json", b"[]")
+        result = self.run_public(
+            "--input", "empty.json", "--output", "empty.md"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, b"")
+        payload = (self.root / "empty.md").read_bytes()
+        text = payload.decode("utf-8")
+        self.assertIn(
+            f"- 输入字节 sha256 {hashlib.sha256(b'[]').hexdigest()}", text
+        )
+        self.assertIn("- 记录数 0", text)
+        self.assertTrue(payload.endswith(END_MARKER))
+
+    def test_public_invalid_input_uses_a_fixed_diagnostic(self):
+        self.write("bad.json", b"{not json")
+        result = self.run_public(
+            "--input", "bad.json", "--output", "bad.md"
+        )
+        self.assert_failure(result, 3, b"invalid_json\n", "bad.md")
+
+    def test_public_existing_output_is_preserved(self):
+        self.write("export.json", _fixture_bytes())
+        output = self.write("report.md", b"KEEP-EXISTING")
+        result = self.run_public(
+            "--input", "export.json", "--output", "report.md"
+        )
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, b"output_error\n")
+        self.assertEqual(output.read_bytes(), b"KEEP-EXISTING")
+
+    def test_public_same_name_is_rejected(self):
+        data = _fixture_bytes()
+        self.write("export.json", data)
+        result = self.run_public(
+            "--input", "export.json", "--output", "EXPORT.JSON"
+        )
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, b"output_error\n")
+        self.assertEqual((self.root / "export.json").read_bytes(), data)
+
+    def test_public_missing_arguments_are_usage_errors(self):
+        result = _support.run_cli("csl-report")
+        self.assert_failure(result, 2, b"usage_error\n")
+        result = self.run_public("--input", "export.json")
+        self.assert_failure(result, 2, b"usage_error\n")
+
+    def test_root_options_cannot_prefix_the_subcommand(self):
+        self.write("export.json", _fixture_bytes())
+        result = _support.run_cli(
+            "--root",
+            str(self.root),
+            "--input",
+            "export.json",
+            "--format",
+            "json",
+            "csl-report",
+            "--root",
+            str(self.root),
+            "--input",
+            "export.json",
+            "--output",
+            "report.md",
+        )
+        self.assert_failure(result, 2, b"usage_error\n", "report.md")
+
+    def test_root_help_discovers_the_public_command(self):
+        result = _support.run_cli("--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"")
+        self.assertIn(b"usage: python -m rla", result.stdout)
+        self.assertIn(b"csl-report --help", result.stdout)
+        self.assertFalse(result.stdout.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"\r", result.stdout)
+
+    def test_subcommand_help_has_the_public_prog(self):
+        result = _support.run_cli("csl-report", "--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"")
+        self.assertTrue(
+            result.stdout.startswith(b"usage: python -m rla csl-report")
+        )
+        for option in (b"--root", b"--input", b"--output"):
+            self.assertIn(option, result.stdout)
+        self.assertNotIn(b"--format", result.stdout)
+        self.assertIn(b"explicitly selected", result.stdout)
+        self.assertNotIn(b"synthetic", result.stdout.lower())
+        self.assertTrue(result.stdout.endswith(b"\n"))
+
+    def test_public_closed_stdout_help_reports_output_error(self):
+        command = _support.cli_command("csl-report", "--help")
+        with contextlib.ExitStack() as stack:
+            read_fd, write_fd = os.pipe()
+            stack.callback(os.close, write_fd)
+            os.close(read_fd)
+            result = subprocess.run(
+                command,
+                stdout=write_fd,
+                stderr=subprocess.PIPE,
+                timeout=30,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(result.stderr, b"output_error\n")
+
+    def test_private_entry_point_remains_callable(self):
+        data, result = self.run_fixture()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = (self.root / "report.md").read_bytes()
+        self.assertTrue(payload.endswith(END_MARKER))
+        self.assertIn(
+            f"- 输入字节 sha256 {hashlib.sha256(data).hexdigest()}",
+            payload.decode("utf-8"),
+        )
 
 
 class FieldShapeTests(IntakeCase):

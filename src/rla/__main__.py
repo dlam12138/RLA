@@ -1,30 +1,17 @@
-"""Command-line entry point for the synthetic read-only audit."""
+"""Command-line entry point for the offline synthetic audit and CSL report."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
-from . import _audit, _files, _report
-
-
-class _FixedArgumentParser(argparse.ArgumentParser):
-    """Report command-line errors without echoing arbitrary argument text."""
-
-    def error(self, message: str) -> None:
-        _write_stderr("usage_error\n")
-        raise SystemExit(2)
-
-    def print_help(self, file=None) -> None:
-        if file is not None:
-            super().print_help(file)
-            return
-
-        try:
-            _write_stdout(self.format_help().encode("utf-8"))
-        except (OSError, ValueError):
-            _write_stderr("output_error\n")
-            raise SystemExit(4)
+from . import _audit, _csl_intake, _files, _report
+from ._cli import (
+    _FixedArgumentParser,
+    _output_error,
+    _write_stderr,
+    _write_stdout,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -34,7 +21,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "Read one synthetic manifest from a trusted local directory and "
             "render an audit summary."
         ),
+        epilog=(
+            "Offline CSL JSON report: python -m rla csl-report --help"
+        ),
         allow_abbrev=False,
+        color=False,
     )
     parser.add_argument(
         "--root",
@@ -59,60 +50,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _write_stderr(message: str) -> None:
-    stream = sys.stderr
-    if stream is None:
-        return
-    payload = message.encode("utf-8")
-    try:
-        binary = getattr(stream, "buffer", None)
-        if binary is None:
-            stream.write(message)
-            stream.flush()
-            return
-
-        # Keep diagnostics out of the buffered layer too: if stderr is also
-        # unavailable, a failed flush must not leave bytes for shutdown.
-        raw = getattr(binary, "raw", None)
-        if raw is not None:
-            _write_all(raw, payload)
-            raw.flush()
-            return
-
-        binary.write(payload)
-        binary.flush()
-    except Exception:
-        pass
-
-
-def _write_all(stream, payload: bytes) -> None:
-    view = memoryview(payload)
-    while view:
-        written = stream.write(view)
-        if written is None or written <= 0:
-            raise OSError("short write")
-        view = view[written:]
-
-
-def _write_stdout(payload: bytes) -> None:
-    buffer = getattr(sys.stdout, "buffer", None)
-    if buffer is None:
-        raise OSError("stdout has no binary buffer")
-
-    # Write through the raw layer so a failed write never leaves data in
-    # sys.stdout's buffer for the interpreter to flush again at shutdown.
-    raw = getattr(buffer, "raw", None)
-    if raw is None:
-        written = buffer.write(payload)
-        if written != len(payload):
-            raise OSError("short write")
-        buffer.flush()
-        return
-
-    _write_all(raw, payload)
-    raw.flush()
-
-
 def _audit_exit_code(summary: dict) -> int:
     if summary.get("status") == "complete":
         return 0
@@ -121,18 +58,14 @@ def _audit_exit_code(summary: dict) -> int:
     return 3
 
 
-def _output_error(created: bool) -> int:
-    if created:
-        _write_stderr("output_error\npartial_output_possible\n")
-    else:
-        _write_stderr("output_error\n")
-    return 4
-
-
 def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["csl-report"]:
+        return _csl_intake.main(arguments[1:], public=True)
+
     parser = _build_parser()
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args(arguments)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
 

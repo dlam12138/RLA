@@ -2,7 +2,7 @@
 
 ## 范围
 
-从 `E:\RLA` 根目录开始工作。当前工程入口是合成核对 CLI，根测试使用合成数据，构建依赖固定版本与哈希。不要为文档任务安装依赖或触发真实采集。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
+从 `E:\RLA` 根目录开始工作。命令行提供合成清单与离线 CSL JSON 导出核对，根测试使用合成数据，构建依赖固定版本与哈希。不要为文档任务安装依赖或触发真实采集。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
 
 修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、CI 工作流、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
 

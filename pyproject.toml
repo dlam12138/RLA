@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rla"
-version = "0.0.0.dev1"
-description = "RLA synthetic read-only manifest audit CLI"
+version = "0.0.0.dev2"
+description = "RLA local manifest and offline CSL JSON audit CLI"
 requires-python = ">=3.14,<3.15"
 dependencies = []
 

@@ -1,6 +1,6 @@
-# 合成 CSL JSON 导出核对原型
+# 离线 CSL JSON 导出核对
 
-内部原型核对一份合成 CSL JSON 导出。运行范围为 Windows x64、CPython 3.14.10，以及调用者控制的 Vault 外本机合成目录。 [ADR-0005](adr/0005-offline-integration-intake.md)
+公共命令 `python -m rla csl-report` 核对一份显式选定的 CSL JSON 文件。已验收的 RLA 运行环境为 Windows x64 和 CPython 3.14.10，操作范围为调用者控制的 Vault 外本机目录。用户可在 Zotero 选择条目并导出 CSL JSON，然后在本地指定文件。隔离应用证据来自 Zotero 10.0.8 Linux x64 的合成导出。 [ADR-0005](adr/0005-offline-integration-intake.md) · [Zotero 选择性导出](https://www.zotero.org/support/kb/exporting)
 
 ## 运行手写夹具
 
@@ -10,18 +10,18 @@
 $rlaIntakeRoot = Join-Path (Get-Location).Path ('.tools/csl-intake-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $rlaIntakeRoot -ErrorAction Stop | Out-Null
 Copy-Item -LiteralPath 'tests/fixtures/csl-synthetic.json' -Destination $rlaIntakeRoot -ErrorAction Stop
-& $rlaRunPython -I -B -m rla._csl_intake --root $rlaIntakeRoot --input 'csl-synthetic.json' --output 'intake.md'
-if ($LASTEXITCODE -ne 0) { throw "离线原型退出 $LASTEXITCODE" }
+& $rlaRunPython -I -B -m rla csl-report --root $rlaIntakeRoot --input 'csl-synthetic.json' --output 'intake.md'
+if ($LASTEXITCODE -ne 0) { throw "离线 CSL 核对退出 $LASTEXITCODE" }
 Get-Content -LiteralPath (Join-Path $rlaIntakeRoot 'intake.md') -Encoding utf8
 ~~~
 
-三个参数均为必填。`--root` 指向可信本机盘符目录，`--input` 和 `--output` 使用该目录的直属文件名。输入须为普通单硬链接文件，输出采用排他创建。目录链、路径和打开的输入句柄沿用首验文件层检查。调用者先确保输入为合成数据，目录位于 Vault 外且运行期间由可信方控制。 [文件边界](../API.md#文件与数据边界)
+三个参数均为必填。`--root` 指向可信本机盘符目录，`--input` 和 `--output` 使用该目录的直属文件名。输入须为普通单硬链接文件，输出采用排他创建。目录链、路径和打开的输入句柄沿用首验文件层检查。调用者负责选择导出，确保目录位于 Vault 外且运行期间由可信方控制。导出和报告可能包含私人书目信息，包括 URL 和引用键。 [文件边界](../API.md#文件与数据边界)
 
 ## 文件和字段
 
-原型接受无 BOM 的 UTF-8 JSON 数组，最多 1,048,576 字节和 1,000 条记录。允许空数组和空对象记录，各元素须为对象。对象键在每层按解码后的字符串检查唯一。编码错误、未配对 Unicode 代理项及 `NaN`、`Infinity`、`-Infinity` 字面量都会使解析失败。 [既有严格解码规则](adr/0003-synthetic-audit-contract.md#依据)
+命令接受无 BOM 的 UTF-8 JSON 数组，最多 1,048,576 字节和 1,000 条记录。允许空数组和空对象记录，各元素须为对象。对象键在每层按解码后的字符串检查唯一。编码错误、未配对 Unicode 代理项及 `NaN`、`Infinity`、`-Infinity` 字面量都会使解析失败。 [既有严格解码规则](adr/0003-synthetic-audit-contract.md#依据)
 
-报告 version 为 `rla-csl-intake-v1`。每条记录以实际读取的原始字节 SHA-256 与数组零基索引定位，记录保持输入顺序。相同字节与报告版本产生相同报告，无需记录文件名、路径或运行时间。导出中的身份线索仅供人工核对。每条的实时身份、对象版本、附件关系与本机文件可用性均为 `未知（未核查）`。
+报告版本为 `rla-csl-intake-v2`。报告头记录实际读取的原始字节 SHA-256，空数组也保留快照出处。每条记录仍以 SHA-256 和数组零基索引定位，顺序与输入一致。相同字节和版本产生相同报告。导出中的身份线索供人工核对，每条记录的实时身份、对象版本、附件关系和本机文件可用性均为 `未知（未核查）`。
 
 | 字段 | 可显示的观察值 |
 | --- | --- |
@@ -36,7 +36,7 @@ Get-Content -LiteralPath (Join-Path $rlaIntakeRoot 'intake.md') -Encoding utf8
 
 ## 交付结果
 
-报告以 UTF-8、无 BOM、LF 写入指定的新文件，末行为 `<!-- rla-csl-intake-v1:end -->`。原型先完整校验并渲染，再尝试创建文件。报告调用的 stdout 为空。stderr 可写时使用以下固定诊断，每项占一行。`--help` 单独输出用法，成功时退出 `0`。
+报告以 UTF-8、无 BOM、LF 写入指定的新文件，末行为 `<!-- rla-csl-intake-v2:end -->`。命令先完整校验并渲染，再尝试创建文件。报告调用的 stdout 为空。stderr 可写时使用以下固定诊断，每项占一行。`--help` 单独输出用法，成功时退出 `0`。
 
 | 退出码 | 结果或固定诊断 |
 | --- | --- |

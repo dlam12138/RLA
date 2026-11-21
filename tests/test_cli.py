@@ -15,7 +15,7 @@ from unittest import mock
 import _support
 
 from rla import __main__ as cli
-from rla import _files
+from rla import _files, _report
 
 
 def _manifest(records, manifest_id="sample-a"):
@@ -61,6 +61,9 @@ class ViewTests(CliCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stderr, b"")
         self.assertEqual(json.loads(result.stdout), _support.SAMPLE_SUMMARY)
+        self.assertEqual(
+            result.stdout, _report.render_json(_support.SAMPLE_SUMMARY)
+        )
         self.assert_no_bom_and_lf(result.stdout)
 
     def test_stdout_markdown_sample(self):
@@ -235,6 +238,7 @@ class UsageAndPathTests(CliCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, b"")
         self.assertIn(b"usage", result.stdout.lower())
+        self.assertIn(b"csl-report", result.stdout)
         for option in (b"--root", b"--input", b"--format", b"--output"):
             self.assertIn(option, result.stdout)
         self.assert_no_bom_and_lf(result.stdout)

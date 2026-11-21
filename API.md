@@ -1,6 +1,6 @@
-# 合成核对命令行接口
+# 核对命令行接口
 
-首验入口为 Windows x64 上已安装开发 wheel 的 CPython 3.14.10。输入、摘要和 Markdown 报告采用合成 v1 契约。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md)
+使用 Windows x64 上已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对和离线 CSL JSON 导出核对。两种调用分别使用自己的输入与报告契约。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md)
 
 ## 调用
 
@@ -39,4 +39,14 @@ python -m rla --root ROOT --input INPUT [--format json|markdown] [--output OUTPU
 
 `--root` 使用普通盘符路径。CLI 检查本地盘、目录链和所打开输入的身份；输入限直属单硬链接普通文件。文件名采用普通 Windows 单级名称。路径分隔符、设备名、数据流及保留名称不属于支持范围，目录和输入不得是链接或可见重解析点。
 
-核对处理选定清单中的合成声明，附件状态和额外字段仅作为数据。结果使用经校验的清单标识、记录索引及固定诊断。调用者负责提供可信目录；针对恶意进程并发替换目录的防护留待单独设计。CLI 是首验的公共入口，包内 Python 函数和模块属于实现细节。 [架构与数据流](ARCHITECTURE.md#工程环境与首验边界)
+合成清单中的附件状态和额外字段仅作为数据。结果使用经校验的清单标识、记录索引及固定诊断。调用者负责提供可信目录。针对恶意进程并发替换目录的防护留待单独设计。包内 Python 函数和模块属于实现细节。 [架构与数据流](ARCHITECTURE.md#工程环境与首验边界)
+
+## 离线 CSL JSON 核对
+
+~~~text
+python -m rla csl-report --root ROOT --input EXPORT --output REPORT
+~~~
+
+三个参数均为必填。根目录由调用者选定，位于 Vault 外。导出和报告使用该目录的直属文件名，遵循上述文件边界。单次接收一个 UTF-8 JSON 数组，上限为 1 MiB 和 1,000 条。输出是一份新建的 Markdown 文件，包含源字节 SHA-256、记录位置、字段观察和重复线索。 [字段、报告与固定诊断](docs/CSL_INTAKE.md)
+
+退出码 `0` 表示报告交付成功，`2` 表示参数或目录错误，`3` 表示输入不可读或不符合导出契约，`4` 表示无法交付报告。正常报告调用的 stdout 为空。使用 `python -m rla csl-report --help` 查看用法。

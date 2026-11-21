@@ -1,26 +1,29 @@
-"""Offline synthetic CSL JSON intake prototype.
+"""Offline CSL JSON intake.
 
-The prototype reads one caller-selected CSL JSON array from a trusted local
-synthetic directory and writes a Markdown provenance report as a new direct
-child file. It never resolves links, follows attachment paths, reads a profile
-or Vault, or contacts an external service. Only the observed export fields are
+The intake reads one explicitly selected CSL JSON array from a trusted local
+directory and writes a Markdown provenance report as a new direct child file.
+It never resolves links, follows attachment paths, reads a profile or Vault,
+or contacts an external service. Only the observed export fields are
 projected; every other input value stays in the input bytes.
 
-Run as ``python -I -B -m rla._csl_intake`` in a one-shot process because the
-shared file layer pins the root as the process working directory.
+The same runner backs the public ``python -m rla csl-report`` command and the
+private synthetic ``python -m rla._csl_intake`` prototype. Run it in a
+one-shot process because the shared file layer pins the root as the process
+working directory.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import unicodedata
 from typing import Any
 
 from . import _audit, _files
-from .__main__ import _FixedArgumentParser, _output_error, _write_stderr
+from ._cli import _FixedArgumentParser, _output_error, _write_stderr
 
-REPORT_VERSION = "rla-csl-intake-v1"
+REPORT_VERSION = "rla-csl-intake-v2"
 MAX_RECORDS = 1_000
 END_LINE = f"<!-- {REPORT_VERSION}:end -->"
 
@@ -64,20 +67,11 @@ class _TooManyRecords(Exception):
     """The decoded array exceeds the prototype record limit."""
 
 
-def _build_parser() -> _FixedArgumentParser:
-    parser = _FixedArgumentParser(
-        prog="python -m rla._csl_intake",
-        description=(
-            "Read one synthetic CSL JSON array from a trusted local directory "
-            "and write a Markdown intake report as a new direct child file."
-        ),
-        allow_abbrev=False,
-        color=False,
-    )
+def _add_arguments(parser: argparse.ArgumentParser, root_help: str) -> None:
     parser.add_argument(
         "--root",
         required=True,
-        help="trusted local synthetic directory (absolute drive path)",
+        help=root_help,
     )
     parser.add_argument(
         "--input",
@@ -89,11 +83,38 @@ def _build_parser() -> _FixedArgumentParser:
         required=True,
         help="new direct child Markdown report file name",
     )
+
+
+def _build_parser(*, public: bool = False) -> _FixedArgumentParser:
+    if public:
+        prog = "python -m rla csl-report"
+        description = (
+            "Read one explicitly selected CSL JSON array from a trusted "
+            "local directory and write a Markdown intake report as a new "
+            "direct child file."
+        )
+        root_help = (
+            "trusted local directory outside the Vault (absolute drive path)"
+        )
+    else:
+        prog = "python -m rla._csl_intake"
+        description = (
+            "Read one synthetic CSL JSON array from a trusted local directory "
+            "and write a Markdown intake report as a new direct child file."
+        )
+        root_help = "trusted local synthetic directory (absolute drive path)"
+    parser = _FixedArgumentParser(
+        prog=prog,
+        description=description,
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_arguments(parser, root_help)
     return parser
 
 
 def parse_export(data: bytes) -> list[dict[str, Any]]:
-    """Strictly decode and validate one synthetic CSL JSON array."""
+    """Strictly decode and validate one CSL JSON array."""
 
     value = _audit.decode_json(data)
     if not isinstance(value, list):
@@ -308,6 +329,7 @@ def render_report(data: bytes, records: list[dict[str, Any]]) -> bytes:
         "# RLA 离线 CSL JSON 核对报告",
         "",
         f"- 报告版本 {REPORT_VERSION}",
+        f"- 输入字节 sha256 {digest}",
         f"- 记录数 {len(records)}",
         "",
         "## 重复线索",
@@ -333,26 +355,22 @@ def render_report(data: bytes, records: list[dict[str, Any]]) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = _build_parser()
-    try:
-        args = parser.parse_args(argv)
-    except SystemExit as exc:
-        return int(exc.code) if isinstance(exc.code, int) else 2
+def run(root: str, input_name: str, output_name: str) -> int:
+    """Validate the paths, render the report, and create the output file."""
 
     try:
-        _files.secure_chdir(args.root)
-        _files.validate_child_name(args.input)
-        _files.validate_child_name(args.output)
+        _files.secure_chdir(root)
+        _files.validate_child_name(input_name)
+        _files.validate_child_name(output_name)
     except _files.PathUsageError:
         _write_stderr("usage_error\n")
         return 2
 
-    if _files.same_child_name(args.input, args.output):
+    if _files.same_child_name(input_name, output_name):
         return _output_error(created=False)
 
     try:
-        data = _files.read_input(args.input)
+        data = _files.read_input(input_name)
     except _files.PathUsageError:
         _write_stderr("usage_error\n")
         return 2
@@ -375,13 +393,22 @@ def main(argv: list[str] | None = None) -> int:
     payload = render_report(data, records)
 
     try:
-        _files.write_output(args.output, payload)
+        _files.write_output(output_name, payload)
     except _files.PathUsageError:
         _write_stderr("usage_error\n")
         return 2
     except _files.OutputFailure as failure:
         return _output_error(failure.created)
     return 0
+
+
+def main(argv: list[str] | None = None, *, public: bool = False) -> int:
+    parser = _build_parser(public=public)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+    return run(args.root, args.input, args.output)
 
 
 if __name__ == "__main__":

@@ -114,4 +114,4 @@ if ($LASTEXITCODE -ne 0) { throw "pip version probe failed with exit code $LASTE
 
 ## 尚未运行与后续验收
 
-当前验收范围以 Windows x64 上的合成 CLI 为限。其他解释器补丁、平台、真实数据源、插件集成、资料写入、备份恢复和部署仍待单独验证。 [根测试命令](../CONTRIBUTING.md#根项目合成测试) · [后续阶段门禁](P0_PLAN.md#后续阶段门禁)
+当前运行验收覆盖 Windows x64 上的合成清单和离线 CSL JSON 核对。其他解释器补丁、平台、实时数据源、插件集成、真实资料写入和恢复、部署仍待单独验证。 [根测试命令](../CONTRIBUTING.md#根项目合成测试) · [后续阶段门禁](P0_PLAN.md#后续阶段门禁)

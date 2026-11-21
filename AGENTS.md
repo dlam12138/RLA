@@ -3,12 +3,12 @@
 ## 目标与范围
 
 - 正式项目根为 `E:\RLA`。从该目录开始工作；不要把嵌套的参考项目当作根项目。
-- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现范围为本地合成清单核对与报告。P0-WRITE 限于内部合成网关与隔离测试夹具。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md)
+- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现支持本地合成清单核对和显式选定的离线 CSL JSON 导出报告。P0-WRITE 限于内部合成网关与隔离测试夹具。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [ADR-0005](docs/adr/0005-offline-integration-intake.md)
 - 当前授权范围由用户任务决定。不得把未来计划、参考材料或本地工具可用性视为实现或操作授权。
 
 ## 当前事实与环境
 
-- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，限定于本地合成核对，运行时使用标准库。GitHub Actions 的 Windows 手动验收已通过首次托管试跑，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
+- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，单次处理一个明确指定的本机文件，运行时使用标准库。GitHub Actions 的 Windows 手动验收已通过首次托管试跑，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
 - `Research-Library-Automation-Integrated/` 原位保留为本机只读参考树。不得编辑、移动、复制或提交其中任何文件，不得把旧文档、Schema、代码或测试描述成根项目实现。
 - 根项目使用 Git，`origin` 指向 GitHub 私有仓库，默认分支为 `main`。 [dlam12138/RLA](https://github.com/dlam12138/RLA)
 - 首验工程方向为 Windows x64、CPython 3.14.x、标准 venv、`src/rla` 与本地 wheel。CPython 3.14.10、锁定构建依赖、离线安装和锁重建已有 P0-ENV 验收证据。P0-CONTRACT 已审定合成 v1，采用标准库 JSON 和显式校验。 [P0-ENV 执行报告](docs/audits/2026-11-17-p0-env-execution.md) · [ADR-0003](docs/adr/0003-synthetic-audit-contract.md)
@@ -32,11 +32,11 @@
 
 ## 规划中的模块边界
 
-下列为拟议产品边界。内部合成网关只用于 P0-WRITE 的隔离验证。各拟议产品模块尚无公共入口或接口。
+下列为拟议产品边界。已实现的只读路径为显式单文件输入。内部合成网关只用于隔离验证。 [架构](ARCHITECTURE.md)
 
 - 控制与任务编排：呈现用户意图、计划和执行状态。
 - 领域契约：整理文献、附件、笔记、任务和来源信息的数据约束。
-- 读取适配器：通过经验证的受支持方式读取外部来源。
+- 读取适配器：离线读取显式指定的 CSL JSON 文件。应用连接须经过独立验证。
 - 写入网关：未来 RLA 自动化写入的唯一入口；内部合成实现只验证批准、版本、租约、隔离和对账的演练路径。
 - 备份、审计与恢复：为每个获准写入保留可检查的计划、备份和结果证据。
 - Obsidian 等目标集成：仅在契约、所有权和权限明确后规划。

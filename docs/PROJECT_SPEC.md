@@ -27,7 +27,9 @@ Research Library Automation（RLA）计划为研究者提供一个可检查、�
 
 P0-WRITE 在本地隔离目录验证给合成对象新增版本，首轮独立演练已通过。独立演练按每轮确认的冻结计划执行。 [ADR-0004](adr/0004-synthetic-write-rehearsal.md) · [演练结果](P0_PLAN.md#首轮独立演练结果)
 
-P0-INTEGRATION 的首个候选是离线核对一份 Zotero CSL JSON 导出，在 Vault 外生成可追溯的报告。Zotero 保有源元数据，用户掌控手写内容和确认，RLA 管理派生报告和执行状态。内部原型用手写夹具验证输入范围、未知项、重复线索和输出保护，并用隔离应用生成的合成导出验证字段映射。 [ADR-0005](adr/0005-offline-integration-intake.md) · [合成原型契约](CSL_INTAKE.md) · [应用验收](P0_PLAN.md#隔离-zotero-导出验收)
+P0-INTEGRATION 选择离线核对一份 Zotero CSL JSON 导出，在 Vault 外生成可追溯的报告。Zotero 保有源元数据，用户掌控手写内容和确认，RLA 管理派生报告和执行状态。用户通过本地 wheel 和 `csl-report` 选择快照并生成报告。输入范围、未知项、重复线索和输出保护使用合成夹具验收，字段映射另用隔离 Zotero 生成的导出核对。 [ADR-0005](adr/0005-offline-integration-intake.md) · [报告契约](CSL_INTAKE.md) · [应用验收](P0_PLAN.md#隔离-zotero-导出验收)
+
+内部组合验收覆盖合成附件关联声明、文件指纹、生成笔记预览及恢复。该阶段沿用同一合成网关，分别保留计划批准和执行记录。 [ADR-0006](adr/0006-synthetic-review-composition.md)
 
 ## 产品原则
 

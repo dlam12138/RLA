@@ -1,6 +1,6 @@
 # Research Library Automation（RLA）
 
-RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。正式项目根为 `E:\RLA`。当前入口核对一份明确指定的本地合成清单，并生成 JSON 摘要或 Markdown 报告。
+RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。正式项目根为 `E:\RLA`。当前命令行入口可核对本地合成清单，也可从一份显式选定的 CSL JSON 导出生成可追溯的 Markdown 报告。
 
 ## 当前状态
 
@@ -9,7 +9,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - GitHub Actions 的 Windows x64 手动验收已通过首次托管试跑，83 项合成测试通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [首次运行](https://github.com/dlam12138/RLA/actions/runs/44753438677)
 - P0-WRITE 的内部合成网关已通过本地离线验收及首轮隔离演练。演练验证了备份恢复、排他创建合成新版本和独立回读对账。 [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
-- P0-INTEGRATION 提供合成 CSL JSON 导出的内部核对原型，可在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [原型运行示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
+- P0-INTEGRATION 提供 `csl-report`，在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [手写夹具示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
 
 ## 从项目根开始
 
@@ -24,6 +24,16 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 ~~~
 
 使用 `--format markdown` 查看报告，或加 `--output report.md` 将所选视图写到同一合成目录的新文件。示例清单含一条无效记录，返回 `1` 并交付部分结果。 [参数和退出码](API.md#结果与退出码)
+
+## 核对一份离线 CSL JSON 导出
+
+在 Zotero 中选中需要核对的条目，导出为 CSL JSON。将导出存放在自己控制的 Vault 外本机目录，并为报告选择一个新文件名。下面的示例使用已安装开发 wheel 的运行解释器。 [Zotero 选择性导出](https://www.zotero.org/support/kb/exporting) · [CSL 输入与报告契约](docs/CSL_INTAKE.md)
+
+~~~powershell
+& $rlaRunPython -I -B -m rla csl-report --root 'E:\intake' --input export.json --output csl-report.md
+~~~
+
+完成后可在本地打开报告，按导出 SHA-256 与记录位置核对字段和重复线索。实时条目身份、版本及附件状态显示为未知。导出和报告都可能包含私人书目信息。
 
 ## 文档导航
 
