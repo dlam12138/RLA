@@ -18,6 +18,7 @@
 - 接入 Git 和 GitHub 私有仓库。在根指令中约定改动前核对上游文件，完成验证后提交并推送。只读参考树、工具环境和本机原始验证证据保留在本地。 [Git 协作](AGENTS.md#git-协作)
 - 接入 GitHub Actions Windows x64 手动验收工作流，复用哈希构建锁与 P0-TEST 离线入口。 [托管验收](CONTRIBUTING.md#github-actions-托管验收)
 - 新增 P0-WRITE 内部合成网关和隔离测试夹具，覆盖冻结计划、版本与租约、恢复验证、排他创建及对账。首轮隔离合成演练通过。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
+- 记录 P0-INTEGRATION 的接口、字段归属、访问边界和验收条件。首个候选采用单份 Zotero CSL JSON 导出和 Vault 外的报告。 [ADR-0005](docs/adr/0005-offline-integration-intake.md)
 
 ### 状态
 
