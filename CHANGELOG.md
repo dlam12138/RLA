@@ -17,6 +17,7 @@
 - 新增供本地与 CI 共用的 Windows x64 离线验证入口 `scripts/verify_p0_test.py`。一条命令完成静态编译、离线构建、安装来源核对和根合成测试，并保留日志和工件。 [工程环境与构建](CONTRIBUTING.md#工程环境与构建) · [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
 - 接入 Git 和 GitHub 私有仓库。在根指令中约定改动前核对上游文件，完成验证后提交并推送。只读参考树、工具环境和本机原始验证证据保留在本地。 [Git 协作](AGENTS.md#git-协作)
 - 接入 GitHub Actions Windows x64 手动验收工作流，复用哈希构建锁与 P0-TEST 离线入口。 [托管验收](CONTRIBUTING.md#github-actions-托管验收)
+- 新增 P0-WRITE 内部合成网关和隔离测试夹具，覆盖冻结计划、版本与租约、恢复验证、排他创建及对账。首轮隔离合成演练通过。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 
 ### 状态
 

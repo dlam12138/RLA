@@ -2,7 +2,7 @@
 
 ## 总体状态
 
-**整体 P0 进行中。P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验及 P0-TEST 本地与首次托管验收已完成。** 真实资料接入、写入与部署按阶段门禁推进。
+**整体 P0 进行中。P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与首次托管验收及 P0-WRITE 合成验收已完成。** 真实资料接入、写入与部署按阶段门禁推进。
 
 | 编号 | 工作 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 | P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 首验合成 v1 已审定。更广对象和外部接口仍待决。 |
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
 | P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 本地验收和首次 Windows x64 托管试跑均通过（2026-11-20）。[运行证据](#首次托管试跑2026-11-20) |
-| P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 未开始；未运行；无写入授权 |
+| P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；合成方案；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 本地离线 wheel 验收、独立静态复审及首轮隔离合成演练通过（2026-11-21）。 [演练结果](#首轮独立演练结果) |
 | P0-INTEGRATION | 评估并接入 Obsidian、插件、附件及部署工作流 | 上述阶段通过；各系统权限与兼容性核验 | 每个适配器有独立权限、兼容矩阵、模拟测试和恢复证据 | 未开始；未运行 |
 
 ## Git 协作与仓库范围
@@ -84,6 +84,92 @@ tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测
 - 工件 `14636327952` 共 18,408 字节，包含 21 份文件（19 份日志、`summary.json` 和项目 wheel），到期时间为 2026-11-27 14:27:07 UTC。下载归档的 SHA-256 与 GitHub 记录一致。`rla-0.0.0.dev1-py3-none-any.whl` 为 9,821 字节，SHA-256 为 `1019faf5030b8e4120bded16db00a0ae99885e7e2af93f1af3f49134713f6975`，与摘要一致，包中 5 个 Python 模块与该提交源码核对一致（统一换行符后）。原始日志、工件与核验记录保存在本机 `.tools/ci-first-hosted-21305289/`。
 
 当前权限无法查询计费额度，实际费用未核实。缺 wheel 的失败路径已在本地演练，托管失败路径待验证。后续托管运行须另行授权。真实资料与插件集成、写入与恢复及 Agent 自动加载仍待验证。 [托管运行规则](../CONTRIBUTING.md#github-actions-托管验收)
+
+## P0-WRITE 隔离合成演练
+
+2026-11-21 提出在可信本地隔离目录中为一个 RLA 生成的合成对象排他创建新版本。候选验收覆盖精确批准、版本与租约、备份在独立目录恢复、重复和并发提交、失败状态及独立回读对账。 [验收用例](adr/0004-synthetic-write-rehearsal.md) · [planner 会话](lody://session/3bffbccd-cda8-498c-b0d5-b9497205487f?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+tester 独立验证文档链接、标题片段、Claude 文本导入和参考基线。reviewer 发现冻结计划未绑定写前摘要，coder 补齐写前与预期输出的绑定及同版本漂移用例，reviewer 复核关闭该问题。主 Agent 对修订版核验 21 份 Markdown、284 个本地链接、49 个标题片段、Claude 文本导入、37 项参考指纹和 Git 空白检查，均通过。 [tester 会话](lody://session/6e36d06e-3030-467d-96f0-8a07d3af6060?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [reviewer 会话](lody://session/2fd664bc-92af-4d26-88cd-edde7f16732c?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+2026-11-21 用户授权推进本地合成实现与测试夹具。独立演练提交目标写入前需单独确认冻结计划、具体目录和允许的操作，演练结果由 tester 与 reviewer 独立核验。真实资料接入和 P0-INTEGRATION 分别按各自门禁办理。
+
+### 本地实现验收
+
+2026-11-21 使用 Windows x64、CPython 3.14.10 运行 `E:\RLA\.tools\cpython-3.14.10\python.exe -I -B E:\RLA\scripts\verify_p0_test.py`。离线哈希依赖安装、构建、安装来源核验与根测试的命令账本均为退出码 `0`。根测试共 135 项，133 项通过，2 项因本机缺创建文件符号链接权限而跳过（`WinError 1314`）。52 项写入用例中 51 项通过，1 项属于本次跳过。测试从根 `tests/` 运行，包由本轮 wheel 安装至新建 venv 的 `site-packages`。工作区、构建源码快照及已安装的 `_write.py` SHA-256 一致。 [验收摘要](../.tools/verify-p0-test-20261121T020405Z-27057783c086/summary.json) · [命令账本](../.tools/verify-p0-test-20261121T020405Z-27057783c086/logs/commands.jsonl) · [根测试日志](../.tools/verify-p0-test-20261121T020405Z-27057783c086/logs/unittest.stderr.txt)
+
+独立 reviewer 核对了批准和拒绝对用户确认摘要的绑定、最终期限采样、对账与提交互斥，以及失败时的结构化指纹证据。coder 修复即时证据缺口，reviewer 复核关闭。测试和审查证据仅覆盖受控 Windows 本地目录与合成夹具。 [reviewer 会话](lody://session/2fd664bc-92af-4d26-88cd-edde7f16732c?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [tester 会话](lody://session/6e36d06e-3030-467d-96f0-8a07d3af6060?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+### 首轮独立演练的冻结计划
+
+使用新目录 `E:\RLA\.tools\p0-write-rehearsal-20261121-a`。保留固定合成对象 `a` 的 `target/a.r1.json`，排他创建一个 `target/a.r2.json`。备份、恢复验证和执行记录分别写入该根下的 `backup/`、`restore/` 和 `state/`。首轮验证正常路径，故障注入由自动化夹具覆盖。现场工件保留供核对。
+
+| 内容 | 精确字节约定 |
+| --- | --- |
+| 写前版本 | `{"title":"Synthetic write rehearsal","version":"r1"}` |
+| 预期输出 | `{"title":"Synthetic write rehearsal verified","version":"r2"}` |
+| 合成手写对照 | `synthetic handwritten control` |
+| 合成附件对照 | `synthetic attachment control` |
+
+四项内容均为 UTF-8 无 BOM，末尾各有一个 LF。固定对象 `a` 的所有权标识为 `synthetic-owner`。展示的计划 SHA-256 为 `2914a397d50b4ccf8816ffcc23397825180024fadc3c3a14846bbf12fb520842`。执行前验证目标根尚不存在，初始化后重建计划并核对摘要。
+
+正常路径依次初始化固定合成夹具、冻结计划、记录摘要绑定的批准、取得租约、备份并恢复到 `restore/`、提交一次、独立回读对账并保留工件。批准有效期为 15 分钟，租约为 5 分钟。成功要求独立回读的 `r2` 字节与计划一致，`r1` 和两份对照与写前基线一致，备份和恢复验证文件集合及其指纹也与写前基线一致。
+
+冻结计划的 JSON 字节如下，使用 UTF-8 无 BOM、LF 换行，末尾有一个 LF。
+
+~~~json
+{
+  "action": {
+    "current_version": "r1",
+    "source_name": "a.r1.json",
+    "target_name": "a.r2.json",
+    "target_version": "r2",
+    "type": "create_version"
+  },
+  "after": {
+    "bytes": 62,
+    "name": "a.r2.json",
+    "sha256": "c30fd3d23e26e2af393ee47a90115c2980c0ee7a643ab3a8fb6ff98fd7624f2f",
+    "text": "{\"title\":\"Synthetic write rehearsal verified\",\"version\":\"r2\"}\n"
+  },
+  "before": {
+    "bytes": 53,
+    "name": "a.r1.json",
+    "sha256": "de910643332816e77767d24cc7ee4b0b2404dfcf7c16c99cb360ac67ceb7d213",
+    "text": "{\"title\":\"Synthetic write rehearsal\",\"version\":\"r1\"}\n"
+  },
+  "kind": "synthetic_write_plan",
+  "marker_sha256": "ebeb399a89cea1e43ea69b110a158477ccc2601f819d817cb244358d87ccf28b",
+  "object": {
+    "id": "a",
+    "owner": "synthetic-owner",
+    "protection": [
+      {
+        "bytes": 30,
+        "name": "note.handwritten.txt",
+        "sha256": "537f3d535aa0ac268666ce03f91f6313c29d909defe2fc37cecf73889da8e0c6"
+      },
+      {
+        "bytes": 29,
+        "name": "attachment.bin",
+        "sha256": "06297b58cd15d073485839bb057786dd66cc111d83e92130408a21421f7f2079"
+      }
+    ]
+  },
+  "rehearsal_root": "E:\\RLA\\.tools\\p0-write-rehearsal-20261121-a",
+  "schema_version": 1,
+  "visible_diff": "--- a.r1.json\n+++ a.r2.json\n@@ -1 +1 @@\n-{\"title\":\"Synthetic write rehearsal\",\"version\":\"r1\"}\n+{\"title\":\"Synthetic write rehearsal verified\",\"version\":\"r2\"}\n"
+}
+~~~
+
+### 首轮独立演练结果
+
+用户指示执行已展示的冻结计划。主 Agent 将这条指令对应到上节的隔离根、一次新增版本操作、恢复位置及计划摘要，并将批准写入独立的 `state/approval.json`。2026-11-21 02:58:22–02:58:23 UTC 执行提交及独立进程回读，两条命令均退出 `0`，stderr 为空。两次均使用本地验收的 wheel，已核对六个包模块的源码、wheel 和安装字节一致。 [计划展示](lody://session/d7af90cc-afaa-4ef1-81fe-046be3270554?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [执行会话](lody://session/4554a9cf-060b-46e4-bedd-f1d1811d3eec?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [命令账本](../.tools/p0-write-evidence-4554a9cf/commands.jsonl)
+
+- 预检确认演练根尚不存在。网关冻结的 1,445 字节计划与展示的计划逐字节一致。批准绑定同一摘要和 15 分钟有效期。执行持有代次 `1` 的 5 分钟租约。
+- 提交前 `r2` 不存在，`backup/` 和 `restore/` 各自的三个文件均与写前基线一致。网关记录执行意图后，排他创建一个 `target/a.r2.json`。 [提交与写前证据](../.tools/p0-write-evidence-4554a9cf/run.stdout.jsonl)
+- 独立进程回读确认新版本为 62 字节，SHA-256 为 `c30fd3d23e26e2af393ee47a90115c2980c0ee7a643ab3a8fb6ff98fd7624f2f`。`r1`、合成手写笔记及附件对照的字节与写前基线一致。执行意图、目标、保护对照、备份和恢复五项对账均通过。 [回读与指纹](../.tools/p0-write-evidence-4554a9cf/reconcile.stdout.jsonl) · [演练现场](../.tools/p0-write-rehearsal-20261121-a/)
+
+本轮独立演练覆盖可信 Windows 本地目录的正常路径，故障用例见本阶段的本地实现验收。真实资料集成、写入和本轮托管 CI 均未运行。断电耐久性和绕过提交协议的进程干预仍未验证。P0-INTEGRATION 尚未开始，下一项为受支持接口、字段所有权及访问范围的评估。
 
 ## P0-ENV 工程验收状态
 

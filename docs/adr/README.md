@@ -17,5 +17,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0001：项目根与参考边界](0001-project-root-and-reference-boundary.md) | 正式根、参考树保留和共享规则主来源治理 | Accepted（仅限文档及边界） |
 | [0002：本地离线核对报告的工程环境](0002-offline-cli-environment.md) | Windows x64、CPython 3.14.x 工程验证目标与依赖策略 | Accepted（工程验收通过，业务兼容性待验证） |
 | [0003：首验合成核对契约](0003-synthetic-audit-contract.md) | 合成清单、核对摘要、Markdown 报告和校验依赖 | Accepted（限首验合成 v1） |
+| [0004：隔离合成写入演练](0004-synthetic-write-rehearsal.md) | 合成对象新增版本的批准、备份恢复和对账验收设计 | Accepted（限本地合成，首轮隔离演练通过） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。数据存储、可执行 Schema、真实接口、插件和部署方案仍待决定。
