@@ -220,6 +220,14 @@ tester 用 Windows x64 的最终开发 wheel 核对原始导出字节。报告�
 
 接口与隔离条件于 2026-11-21 复核。Zotero 提供选择性导出并提醒导出可能省略字段。Obsidian 使用本地 Markdown，Vault 配置与应用全局配置分别存放。现有工作流可在文件层验收，应用内操作需要额外的隔离及权限证据。 [Zotero 导出](https://www.zotero.org/support/kb/exporting) · [Obsidian 存储](https://obsidian.md/help/data-storage) · [researcher 核查](lody://session/047130a2-5bc7-428c-a67d-7537d85d4691?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 
+### 本机离线交付包
+
+2026-11-21 整理 dev2 交付包，采用已通过本机离线验收的 27,814 字节 wheel。包内两份合成输入取自隔离 Zotero 导出和合成清单契约示例。两种公共入口实际生成三份报告，并随离线复跑说明和文件 SHA-256 清单交付。ZIP 为 31,503 字节，SHA-256 为 `bf840d4c61cd6d687697cd57a5ce81690a72761fc2f7c4753c1545b2c7b9f798`。 [交付 ZIP](../dist/rla-0.0.0.dev2-offline-windows-x64.zip) · [CSL 示例报告](../dist/rla-0.0.0.dev2-offline-windows-x64/examples/csl-report.md) · [清单示例报告](../dist/rla-0.0.0.dev2-offline-windows-x64/examples/manifest-audit.md)
+
+主 Agent 在 Windows x64、CPython 3.14.10 的新 venv 中离线安装包内 wheel，核对安装摘要与导入位置。CSL 入口退出 `0`，两个清单视图均按契约退出 `1`，给出 4 条中核对 3 条、跳过 1 条的部分结果。将 CSL 输出指向已有报告时退出 `4`，报告和输入保留原字节。ZIP 核对了 8 个文件及其摘要。 [本机验收摘要](../.tools/rla-dev2-offline-delivery-20261121/verification.json) · [命令账本](../.tools/rla-dev2-offline-delivery-20261121/commands.jsonl)
+
+tester 在含中文和空格的新目录解压同一 ZIP，按包内说明离线安装并复跑。安装来源和文件清单摘要通过核对，三份复跑报告均与包内示例逐字节相同。主 Agent 对照安装记录、实际输出和退出码复核。根回归采用已记录的 dev2 本机与托管结果。 [独立交付验收](<../.tools/tester-ZIP验收 20261121T0830Z/SUMMARY.txt>) · [dev2 托管验收](#dev2-托管验收2026-11-21)
+
 ### 剩余依赖与验收条件
 
 | 工作 | 启动所需信息 | 通过条件 |
