@@ -2,7 +2,7 @@
 
 ## 总体状态
 
-**P0 的本地离线核对交付已完成。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与首次托管验收及 P0-WRITE 合成验收均有通过证据。P0-INTEGRATION 已交付公共离线 CSL JSON 核对和合成预览与恢复组合验收。整体 P0 的真实资料接入、应用写入及部署按各自阶段继续推进。 [下一阶段条件](#剩余依赖与验收条件)
+**P0 的本地离线核对交付已完成。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与 Windows 托管验收及 P0-WRITE 合成验收均有通过证据。P0-INTEGRATION 已交付公共离线 CSL JSON 核对和合成预览与恢复组合验收。整体 P0 的真实资料接入、应用写入及部署按各自阶段继续推进。 [下一阶段条件](#剩余依赖与验收条件)
 
 | 编号 | 工作 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -10,7 +10,7 @@
 | P0-ENV | 决定首个验收场景的工程环境、依赖策略、入口与交付形态，并验证实际环境 | P0-DOC；首验方向确认 | 目标解释器、隔离环境、哈希依赖重建、pip check 与本地 wheel 有证据；独立环境安装/导入由 tester 验收，reviewer 独立复核 | 已完成；独立工程验收、文档核验与 reviewer 复核通过 |
 | P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 首验合成 v1、CSL 导出观察与出处、合成附件和笔记快照边界已审定。实时身份、产品对象和外部接口继续按阶段决策。 |
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
-| P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 本地验收和首次 Windows x64 托管试跑均通过（2026-11-20）。[运行证据](#首次托管试跑2026-11-20) |
+| P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 本地离线与 Windows x64 托管验收通过。dev2 托管运行的 193 项测试全部通过，零跳过。 [dev2 运行证据](#dev2-托管验收2026-11-21) |
 | P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；合成方案；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 本地离线 wheel 验收、独立静态复审及首轮隔离合成演练通过（2026-11-21）。 [演练结果](#首轮独立演练结果) |
 | P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 单份离线导出交付、首轮隔离 Zotero 导出和合成附件与笔记恢复验收完成。实时接口、Vault、插件及部署的验收依赖见下节。 [本地交付](#离线交付与组合验收) · [应用验收](#隔离-zotero-导出验收) |
 
@@ -84,6 +84,17 @@ tester 从暂存树导出工程文件并执行离线验收，退出 `0`。根测
 - 工件 `14636327952` 共 18,408 字节，包含 21 份文件（19 份日志、`summary.json` 和项目 wheel），到期时间为 2026-11-27 14:27:07 UTC。下载归档的 SHA-256 与 GitHub 记录一致。`rla-0.0.0.dev1-py3-none-any.whl` 为 9,821 字节，SHA-256 为 `1019faf5030b8e4120bded16db00a0ae99885e7e2af93f1af3f49134713f6975`，与摘要一致，包中 5 个 Python 模块与该提交源码核对一致（统一换行符后）。原始日志、工件与核验记录保存在本机 `.tools/ci-first-hosted-21305289/`。
 
 当前权限无法查询计费额度，实际费用未核实。缺 wheel 的失败路径已在本地演练，托管失败路径待验证。后续托管运行须另行授权。真实资料与插件集成、写入与恢复及 Agent 自动加载仍待验证。 [托管运行规则](../CONTRIBUTING.md#github-actions-托管验收)
+
+### dev2 托管验收（2026-11-21）
+
+经用户授权，在 `main` 上手动运行提交 `e760411b59cedbb43a19371c63ed8425e4546311` 一次。GitHub run `44882854089` 第 1 次执行成功，作业 `136781723588` 于 08:00:53–08:01:46 UTC 执行，共 53 秒，各步骤均成功。 [GitHub 运行记录](https://github.com/dlam12138/RLA/actions/runs/44882854089)
+
+- 作业运行于 Windows Server 2025 x64，映像 `windows-2025-vs2026` 版本 `20261116.315.1`，runner `2.338.2`，解释器为 CPython `3.14.10` x64。预置步骤从 PyPI 下载 5 个哈希锁定的 wheel。离线验收的 9 条命令均退出 `0`，安装来源与 wheel 摘要核对通过。 [命令账本](../.tools/ci-dev2-44882854089/verified/logs/commands.jsonl)
+- 根 unittest 用时 18.854 秒，193 项全部通过，零跳过。本机因 WinError 1314 跳过的 5 项文件符号链接用例在此次运行中均通过。 [根测试日志](../.tools/ci-dev2-44882854089/verified/logs/unittest.stderr.txt)
+- 工件 `14699140208` 为 38,800 字节，包含 19 份日志、`summary.json` 和 wheel，共 21 份文件。归档 SHA-256 为 `cac7bb8d34b02dbba109b23142c3586bd1d23d21ff2282b0fdeee8ab461d8369`，与 GitHub 记录一致，到期时间为 2026-11-28 08:01:41 UTC。 [本机工件与原始记录](../.tools/ci-dev2-44882854089/)
+- 托管 wheel `rla-0.0.0.dev2-py3-none-any.whl` 为 28,066 字节，SHA-256 为 `76e4a07cddb0bb2c25d020792de5de874d9079bdb3a2fb9f5026d81d693376cb`，与验收摘要一致。主 Agent 核对了 wheel 的 RECORD，并在统一换行符后逐一对照包内 9 个 Python 模块与受验提交的源码。 [验收摘要](../.tools/ci-dev2-44882854089/verified/summary.json) · [工件核验记录](../.tools/ci-dev2-44882854089/verification.json)
+
+当前凭据无法查询计费额度，实际费用未核实。后续托管运行须另行授权。 [托管运行规则](../CONTRIBUTING.md#github-actions-托管验收)
 
 ## P0-WRITE 隔离合成演练
 
@@ -203,7 +214,7 @@ tester 用 Windows x64 的最终开发 wheel 核对原始导出字节。报告�
 
 内部组合验收从合成 CSL 导出和显式附件声明生成预览，分别记录关联声明、字节状态及可读样本的摘要。测试将预览和出处保存在固定合成对象的新版本中，由已有网关执行计划冻结、模拟批准、备份和恢复、提交及对账，核对手写与附件对照。 [ADR-0006](adr/0006-synthetic-review-composition.md) · [根测试](../tests/test_synthetic_review.py)
 
-2026-11-21，tester 的最终离线验收于 06:20:28–06:21:09 UTC 运行，9 个子命令均退出 `0`。9 个包模块与源码、wheel、安装位置逐字节一致。根测试发现 193 项，188 项通过，5 项因 Windows 文件符号链接夹具权限（WinError 1314）跳过。组合恢复测试通过。该 wheel 为 27,814 字节，SHA-256 为 `644e6e5c0974fe641ab85cb3ea6c453e7f37e7b1e763a6752667efcdacde33b5`。 [验收摘要](../.tools/verify-p0-test-20261121T062028Z-b08f65e64db8/summary.json) · [命令账本](../.tools/verify-p0-test-20261121T062028Z-b08f65e64db8/logs/commands.jsonl) · [tester 会话](lody://session/3ea603e3-7483-40b0-829c-2e4b14f57960?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+2026-11-21，tester 的最终离线验收于 06:20:28–06:21:09 UTC 运行，9 个子命令均退出 `0`。9 个包模块与源码、wheel、安装位置逐字节一致。根测试发现 193 项，188 项通过，5 项因 Windows 文件符号链接夹具权限（WinError 1314）跳过。组合恢复测试通过。该 wheel 为 27,814 字节，SHA-256 为 `644e6e5c0974fe641ab85cb3ea6c453e7f37e7b1e763a6752667efcdacde33b5`。五项跳过用例均已在此次 dev2 托管验收中通过。 [验收摘要](../.tools/verify-p0-test-20261121T062028Z-b08f65e64db8/summary.json) · [命令账本](../.tools/verify-p0-test-20261121T062028Z-b08f65e64db8/logs/commands.jsonl) · [tester 会话](lody://session/3ea603e3-7483-40b0-829c-2e4b14f57960?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [dev2 托管验收](#dev2-托管验收2026-11-21)
 
 主 Agent 独立重建最终源码，得到同样的根测试计数。用新装 wheel 从项目外通过公共命令核对 714 字节的隔离 Zotero 导出，换名复跑的 1,512 字节报告完全一致，SHA-256 为 `c784471e2ba47ebfdedb1f853afe3dd385217a213a4c648d0828feaa912f0f50`。已存在目标返回 `4`，目标和原导出字节保持一致。CPython 审计钩子记录了业务输入与排他输出的打开事件，未观察到 socket 事件。独立 reviewer 无阻塞发现。文档链接、Claude 文本导入和 37 项参考基线通过。参考树离线契约测试另以贡献指南原命令执行，58 项通过。 [主 Agent 构建摘要](../.tools/verify-p0-test-20261121T061956Z-de7052baf1b8/summary.json) · [公共入口回读证据](../.tools/verify-csl-dev2-primary-eqluhv8q/evidence.json) · [独立审查](lody://session/4cf6c5c0-d476-4f57-a7df-1b6e07643e51?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 

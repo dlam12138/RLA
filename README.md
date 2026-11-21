@@ -7,7 +7,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P0-DOC、P0-ENV 和 P0-CONTRACT 首验范围已完成。P0-READ 的验收状态和证据见 [P0 计划](docs/P0_PLAN.md)。
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
-- GitHub Actions 的 Windows x64 手动验收已通过首次托管试跑，83 项合成测试通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [首次运行](https://github.com/dlam12138/RLA/actions/runs/44753438677)
+- 开发版本 `0.0.0.dev2` 通过 GitHub Actions 的 Windows x64 手动验收，193 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev2 运行](https://github.com/dlam12138/RLA/actions/runs/44882854089)
 - P0-WRITE 的内部合成网关已通过本地离线验收及首轮隔离演练。演练验证了备份恢复、排他创建合成新版本和独立回读对账。 [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 - P0-INTEGRATION 提供 `csl-report`，在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [手写夹具示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
 
