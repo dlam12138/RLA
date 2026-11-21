@@ -114,21 +114,23 @@ def compact_manifest_bytes(manifest: object) -> bytes:
     ).encode("utf-8")
 
 
-def cli_command(*args: str) -> list[str]:
+def cli_command(*args: str, module: str = "rla") -> list[str]:
     if USE_SOURCE_TREE:
         code = (
             "import runpy, sys; "
             f"sys.path.insert(0, {str(SRC)!r}); "
-            "sys.argv[0] = 'rla'; "
-            "runpy.run_module('rla', run_name='__main__')"
+            f"sys.argv[0] = {module!r}; "
+            f"runpy.run_module({module!r}, run_name='__main__')"
         )
         return [sys.executable, "-I", "-B", "-c", code, *args]
-    return [sys.executable, "-I", "-B", "-m", "rla", *args]
+    return [sys.executable, "-I", "-B", "-m", module, *args]
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[bytes]:
+def run_cli(
+    *args: str, module: str = "rla"
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        cli_command(*args),
+        cli_command(*args, module=module),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,

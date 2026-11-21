@@ -19,8 +19,10 @@
 - 接入 GitHub Actions Windows x64 手动验收工作流，复用哈希构建锁与 P0-TEST 离线入口。 [托管验收](CONTRIBUTING.md#github-actions-托管验收)
 - 新增 P0-WRITE 内部合成网关和隔离测试夹具，覆盖冻结计划、版本与租约、恢复验证、排他创建及对账。首轮隔离合成演练通过。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 - 记录 P0-INTEGRATION 的接口、字段归属、访问边界和验收条件。首个候选采用单份 Zotero CSL JSON 导出和 Vault 外的报告。 [ADR-0005](docs/adr/0005-offline-integration-intake.md)
+- 新增合成 CSL JSON 导出的内部核对原型、手写夹具和根测试。报告以原字节摘要与记录序号定位观察结果，显示重复线索和未知项，并使用排他文件输出。 [原型契约](docs/CSL_INTAKE.md)
 
 ### 状态
 
 - P0-DOC 和 P0-ENV 已完成，合成 v1 已审定。P0-READ 的合成首验与后续测试阶段按实际证据记录。 [P0 计划](docs/P0_PLAN.md)
 - P0-TEST 本地验收及首次 Windows 托管试跑均已通过。托管运行的 83 项合成测试全部通过，包含文件符号链接用例。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案) · [首次运行](https://github.com/dlam12138/RLA/actions/runs/44753438677)
+- 隔离运行 Zotero 10.0.8 Linux x64 并核对其合成 CSL JSON 导出。原型保留转换器输出的字符串年份及原有日期精度。 [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)

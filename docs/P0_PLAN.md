@@ -2,7 +2,7 @@
 
 ## 总体状态
 
-**整体 P0 进行中。P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与首次托管验收及 P0-WRITE 合成验收已完成。** P0-INTEGRATION 已完成文档评估。真实资料接入、写入与部署按阶段门禁推进。
+**整体 P0 进行中。P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与首次托管验收及 P0-WRITE 合成验收已完成。** P0-INTEGRATION 已完成文档评估、离线合成原型和首轮隔离 Zotero 导出验收。真实资料接入、写入与部署按阶段门禁推进。
 
 | 编号 | 工作 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
 | P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 本地验收和首次 Windows x64 托管试跑均通过（2026-11-20）。[运行证据](#首次托管试跑2026-11-20) |
 | P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；合成方案；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 本地离线 wheel 验收、独立静态复审及首轮隔离合成演练通过（2026-11-21）。 [演练结果](#首轮独立演练结果) |
-| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过；各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 文档评估完成（2026-11-21）。合成原型与应用兼容性验证待开展。 [评估](#p0-integration-接口与访问评估) |
+| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 文档评估、离线合成原型及首轮隔离导出验收完成（2026-11-21）。 [评估](#p0-integration-接口与访问评估) · [原型](#合成导出原型) · [应用验收](#隔离-zotero-导出验收) |
 
 ## Git 协作与仓库范围
 
@@ -177,7 +177,25 @@ tester 独立验证文档链接、标题片段、Claude 文本导入和参考基
 
 评估交付 ADR-0005、ADR 索引、本计划、项目规格、架构、README 及 CHANGELOG。文档检查及独立审查的本机记录位于 `.tools/p0-integration-evidence-20261121/`。
 
-下一项候选交付是手写合成 CSL JSON 夹具和离线报告原型，需制定原型契约并验证范围、身份未知、重复和输出保护。应用探针、真实资料、Vault、插件和部署仍待各自的隔离验证及授权。 [分阶段验收](adr/0005-offline-integration-intake.md#分阶段验收) · [后续阶段门禁](#后续阶段门禁)
+### 合成导出原型
+
+2026-11-21 交付内部入口 `rla._csl_intake`、四条记录的手写夹具、独立契约与根回归。原型仅在可信本机合成目录处理单份数组，按原始字节摘要与记录序号定位，报告未知项及重复线索，并排他创建新文件。可从本轮开发 wheel 复跑示例。 [原型契约及示例](CSL_INTAKE.md) · [手写夹具](../tests/fixtures/csl-synthetic.json)
+
+ADR-0005 前两项的已执行检查通过。2026-11-21 05:38:18–05:38:58 UTC，tester 使用 Windows x64 CPython 3.14.10 离线重建并安装最终源码。构建及安装来源核对通过。根测试发现 167 项，163 项通过，4 项因本机文件符号链接权限（WinError 1314）跳过。跳过项包含新入口的输入、输出文件符号链接用例，均待在具备权限的环境补验。wheel 为 23,988 字节，SHA-256 为 `91414d1c7f9bc1ce63e3c0c2bf0ddca96a74d736877f5d44bc390dad7f4eecba`。 [离线验收入口](../CONTRIBUTING.md#工程环境与构建) · [wheel 验收摘要](../.tools/verify-p0-test-20261121T053818Z-9c0f835ae3e4/summary.json) · [根测试日志](../.tools/verify-p0-test-20261121T053818Z-9c0f835ae3e4/logs/unittest.stderr.txt)
+
+tester 回读手写夹具的四条合成记录及重复分组，换名后报告字节一致，坏输入、同名及已有输出的原字节保护通过。最终 wheel 在启用 CPython 审计钩子阻断 socket 与 DNS 的进程验证中，业务文件打开只有读取所选合成导出与排他创建报告。未观察到网络尝试或针对诱饵路径的受监控操作。此证据覆盖 Python 审计事件，系统调用级访问仍待取证。 [手写夹具验收](../.tools/p0-intake-evidence-20261121/tester/REPORT.md) · [最终 wheel 访问验证](../.tools/p0-intake-evidence-20261121/tester/zotero-year/logs/audit-business-analysis.json)
+
+独立 reviewer 发现空日期与不受支持日期的分类歧义。coder 修正空 `issued` 和显式 `date-parts: null` 的结果并添加回归，复审确认修正。主 Agent 对照最终测试日志、七个包模块的安装指纹、报告回读和复审记录。 [修复复核](../.tools/p0-intake-evidence-20261121/reviewer/RECHECK.md) · [分阶段验收](adr/0005-offline-integration-intake.md#分阶段验收)
+
+### 隔离 Zotero 导出验收
+
+2026-11-21 05:31 UTC，在 Windows 主机的 WSL2 Ubuntu 24.04 中，以 Bubblewrap 运行 Zotero 10.0.8 Linux x64（build `20261106171756`）。Bubblewrap 的网络命名空间仅有回环接口且没有外部路由。应用元数据记录 `networkOffline=false`。仅将工作区内的合成探针目录挂载到沙箱，独立 profile 和数据目录位于临时文件系统。通过应用的条目及导出 API 从三条合成条目中选取两条，以 UTF-8 导出 CSL JSON，关闭笔记和附件文件导出。 [运行日志](../.tools/p0-intake-evidence-20261121/app-linux/attempt-5.log) · [应用元数据](../.tools/p0-intake-evidence-20261121/app-linux/work/attempt-5/metadata.json)
+
+运行使用的 CSL JSON 转换器（`bc03b4fe-436d-4a1f-ba59-de4d2d7a63f7`，`lastUpdated` 为 `2022-09-20 13:32:25`）与发行归档中的内置转换器字节一致，SHA-256 为 `57fbece50aac0f953a9c697d27a4c540886601c5f2b982de28f54ec0f7aa2c83`。原始导出为 714 字节，SHA-256 为 `fe81fac42bd7831708594e00399618ad9891cffcec4fc0b084166e31c6094822`。转换器将两个年份写为字符串，原型已按观察到的形状补充年份映射和回归。 [发行归档记录](../.tools/p0-intake-evidence-20261121/app-linux/downloads/zotero-verified-download.json) · [原始合成导出](../.tools/p0-intake-evidence-20261121/app-linux/work/attempt-5/zotero-export.json) · [修复记录](../.tools/p0-intake-evidence-20261121/coder/REPORT-ZOTERO-YEAR.md)
+
+tester 用 Windows x64 的最终开发 wheel 核对原始导出字节。报告保留两条选中记录、原作者顺序和日级与年级精度，列出 DOI 重复组及两条快照出处，未选对照没有进入报告。换名复跑得到相同报告字节。同名和已有目标分别返回 `4`，输入与已有目标摘要一致。两次正常运行均退出 `0`，报告结束行完整。 [回读与保护检查](../.tools/p0-intake-evidence-20261121/tester/zotero-year/logs/zotero-year-result.json) · [合成报告](../.tools/p0-intake-evidence-20261121/tester/zotero-year/work/run-original/report.md)
+
+原生 Windows Zotero、图形界面导出、其他应用版本、实时接口、真实资料、Vault、插件及部署按各自门禁处理。 [后续阶段门禁](#后续阶段门禁)
 
 ## P0-ENV 工程验收状态
 

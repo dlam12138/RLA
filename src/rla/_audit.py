@@ -82,16 +82,22 @@ def error_summary(code: str, field: str) -> dict[str, Any]:
     }
 
 
-def audit_bytes(data: bytes) -> dict[str, Any]:
-    """Validate one complete manifest byte string and return its summary."""
+def decode_json(data: bytes) -> Any:
+    """Strictly decode one UTF-8 JSON document or raise ``_InvalidJson``.
+
+    The decoder is shared by the synthetic v1 audit and the CSL intake
+    prototype. It rejects a BOM, duplicate object keys at any depth, the
+    ``NaN``/``Infinity``/``-Infinity`` literals, unpaired surrogates, and
+    excessive nesting. Callers interpret the decoded root themselves.
+    """
 
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return error_summary("invalid_json", "manifest")
+    except UnicodeDecodeError as exc:
+        raise _InvalidJson from exc
 
     if text.startswith("\ufeff"):
-        return error_summary("invalid_json", "manifest")
+        raise _InvalidJson
 
     try:
         value = json.loads(
@@ -100,7 +106,25 @@ def audit_bytes(data: bytes) -> dict[str, Any]:
             parse_constant=_reject_constant,
         )
         _check_text(value)
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
+    except _InvalidJson:
+        raise
+    except (
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
+        raise _InvalidJson from exc
+
+    return value
+
+
+def audit_bytes(data: bytes) -> dict[str, Any]:
+    """Validate one complete manifest byte string and return its summary."""
+
+    try:
+        value = decode_json(data)
+    except _InvalidJson:
         return error_summary("invalid_json", "manifest")
 
     return audit_manifest(value)
