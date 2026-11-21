@@ -22,7 +22,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "render an audit summary."
         ),
         epilog=(
-            "Offline CSL JSON report: python -m rla csl-report --help"
+            "Offline CSL JSON report: python -m rla csl-report --help; "
+            "Zotero local read and attachment import: "
+            "python -m rla zotero --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -62,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["csl-report"]:
         return _csl_intake.main(arguments[1:], public=True)
+    if arguments[:1] == ["zotero"]:
+        from . import _zotero_cli
+
+        return _zotero_cli.main(arguments[1:])
 
     parser = _build_parser()
     try:

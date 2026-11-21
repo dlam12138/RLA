@@ -1,6 +1,6 @@
 # Research Library Automation（RLA）
 
-RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。正式项目根为 `E:\RLA`。当前命令行入口可核对本地合成清单，也可从一份显式选定的 CSL JSON 导出生成可追溯的 Markdown 报告。
+RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。现有命令能核对本地合成清单和 CSL JSON 导出，也能连接本机 Zotero 10 的个人库，核对指定文献及其附件。用户确认导入计划后，RLA 将指定附件复制到新目录并核验结果。正式项目根为 `E:\RLA`。
 
 ## 当前状态
 
@@ -11,6 +11,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - 开发版本 `0.0.0.dev2` 通过 GitHub Actions 的 Windows x64 手动验收，193 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev2 运行](https://github.com/dlam12138/RLA/actions/runs/44882854089)
 - P0-WRITE 的内部合成网关已通过本地离线验收及首轮隔离演练。演练验证了备份恢复、排他创建合成新版本和独立回读对账。 [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 - P0-INTEGRATION 提供 `csl-report`，在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [手写夹具示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
+- `0.0.0.dev3` 提供 Zotero 实时只读核对及附件副本导入。导入保存备份、恢复件和执行证据。 [本机 wheel](dist/rla-0.0.0.dev3-py3-none-any.whl) · [安装与用法](docs/ZOTERO_LOCAL.md) · [验收范围](docs/P0_PLAN.md#zotero-本机接入与附件导入)
 
 ## 从项目根开始
 
@@ -35,6 +36,16 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 ~~~
 
 完成后可在本地打开报告，按导出 SHA-256 与记录位置核对字段和重复线索。实时条目身份、版本及附件状态显示为未知。导出和报告都可能包含私人书目信息。
+
+## 连接 Zotero 并导入一份附件
+
+启动启用了 Local API 的 Zotero 10。用已安装 dev3 的解释器探测本机实例。
+
+~~~powershell
+& $rlaRunPython -I -B -m rla zotero probe
+~~~
+
+在 Zotero 选择个人库中的文件附件，按指南取得父条目键、附件键和本机文件。运行 `zotero plan` 审阅副本位置与 SHA-256，确认后用 `zotero import --approve` 提交，最后用 `zotero verify` 核对。 [选取文件和完整命令](docs/ZOTERO_LOCAL.md)
 
 ## 文档导航
 

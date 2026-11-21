@@ -2,7 +2,7 @@
 
 ## 状态
 
-**Accepted（显式单文件离线 CSL JSON 核对与 Vault 外报告）**。应用验收覆盖 Zotero 10.0.8 Linux x64 的隔离合成导出。其他应用组合、实时接入和部署保留各自的验收条件。 [P0-INTEGRATION](../P0_PLAN.md#p0-integration-接口与访问评估) · [应用验收](../P0_PLAN.md#隔离-zotero-导出验收)
+**Accepted（显式单文件离线 CSL JSON 核对与 Vault 外报告）**。应用验收覆盖 Zotero 10.0.8 Linux x64 的隔离合成导出。后续 Zotero 本机库读取和附件副本导入由 ADR-0007 记录。 [P0-INTEGRATION](../P0_PLAN.md#p0-integration-接口与访问评估) · [应用验收](../P0_PLAN.md#隔离-zotero-导出验收) · [ADR-0007](0007-zotero-local-attachment-import.md)
 
 ## 背景
 

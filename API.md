@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用 Windows x64 上已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对和离线 CSL JSON 导出核对。两种调用分别使用自己的输入与报告契约。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对及附件导入。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -50,3 +50,15 @@ python -m rla csl-report --root ROOT --input EXPORT --output REPORT
 三个参数均为必填。根目录由调用者选定，位于 Vault 外。导出和报告使用该目录的直属文件名，遵循上述文件边界。单次接收一个 UTF-8 JSON 数组，上限为 1 MiB 和 1,000 条。输出是一份新建的 Markdown 文件，包含源字节 SHA-256、记录位置、字段观察和重复线索。 [字段、报告与固定诊断](docs/CSL_INTAKE.md)
 
 退出码 `0` 表示报告交付成功，`2` 表示参数或目录错误，`3` 表示输入不可读或不符合导出契约，`4` 表示无法交付报告。正常报告调用的 stdout 为空。使用 `python -m rla csl-report --help` 查看用法。
+
+## Zotero 本机库与附件导入
+
+~~~text
+python -m rla zotero probe [--port PORT]
+python -m rla zotero inspect --server-id ID --item KEY [--attachment KEY] [--port PORT]
+python -m rla zotero plan --server-id ID --item KEY --attachment KEY --source FILE --output-root ROOT --name NAME --role pdf|si [--port PORT]
+python -m rla zotero import --server-id ID --item KEY --attachment KEY --source FILE --output-root ROOT --name NAME --role pdf|si --approve SHA256 [--port PORT]
+python -m rla zotero verify --output-root ROOT --name NAME
+~~~
+
+入口仅连接 IPv4 回环上的 Zotero 10 Local API，限定到个人库的指定键。`plan` 校验附属关系、本机文件和新目标并输出精确计划。`import` 接收经审阅的计划摘要并新增附件包。`verify` 只读取目标包和本机证据，可在关闭 Zotero 后运行。用法、路径约束和输出契约见 [Zotero 本机接入与附件导入](docs/ZOTERO_LOCAL.md)。

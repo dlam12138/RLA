@@ -1,9 +1,12 @@
-"""RLA local manifest and offline CSL JSON audit package.
+"""RLA local manifest, CSL JSON, and Zotero local import package.
 
-This package implements the offline synthetic manifest audit CLI and the
-offline CSL JSON report for one explicitly selected local export. It has no
-connection to real libraries, PDFs, SI files, notes, settings, or network
-services. The development version is declared in pyproject.toml.
+This package implements the offline synthetic manifest audit CLI, the offline
+CSL JSON report for one explicitly selected local export, a read-only loopback
+adapter for the Zotero 10 Local API, and the attachment import gateway that
+copies one selected local attachment into a new RLA output directory. The
+adapter talks only to 127.0.0.1 when a caller selects it; it does not discover
+a default library or cloud service. The development version is declared in
+pyproject.toml.
 """
 
-__version__ = "0.0.0.dev2"
+__version__ = "0.0.0.dev3"

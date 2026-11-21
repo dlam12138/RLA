@@ -4,7 +4,7 @@ P0-ENV 已完成首轮工程验证，包括独立安装、导入和依赖锁重�
 
 ## 范围与首个验收方向
 
-首个验收版本读取明确指定的本地合成文献清单，输出 JSON 摘要或 Markdown 报告。文件访问限定于可信合成目录，报告交付到 stdout 或排他创建的新文件。日常用户界面和真实数据接入方式仍待决定。 [合成契约](CONTRACT.md) · [命令行接口](../API.md)
+首个验收版本读取明确指定的本地合成文献清单，输出 JSON 摘要或 Markdown 报告。文件访问限定于可信合成目录，报告交付到 stdout 或排他创建的新文件。后续加入的 Zotero 本机读取与附件副本导入沿用相同的 Python 环境。 [合成契约](CONTRACT.md) · [命令行接口](../API.md) · [Zotero 接入](ZOTERO_LOCAL.md)
 
 ## 已接受的工程验证目标
 
@@ -20,7 +20,7 @@ P0-ENV 已完成首轮工程验证，包括独立安装、导入和依赖锁重�
 | 构建依赖 | 构建前端与 setuptools 后端作为独立第三方构建依赖管理 | 5 个 CPython 3.14.10 Windows x64 wheel 已锁版本/哈希并与 PyPI JSON 文件记录核对；在 `.venv-build` 离线安装成功且 `pip check` 通过。此锁只覆盖当前构建环境，不锁业务运行时。 |
 | 契约依赖 | 首验采用标准库 JSON 和显式校验 | 合成 v1 已审定。PyYAML、jsonschema 留待有具体需要时评估。 [ADR-0003](adr/0003-synthetic-audit-contract.md) |
 | 开发与验收入口 | `python -m rla` | 用已装开发 wheel 的解释器执行。 [命令行接口](../API.md) |
-| 外部工具与服务 | 当前不以前置 HTTP 服务、插件、数据库或自动更新 | uv 未选，也不是项目工具要求。后续如有具体需要须重新评估。 |
+| 外部工具与服务 | 离线核对依赖本机文件，Zotero 工作流依赖同机 Local API | CLI 运行依赖为标准库。Zotero 验收组合按 [P0 计划](P0_PLAN.md#zotero-本机接入与附件导入) 记录。 |
 
 ## 主要选项与取舍
 
@@ -114,4 +114,4 @@ if ($LASTEXITCODE -ne 0) { throw "pip version probe failed with exit code $LASTE
 
 ## 尚未运行与后续验收
 
-当前运行验收覆盖 Windows x64 上的合成清单和离线 CSL JSON 核对。其他解释器补丁、平台、实时数据源、插件集成、真实资料写入和恢复、部署仍待单独验证。 [根测试命令](../CONTRIBUTING.md#根项目合成测试) · [后续阶段门禁](P0_PLAN.md#后续阶段门禁)
+Windows x64 的离线核对与根项目验收沿用 P0 工程环境。Zotero 的本机接口和附件导入按实际测试组合记录。其他解释器、平台、插件集成、应用写入和部署仍待单独验证。 [根测试命令](../CONTRIBUTING.md#根项目合成测试) · [后续阶段门禁](P0_PLAN.md#后续阶段门禁)

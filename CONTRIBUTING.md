@@ -2,7 +2,7 @@
 
 ## 范围
 
-从 `E:\RLA` 根目录开始工作。命令行提供合成清单与离线 CSL JSON 导出核对，根测试使用合成数据，构建依赖固定版本与哈希。不要为文档任务安装依赖或触发真实采集。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
+从 `E:\RLA` 根目录开始工作。根测试使用合成数据，构建依赖固定版本与哈希。文档任务沿用已有本机验证环境。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
 
 修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、CI 工作流、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
 
@@ -60,7 +60,7 @@ $rlaRunPython = 'E:\RLA\.tools\verify-p0-test-<时间>-<后缀>\venv-run\Scripts
 
 ## 根项目合成测试
 
-验收入口最后用本次安装的 wheel 运行根合成测试。用例在临时目录使用合成数据验证契约、命令退出码和文件边界。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案)
+验收入口最后用本次安装的 wheel 运行根合成测试。用例在临时目录使用合成数据验证契约、命令退出码和文件边界。Zotero 客户端测试使用临时 IPv4 回环夹具，实际应用验收在隔离实例单独执行。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案) · [Zotero 应用验收](docs/P0_PLAN.md#zotero-本机接入与附件导入)
 
 ## GitHub Actions 托管验收
 
