@@ -252,6 +252,12 @@ tester 用已安装的 wheel 在项目外的临时目录重放隔离 Zotero 的�
 
 Windows 首轮前置检查确认错误的 wheel 摘要与已有工作目录均返回 `3`。错误摘要未新建目录，已有目录的文件清单与摘要保持一致。 [前置检查记录](../.tools/p0-zotero-replay-20261122/verification/ACCEPTANCE-REPLAY.json)
 
+### dev3 本机离线交付包
+
+2026-11-22 将已验收的 dev3 wheel、Zotero 合成回放脚本、中文操作说明和 SHA-256 清单打包。包内 wheel 和脚本与上轮验收字节一致。Windows x64 上用 CPython 3.14.10 可在解压后离线复跑，README 也给出了接入本机 Zotero 并审阅单份附件导入计划的步骤。ZIP 为 59,243 字节，SHA-256 为 `1e398747954a4d7ea6206f271f6e8117683d9150c630bc70b86e7576b39bac0f`。 [交付 ZIP](../dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [组装校验](../.tools/rla-dev3-offline-delivery-20261122/evidence/assembly.json)
+
+tester 在名称含中文和空格的新目录解压 ZIP，按包内说明用 Windows x64、CPython 3.14.10 执行回放，并另建 venv 离线安装 wheel。回放退出 `0`，133 项检查通过，记录 21 次子命令与 61 次回环请求。独立交付验收的 72 项断言通过，包含安装来源与 `direct_url.json` 摘要、解压文件与 ZIP 的摘要、三份原件与各自三份副本。首次解包检查误判了 ZIP 成员的权限字段，修正 tester 检查后在新目录完成验收。reviewer 独立核对交付说明及项目入口，主 Agent 回读原始报告并核对 12 份合成文件的大小和 SHA-256。 [独立交付验收](../.tools/rla-dev3-offline-delivery-20261122/tester/acceptance.json)
+
 ### 原生 Windows Zotero 验收条件
 
 2026-11-22 本机查询返回 Windows `CoreCountrySpecific` 24H2（build 26100）。本机命令、默认可执行文件和当前账户的包清单均未发现 Windows Sandbox，已连接的机器也没有可用的隔离 Windows 来宾。微软的 Windows Sandbox 支持范围排除家庭版。原生实连仍待具备条件的 Windows x64 来宾。 [Windows Sandbox 支持范围](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-sandbox/windows-sandbox-overview)

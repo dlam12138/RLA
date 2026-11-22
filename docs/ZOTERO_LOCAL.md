@@ -4,6 +4,8 @@ RLA 从 Zotero 10 的 Local API 核对个人库中指定的文献及其附件。
 
 ## 安装开发包
 
+在 Windows x64 解压本机离线包，用 CPython 3.14.10 按包内说明运行合成演练或安装 RLA。 [离线 ZIP](../dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [交付验收](P0_PLAN.md#dev3-本机离线交付包)
+
 在 `E:\RLA` 使用项目已验收的 CPython 3.14.10、新的 `.venv-zotero-dev3` 目录和本机 wheel。安装只使用指定的 wheel。 [dev3 安装包](../dist/rla-0.0.0.dev3-py3-none-any.whl)
 
 ~~~powershell

@@ -4,7 +4,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 
 ## 当前状态
 
-- 本机离线交付包含 dev2 wheel、两份合成输入、三份已生成的报告及复跑说明。 [交付包与样例](docs/P0_PLAN.md#本机离线交付包)
+- Windows x64 本机离线包包含 dev3 安装包、中文操作说明、SHA-256 清单和 Zotero 合成回放脚本。使用 CPython 3.14.10 可在解压后演练附件预览、导入和结果核对。 [离线 ZIP](dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [交付验收](docs/P0_PLAN.md#dev3-本机离线交付包)
 - P0-DOC、P0-ENV 和 P0-CONTRACT 首验范围已完成。P0-READ 的验收状态和证据见 [P0 计划](docs/P0_PLAN.md)。
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
