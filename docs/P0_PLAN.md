@@ -236,13 +236,27 @@ tester 在含中文和空格的新目录解压同一 ZIP，按包内说明离线
 
 2026-11-21 09:53:01–09:54:09 UTC，tester 在 Windows x64、CPython 3.14.10 上从最终源码离线构建并安装 dev3 wheel。9 个子命令均退出 `0`，12 个包模块在源码、wheel 和安装位置逐字节一致。根套件发现 323 项，316 项通过，7 项因本机符号链接创建不可用而跳过。wheel 为 45,458 字节，SHA-256 为 `989914f89ccd881aece4ec553994176c4915f769aa6ec7080ad8c50ae370e419`。 [构建与安装摘要](../.tools/verify-p0-test-20261121T095301Z-bd4b2e13a36b/summary.json) · [命令账本](../.tools/verify-p0-test-20261121T095301Z-bd4b2e13a36b/logs/commands.jsonl) · [根测试日志](../.tools/verify-p0-test-20261121T095301Z-bd4b2e13a36b/logs/unittest.stderr.txt)
 
-tester 用已安装的 wheel 在项目外的临时目录重放隔离 Zotero 的响应形状。以 Windows 上的合成路径核对 PDF、1,248,000 字节的补充材料及链接文件。三份附件各自比对原件、导入件、备份与恢复件的摘要。错误批准、定位失配、父项不符、版本漂移和已有目标均拒绝提交。35 次命令记录对应 849 项检查全部通过，零跳过。 [Windows 回放证据](../.tools/p0-zotero-windows-20261121/runs/dev3-20261121t095552z/evidence.json) · [回放账本](../.tools/p0-zotero-windows-20261121/runs/dev3-20261121t095552z/logs/commands.jsonl)
+tester 用已安装的 wheel 在项目外的临时目录重放隔离 Zotero 的响应形状。以 Windows 上的合成路径核对 PDF、1,248,000 字节的补充材料及链接文件。三份附件各自比对原件、导入件、备份与恢复件的摘要。错误批准、定位失配、父项不符、版本漂移和已有目标均拒绝提交。35 次命令记录对应 849 项检查全部通过，零跳过。 [Windows 回放证据](../.tools/p0-zotero-windows-20261121/runs/dev3-20261121t095657z/evidence.json) · [回放账本](../.tools/p0-zotero-windows-20261121/runs/dev3-20261121t095657z/logs/commands.jsonl)
 
 首次 Linux 运行发现一项 Windows URL 词法用例依赖宿主平台。修正测试以显式选择 Windows 解析分支后，tester 用同一安装环境复跑根套件，仍为 316 项通过、7 项跳过，退出 `0`。 [初次 Linux 测试日志](../.tools/p0-zotero-live-20261121/work/wheel-final-1/linux-attachment-tests.log) · [Windows 复跑日志](../.tools/p0-zotero-windows-20261121/verification/unittest-rerun.stderr.txt)
 
 主 Agent 在隔离的 Zotero 10.0.8 Linux x64 实例旁使用 CPython 3.14.10 离线安装同一 wheel。50 项 Linux 附件测试全部通过。21 次公共命令调用均符合预期，三份附件实际完成计划、导入与独立核对，含 `#` 的链接文件经 Zotero 实际返回的 `%23` 位置通过核验。主 Agent 回读每份合成原件和三份副本，大小与 SHA-256 逐项一致。关闭 Local API 后，离线 `verify` 仍确认已完成的包。 [实连结果](../.tools/p0-zotero-live-20261121/work/wheel-final-2/result.json) · [命令账本](../.tools/p0-zotero-live-20261121/work/wheel-final-2/cli-ledger.json) · [Linux 测试日志](../.tools/p0-zotero-live-20261121/work/wheel-final-2/linux-attachment-tests.log) · [编码位置样本](../.tools/p0-zotero-live-20261121/work/wheel-final-2/http-linked-file.json)
 
 本机交付使用上述同一 wheel，复制后复核大小和 SHA-256。独立审查确认编码文件名修复和包目录保留期间的排他约定。实际个人库、原生 Windows Zotero 与 dev3 托管 CI 待单独验收。 [安装包](../dist/rla-0.0.0.dev3-py3-none-any.whl) · [使用指南](ZOTERO_LOCAL.md) · [独立复审](lody://session/972f3102-8f56-4f03-97d1-1b98f5342d87?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+### 可复跑的 Zotero 合成验收
+
+仓库提供离线回放入口，接收已知摘要的 wheel 并自行生成合成夹具。在新的工作目录运行已安装 wheel 的 `probe`、`inspect`、`plan`、`import` 和 `verify`，核对源文件、导入件、备份与恢复件。 [复跑命令](../CONTRIBUTING.md#zotero-合成协议回放)
+
+2026-11-22，使用 CPython 3.14.10 与上述 dev3 wheel 在 Windows x64 的干净源码副本和 WSL2 Ubuntu 24.04 的 Bubblewrap 环境验收同一脚本。两边各通过 133 项检查，执行 21 条子命令，记录 61 条回环请求。三份合成附件及其九份副本的大小与 SHA-256 逐一相符。回放也重算了展示计划的摘要，确认缺少或带错实例 ID 的请求被拒绝，模拟禁用 Local API 后 `verify` 仍退出 `0`。 [Windows 报告](../.tools/p0-zotero-replay-20261122/windows-run-final/evidence/replay-report.json) · [WSL2 报告](../.tools/p0-zotero-live-20261121/work/replay-portable-20261122-final/evidence/replay-report.json)
+
+Windows 首轮前置检查确认错误的 wheel 摘要与已有工作目录均返回 `3`。错误摘要未新建目录，已有目录的文件清单与摘要保持一致。 [前置检查记录](../.tools/p0-zotero-replay-20261122/verification/ACCEPTANCE-REPLAY.json)
+
+### 原生 Windows Zotero 验收条件
+
+2026-11-22 本机查询返回 Windows `CoreCountrySpecific` 24H2（build 26100）。本机命令、默认可执行文件和当前账户的包清单均未发现 Windows Sandbox，已连接的机器也没有可用的隔离 Windows 来宾。微软的 Windows Sandbox 支持范围排除家庭版。原生实连仍待具备条件的 Windows x64 来宾。 [Windows Sandbox 支持范围](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-sandbox/windows-sandbox-overview)
+
+在临时来宾中准备 Zotero 10.0.8 Windows x64、本机安装包和合成附件。确认外部网络隔离、来宾内回环可用，记录应用版本、实际 profile 与数据目录。用同一 dev3 wheel 核对存储 PDF、补充材料和含 `#` 的链接附件。留存 `/file` 实际响应、冻结计划、批准摘要与四份文件的核对结果。错批、版本漂移或已有目标须拒绝提交，应用退出后 `verify` 须仍可独立确认已完成的包。 [Windows Sandbox 配置](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) · [Zotero ZIP 说明](https://www.zotero.org/support/kb/portable_zotero) · [导入流程](ZOTERO_LOCAL.md#预览导入与核对结果)
 
 ### 剩余依赖与验收条件
 

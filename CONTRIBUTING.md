@@ -62,6 +62,25 @@ $rlaRunPython = 'E:\RLA\.tools\verify-p0-test-<时间>-<后缀>\venv-run\Scripts
 
 验收入口最后用本次安装的 wheel 运行根合成测试。用例在临时目录使用合成数据验证契约、命令退出码和文件边界。Zotero 客户端测试使用临时 IPv4 回环夹具，实际应用验收在隔离实例单独执行。 [P0-TEST 验收](docs/P0_PLAN.md#p0-test-本地验证与-ci-方案) · [Zotero 应用验收](docs/P0_PLAN.md#zotero-本机接入与附件导入)
 
+### Zotero 合成协议回放
+
+用指定的开发 wheel 验证 Zotero 接入和附件导入的公共命令。准备可信的 RLA wheel、本机 CPython 3.14.10 和一个尚不存在的工作目录名。在仓库根运行下例，按本机位置调整解释器和 wheel 路径。SHA-256 对应本机已交付的 dev3 wheel。 [回放入口](scripts/verify_zotero_replay.py) · [dev3 验收](docs/P0_PLAN.md#zotero-本机接入与附件导入)
+
+~~~powershell
+$rlaBasePython = 'E:\RLA\.tools\cpython-3.14.10\python.exe'
+$rlaWheel = 'E:\RLA\dist\rla-0.0.0.dev3-py3-none-any.whl'
+$rlaReplayWork = Join-Path ([IO.Path]::GetTempPath()) ('rla-zotero-replay-' + [guid]::NewGuid().ToString('N'))
+$rlaReplayArgs = @(
+    '-I', '-B', 'scripts/verify_zotero_replay.py',
+    '--wheel', $rlaWheel,
+    '--sha256', '989914f89ccd881aece4ec553994176c4915f769aa6ec7080ad8c50ae370e419',
+    '--work-dir', $rlaReplayWork
+)
+& $rlaBasePython @rlaReplayArgs
+~~~
+
+入口在新工作目录离线安装指定 wheel，使用动态回环端口和自建合成附件。`evidence/replay-report.json` 保存安装来源、命令输出、HTTP 请求和合成文件摘要，旁边的 `.sha256` 文件可核对报告字节。退出 `0` 表示通过，`1` 表示检查失败，`2` 表示参数用法有误，`3` 表示工作目录已存在、wheel 摘要不符等前置条件失败。干净检出可用同一入口，所需 wheel 与解释器由调用者提供。 [原生应用实连条件](docs/P0_PLAN.md#原生-windows-zotero-验收条件)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-21 的 dev2 托管验收通过，193 项合成测试全部通过，零跳过。2026-11-20 首次试跑的 83 项合成测试全部通过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [GitHub Actions](https://github.com/dlam12138/RLA/actions/workflows/p0-test-windows.yml) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

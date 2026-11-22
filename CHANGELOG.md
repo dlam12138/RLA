@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 新增 Zotero 合成协议回放入口，从指定 SHA-256 的 wheel 离线安装并核对存储 PDF、较大补充材料及编码文件名的链接附件。 [复跑命令](CONTRIBUTING.md#zotero-合成协议回放)
 - 开发版本 `0.0.0.dev3` 接入 Zotero 10 Local API。核验个人库中指定的文献和附件，按获批的精确计划在 RLA 本机目录新增附件副本、备份和恢复件，提供独立核验命令。 [命令接口](API.md#zotero-本机库与附件导入) · [导入契约](docs/ZOTERO_LOCAL.md)
 - 开发版本 `0.0.0.dev2` 提供公共命令 `python -m rla csl-report`。Markdown 报告升级到 `rla-csl-intake-v2`，报告头记录原始导出 SHA-256，空导出也可追溯。 [命令行接口](API.md#离线-csl-json-核对) · [CSL 契约](docs/CSL_INTAKE.md)
 - 建立内部合成组合验收。夹具从显式声明读取附件样本，生成带出处的笔记预览，并通过现有网关验证备份恢复、提交和对账。 [ADR-0006](docs/adr/0006-synthetic-review-composition.md)
