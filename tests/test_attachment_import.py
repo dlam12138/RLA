@@ -276,6 +276,40 @@ class AttachmentImportCase(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         return caught.exception
 
+    @staticmethod
+    def canonical_root(output_root) -> str:
+        return ai._normalize_absolute(
+            str(output_root), allow_root=True, code="usage_error"
+        )
+
+    @classmethod
+    def canonical_package_path(cls, output_root, name: str = "pkg-001") -> str:
+        return ai._path_module().join(cls.canonical_root(output_root), name)
+
+    def rewrite_plan(self, output_root, name: str, mutate) -> str:
+        """Rewrite intent and receipt around one deterministic plan mutation."""
+
+        package = Path(output_root) / name
+        intent_path = package / ai.INTENT_NAME
+        plan = json.loads(intent_path.read_bytes())["plan"]
+        mutate(plan)
+        digest = sha256(canonical(plan))
+        info = os.lstat(package)
+        identity = {"dev": int(info.st_dev), "ino": int(info.st_ino)}
+        package_path = self.canonical_package_path(output_root, name)
+        intent_bytes = canonical(
+            ai._intent_record(plan, digest, digest, package_path, identity)
+        )
+        intent_path.write_bytes(intent_bytes)
+        (package / ai.RECEIPT_NAME).write_bytes(
+            canonical(
+                ai._receipt_record(
+                    plan, digest, digest, package_path, identity, intent_bytes
+                )
+            )
+        )
+        return digest
+
     # -- freeze ----------------------------------------------------------
 
     def test_freeze_returns_deterministic_plan_without_writing(self):
@@ -1561,6 +1595,412 @@ class AttachmentImportCase(unittest.TestCase):
         ai.verify(str(missing), "pkg-001")
         self.assertEqual(tree_snapshot(missing), before)
         self.assertEqual(list(missing.iterdir()), [])
+
+    # -- review projection -----------------------------------------------
+
+    def test_verify_for_review_projects_only_verified_plan_fields(self):
+        client, out, source, name, plan, _ = self.make_complete()
+        # The projection works from the package alone: the original source is
+        # never opened, and the intent is read exactly once in the audit.
+        source.unlink()
+        reads = []
+        original = ai._read_json
+
+        def record(path, code):
+            reads.append(path)
+            return original(path, code)
+
+        before = tree_snapshot(out)
+        with mock.patch.object(ai, "_read_json", side_effect=record):
+            review = ai.verify_for_review(str(out), name)
+        self.assertEqual(tree_snapshot(out), before)
+        self.assertEqual(
+            [os.path.normcase(path) for path in reads],
+            [
+                os.path.normcase(str(out / name / ai.INTENT_NAME)),
+                os.path.normcase(str(out / name / ai.RECEIPT_NAME)),
+            ],
+        )
+        self.assertEqual(
+            review,
+            {
+                "package": {
+                    "name": name,
+                    "path": self.canonical_package_path(out, name),
+                },
+                "plan_sha256": plan["plan_sha256"],
+                "instance": {"server_id": SERVER_ID},
+                "library": {"type": "user", "id": 7},
+                "item": {"key": ITEM_KEY, "version": 11},
+                "attachment": {
+                    "key": ATTACHMENT_KEY,
+                    "parent_key": ITEM_KEY,
+                    "version": 12,
+                },
+                "role": "pdf",
+                "source": {
+                    "bytes": len(SOURCE_BYTES),
+                    "sha256": sha256(SOURCE_BYTES),
+                },
+            },
+        )
+        rendered = json.dumps(review)
+        self.assertNotIn(str(source), rendered)
+        self.assertNotIn(client.location, rendered)
+        self.assertNotIn("locator", rendered)
+        self.assertNotIn("output_root", rendered)
+        self.assertEqual(ai.verify(str(out), name)["status"], "complete")
+
+    def test_verify_for_review_projects_si_and_zero_bindings(self):
+        client = self.client(link_mode="linked_file")
+        client.relation["library"]["id"] = 0
+        client.relation["item"]["version"] = 0
+        client.relation["attachment"]["version"] = 0
+        plan = self.freeze(client, role="si")
+        self.apply(client, plan["plan_sha256"], role="si")
+        review = ai.verify_for_review(str(self.out), "pkg-001")
+        self.assertEqual(review["role"], "si")
+        self.assertEqual(review["library"], {"type": "user", "id": 0})
+        self.assertEqual(review["item"]["version"], 0)
+        self.assertEqual(review["attachment"]["version"], 0)
+
+    def test_verify_for_review_admission_errors_write_nothing(self):
+        before = tree_snapshot(self.root)
+        for output_root, name in (
+            ("relative-out", "pkg-001"),
+            (str(self.out), ".."),
+            (str(self.out), "bad/name"),
+            (str(self.out), ""),
+            ("\\\\server\\share\\out", "pkg-001"),
+            (None, "pkg-001"),
+            (12, "pkg-001"),
+            (str(self.out), None),
+        ):
+            with self.subTest(output_root=output_root, name=name):
+                failure = self.assert_failure(
+                    "usage_error", ai.verify_for_review, output_root, name
+                )
+                self.assertFalse(failure.partial)
+        self.assertEqual(tree_snapshot(self.root), before)
+
+    def test_verify_for_review_checks_root_before_any_package_probe(self):
+        # A missing or non-directory root is rejected by the local-volume gate
+        # before the package child path is probed and without calling lexists.
+        absent = self.root / "absent-out"
+        lexists_calls = []
+        stat_paths = []
+        real_lexists = os.path.lexists
+        real_directory_stat = ai._files._directory_stat
+
+        def lexists(path):
+            lexists_calls.append(str(path))
+            return real_lexists(path)
+
+        def directory_stat(path):
+            stat_paths.append(str(path))
+            return real_directory_stat(path)
+
+        def check(root):
+            with mock.patch.object(
+                ai.os.path, "lexists", side_effect=lexists
+            ), mock.patch.object(
+                ai._files, "_directory_stat", side_effect=directory_stat
+            ):
+                failure = self.assert_failure(
+                    "package_unverified",
+                    ai.verify_for_review,
+                    str(root),
+                    "pkg-001",
+                )
+            self.assertFalse(failure.partial)
+            self.assertEqual(lexists_calls, [])
+            self.assertNotIn(
+                os.path.normcase(self.canonical_package_path(root)),
+                [os.path.normcase(path) for path in stat_paths],
+            )
+
+        check(absent)
+        self.assertEqual(
+            ai.verify(str(absent), "pkg-001"),
+            {
+                "status": "incomplete",
+                "reason": "root_missing",
+                "plan_sha256": None,
+                "approval_sha256": None,
+                "package": {
+                    "path": self.canonical_package_path(absent),
+                    "identity": None,
+                },
+                "files": [],
+            },
+        )
+
+        lexists_calls.clear()
+        stat_paths.clear()
+        not_a_directory = self.root / "root-file.txt"
+        not_a_directory.write_bytes(b"x")
+        check(not_a_directory)
+
+    def test_verify_for_review_rejects_unsafe_root_before_audit(self):
+        # Simulates the volume/reparse rejection: the safe-root gate must fail
+        # before any audit or lexists probe of the root or package path.
+        lexists_calls = []
+        audit_calls = []
+        real_lexists = os.path.lexists
+
+        def lexists(path):
+            lexists_calls.append(str(path))
+            return real_lexists(path)
+
+        def reject(path, code):
+            raise ai.ImportFailure(code)
+
+        def audit(*args, **kwargs):
+            audit_calls.append((args, kwargs))
+            raise AssertionError("audit must not run for an unsafe root")
+
+        with mock.patch.object(
+            ai, "_verify_directory", side_effect=reject
+        ), mock.patch.object(
+            ai, "_audit_package", side_effect=audit
+        ), mock.patch.object(
+            ai.os.path, "lexists", side_effect=lexists
+        ):
+            failure = self.assert_failure(
+                "package_unverified",
+                ai.verify_for_review,
+                str(self.out),
+                "pkg-001",
+            )
+        self.assertFalse(failure.partial)
+        self.assertEqual(lexists_calls, [])
+        self.assertEqual(audit_calls, [])
+
+    def test_verify_for_review_checks_root_once_and_skips_root_lexists(self):
+        _, out, _, name, plan, _ = self.make_complete()
+        root_path = self.canonical_root(out)
+        package_path = self.canonical_package_path(out, name)
+        verified = []
+        lexists_paths = []
+        real_verify = ai._verify_directory
+        real_lexists = os.path.lexists
+
+        def verify_directory(path, code):
+            verified.append(str(path))
+            return real_verify(path, code)
+
+        def lexists(path):
+            lexists_paths.append(str(path))
+            return real_lexists(path)
+
+        with mock.patch.object(
+            ai, "_verify_directory", side_effect=verify_directory
+        ), mock.patch.object(
+            ai.os.path, "lexists", side_effect=lexists
+        ):
+            review = ai.verify_for_review(str(out), name)
+
+        self.assertEqual(review["plan_sha256"], plan["plan_sha256"])
+        self.assertEqual(
+            [os.path.normcase(path) for path in verified],
+            [os.path.normcase(root_path)],
+        )
+        self.assertEqual(
+            os.path.normcase(lexists_paths[0]), os.path.normcase(package_path)
+        )
+        self.assertNotIn(
+            os.path.normcase(root_path),
+            [os.path.normcase(path) for path in lexists_paths],
+        )
+        prefix = os.path.normcase(package_path) + os.sep
+        for path in lexists_paths:
+            normalized = os.path.normcase(path)
+            self.assertTrue(
+                normalized == os.path.normcase(package_path)
+                or normalized.startswith(prefix)
+            )
+
+    def test_verify_for_review_rejects_missing_or_incomplete_packages(self):
+        absent_root = self.root / "absent-out"
+        failure = self.assert_failure(
+            "package_unverified",
+            ai.verify_for_review,
+            str(absent_root),
+            "pkg-001",
+        )
+        self.assertFalse(failure.partial)
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(self.out), "pkg-001"
+        )
+
+        _, out, _, name, _, _ = self.make_complete()
+        package = out / name
+        (package / ai.RECEIPT_NAME).unlink()
+        self.assertEqual(ai.verify(str(out), name)["reason"], "receipt_missing")
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(out), name
+        )
+        self.assertEqual(ai.verify(str(out), name)["status"], "incomplete")
+
+        (package / ai.ATTACHMENT_DIR / "paper one.pdf").unlink()
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(out), name
+        )
+        (package / ai.INTENT_NAME).unlink()
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(out), name
+        )
+
+    def test_verify_for_review_rejects_tampered_packages(self):
+        _, out, _, name, _, _ = self.make_complete()
+        copy_path = out / name / ai.BACKUP_DIR / "paper one.pdf"
+        copy_path.write_bytes(b"changed")
+        before = tree_snapshot(out)
+        failure = self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(out), name
+        )
+        self.assertFalse(failure.partial)
+        self.assertEqual(tree_snapshot(out), before)
+
+        second = "pkg-noncanonical"
+        _, second_out, _, _, _, _ = self.make_complete(
+            name=second, output_name="out-noncanonical"
+        )
+        intent_path = second_out / second / ai.INTENT_NAME
+        intent_path.write_bytes(intent_path.read_bytes() + b" ")
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(second_out), second
+        )
+
+        third = "pkg-receipt"
+        _, third_out, _, _, _, _ = self.make_complete(
+            name=third, output_name="out-receipt-review"
+        )
+        receipt_path = third_out / third / ai.RECEIPT_NAME
+        receipt = json.loads(receipt_path.read_bytes())
+        receipt["status"] = "pending"
+        receipt_path.write_bytes(canonical(receipt))
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(third_out), third
+        )
+
+        fourth = "pkg-extra"
+        _, fourth_out, _, _, _, _ = self.make_complete(
+            name=fourth, output_name="out-extra-review"
+        )
+        (fourth_out / fourth / "extra.txt").write_bytes(b"extra")
+        self.assert_failure(
+            "package_unverified", ai.verify_for_review, str(fourth_out), fourth
+        )
+
+    def test_verify_for_review_rejects_unprojectable_plan_fields(self):
+        # These fields pass the path/name/digest audit and the record rebuild,
+        # so ``verify`` still reports ``complete``; the review projection is
+        # stricter about what it consumes.
+        mutations = [
+            ("api-version", lambda p: p["instance"].update({"api_version": 2})),
+            (
+                "api-version-type",
+                lambda p: p["instance"].update({"api_version": True}),
+            ),
+            ("host", lambda p: p["instance"].update({"host": "localhost"})),
+            ("host-type", lambda p: p["instance"].update({"host": 127})),
+            ("port-zero", lambda p: p["instance"].update({"port": 0})),
+            ("port-high", lambda p: p["instance"].update({"port": 65536})),
+            (
+                "server-id",
+                lambda p: p["instance"].update({"server_id": "bad id"}),
+            ),
+            ("instance-shape", lambda p: p.update({"instance": []})),
+            ("library-type", lambda p: p["library"].update({"type": "group"})),
+            ("library-id", lambda p: p["library"].update({"id": True})),
+            (
+                "library-id-negative",
+                lambda p: p["library"].update({"id": -1}),
+            ),
+            ("library-shape", lambda p: p.update({"library": []})),
+            ("item-key", lambda p: p["item"].update({"key": "bad key"})),
+            (
+                "attachment-key",
+                lambda p: p["attachment"].update({"key": "bad key"}),
+            ),
+            (
+                "attachment-key-equal",
+                lambda p: p["attachment"].update({"key": ITEM_KEY}),
+            ),
+            (
+                "parent-key",
+                lambda p: p["attachment"].update({"parent_key": "OTHERKEY"}),
+            ),
+        ]
+        for index, (label, mutate) in enumerate(mutations):
+            with self.subTest(label=label):
+                name = f"pkg-projection-{index}"
+                _, out, _, _, plan, _ = self.make_complete(
+                    name=name, output_name=f"out-projection-{index}"
+                )
+                digest = self.rewrite_plan(out, name, mutate)
+                self.assertNotEqual(digest, plan["plan_sha256"])
+                verification = ai.verify(str(out), name)
+                self.assertEqual(verification["status"], "complete")
+                self.assertEqual(verification["plan_sha256"], digest)
+
+                failure = self.assert_failure(
+                    "package_unverified", ai.verify_for_review, str(out), name
+                )
+                self.assertFalse(failure.partial)
+
+    def test_verify_for_review_maps_audit_invalid_plans_to_one_code(self):
+        # Fields the existing audit already validates keep their ``verify``
+        # classification while the review command reports one fixed code.
+        mutations = [
+            ("role", lambda p: p.update({"role": "manuscript"})),
+            ("role-type", lambda p: p.update({"role": []})),
+            ("item-version", lambda p: p["item"].update({"version": -1})),
+            (
+                "item-version-type",
+                lambda p: p["item"].update({"version": True}),
+            ),
+            (
+                "attachment-version",
+                lambda p: p["attachment"].update({"version": True}),
+            ),
+            (
+                "source-bytes",
+                lambda p: p["source"].update(
+                    {"bytes": ai.MAX_ATTACHMENT_BYTES + 1}
+                ),
+            ),
+            (
+                "source-bytes-type",
+                lambda p: p["source"].update({"bytes": True}),
+            ),
+            (
+                "source-sha",
+                lambda p: p["source"].update({"sha256": "0" * 63}),
+            ),
+            (
+                "link-mode",
+                lambda p: p["attachment"].update({"link_mode": "weblink"}),
+            ),
+            ("schema-version", lambda p: p.update({"schema_version": True})),
+            ("kind", lambda p: p.update({"kind": "other"})),
+        ]
+        for index, (label, mutate) in enumerate(mutations):
+            with self.subTest(label=label):
+                name = f"pkg-audit-{index}"
+                _, out, _, _, _, _ = self.make_complete(
+                    name=name, output_name=f"out-audit-{index}"
+                )
+                self.rewrite_plan(out, name, mutate)
+                verification = ai.verify(str(out), name)
+                self.assertEqual(verification["status"], "inconsistent")
+                self.assertEqual(verification["reason"], "intent_invalid")
+
+                failure = self.assert_failure(
+                    "package_unverified", ai.verify_for_review, str(out), name
+                )
+                self.assertFalse(failure.partial)
 
 
 if __name__ == "__main__":

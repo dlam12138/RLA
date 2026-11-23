@@ -2,7 +2,7 @@
 
 ## 状态
 
-公共实现涵盖本地合成清单、离线 CSL JSON、指定 Zotero 个人库条目的实时核对和附件副本导入。P0-WRITE 的固定合成网关另有隔离演练记录。 [P0-WRITE](docs/P0_PLAN.md#p0-write-隔离合成演练) · [离线 CSL 核对](docs/CSL_INTAKE.md) · [Zotero 接入](docs/ZOTERO_LOCAL.md)
+公共实现涵盖本地合成清单、离线 CSL JSON、指定 Zotero 个人库条目的实时核对、附件副本导入和离线文献核对单。P0-WRITE 的固定合成网关另有隔离演练记录。 [P0-WRITE](docs/P0_PLAN.md#p0-write-隔离合成演练) · [离线 CSL 核对](docs/CSL_INTAKE.md) · [Zotero 接入](docs/ZOTERO_LOCAL.md) · [离线文献核对单](docs/RECORD_REVIEW.md)
 
 ## 当前交付结构
 
@@ -67,6 +67,10 @@ flowchart LR
 
 `_zotero_local` 提供有界的个人库读取，固定走 IPv4 回环。`_zotero_cli` 接收调用者的范围和批准摘要。`_attachment_import` 将 Zotero 的 `/file` 位置与用户选定的本机路径匹配，使用独立文件摘要核对版本之外的字节变化。附件写操作统一经导入网关，目标限于调用者控制的新 RLA 包。`verify` 从磁盘检查意图、完成状态及三份副本，可独立运行。 [实现决定](docs/adr/0007-zotero-local-attachment-import.md) · [接口](docs/ZOTERO_LOCAL.md)
 
+## 离线文献核对单
+
+`_record_review` 复用 CSL 解码、字段展示及排他输出。它用原始字节摘要和索引定位一条记录。选定的附件包经 `_attachment_import` 离线核验，身份和版本取自同一次已对账的计划。调用者声明两类证据的对应，报告分别记录出处、导入时的关系和当次副本核验结果，交付到包外的本机目录。 [接口](docs/RECORD_REVIEW.md) · [ADR-0008](docs/adr/0008-offline-record-review.md)
+
 ## 产品架构扩展
 
 ~~~mermaid
@@ -104,7 +108,7 @@ flowchart LR
 | 组件 | 当前状态 | 规划职责与边界 |
 | --- | --- | --- |
 | 控制界面与编排 | 未创建 | 说明用户请求、精确计划、确认和执行状态 |
-| 领域契约 | 合成清单 v1、离线导出出处、Zotero 实例与附件导入计划 | 进一步定义笔记、任务和其他来源的校验规则。 |
+| 领域契约 | 合成清单 v1、离线导出出处、Zotero 实例与附件导入计划、单记录离线核对单 | 进一步定义笔记、任务和其他来源的校验规则。 |
 | 产品只读适配器 | 离线 CSL JSON 和 Zotero Local API | 按获准范围核验对象身份并保留字段出处。 |
 | 写入网关 | 单附件副本导入 | 核对批准、对象版本、租约和数据边界。 |
 | 目标适配器 | RLA 新附件包 | 其他目标只接受经网关批准的计划。 |

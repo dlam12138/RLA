@@ -37,6 +37,14 @@ intent and receipt records from the plan, and classifies the package as
 ``complete``, ``incomplete``, or ``inconsistent`` with per-file evidence.
 Correct bytes without a valid receipt are never reported as complete.
 
+``verify_for_review`` shares that single read-only audit and, only when it
+reports ``complete``, projects the persisted plan fields a reviewer consumes.
+It validates the selected output root as a local directory before probing
+anything below it, so a reparse-point ancestor or remote volume is rejected
+without touching the package path. It neither reopens the intent record nor
+reads the original source. Every other outcome raises
+``ImportFailure("package_unverified")``.
+
 Paths and files
 ---------------
 
@@ -88,6 +96,8 @@ Failure codes (``ImportFailure.code``)
                      reserved package.
 ``plan_changed``     The approval differs from the rebuilt plan, or a version,
                      locator, or source identity no longer matches the plan.
+``package_unverified``  The package is incomplete or inconsistent, or a verified
+                     plan field cannot be projected.
 
 ``ImportFailure.partial`` defaults to false and is true only for an ``apply``
 failure after this call reserved the new package.
@@ -1340,36 +1350,56 @@ def _evidence(kind: str, path: str, expected: dict, observed: dict) -> dict:
     }
 
 
-def verify(output_root: str, name: str) -> dict:
-    """Audit one package from disk without writing or contacting any service."""
+@dataclasses.dataclass(frozen=True)
+class _Audit:
+    """The outcome of one read-only package audit."""
 
-    root_path = _normalize_absolute(output_root, allow_root=True, code="usage_error")
-    package_name = _child(name, "usage_error")
+    status: str
+    reason: str | None
+    plan: dict | None
+    plan_sha256: str | None
+    identity: dict | None
+    files: list[dict]
+
+
+def _audit_package(
+    root_path: str, package_name: str, root_info: os.stat_result | None = None
+) -> _Audit:
+    """Audit one package from disk without writing or contacting any service.
+
+    ``root_info`` is a root identity the caller already verified with
+    ``_verify_directory``. Supplying it skips the root existence probe and
+    duplicate ancestor/volume checks, so an unsafe root is rejected before any
+    path below it is touched.
+    """
+
     package_path = _path_module().join(root_path, package_name)
 
     def result(
         status: str,
         reason: str | None,
         *,
+        plan: dict | None = None,
         plan_sha256: str | None = None,
         identity: dict | None = None,
         files: list[dict] | None = None,
-    ) -> dict:
-        return {
-            "status": status,
-            "reason": reason,
-            "plan_sha256": plan_sha256,
-            "approval_sha256": plan_sha256,
-            "package": {"path": package_path, "identity": identity},
-            "files": [] if files is None else files,
-        }
+    ) -> _Audit:
+        return _Audit(
+            status=status,
+            reason=reason,
+            plan=plan,
+            plan_sha256=plan_sha256,
+            identity=identity,
+            files=[] if files is None else files,
+        )
 
-    if not os.path.lexists(root_path):
-        return result("incomplete", "root_missing")
-    try:
-        root_info = _verify_directory(root_path, "output_error")
-    except ImportFailure:
-        return result("inconsistent", "root_invalid")
+    if root_info is None:
+        if not os.path.lexists(root_path):
+            return result("incomplete", "root_missing")
+        try:
+            root_info = _verify_directory(root_path, "output_error")
+        except ImportFailure:
+            return result("inconsistent", "root_invalid")
 
     if not os.path.lexists(package_path):
         return result("incomplete", "package_missing")
@@ -1408,7 +1438,7 @@ def verify(output_root: str, name: str) -> dict:
         return result("inconsistent", "intent_invalid", identity=identity)
     plan_sha256 = _digest(_canonical(plan))
 
-    def final(status: str, reason: str | None, found: list[dict]) -> dict:
+    def final(status: str, reason: str | None, found: list[dict]) -> _Audit:
         return result(
             status, reason, plan_sha256=plan_sha256, identity=identity, files=found
         )
@@ -1487,4 +1517,125 @@ def verify(output_root: str, name: str) -> dict:
         )
     ):
         return final("inconsistent", "receipt_invalid", files)
-    return final("complete", None, files)
+    return result(
+        "complete",
+        None,
+        plan=plan,
+        plan_sha256=plan_sha256,
+        identity=identity,
+        files=files,
+    )
+
+
+def verify(output_root: str, name: str) -> dict:
+    """Audit one package from disk without writing or contacting any service."""
+
+    root_path = _normalize_absolute(output_root, allow_root=True, code="usage_error")
+    package_name = _child(name, "usage_error")
+    audit = _audit_package(root_path, package_name)
+    return {
+        "status": audit.status,
+        "reason": audit.reason,
+        "plan_sha256": audit.plan_sha256,
+        "approval_sha256": audit.plan_sha256,
+        "package": {
+            "path": _path_module().join(root_path, package_name),
+            "identity": audit.identity,
+        },
+        "files": audit.files,
+    }
+
+
+def _review_projection(
+    plan: dict, package_path: str, package_name: str, plan_sha256: str
+) -> dict:
+    """Validate and project only the verified plan fields a reviewer needs."""
+
+    code = "package_unverified"
+    instance = plan.get("instance")
+    library = plan.get("library")
+    item = plan.get("item")
+    attachment = plan.get("attachment")
+    source = plan.get("source")
+    if not all(
+        isinstance(value, dict)
+        for value in (instance, library, item, attachment, source)
+    ):
+        raise ImportFailure(code)
+
+    if _uint(instance.get("api_version"), code) != API_VERSION:
+        raise ImportFailure(code)
+    host = instance.get("host")
+    if not isinstance(host, str) or host != LOOPBACK_HOST:
+        raise ImportFailure(code)
+    port = _uint(instance.get("port"), code)
+    if not 1 <= port <= 65535:
+        raise ImportFailure(code)
+    server_id = _key(instance.get("server_id"), code)
+
+    if library.get("type") != "user":
+        raise ImportFailure(code)
+    library_id = _uint(library.get("id"), code)
+
+    item_key = _key(item.get("key"), code)
+    item_version = _uint(item.get("version"), code)
+    attachment_key = _key(attachment.get("key"), code)
+    parent_key = _key(attachment.get("parent_key"), code)
+    attachment_version = _uint(attachment.get("version"), code)
+    if parent_key != item_key or attachment_key == item_key:
+        raise ImportFailure(code)
+
+    role = plan.get("role")
+    if not isinstance(role, str) or role not in ROLES:
+        raise ImportFailure(code)
+    source_bytes = _uint(source.get("bytes"), code)
+    if source_bytes > MAX_ATTACHMENT_BYTES:
+        raise ImportFailure(code)
+    source_sha256 = _hex(source.get("sha256"), code)
+
+    return {
+        "package": {"name": package_name, "path": package_path},
+        "plan_sha256": plan_sha256,
+        "instance": {"server_id": server_id},
+        "library": {"type": "user", "id": library_id},
+        "item": {"key": item_key, "version": item_version},
+        "attachment": {
+            "key": attachment_key,
+            "parent_key": parent_key,
+            "version": attachment_version,
+        },
+        "role": role,
+        "source": {"bytes": source_bytes, "sha256": source_sha256},
+    }
+
+
+def verify_for_review(output_root: str, name: str) -> dict:
+    """Project one fully verified package without reopening or reading inputs.
+
+    The selected root is checked as a local directory before any path below it
+    is probed, so a reparse-point ancestor or remote volume fails before the
+    package path is touched. A single read-only audit then returns the plan
+    whose intent bytes it verified; this function never re-reads the intent
+    record and never opens the original source file. Argument faults raise
+    ``usage_error``; every incomplete, inconsistent, or unprojectable package
+    raises ``package_unverified``.
+    """
+
+    root_path = _normalize_absolute(output_root, allow_root=True, code="usage_error")
+    package_name = _child(name, "usage_error")
+    try:
+        root_info = _verify_directory(root_path, "package_unverified")
+    except ImportFailure:
+        raise ImportFailure("package_unverified") from None
+    try:
+        audit = _audit_package(root_path, package_name, root_info=root_info)
+    except ImportFailure:
+        raise ImportFailure("package_unverified") from None
+    if audit.status != "complete" or audit.plan is None or audit.plan_sha256 is None:
+        raise ImportFailure("package_unverified")
+    return _review_projection(
+        audit.plan,
+        _path_module().join(root_path, package_name),
+        package_name,
+        audit.plan_sha256,
+    )

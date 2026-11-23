@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对及附件导入。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入，以及单记录离线文献核对单。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -62,3 +62,11 @@ python -m rla zotero verify --output-root ROOT --name NAME
 ~~~
 
 入口仅连接 IPv4 回环上的 Zotero 10 Local API，限定到个人库的指定键。`plan` 校验附属关系、本机文件和新目标并输出精确计划。`import` 接收经审阅的计划摘要并新增附件包。`verify` 只读取目标包和本机证据，可在关闭 Zotero 后运行。用法、路径约束和输出契约见 [Zotero 本机接入与附件导入](docs/ZOTERO_LOCAL.md)。
+
+## 离线文献核对单
+
+~~~text
+python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --record INDEX --output REPORT [--package-root ROOT --package NAME [--package NAME]]
+~~~
+
+用原始导出 SHA-256 和零基索引选定一条 CSL 记录，在同一可信本机目录排他创建 Markdown。可附上一至两份原位通过核验的附件包。调用者声明 CSL 与附件包的对应，报告记录各自的出处。退出码 `0` 表示交付成功，`2` 表示用法错误，`3` 表示输入或包核验失败，`4` 表示输出失败。 [使用步骤与结果契约](docs/RECORD_REVIEW.md)

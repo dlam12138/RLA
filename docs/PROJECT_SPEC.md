@@ -33,6 +33,8 @@ P0-INTEGRATION 选择离线核对一份 Zotero CSL JSON 导出，在 Vault 外�
 
 Zotero 本机接入支持按明确键核对个人库的父条目和附件。一次附件导入绑定实例、条目版本、原件摘要与新目标。用户确认该计划后，RLA 排他创建本机附件包，将源关系、执行意图、附件副本、备份和恢复记录保存在本地。 [导入命令](ZOTERO_LOCAL.md) · [ADR-0007](adr/0007-zotero-local-attachment-import.md)
 
+离线文献核对单让用户选定一条 CSL 记录及最多两份已有附件包，核对字节摘要、记录位置、导入关系及当前副本。调用者声明记录与包的对应，RLA 在 Vault 外生成可审阅的报告。 [核对单契约](RECORD_REVIEW.md) · [ADR-0008](adr/0008-offline-record-review.md)
+
 ## 产品原则
 
 - 用户保有资料、笔记和最终决定权。

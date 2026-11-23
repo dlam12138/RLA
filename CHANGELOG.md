@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 开发版本 `0.0.0.dev4` 新增 `review-record`。用导出 SHA-256 和索引锁定一条 CSL 记录，可附上最多两份经离线复核的附件包，并在 Vault 外排他创建 Markdown 核对单。 [使用指南](docs/RECORD_REVIEW.md)
 - 新增 Zotero 合成协议回放入口，从指定 SHA-256 的 wheel 离线安装并核对存储 PDF、较大补充材料及编码文件名的链接附件。 [复跑命令](CONTRIBUTING.md#zotero-合成协议回放)
 - 开发版本 `0.0.0.dev3` 接入 Zotero 10 Local API。核验个人库中指定的文献和附件，按获批的精确计划在 RLA 本机目录新增附件副本、备份和恢复件，提供独立核验命令。 [命令接口](API.md#zotero-本机库与附件导入) · [导入契约](docs/ZOTERO_LOCAL.md)
 - 开发版本 `0.0.0.dev2` 提供公共命令 `python -m rla csl-report`。Markdown 报告升级到 `rla-csl-intake-v2`，报告头记录原始导出 SHA-256，空导出也可追溯。 [命令行接口](API.md#离线-csl-json-核对) · [CSL 契约](docs/CSL_INTAKE.md)

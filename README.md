@@ -1,6 +1,6 @@
 # Research Library Automation（RLA）
 
-RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。现有命令能核对本地合成清单和 CSL JSON 导出，也能连接本机 Zotero 10 的个人库，核对指定文献及其附件。用户确认导入计划后，RLA 将指定附件复制到新目录并核验结果。正式项目根为 `E:\RLA`。
+RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研究任务。现有命令能核对本地合成清单和 CSL JSON 导出，也能连接本机 Zotero 10 的个人库，核对指定文献及其附件。用户确认导入计划后，RLA 将指定附件复制到新目录并核验结果。已导入的附件包可与选定书目记录一起生成离线核对单。正式项目根为 `E:\RLA`。
 
 ## 当前状态
 
@@ -12,6 +12,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P0-WRITE 的内部合成网关已通过本地离线验收及首轮隔离演练。演练验证了备份恢复、排他创建合成新版本和独立回读对账。 [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 - P0-INTEGRATION 提供 `csl-report`，在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [手写夹具示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
 - `0.0.0.dev3` 提供 Zotero 实时只读核对及附件副本导入。导入保存备份、恢复件和执行证据。 [本机 wheel](dist/rla-0.0.0.dev3-py3-none-any.whl) · [安装与用法](docs/ZOTERO_LOCAL.md) · [验收范围](docs/P0_PLAN.md#zotero-本机接入与附件导入)
+- `0.0.0.dev4` 提供单记录离线文献核对单，已通过 Windows x64 本地离线验收。 [本机 wheel](dist/rla-0.0.0.dev4-py3-none-any.whl) · [命令指南](docs/RECORD_REVIEW.md) · [验收记录](docs/P0_PLAN.md#离线文献核对单)
 
 ## 从项目根开始
 
@@ -46,6 +47,10 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 ~~~
 
 在 Zotero 选择个人库中的文件附件，按指南取得父条目键、附件键和本机文件。运行 `zotero plan` 审阅副本位置与 SHA-256，确认后用 `zotero import --approve` 提交，最后用 `zotero verify` 核对。 [选取文件和完整命令](docs/ZOTERO_LOCAL.md)
+
+## 生成离线文献核对单
+
+从 CSL 报告取得导出摘要和记录索引，用 dev4 的 `review-record` 为这条文献生成一份新 Markdown。可附上已经导入的 PDF 和补充材料包。命令在离线核对后记录 CSL 出处、调用者指定的对应关系及副本完整性。 [命令示例与退出码](docs/RECORD_REVIEW.md)
 
 ## 文档导航
 

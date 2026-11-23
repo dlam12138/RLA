@@ -2,17 +2,17 @@
 
 ## 总体状态
 
-**dev3 已交付指定 Zotero 文献核对和单附件导入。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与 Windows 托管验收及 P0-WRITE 合成验收均有证据。P0-INTEGRATION 的 Zotero 工作流连接个人库，向 RLA 本机目录新增附件副本。实际用户库试用、应用写入和部署各有自己的验收范围。 [本机接入与附件验收](#zotero-本机接入与附件导入) · [下一阶段条件](#剩余依赖与验收条件)
+**P0-INTEGRATION 推进到 dev4 离线文献核对单。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地与 Windows 托管验收及 P0-WRITE 合成验收均有证据。dev3 的 Zotero 工作流核对个人库中的指定对象，并向 RLA 本机目录新增附件副本。dev4 将一条 CSL 记录及可选的既有附件包组成 Vault 外的核对单。 [本机接入与附件验收](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) · [下一阶段条件](#剩余依赖与验收条件)
 
 | 编号 | 工作 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- |
 | P0-DOC | 根指令、入口、规格、架构、贡献指南、兼容性、参考索引与 ADR 基线 | 用户确认根目录与只读参考边界 | 文档职责一致；检查参考树以外全部根 Markdown 的本地链接与标题片段；核对 37 项基线；tester 和 reviewer 各自记录结论 | 已完成（2026-11-17）；tester 检查通过，reviewer 问题关闭，主 Agent 最终检查通过 |
 | P0-ENV | 决定首个验收场景的工程环境、依赖策略、入口与交付形态，并验证实际环境 | P0-DOC；首验方向确认 | 目标解释器、隔离环境、哈希依赖重建、pip check 与本地 wheel 有证据；独立环境安装/导入由 tester 验收，reviewer 独立复核 | 已完成；独立工程验收、文档核验与 reviewer 复核通过 |
-| P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 已审定首验合成 v1、CSL 出处、合成附件与笔记快照、指定 Zotero 对象和单附件导入计划的契约。笔记、任务及其他应用接口继续按阶段决策。 [导入计划](ZOTERO_LOCAL.md#预览导入与核对结果) |
+| P0-CONTRACT | 审查并决定领域模型、字段所有权、外部接口和数据契约 | P0-ENV；参考材料逐项核验；迁移/兼容差异调查 | 每个公共对象有来源、所有权、版本策略和验证规则；Proposed/Accepted 明确分开 | 已审定首验合成 v1、CSL 出处、合成附件与笔记快照、指定 Zotero 对象、单附件导入计划和离线文献核对单的契约。笔记、任务及其他应用接口继续按阶段决策。 [导入计划](ZOTERO_LOCAL.md#预览导入与核对结果) · [核对单契约](RECORD_REVIEW.md) |
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
 | P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | 本地离线与 Windows x64 托管验收通过。dev2 托管运行的 193 项测试全部通过，零跳过。 [dev2 运行证据](#dev2-托管验收2026-11-21) |
 | P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；合成方案；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 本地离线 wheel 验收、独立静态复审及首轮隔离合成演练通过（2026-11-21）。 [演练结果](#首轮独立演练结果) |
-| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 离线 CSL 核对、合成恢复组合和 Zotero 本机库限定接入按隔离证据记录。附件导入范围为新建 RLA 本机包。 [离线交付](#离线交付与组合验收) · [本机接入与附件](#zotero-本机接入与附件导入) |
+| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 离线 CSL 核对、合成恢复组合与 Zotero 本机接入已有隔离证据。dev4 单记录核对单通过 Windows x64 离线验收。 [离线交付](#离线交付与组合验收) · [本机接入与附件](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) |
 
 ## Git 协作与仓库范围
 
@@ -272,11 +272,23 @@ tester 在名称含中文和空格的新目录解压 ZIP，按包内说明用 Wi
 
 独立核验器首轮使用了旧的日志字段，修正后对同一批原始记录复核，958 项检查全部通过。主 Agent 重新计算三份计划及九份副本的 SHA-256，并核对所装 wheel 摘要和日常 Zotero 进程身份。 [独立复核记录](../.tools/p0-zotero-native-20261123/tester/acceptance/native-20261123T061048Z-4d1eb435684f-recheck/acceptance.json)
 
+### 离线文献核对单
+
+dev4 提供 `review-record`，用导出原始字节 SHA-256 和零基索引定位一条记录。用户可附上一至两份已经导入的附件包。结果注明调用者声明的 CSL 对应关系、包保存的导入时对象关系和这次离线回读的副本摘要。报告在 Vault 外的可信目录排他创建。 [契约和用法](RECORD_REVIEW.md) · [ADR-0008](adr/0008-offline-record-review.md) · [planner 记录](lody://session/892e3f4a-9793-40f4-bdfb-ec9532df6f6a?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
+- 2026-11-23 07:35:47–07:36:59 UTC，tester 用 Windows x64 和 CPython 3.14.10 运行本地离线验收。9 条子命令均退出 `0`，根测试发现 391 项，384 项通过，7 项因本机文件符号链接权限（WinError 1314）跳过。主 Agent 核对 ZIP 和 RECORD、安装来源及 13 个模块的源码、wheel 和安装字节。开发 wheel 为 51,433 字节，SHA-256 为 `3534eb080be860cdfaa5fcd4862cb5a437179d2593c2fc054a4d971680726fb7`。 [验收摘要](../.tools/verify-p0-test-20261123T073547Z-9d42477cc024/summary.json) · [命令账本](../.tools/verify-p0-test-20261123T073547Z-9d42477cc024/logs/commands.jsonl) · [根测试原始输出](../.tools/verify-p0-test-20261123T073547Z-9d42477cc024/logs/unittest.stderr.txt)
+- tester 用同一 wheel 回放 Zotero 协议，133 项检查、21 次子命令和 61 条回环请求得到预期结果。公共命令探针的零包 39 项及双包 16 项检查通过，覆盖摘要失配、索引越界、既有输出、重复包名和包内文件摘要。两次首轮探针的零包声明和重复包名退出码断言按契约修正，原始结果保留在本机。 [dev4 回放](../.tools/tester-dev4-zotero-replay-20261123T073716Z/evidence/replay-report.json) · [独立 tester 汇总](../.tools/tester-dev4-acceptance-20261123T073546Z/acceptance.json)
+- 主 Agent 用已交付的 dev3 wheel 生成合成附件包，回放 133 项检查通过。随后用本次安装的 dev4 wheel 和原位的 PDF、SI 包复核两条同 DOI 记录中的一条。两次核对单逐字节相同，导出重排和既有目标按预期被拒绝。审计钩子禁止套接字和打开合成原件。对账前后导出、既有报告、包和原件的摘要一致。dev3 与 dev4 的 CSL 报告及 `zotero verify` 输出逐字节相同。模拟输出短写时退出 `4` 并报告 `partial_output_possible`。本机交付 wheel 的大小和摘要与验收件一致。 [dev3 回放](../.tools/p0-dev4-dev3-replay-3581c7cd17ab/evidence/replay-report.json) · [双版本运行记录](../.tools/p0-dev4-dev3-replay-3581c7cd17ab/dev4-review/interop.json) · [合成核对单](../.tools/p0-dev4-dev3-replay-3581c7cd17ab/dev4-review/review.md) · [短写验证](../.tools/p0-dev4-dev3-replay-3581c7cd17ab/dev4-review/short-write.json) · [本机 wheel](../dist/rla-0.0.0.dev4-py3-none-any.whl)
+
+交付代码为 `pyproject.toml`、`src/rla/__init__.py`、`src/rla/__main__.py`、`src/rla/_attachment_import.py`、`src/rla/_csl_intake.py` 和 `src/rla/_record_review.py`。根测试更新 `tests/test_attachment_import.py`、`tests/test_audit.py`，新增 `tests/test_record_review.py`。文档更新包括 `AGENTS.md`、`API.md`、`ARCHITECTURE.md`、`CHANGELOG.md`、`README.md`、`docs/P0_PLAN.md`、`docs/PROJECT_SPEC.md`、`docs/RECORD_REVIEW.md`、`docs/adr/0008-offline-record-review.md` 和 `docs/adr/README.md`。
+
+reviewer 独立审查了实现和文档，指出状态表应与 dev4 的实际验收证据对齐。补齐账本和本机交付记录后，reviewer 对照原始结果关闭该问题。真实资料试用、Vault 集成及 dev4 托管验收待按各自范围验证。 [独立审查与复核](lody://session/27027eac-e1cd-4977-90bc-c82c841b914e?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+
 ### 剩余依赖与验收条件
 
 | 工作 | 启动所需信息 | 通过条件 |
 | --- | --- | --- |
-| 用真实导出试用离线报告 | 用户指定获准读取的导出、可信根及 Vault 外的新报告名 | 核对授权范围、输入摘要和字段报告。用户复核观察结果。 |
+| 用真实导出试用离线报告及文献核对单 | 用户指定获准读取的导出、可信根及 Vault 外的新报告名。组合核对另需记录索引和所选附件包。 | 核对授权范围、输入摘要和字段报告。带包核对时逐项核对导入出处与当前副本。用户复核观察结果和对应关系。 |
 | 用户个人库与本机附件试用 | 选定 Zotero 10 实例、个人库父条目与附件键、本机原件和 RLA 输出目录 | 走公共入口逐项核对关系及文件摘要。用户确认单份计划后新增副本并独立核验。 |
 | Obsidian 生成目录与附件发布 | 用户指定应用版本、Vault、生成目录所有者、附件唯一执行者、备份及恢复位置 | 在隔离应用中验证保留手写与原件、排他创建、外部编辑与同步、恢复及独立回读。正式执行需取得冻结计划确认。 |
 | 插件、任务和部署 | 选定具体工作流、插件与版本、任务权限、部署目标和更新方式 | 以隔离运行记录核验权限、状态及回退。发布、安装、权限扩大和生产操作按具体范围授权。 |

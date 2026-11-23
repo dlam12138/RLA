@@ -57,6 +57,12 @@ _REVIEW = "review"
 _NOT_PROVIDED_TEXT = "未提供"
 _NEEDS_REVIEW_TEXT = "需复核"
 _UNKNOWN_TEXT = "未知（未核查）"
+_UNCHECKED_LABELS = (
+    "实时条目身份",
+    "对象版本",
+    "附件关联",
+    "附件字节可用性",
+)
 
 
 class _InvalidExport(Exception):
@@ -319,6 +325,25 @@ def _group_lines(observations: list[dict[str, tuple[str, Any]]]) -> list[str]:
     return lines
 
 
+def record_lines(
+    index: int, digest: str, observation: dict[str, tuple[str, Any]]
+) -> list[str]:
+    """Render one record block shared by the CSL report and review sheet."""
+
+    lines = [
+        f"### 记录 {index}",
+        "",
+        f"    sha256={digest} index={index}",
+    ]
+    for key, label in _RECORD_FIELDS:
+        state, value = observation[key]
+        lines.append(f"    {label} = {_display(state, value, key)}")
+    lines.extend(
+        f"    {label} = {_UNKNOWN_TEXT}" for label in _UNCHECKED_LABELS
+    )
+    return lines
+
+
 def render_report(data: bytes, records: list[dict[str, Any]]) -> bytes:
     """Render one deterministic Markdown report from the original bytes."""
 
@@ -339,16 +364,7 @@ def render_report(data: bytes, records: list[dict[str, Any]]) -> bytes:
     lines.extend(["", "## 记录", ""])
 
     for index, observation in enumerate(observations):
-        lines.append(f"### 记录 {index}")
-        lines.append("")
-        lines.append(f"    sha256={digest} index={index}")
-        for key, label in _RECORD_FIELDS:
-            state, value = observation[key]
-            lines.append(f"    {label} = {_display(state, value, key)}")
-        lines.append(f"    实时条目身份 = {_UNKNOWN_TEXT}")
-        lines.append(f"    对象版本 = {_UNKNOWN_TEXT}")
-        lines.append(f"    附件关联 = {_UNKNOWN_TEXT}")
-        lines.append(f"    附件字节可用性 = {_UNKNOWN_TEXT}")
+        lines.extend(record_lines(index, digest, observation))
         lines.append("")
 
     lines.append(END_LINE)

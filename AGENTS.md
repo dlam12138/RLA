@@ -3,7 +3,7 @@
 ## 目标与范围
 
 - 正式项目根为 `E:\RLA`。从该目录开始工作；不要把嵌套的参考项目当作根项目。
-- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现覆盖本地合成清单核对、显式 CSL JSON 导出报告、Zotero 10 个人库限定读取和向 RLA 本机目录导入一份附件副本。固定合成对象使用独立的内部演练网关。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [ADR-0005](docs/adr/0005-offline-integration-intake.md) · [ADR-0007](docs/adr/0007-zotero-local-attachment-import.md)
+- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现覆盖本地合成清单核对、显式 CSL JSON 导出报告、Zotero 10 个人库限定读取、向 RLA 本机目录导入一份附件副本，以及组合已有离线证据的文献核对单。固定合成对象使用独立的内部演练网关。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [ADR-0005](docs/adr/0005-offline-integration-intake.md) · [ADR-0007](docs/adr/0007-zotero-local-attachment-import.md) · [ADR-0008](docs/adr/0008-offline-record-review.md)
 - 当前授权范围由用户任务决定。不得把未来计划、参考材料或本地工具可用性视为实现或操作授权。
 
 ## 当前事实与环境

@@ -21,5 +21,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0005：离线文献导出接入评估](0005-offline-integration-intake.md) | 导出文件、字段归属、访问范围和集成验收门槛 | Accepted（显式单份离线导出和 Vault 外报告） |
 | [0006：合成资料预览与恢复组合](0006-synthetic-review-composition.md) | 导出观察、显式附件样本、生成笔记预览与现有网关的组合 | Accepted（内部合成组合验收） |
 | [0007 Zotero 本机接入与附件副本导入](0007-zotero-local-attachment-import.md) | 个人库限定读取、附件来源和新增本机副本的提交与对账 | Accepted（Zotero Local API 及 RLA 新目录范围） |
+| [0008 离线文献核对单](0008-offline-record-review.md) | CSL 记录定位与已有附件包的离线组合核验 | Accepted（单记录及最多两份包，报告位于 Vault 外） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。各应用组合的支持范围及数据存储、可执行 Schema、插件和部署方案仍待决定。 [隔离导出证据](../P0_PLAN.md#隔离-zotero-导出验收)
