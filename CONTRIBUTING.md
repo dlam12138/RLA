@@ -79,7 +79,7 @@ $rlaReplayArgs = @(
 & $rlaBasePython @rlaReplayArgs
 ~~~
 
-入口在新工作目录离线安装指定 wheel，使用动态回环端口和自建合成附件。`evidence/replay-report.json` 保存安装来源、命令输出、HTTP 请求和合成文件摘要，旁边的 `.sha256` 文件可核对报告字节。退出 `0` 表示通过，`1` 表示检查失败，`2` 表示参数用法有误，`3` 表示工作目录已存在、wheel 摘要不符等前置条件失败。干净检出可用同一入口，所需 wheel 与解释器由调用者提供。 [原生应用实连条件](docs/P0_PLAN.md#原生-windows-zotero-验收条件)
+入口在新工作目录离线安装指定 wheel，使用动态回环端口和自建合成附件。`evidence/replay-report.json` 保存安装来源、命令输出、HTTP 请求和合成文件摘要，旁边的 `.sha256` 文件可核对报告字节。退出 `0` 表示通过，`1` 表示检查失败，`2` 表示参数用法有误，`3` 表示工作目录已存在、wheel 摘要不符等前置条件失败。干净检出可用同一入口，所需 wheel 与解释器由调用者提供。 [原生应用实连验收](docs/P0_PLAN.md#原生-windows-zotero-实连验收)
 
 ## GitHub Actions 托管验收
 

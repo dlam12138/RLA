@@ -242,7 +242,7 @@ tester 用已安装的 wheel 在项目外的临时目录重放隔离 Zotero 的�
 
 主 Agent 在隔离的 Zotero 10.0.8 Linux x64 实例旁使用 CPython 3.14.10 离线安装同一 wheel。50 项 Linux 附件测试全部通过。21 次公共命令调用均符合预期，三份附件实际完成计划、导入与独立核对，含 `#` 的链接文件经 Zotero 实际返回的 `%23` 位置通过核验。主 Agent 回读每份合成原件和三份副本，大小与 SHA-256 逐项一致。关闭 Local API 后，离线 `verify` 仍确认已完成的包。 [实连结果](../.tools/p0-zotero-live-20261121/work/wheel-final-2/result.json) · [命令账本](../.tools/p0-zotero-live-20261121/work/wheel-final-2/cli-ledger.json) · [Linux 测试日志](../.tools/p0-zotero-live-20261121/work/wheel-final-2/linux-attachment-tests.log) · [编码位置样本](../.tools/p0-zotero-live-20261121/work/wheel-final-2/http-linked-file.json)
 
-本机交付使用上述同一 wheel，复制后复核大小和 SHA-256。独立审查确认编码文件名修复和包目录保留期间的排他约定。实际个人库、原生 Windows Zotero 与 dev3 托管 CI 待单独验收。 [安装包](../dist/rla-0.0.0.dev3-py3-none-any.whl) · [使用指南](ZOTERO_LOCAL.md) · [独立复审](lody://session/972f3102-8f56-4f03-97d1-1b98f5342d87?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
+本机交付使用上述同一 wheel，复制后复核大小和 SHA-256。独立审查确认编码文件名修复和包目录保留期间的排他约定。原生 Windows Zotero 的合成库实连已通过，实际用户库试用与 dev3 托管 CI 待单独验收。 [原生 Windows 实连](#原生-windows-zotero-实连验收) · [安装包](../dist/rla-0.0.0.dev3-py3-none-any.whl) · [使用指南](ZOTERO_LOCAL.md) · [独立复审](lody://session/972f3102-8f56-4f03-97d1-1b98f5342d87?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 
 ### 可复跑的 Zotero 合成验收
 
@@ -258,11 +258,19 @@ Windows 首轮前置检查确认错误的 wheel 摘要与已有工作目录均�
 
 tester 在名称含中文和空格的新目录解压 ZIP，按包内说明用 Windows x64、CPython 3.14.10 执行回放，并另建 venv 离线安装 wheel。回放退出 `0`，133 项检查通过，记录 21 次子命令与 61 次回环请求。独立交付验收的 72 项断言通过，包含安装来源与 `direct_url.json` 摘要、解压文件与 ZIP 的摘要、三份原件与各自三份副本。首次解包检查误判了 ZIP 成员的权限字段，修正 tester 检查后在新目录完成验收。reviewer 独立核对交付说明及项目入口，主 Agent 回读原始报告并核对 12 份合成文件的大小和 SHA-256。 [独立交付验收](../.tools/rla-dev3-offline-delivery-20261122/tester/acceptance.json)
 
-### 原生 Windows Zotero 验收条件
+### 原生 Windows Zotero 实连验收
 
-2026-11-22 本机查询返回 Windows `CoreCountrySpecific` 24H2（build 26100）。本机命令、默认可执行文件和当前账户的包清单均未发现 Windows Sandbox，已连接的机器也没有可用的隔离 Windows 来宾。微软的 Windows Sandbox 支持范围排除家庭版。原生实连仍待具备条件的 Windows x64 来宾。 [Windows Sandbox 支持范围](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-sandbox/windows-sandbox-overview)
+2026-11-22 查询确认本机为 Windows `CoreCountrySpecific` 24H2（build 26100）。当时计划在独立来宾中运行合成库。本机为家庭版，Windows Sandbox 需要受支持的版本，已连接的机器也没有可用的 Windows 来宾。 [Windows Sandbox 支持范围](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/)
 
-在临时来宾中准备 Zotero 10.0.8 Windows x64、本机安装包和合成附件。确认外部网络隔离、来宾内回环可用，记录应用版本、实际 profile 与数据目录。用同一 dev3 wheel 核对存储 PDF、补充材料和含 `#` 的链接附件。留存 `/file` 实际响应、冻结计划、批准摘要与四份文件的核对结果。错批、版本漂移或已有目标须拒绝提交，应用退出后 `verify` 须仍可独立确认已完成的包。 [Windows Sandbox 配置](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) · [Zotero ZIP 说明](https://www.zotero.org/support/kb/portable_zotero) · [导入流程](ZOTERO_LOCAL.md#预览导入与核对结果)
+2026-11-23 在同一台 Windows 电脑上用已验收的 dev3 wheel 探测正在运行的 Zotero 10.0.8。回环端口 `23119` 的监听进程是本机安装的 Zotero。公共命令 `zotero probe` 退出 `0`，确认 API v3 与实例 ID 存在。该次请求仅访问 `GET /api/`。 [探测记录](../.tools/zotero-native-probe-20261123T053015Z-62ea585a/probe.json) · [进程核验](../.tools/zotero-native-probe-20261123T053015Z-62ea585a/process.json)
+
+同日在 Windows 11 家庭版 24H2 x64 上，以本机安装的 Zotero 10.0.8（build `20261106171835`）程序副本新建合成库。测试使用独立的 profile、数据目录和 Windows AppData 命名空间。应用报告了实际目录、已关闭自动同步、已跳过 Office 安装及 `networkOffline=false`。测试进程独占回环端口 `11053`，日常 Zotero 的 PID、可执行路径和启动时间在四次核对中一致。 [运行结果](../.tools/p0-zotero-native-20261123/runs/native-20261123T061048Z-4d1eb435684f/result.json) · [进程核对](../.tools/p0-zotero-native-20261123/tester/logs/native-20261123T061048Z-4d1eb435684f/runner.json)
+
+使用 CPython 3.14.10 在新 venv 中离线安装同一 dev3 wheel。存储 PDF、1,248,000 字节的补充材料和含中文、空格及 `#` 的链接附件分别完成计划预览、摘要批准演练、导入和核验。三份原件及各自的导入件、备份与恢复件大小和 SHA-256 一致。真实 `/file` 返回 `302`，链接文件名中的 `#` 编码为 `%23`。 [公共命令账本](../.tools/p0-zotero-native-20261123/runs/native-20261123T061048Z-4d1eb435684f/evidence/cli-ledger.json) · [原始文件端点响应](../.tools/p0-zotero-native-20261123/runs/native-20261123T061048Z-4d1eb435684f/evidence/http-linked-file.json)
+
+实测 24 次应用运行期间的公共命令和 3 次退出后的核验均得到预期结果。错误批准、源路径失配、父条目不符、实例不符和版本漂移均拒绝操作。同名重放保留已有包。禁用 Local API 后，回环请求收到 HTTP `403`，公共探测命令退出 `3`。三个包的 `verify` 在禁用接口和应用正常退出后均返回 `complete`、退出 `0`。 [禁用响应](../.tools/p0-zotero-native-20261123/runs/native-20261123T061048Z-4d1eb435684f/evidence/http-disabled-0.json) · [退出后核验账本](../.tools/p0-zotero-native-20261123/runs/native-20261123T061048Z-4d1eb435684f/evidence/offline-cli-ledger.json)
+
+独立核验器首轮使用了旧的日志字段，修正后对同一批原始记录复核，958 项检查全部通过。主 Agent 重新计算三份计划及九份副本的 SHA-256，并核对所装 wheel 摘要和日常 Zotero 进程身份。 [独立复核记录](../.tools/p0-zotero-native-20261123/tester/acceptance/native-20261123T061048Z-4d1eb435684f-recheck/acceptance.json)
 
 ### 剩余依赖与验收条件
 
