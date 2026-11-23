@@ -17,7 +17,7 @@
 ## 根目录入口与文档
 
 - 入口：[README.md](README.md)；主指令为本文件；Claude 兼容导入见 [CLAUDE.md](CLAUDE.md)。
-- 当前状态和任务：[项目规格](docs/PROJECT_SPEC.md)、[P0 计划](docs/P0_PLAN.md)、[参考资料索引](docs/REFERENCES.md)。
+- 分阶段交付与验收条件见 [实施计划](docs/IMPLEMENTATION_PLAN.md)。产品目标、首验证据及历史设计见 [项目规格](docs/PROJECT_SPEC.md) · [P0 计划](docs/P0_PLAN.md) · [参考资料索引](docs/REFERENCES.md)。
 - 合成首验：[命令行接口](API.md)、[输入与报告契约](docs/CONTRACT.md)、[根项目测试](CONTRIBUTING.md#根项目合成测试)。
 - 工程环境、依赖策略与只读身份核对：[环境决策](docs/ENVIRONMENT.md)、[ADR-0002](docs/adr/0002-offline-cli-environment.md)。
 - Agent 加载、版本和手动探针：[Agent 兼容性](docs/AGENT_COMPATIBILITY.md)。
@@ -99,4 +99,4 @@
 - 将规则写在最合适、最窄的规范层级；子模块只补充独有约束，不重复父级规则。不得仅因目录存在就机械新增 `AGENTS.md`。
 - 修改重要安全、授权或数据保护规则时，交付中说明修改原因、影响范围及同步更新的文档；不得静默删除或弱化重要规则。
 - 架构/数据流变化同步更新 ARCHITECTURE 与相关 ADR；公共接口变化同步 API.md、契约和测试；用户用法或入口变化同步更新 README；在 CHANGELOG 的 Unreleased 记录根项目变更，实际发布时再更新发布版本。
-- 所有文档变更列入交付清单并由独立 reviewer 检查。更新 P0_PLAN 的状态、依赖、证据与下一步，作为跨会话交接的当前记录。
+- 所有文档变更列入交付清单并由独立 reviewer 检查。按任务所在阶段更新 [实施计划](docs/IMPLEMENTATION_PLAN.md) 和相应验收记录，保存状态、依赖、证据与下一步。

@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 建立 P0–P5 实施计划，以已完成的 P0 为首验基线，将 Obsidian 可视化文献工作台纳入 P1 交付和验收。 [实施计划](docs/IMPLEMENTATION_PLAN.md)
 - 开发版本 `0.0.0.dev5` 为 `review-record` 增加 Vault 外的生成笔记视图，并支持从选定证据重建并核验两种 Markdown 视图。 [生成及核验笔记](docs/RECORD_REVIEW.md#生成及核验笔记)
 - 开发版本 `0.0.0.dev4` 新增 `review-record`。用导出 SHA-256 和索引锁定一条 CSL 记录，可附上最多两份经离线复核的附件包，并在 Vault 外排他创建 Markdown 核对单。 [使用指南](docs/RECORD_REVIEW.md)
 - 新增 Zotero 合成协议回放入口，从指定 SHA-256 的 wheel 离线安装并核对存储 PDF、较大补充材料及编码文件名的链接附件。 [复跑命令](CONTRIBUTING.md#zotero-合成协议回放)

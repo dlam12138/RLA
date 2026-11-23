@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [旧 README](../Research-Library-Automation-Integrated/Research-Library-Automation/README.md) | 设计 | 旧项目定位、结构和入口，仅作历史背景 |
 | [旧 PROJECT_SPEC](../Research-Library-Automation-Integrated/Research-Library-Automation/PROJECT_SPEC.md) | 设计 | 旧版产品需求与阶段设想；不能替代根项目规格 |
-| [IMPLEMENTATION_PLAN](../Research-Library-Automation-Integrated/Research-Library-Automation/docs/IMPLEMENTATION_PLAN.md) | 设计 | 旧阶段计划和门禁；根计划以当前 [P0_PLAN](P0_PLAN.md) 为准 |
+| [旧实施计划](../Research-Library-Automation-Integrated/Research-Library-Automation/docs/IMPLEMENTATION_PLAN.md) | 设计 | 历史阶段与门禁已整合到根项目的 [实施计划](IMPLEMENTATION_PLAN.md)。首验证据见 [P0 计划](P0_PLAN.md)。 |
 | [WORKFLOWS](../Research-Library-Automation-Integrated/Research-Library-Automation/docs/WORKFLOWS.md) | 设计 | 旧工作流草案 |
 | [旧 DECISIONS](../Research-Library-Automation-Integrated/Research-Library-Automation/docs/DECISIONS.md) | 设计 / 历史决策 | 保留旧 ADR-001 至 ADR-016 原编号与语境；不自动成为根 ADR |
 | [插件集成规格](../Research-Library-Automation-Integrated/Research-Library-Automation/docs/PLUGIN_INTEGRATION_SPEC.md) | 设计 | 旧插件边界、能力与预期集成 |
