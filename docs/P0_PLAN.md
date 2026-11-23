@@ -2,7 +2,7 @@
 
 ## 总体状态
 
-**P0-INTEGRATION 推进到 dev5 Vault 外生成笔记与只读字节核验。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地离线验收及 P0-WRITE 合成验收均有证据；dev5 已通过 Windows x64 本地离线验收。P0-TEST 的托管验收记录分别对应 dev1、dev2 与 dev4。dev3 的 Zotero 工作流核对个人库中的指定对象，并向 RLA 本机目录新增附件副本。dev4 将一条 CSL 记录及可选的既有附件包组成 Vault 外的核对单；dev5 增加书目优先的生成笔记与 `--check` 只读字节核验。dev4 的托管验收证据仅适用于 dev4。 [本机接入与附件验收](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) · [生成笔记与只读核验](#vault-外生成笔记与只读核验) · [下一阶段条件](#剩余依赖与验收条件)
+**P0-INTEGRATION 完成 dev5 的 Zotero 个人库单条书目试用。** P0-DOC、P0-ENV、P0-CONTRACT 首验范围、P0-READ 合成首验、P0-TEST 本地离线验收及 P0-WRITE 合成验收均有证据。dev5 已通过 Windows x64 本地离线验收。P0-TEST 的托管验收记录分别对应 dev1、dev2 与 dev4。dev3 的 Zotero 工作流核对个人库中的指定对象，并向 RLA 本机目录新增附件副本。dev4 将一条 CSL 记录及可选的既有附件包组成 Vault 外的核对单，dev5 增加书目优先的生成笔记与 `--check` 只读字节核验。 [本机接入与附件验收](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) · [生成笔记与只读核验](#vault-外生成笔记与只读核验) · [个人库单条试用](#个人库单条书目试用) · [下一阶段条件](#剩余依赖与验收条件)
 
 | 编号 | 工作 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | P0-READ | 实施受限的本地合成清单核对 CLI | P0-ENV、P0-CONTRACT；具体授权与数据边界 | 独立验证 wheel 安装、两种报告、诊断、路径和输出边界；reviewer 独立静态审查 | 合成首验通过（2026-11-18） |
 | P0-TEST | 根项目回归测试、本地离线验证入口与托管 CI | P0-ENV、P0-READ 合成首验 | 通过同一入口离线构建当前源码、核验安装来源并独立运行根合成测试。托管作业使用合成数据与隔离目录。 | dev5 通过 Windows x64 本地离线验收，424 项中 416 项通过，8 项因 Windows 符号链接权限跳过。dev5 托管验收待运行。dev4 托管验收的 391 项测试全部通过，零跳过。 [dev5 本地证据](#vault-外生成笔记与只读核验) · [dev4 运行证据](#dev4-托管验收2026-11-23) |
 | P0-WRITE | 设计并实现隔离写入网关、备份恢复和写后对账 | P0-ENV、P0-CONTRACT、P0-READ、P0-TEST；合成方案；逐项明确授权 | 唯一网关路径；对精确计划明确确认；核验版本/租约；先验证备份可恢复；失败可检测且不静默覆盖 | 本地离线 wheel 验收、独立静态复审及首轮隔离合成演练通过（2026-11-21）。 [演练结果](#首轮独立演练结果) |
-| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 离线 CSL 核对、合成恢复组合与 Zotero 本机接入已有隔离证据。dev4 单记录核对单与 dev5 生成笔记/只读核验均通过 Windows x64 本地离线验收；dev4 托管证据仅适用于 dev4。真实资料试用与 Vault 隔离应用待单独验收。 [离线交付](#离线交付与组合验收) · [本机接入与附件](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) · [生成笔记与只读核验](#vault-外生成笔记与只读核验) |
+| P0-INTEGRATION | 评估文献来源、字段所有权、附件、Obsidian、插件及部署工作流，按阶段验证 | 上述阶段通过，各系统核验权限与运行兼容性 | 文档记录能力、访问范围、归属和验收条件。各适配器提供独立权限、兼容矩阵、隔离测试和适用的恢复证据。 | 离线 CSL 核对、合成恢复组合与 Zotero 本机接入已有隔离证据。dev4 核对单及 dev5 生成笔记与只读核验均通过 Windows x64 本地离线验收。dev5 已用个人库的一条期刊书目跑通生成与核验。真实附件包试用和 Vault 隔离应用待验收。 [离线交付](#离线交付与组合验收) · [本机接入与附件](#zotero-本机接入与附件导入) · [离线文献核对单](#离线文献核对单) · [生成笔记与只读核验](#vault-外生成笔记与只读核验) · [个人库试用](#个人库单条书目试用) |
 
 ## Git 协作与仓库范围
 
@@ -293,7 +293,7 @@ dev4 提供 `review-record`，用导出原始字节 SHA-256 和零基索引定�
 
 交付代码为 `pyproject.toml`、`src/rla/__init__.py`、`src/rla/__main__.py`、`src/rla/_attachment_import.py`、`src/rla/_csl_intake.py` 和 `src/rla/_record_review.py`。根测试更新 `tests/test_attachment_import.py`、`tests/test_audit.py`，新增 `tests/test_record_review.py`。文档更新包括 `AGENTS.md`、`API.md`、`ARCHITECTURE.md`、`CHANGELOG.md`、`README.md`、`docs/P0_PLAN.md`、`docs/PROJECT_SPEC.md`、`docs/RECORD_REVIEW.md`、`docs/adr/0008-offline-record-review.md` 和 `docs/adr/README.md`。
 
-reviewer 独立审查了实现和文档，指出状态表应与 dev4 的实际验收证据对齐。补齐账本和本机交付记录后，reviewer 对照原始结果关闭该问题。dev4 的 Windows x64 托管验收已通过。真实资料试用和 Vault 集成待单独验收。 [独立审查与复核](lody://session/27027eac-e1cd-4977-90bc-c82c841b914e?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [dev4 托管验收](#dev4-托管验收2026-11-23)
+reviewer 独立审查了实现和文档，指出状态表应与 dev4 的实际验收证据对齐。补齐账本和本机交付记录后，reviewer 对照原始结果关闭该问题。dev4 的 Windows x64 托管验收已通过。真实书目的首次试用见下文 dev5 记录。 [独立审查与复核](lody://session/27027eac-e1cd-4977-90bc-c82c841b914e?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2) · [dev4 托管验收](#dev4-托管验收2026-11-23) · [个人库单条书目试用](#个人库单条书目试用)
 
 ### Vault 外生成笔记与只读核验
 
@@ -305,13 +305,19 @@ dev5 扩展 `review-record`。选定一条 CSL 记录与零至两份已有附件
 - 主 Agent 用最终 wheel 运行 11 次公共调用，均符合预期。原位 dev3 双包和 dev4 核对单经 `--check` 返回 `match`，重新生成的核对单与 dev4 字节相同。新笔记通过核验，历史短写和笔记截断返回 `candidate_mismatch`，另选名称可重建。交换包顺序会改变期望字节。并发写入同一新名称时一次成功、一次返回 `output_error`。已有目标返回 `output_error` 并保留原字节。审计钩子拒绝网络、原件读取和只读核验中的写入。17 个历史文件前后摘要一致。 [最终互操作记录](../.tools/p0-dev5-interop-3b3wsn03/interop.json) · [合成笔记](../.tools/p0-dev5-interop-3b3wsn03/文献笔记.md)
 - 本机交付 wheel 为 53,828 字节，SHA-256 为 `3ae5749dccdd35a7bb3fe8c4f47ce0cedecc77478acef47474bd11ce53dec4cd`，与最终验收件一致。交付包含 6 个代码、测试与打包文件（`pyproject.toml`、`src/rla/__init__.py`、`src/rla/_files.py`、`src/rla/_record_review.py`、`tests/test_audit.py`、`tests/test_record_review.py`）及 11 份文档（`AGENTS.md`、`API.md`、`ARCHITECTURE.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`README.md`、`docs/P0_PLAN.md`、`docs/PROJECT_SPEC.md`、`docs/RECORD_REVIEW.md`、`docs/adr/README.md`、`docs/adr/0009-generated-note-verification.md`）。 [本机 wheel](../dist/dev5-3ae5749d/rla-0.0.0.dev5-py3-none-any.whl)
 - 独立 reviewer 复核修复、最终 wheel 及验收证据，关闭两项文档问题。P0 状态分别记录 dev5 本机和 dev4 托管证据，ADR 将核验结果限定为当次读取的字节。主 Agent 验证了 29 份 Markdown 中的 552 个本地链接和 126 个标题片段、Claude 规范导入及参考树 37 项指纹。 [独立审查与复核](lody://session/b01c28d7-f8a3-4eab-8dd5-072feac694ef?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
-- 真实资料试用、Vault 隔离应用验收及 dev5 托管运行仍待实际验证。
+- dev5 托管运行和 Vault 隔离应用验收仍待验证。
+
+### 个人库单条书目试用
+
+2026-11-23 09:25 UTC，用户授权 Agent 代选一条书目。以 GET 请求连接 Windows 本机运行的 Zotero 10.0.8，核对 API v3 和响应实例。个人库的顶层期刊条目按加入时间倒序返回一条。取其书目字段生成单条 CSL 快照，记录索引为零。此次试用使用本机接口的普通 JSON 响应作字段投影，输出目录位于 Vault 外。 [Zotero Local API](https://www.zotero.org/support/dev/web_api/v3/local_api) · [10.0.8 的结果限制](https://github.com/zotero/zotero/blob/10.0.8/chrome/content/zotero/xpcom/server/server_localAPI.js#L320-L385)
+
+从已验收的 dev5 wheel 运行五次离线命令，全部退出 `0`。成功创建 CSL 报告、核对单和生成笔记，后两者分别以 `--check` 返回 `match`。三份 Markdown 均含同一快照摘要和结束标记，快照字节在核验前后一致。范围为一条书目、零附件包。书目、报告及笔记保存在本机忽略目录。本次快照未提供引用键，输出保留缺值提示。独立 reviewer 核对了试用范围和摘要。 [本机验收摘要](../.tools/p0-dev5-real-csl-20261123-x6p483ln/acceptance-summary.json) · [独立审查](lody://session/b01c28d7-f8a3-4eab-8dd5-072feac694ef?workspace=jh72e0jz2060p9mq8rhdagsgn58e5pd2)
 
 ### 剩余依赖与验收条件
 
 | 工作 | 启动所需信息 | 通过条件 |
 | --- | --- | --- |
-| 用真实导出试用离线报告、核对单和生成笔记 | 用户指定获准读取的导出和记录。输出使用可信的 Vault 外目录及新文件名。附件包可由用户一并选定。 | 核对授权范围、输入摘要和字段报告。带包试用时逐项核对导入出处与当前副本。生成笔记后重新核验字节，用户复核观察结果和对应关系。 |
+| 真实书目与已有附件包的离线试用 | 用户指定导出和记录，或授权从当前本机个人库代选一条书目。带包试用另选已有附件包。输出使用可信的 Vault 外目录及新文件名。 | 单条书目生成与核验已跑通。带包试用时逐项核对导入出处与当前副本，重新核验生成笔记，并由用户复核书目与包的对应关系。 |
 | 用户个人库与本机附件试用 | 选定 Zotero 10 实例、个人库父条目与附件键、本机原件和 RLA 输出目录 | 走公共入口逐项核对关系及文件摘要。用户确认单份计划后新增副本并独立核验。 |
 | Obsidian 生成目录与附件发布 | 用户指定应用版本、Vault、生成目录所有者、附件唯一执行者、备份及恢复位置 | 在隔离应用中验证保留手写与原件、排他创建、外部编辑与同步、恢复及独立回读。正式执行需取得冻结计划确认。 |
 | 插件、任务和部署 | 选定具体工作流、插件与版本、任务权限、部署目标和更新方式 | 以隔离运行记录核验权限、状态及回退。发布、安装、权限扩大和生产操作按具体范围授权。 |
