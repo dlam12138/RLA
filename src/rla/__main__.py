@@ -25,7 +25,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Offline CSL JSON report: python -m rla csl-report --help; "
             "Zotero local read and attachment import: "
             "python -m rla zotero --help; "
-            "Offline record review: python -m rla review-record --help"
+            "Offline record review: python -m rla review-record --help; "
+            "Isolated local workbench: python -m rla workbench --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -63,6 +64,10 @@ def _audit_exit_code(summary: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["workbench"]:
+        from . import _workbench_http
+
+        return _workbench_http.main(arguments[1:])
     if arguments[:1] == ["csl-report"]:
         return _csl_intake.main(arguments[1:], public=True)
     if arguments[:1] == ["review-record"]:

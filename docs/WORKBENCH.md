@@ -1,0 +1,82 @@
+# P1 隔离文献工作台
+
+工作台在 Obsidian 中浏览 24 篇合成文献，将阅读确认、任务和生成目录管理交给同机 RLA 服务。示例使用新建的隔离 Vault。请以工作区为单位保留任务数据库、生成批次、备份和恢复记录。 [阶段目标](IMPLEMENTATION_PLAN.md#p1-本地服务与可视化文献工作台) · [ADR-0010](adr/0010-isolated-workbench.md)
+
+## 创建演练工作区
+
+按离线构建说明取得本次开发 wheel 的运行解释器，从项目根初始化新的工作区。 [本地离线构建](../CONTRIBUTING.md#工程环境与构建)
+
+~~~powershell
+$rlaP1Root = Join-Path ([IO.Path]::GetTempPath()) ('rla-p1-' + [guid]::NewGuid().ToString('N'))
+& $rlaRunPython -I -B -m rla workbench init-demo --workspace $rlaP1Root
+if ($LASTEXITCODE -ne 0) { throw '合成工作区初始化失败' }
+$rlaP1Plugin = Join-Path $rlaP1Root 'vault/.obsidian/plugins/rla-workbench'
+New-Item -ItemType Directory -Path $rlaP1Plugin -ErrorAction Stop
+Copy-Item -LiteralPath @(
+    'obsidian/rla-workbench/manifest.json',
+    'obsidian/rla-workbench/main.js',
+    'obsidian/rla-workbench/styles.css'
+) -Destination $rlaP1Plugin -ErrorAction Stop
+~~~
+
+用新生成的本机随机令牌连接服务。服务接受由 ASCII 字母、数字、`_` 和 `-` 组成的 32–512 个字符，其中至少有 8 个不同字符。可用下面的命令或本机密码管理器生成令牌。 [命令行接口](../API.md#p1-隔离文献工作台)
+
+~~~powershell
+& $rlaRunPython -I -B -c 'import secrets; print(secrets.token_urlsafe(32))'
+~~~
+
+在当前 PowerShell 中输入令牌并保持服务前台运行。动态端口由启动输出给出，重连时使用当前端口。
+
+~~~powershell
+$env:RLA_WORKBENCH_TOKEN = Read-Host '本次服务令牌' -MaskInput
+& $rlaRunPython -I -B -m rla workbench serve --workspace $rlaP1Root --port 0
+~~~
+
+插件清单要求桌面 Obsidian 1.15.1 或更新版本。打开本次工作区的 `vault`，在该隔离 Vault 的社区插件设置里启用 RLA Workbench。通过功能区或命令面板打开工作台，填写服务端口及这次令牌。插件在内存中保留连接信息，应用或插件重启后重新连接。 [插件清单](../obsidian/rla-workbench/manifest.json) · [Obsidian 插件开发文档](https://docs.obsidian.md/Plugins/Getting%20started/Build%20a%20plugin)
+
+## 浏览、确认阅读与刷新
+
+- Dashboard 分别统计唯一论文、可读手写笔记和可用附件。分类成员可重叠。Paper 展示选中记录的书目、导出摘要、索引、分类及文件状态。
+- 在 Paper 点按原文、译文、补充材料或手写笔记，可从当前 Vault 打开对应文件。文件缺失、不可用和未预设时界面提示相应状态。
+- 在 Paper 选择已读或精读以记录用户确认。任务状态在任务中心记录。
+- **刷新数据**读取服务内的快照与任务。**刷新来源**重新检查指定 CSL 文件和样本清单。来源暂时不可用时，界面显示最近一次成功的快照、时间及当前来源状态。
+
+## 审批、发布与人工交接
+
+在任务中心新建生成发布任务。预览显示活动批次与拟发布内容、来源版本、逐文件前后摘要、差异和恢复位置。检查并批准该计划摘要后，执行同一计划。首批核对空基线和计划证据。已有活动批次时，先备份其生成页与清单，在独立恢复目录中逐项核验，再排他创建新批次。新批次通过读回对账后登记为活动版本。恢复副本供检查和获准的恢复操作使用。涉及删除、覆盖或移动的恢复需要针对相应计划另行批准。遇到来源或目标变化，重新预览当前状态。取消回执记录已观测的文件和状态。
+
+Paper 审计任务批准并开始后会提供人工交接。展开交接输入，依照 `required_artifact` 和冻结书目准备一份 UTF-8 JSON，保存到当前尝试的工作区相对路径。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <产物路径>` 计算实际文件摘要。在任务页提交摘要，插件同时附上已显示的任务标识、尝试标识和输入摘要。服务独立读取文件并核对摘要和冻结输入中的对应字段。具体 ACP 运行环境需单独选定和验收。 [ACP v1 规范](https://agentclientprotocol.com/protocol/v1/session-setup)
+
+写入响应中断时，关闭确认窗口并恢复工作区连接。在 **待核对操作** 中选 **查询回执**，读取当前快照和任务记录。新建任务的同类记录可能来自另一个客户端，只会显示为候选线索。需要确切回执时，选 **使用原键重放**，检查原请求内容后确认 **重放原请求**。服务已处理的请求会返回原回执。插件在同一次 Obsidian 会话中重连同一工作区时保留该请求，退出应用或重新加载插件会清空内存中的请求键。 [回环接口](#回环-json-接口)
+
+## 工作区布局
+
+| 路径 | 所有者及用途 |
+| --- | --- |
+| `source.csl.json`、`catalog.json` | 合成源和显式选取清单 |
+| `vault/Handwritten/`、`vault/Assets/` | 手写笔记样本与已存在的附件样本 |
+| `vault/Generated/` | RLA 单一生成者交付的版本化目录 |
+| `state/` | RLA 快照、任务状态与有序事件 |
+| `backups/`、`restores/` | 写入前证据与独立恢复副本 |
+| `results/` | 人工交接预留的产物位置 |
+
+工作区和 Vault 各保存一份 `RLA-Workbench.json`。两者记录同一工作区身份。对于服务端输出的 Vault 相对路径，`Generated/`、`Handwritten/` 和 `Assets/` 是插件的导航范围。发布恢复位置和任务效果用工作区相对路径表示。 [架构](../ARCHITECTURE.md#p1-隔离文献工作台)
+
+## 回环 JSON 接口
+
+所有请求使用 `Host: 127.0.0.1:<port>` 和 `Authorization: Bearer <token>`。服务接收可信同机桌面客户端的请求，拒绝带 `Origin` 的请求。POST 使用 `Content-Type: application/json`、明确的字节长度和 `Idempotency-Key`，JSON 请求体上限为 64 KiB。同一次操作重试使用相同的键、路径和请求字节。失败响应以 `error` 字段提供诊断。
+
+| 方法和路径 | 请求与结果 |
+| --- | --- |
+| `GET /v1/snapshot` | 查询工作区身份、最近成功快照、刷新尝试时间、来源状态、当前阅读状态、活动批次和生成目录冲突。 |
+| `POST /v1/refresh` | 请求为 `{}`。读取指定合成源并返回同一快照接口。 |
+| `POST /v1/reading-events` | 请求含 `paper_id`、`status`，状态为 `read` 或 `deep_read`。 |
+| `GET /v1/tasks`、`GET /v1/tasks/{id}` | 查询任务列表或单任务，包含输入摘要、执行尝试、计划、批准、事件和已发生的效果。人工审计交接就绪后，`handoff.input` 提供完整冻结输入。 |
+| `POST /v1/tasks` | 请求含 `kind`，为 `publish` 或 `paper_audit`。后者要求 `paper_id`。 |
+| `POST /v1/tasks/{id}/preview` | 请求为 `{}`。冻结当前发布计划，返回变更、冲突和恢复位置。 |
+| `POST /v1/tasks/{id}/approve`、`POST /v1/tasks/{id}/run` | 请求含 `plan_sha256`。前者记录同一冻结计划的批准，后者复核批准后执行。 |
+| `POST /v1/tasks/{id}/retry`、`POST /v1/tasks/{id}/cancel` | 请求为 `{}`。重试开启新尝试，取消返回实际效果。 |
+| `POST /v1/tasks/{id}/handoff` | 请求为 `{}`。提供 Paper 审计的冻结输入和预留产物路径。 |
+| `POST /v1/tasks/{id}/result` | 请求含 `task_id`、`attempt_id`、`input_sha256` 和 `artifact_sha256`。通过本地独立核验后记录结果。 |
+
+快照的 `source_status` 为 `fresh`、`stale` 或 `unavailable`。`fresh` 表示上次刷新读到可用源，样本中仍可存在缺件。`stale` 保留此前成功的快照及 `refreshed_at`。`unavailable` 表示暂时没有可用快照。`snapshot.version` 绑定当次书目投影与文件观察。论文以 ID 计一次，分类以成员列表统计。书目、笔记和附件分别保留声明和观察证据。

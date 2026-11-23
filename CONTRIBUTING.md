@@ -4,7 +4,7 @@
 
 从 `E:\RLA` 根目录开始工作。根测试使用合成数据，构建依赖固定版本与哈希。文档任务沿用已有本机验证环境。 [命令行接口](API.md) · [阶段状态](docs/P0_PLAN.md)
 
-修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。推送到远端的仓库只跟踪项目 Markdown、CI 工作流、源码、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`；`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`，只存在于正式的本机工作区。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
+修改前阅读 [AGENTS.md](AGENTS.md)、相关规格和架构，检查 `git status --short --branch`。仓库范围、私有远端与提交规则见 [AGENTS.md 的 Git 协作](AGENTS.md#git-协作)。远端跟踪项目 Markdown、CI 工作流、源码、Obsidian 插件工件、脚本、测试、锁与清单、参考基线 JSON 和 `.gitignore`。`.tools/`、`dist/`、`.venv*`、`.codex/`、整棵只读参考树和四份主机原始 JSON 已列入 `.gitignore`。阅读 [Phase 1 审计](docs/audits/2026-11-17-phase1-audit.md) 了解起点。
 
 ## 角色与修改
 
@@ -80,6 +80,17 @@ $rlaReplayArgs = @(
 ~~~
 
 入口在新工作目录离线安装指定 wheel，使用动态回环端口和自建合成附件。`evidence/replay-report.json` 保存安装来源、命令输出、HTTP 请求和合成文件摘要，旁边的 `.sha256` 文件可核对报告字节。退出 `0` 表示通过，`1` 表示检查失败，`2` 表示参数用法有误，`3` 表示工作目录已存在、wheel 摘要不符等前置条件失败。干净检出可用同一入口，所需 wheel 与解释器由调用者提供。 [原生应用实连验收](docs/P0_PLAN.md#原生-windows-zotero-实连验收)
+
+### P1 工作台测试
+
+离线 wheel 验收入口会执行工作台的 Python 用例，包括合成目录、回环协议、任务状态、发布和恢复。插件工件由仓库提供，从项目根用 Node 运行独立测试。 [工作台用法](docs/WORKBENCH.md) · [插件测试](tests/obsidian/workbench.test.cjs)
+
+~~~powershell
+node --check obsidian/rla-workbench/main.js
+node --test tests/obsidian/workbench.test.cjs
+~~~
+
+插件测试使用 Obsidian API 替身。用 RLA 新建的合成 Vault 完成桌面端验收，记录宿主与插件版本、实际打开的文献文件、阅读确认、批准与发布、恢复指纹、断连和重启。 [工作台启动与操作](docs/WORKBENCH.md) · [独立验收记录](docs/audits/2026-11-23-p1-workbench.md)
 
 ## GitHub Actions 托管验收
 

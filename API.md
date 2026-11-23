@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入，以及单记录离线文献核对单。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对，以及 P1 隔离文献工作台。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -74,3 +74,14 @@ python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --rec
 用原始导出 SHA-256 和零基索引选定一条 CSL 记录，可附上一至两份原位通过核验的附件包。调用者声明 CSL 与附件包的对应，输出记录各自出处。`review` 保留默认核对单格式，`note` 提供书目优先的生成笔记。两种视图都可在同一可信本机目录排他创建，或只读比较已有文件与重建的期望字节。
 
 退出码 `0` 表示交付或匹配成功。生成的 stdout 为空，匹配时输出 `match` 和换行。`2` 表示用法错误，`3` 表示选定证据或候选核验失败，`4` 表示输出失败。 [使用步骤与结果契约](docs/RECORD_REVIEW.md)
+
+## P1 隔离文献工作台
+
+~~~text
+python -m rla workbench init-demo --workspace ROOT
+python -m rla workbench serve --workspace ROOT [--port PORT]
+~~~
+
+`init-demo` 排他创建含 24 篇合成文献的工作区。`serve` 使用该根下的 RLA 状态库，从环境读取 `RLA_WORKBENCH_TOKEN`，仅绑定 `127.0.0.1`。默认端口为 `18765`，`--port 0` 由系统分配。启动行的 JSON 包含 `host`、`port` 和 `workspace_id`。Obsidian 插件读入同一工作区的 Vault 标记后建立连接。 [工作台用法与接口](docs/WORKBENCH.md)
+
+退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)

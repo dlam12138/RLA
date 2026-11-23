@@ -5,7 +5,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 ## 当前状态
 
 - Windows x64 本机离线包包含 dev3 安装包、中文操作说明、SHA-256 清单和 Zotero 合成回放脚本。使用 CPython 3.14.10 可在解压后演练附件预览、导入和结果核对。 [离线 ZIP](dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [交付验收](docs/P0_PLAN.md#dev3-本机离线交付包)
-- P0 首验已完成。下一阶段 P1 规划本地服务和 Obsidian 可视化文献工作台。 [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收记录](docs/P0_PLAN.md)
+- P0 首验与 P1 隔离工作台首轮已完成。P1 提供 24 篇合成样本、认证回环服务和 Obsidian 桌面插件，覆盖文献浏览、阅读确认、任务审批和隔离发布。 [工作台用法](docs/WORKBENCH.md) · [P1 验收](docs/audits/2026-11-23-p1-workbench.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收](docs/P0_PLAN.md)
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - 开发版本 `0.0.0.dev5` 通过 GitHub Actions 的 Windows x64 手动验收，424 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev5 运行](https://github.com/dlam12138/RLA/actions/runs/45149386863)
@@ -63,6 +63,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [架构](ARCHITECTURE.md)：合成核对数据流、实现边界和拟议产品架构
 - [实施计划](docs/IMPLEMENTATION_PLAN.md) 记录 P0–P5 的阶段交付、依赖和验收条件。
 - [P0 验收记录](docs/P0_PLAN.md) 保存首验范围、实测结果和原始证据索引。
+- [P1 隔离工作台](docs/WORKBENCH.md) 提供合成 Vault、启动方法及任务和发布流程。
 - [首验合成核对契约](docs/CONTRACT.md)：已审定的合成清单、核对摘要和 Markdown 报告 v1
 - [命令行接口](API.md)：调用、退出码和文件边界
 - [环境与依赖决策](docs/ENVIRONMENT.md)：工程目标、本机证据和验证范围

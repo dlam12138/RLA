@@ -1,0 +1,1371 @@
+"""Synthetic-only tests for the isolated workbench durable state.
+
+Every test creates one new synthetic workspace under the system temporary
+directory. No test reads a real Zotero library, user Vault, note, attachment,
+profile, or credential; no test touches the network, the read-only reference
+tree, or a remote. Crash windows are simulated by patching one boundary inside
+the process and reopening the same synthetic SQLite state.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+import _support
+
+from rla import _workbench_publish as publisher
+from rla import _workbench_state as state
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.value = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += timedelta(seconds=seconds)
+
+
+def request_sha256(route: str, path: str, body: dict) -> str:
+    raw = json.dumps(
+        body,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(
+        b"POST\n"
+        + route.encode("ascii")
+        + b"\n"
+        + path.encode("utf-8")
+        + b"\n"
+        + hashlib.sha256(raw).hexdigest().encode("ascii")
+    ).hexdigest()
+
+
+class WorkbenchCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory(
+            prefix="rla-state-test-"
+        )
+        self.base = Path(self._temp.name)
+        self.root = self.base / "workspace"
+        self.clock = Clock()
+        self.workspace_id = state.init_demo(
+            self.root, clock=self.clock
+        )
+
+    def tearDown(self) -> None:
+        self._temp.cleanup()
+
+    def open(self) -> state.Workbench:
+        return state.open_workspace(self.root, clock=self.clock)
+
+    def claim(
+        self,
+        workbench: state.Workbench,
+        key: str,
+        route: str,
+        path: str,
+        body: dict,
+    ) -> str:
+        digest = request_sha256(route, path, body)
+        workbench.idempotency_claim(key, "POST", path, digest)
+        return digest
+
+    def post(
+        self,
+        workbench: state.Workbench,
+        key: str,
+        route: str,
+        path: str,
+        body: dict,
+        operation,
+    ) -> dict:
+        digest = request_sha256(route, path, body)
+        replay = workbench.idempotency_claim(
+            key, "POST", path, digest
+        )
+        if replay is not None:
+            return replay
+        result = operation(key)
+        workbench.idempotency_finish(key, 200, result)
+        return {"status": 200, "body": result}
+
+    def create_approved_publish(
+        self,
+        workbench: state.Workbench,
+        prefix: str,
+    ) -> tuple[dict, dict, str, dict]:
+        task = self.post(
+            workbench,
+            f"create-{prefix}",
+            "create_task",
+            "/v1/tasks",
+            {"kind": "publish"},
+            lambda key: workbench.create_task(
+                "publish", request_key=key
+            ),
+        )["body"]
+        task = self.post(
+            workbench,
+            f"approve-{prefix}",
+            "task_action",
+            f"/v1/tasks/{task['id']}/approve",
+            {"plan_sha256": task["plan_sha256"]},
+            lambda key: workbench.approve(
+                task["id"], task["plan_sha256"], request_key=key
+            ),
+        )["body"]
+        run_path = f"/v1/tasks/{task['id']}/run"
+        run_body = {"plan_sha256": task["plan_sha256"]}
+        return task, run_body, run_path, {"plan_sha256": task["plan_sha256"]}
+
+    def edit_source_title(self) -> None:
+        """Change the synthetic CSL file without refreshing the cache."""
+
+        source_path = self.root / "source.csl.json"
+        records = json.loads(source_path.read_bytes())
+        records[0]["title"] = (
+            str(records[0].get("title", "")) + " changed"
+        )
+        source_path.write_text(
+            json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    def write_audit_artifact(
+        self, task: dict, handoff: dict
+    ) -> str:
+        artifact = state.build_paper_audit_artifact(
+            handoff["input"]["snapshot"],
+            handoff["input"]["paper_id"],
+            self.workspace_id,
+        )
+        raw = state.canonical_json_bytes(artifact)
+        target = (
+            self.root
+            / "results"
+            / task["id"]
+            / task["attempt_id"]
+            / state.AUDIT_FILE_NAME
+        )
+        target.write_bytes(raw)
+        return hashlib.sha256(raw).hexdigest()
+
+
+class PublishReplayTests(WorkbenchCase):
+    def test_publish_lifecycle_replays_the_exact_attempt(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "publish")
+            )
+            run_key = "run-publish-1"
+            body_digest = self.claim(
+                workbench,
+                run_key,
+                "task_action",
+                run_path,
+                run_body,
+            )
+            result = workbench.run(
+                task["id"], task["plan_sha256"], request_key=run_key
+            )
+            workbench.idempotency_finish(run_key, 200, result)
+            self.assertEqual(result["status"], "succeeded")
+            self.assertGreaterEqual(
+                len(result["effects"]),
+                len(task["plan"]["changes"]),
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task["plan"]["batch_id"],
+            )
+        finally:
+            workbench.close()
+
+        workbench = self.open()
+        try:
+            replay = workbench.idempotency_claim(
+                run_key, "POST", run_path, body_digest
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"], result)
+            self.assertEqual(replay["body"]["id"], task["id"])
+            self.assertEqual(
+                replay["body"]["attempt_id"], task["attempt_id"]
+            )
+            self.assertEqual(len(workbench.list_tasks()), 1)
+        finally:
+            workbench.close()
+
+    def test_interrupted_after_file_write_reconciles_on_expiry(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "crash")
+            )
+            run_key = "run-crash-1"
+            body_digest = self.claim(
+                workbench,
+                run_key,
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with mock.patch.object(
+                state.Workbench,
+                "_finish_execution",
+                side_effect=RuntimeError("synthetic crash"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    workbench.run(
+                        task["id"],
+                        task["plan_sha256"],
+                        request_key=run_key,
+                    )
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "running"
+            )
+        finally:
+            workbench.close()
+
+        # A live bounded lease is not stolen by a second process.
+        workbench = self.open()
+        try:
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "running"
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.idempotency_claim(
+                    run_key, "POST", run_path, body_digest
+                )
+            self.assertEqual(caught.exception.code, "idempotency_in_progress")
+        finally:
+            workbench.close()
+
+        self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+        workbench = self.open()
+        try:
+            reconciled = workbench.get_task(task["id"])
+            self.assertEqual(reconciled["status"], "succeeded")
+            self.assertEqual(reconciled["attempt_id"], task["attempt_id"])
+            replay = workbench.idempotency_claim(
+                run_key, "POST", run_path, body_digest
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"]["status"], "succeeded")
+            self.assertEqual(
+                replay["body"]["attempt_id"], task["attempt_id"]
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task["plan"]["batch_id"],
+            )
+        finally:
+            workbench.close()
+
+    def test_interrupted_before_file_write_reconciles_for_review(
+        self,
+    ) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "noeffect")
+            )
+            run_key = "run-noeffect-1"
+            body_digest = self.claim(
+                workbench,
+                run_key,
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with mock.patch.object(
+                publisher, "publish", side_effect=OSError("synthetic")
+            ):
+                with mock.patch.object(
+                    state.Workbench,
+                    "_finish_execution",
+                    side_effect=RuntimeError("synthetic crash"),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        workbench.run(
+                            task["id"],
+                            task["plan_sha256"],
+                            request_key=run_key,
+                        )
+        finally:
+            workbench.close()
+
+        self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+        workbench = self.open()
+        try:
+            reconciled = workbench.get_task(task["id"])
+            self.assertEqual(reconciled["status"], "needs_review")
+            self.assertEqual(
+                reconciled["error"], "verification_failed"
+            )
+            self.assertEqual(reconciled["effects"], [])
+            replay = workbench.idempotency_claim(
+                run_key, "POST", run_path, body_digest
+            )
+            self.assertEqual(
+                replay["body"]["status"], "needs_review"
+            )
+            self.assertEqual(
+                replay["body"]["attempt_id"], task["attempt_id"]
+            )
+        finally:
+            workbench.close()
+
+    def test_old_run_key_does_not_follow_a_later_retry(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "retry")
+            )
+            run_key = "run-before-retry"
+            body_digest = self.claim(
+                workbench,
+                run_key,
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with mock.patch.object(
+                publisher, "publish", side_effect=OSError("synthetic")
+            ):
+                with mock.patch.object(
+                    state.Workbench,
+                    "_finish_execution",
+                    side_effect=RuntimeError("synthetic crash"),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        workbench.run(
+                            task["id"],
+                            task["plan_sha256"],
+                            request_key=run_key,
+                        )
+            old_attempt = task["attempt_id"]
+        finally:
+            workbench.close()
+
+        self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+        workbench = self.open()
+        try:
+            replay = workbench.idempotency_claim(
+                run_key, "POST", run_path, body_digest
+            )
+            self.assertEqual(replay["body"]["attempt_id"], old_attempt)
+            self.assertEqual(
+                replay["body"]["status"], "needs_review"
+            )
+
+            retried = self.post(
+                workbench,
+                "retry-key",
+                "task_action",
+                f"/v1/tasks/{task['id']}/retry",
+                {},
+                lambda key: workbench.retry(
+                    task["id"], request_key=key
+                ),
+            )["body"]
+            self.assertNotEqual(retried["attempt_id"], old_attempt)
+            self.assertEqual(retried["status"], "awaiting_approval")
+
+            replay_again = workbench.idempotency_claim(
+                run_key, "POST", run_path, body_digest
+            )
+            self.assertEqual(
+                replay_again["body"]["attempt_id"], old_attempt
+            )
+            self.assertEqual(
+                replay_again["body"]["status"], "needs_review"
+            )
+            self.assertEqual(
+                workbench.get_task(task["id"])["attempt_id"],
+                retried["attempt_id"],
+            )
+        finally:
+            workbench.close()
+
+
+class CompletionTimeTests(WorkbenchCase):
+    def test_finish_events_use_the_completion_time(self) -> None:
+        workbench = self.open()
+        try:
+            task, _, _, _ = self.create_approved_publish(
+                workbench, "completion-time"
+            )
+            real_publish = publisher.publish
+
+            def publish_slowly(root, plan):
+                result = real_publish(root, plan)
+                self.clock.advance(14)
+                return result
+
+            with mock.patch.object(
+                publisher, "publish", side_effect=publish_slowly
+            ):
+                ran = workbench.run(
+                    task["id"], task["plan_sha256"]
+                )
+            self.assertEqual(ran["status"], "succeeded")
+            started = [
+                event
+                for event in ran["events"]
+                if event["type"] == "run_started"
+            ][-1]
+            verified = [
+                event
+                for event in ran["events"]
+                if event["type"] == "publication_verified"
+            ][-1]
+            finished = ran["events"][-1]
+            self.assertEqual(finished["type"], "succeeded")
+            self.assertNotEqual(started["at"], verified["at"])
+            self.assertEqual(verified["at"], finished["at"])
+            self.assertEqual(
+                finished["at"],
+                state._isoformat(self.clock.value),
+            )
+        finally:
+            workbench.close()
+
+
+class IdempotencyRecoveryTests(WorkbenchCase):
+    def test_claim_without_a_committed_business_change_is_reclaimed(
+        self,
+    ) -> None:
+        path = "/v1/tasks"
+        body = {"kind": "paper_audit", "paper_id": "p01"}
+        digest = request_sha256("create_task", path, body)
+        workbench = self.open()
+        try:
+            self.assertIsNone(
+                workbench.idempotency_claim(
+                    "orphan-key", "POST", path, digest
+                )
+            )
+        finally:
+            workbench.close()
+
+        workbench = self.open()
+        try:
+            self.assertIsNone(
+                workbench.idempotency_claim(
+                    "orphan-key", "POST", path, digest
+                )
+            )
+            task = workbench.create_task(
+                "paper_audit", "p01", request_key="orphan-key"
+            )
+            replay = workbench.idempotency_claim(
+                "orphan-key", "POST", path, digest
+            )
+            self.assertEqual(replay["body"]["id"], task["id"])
+            self.assertEqual(replay["body"]["status"], "awaiting_approval")
+            self.assertEqual(len(workbench.list_tasks()), 1)
+        finally:
+            workbench.close()
+
+    def test_same_key_with_different_input_is_rejected(self) -> None:
+        path = "/v1/tasks"
+        body = {"kind": "publish"}
+        digest = request_sha256("create_task", path, body)
+        workbench = self.open()
+        try:
+            self.assertIsNone(
+                workbench.idempotency_claim(
+                    "same-key", "POST", path, digest
+                )
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.idempotency_claim(
+                    "same-key",
+                    "POST",
+                    path,
+                    request_sha256(
+                        "create_task", path, {"kind": "paper_audit"}
+                    ),
+                )
+            self.assertEqual(
+                caught.exception.code, "idempotency_conflict"
+            )
+            workbench.create_task("publish", request_key="same-key")
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.idempotency_claim(
+                    "same-key", "POST", "/v1/refresh", digest
+                )
+            self.assertEqual(
+                caught.exception.code, "idempotency_conflict"
+            )
+        finally:
+            workbench.close()
+
+    def test_pending_claim_in_the_same_process_is_in_progress(self) -> None:
+        workbench = self.open()
+        try:
+            digest = request_sha256(
+                "create_task", "/v1/tasks", {"kind": "publish"}
+            )
+            self.assertIsNone(
+                workbench.idempotency_claim(
+                    "pending-key", "POST", "/v1/tasks", digest
+                )
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.idempotency_claim(
+                    "pending-key", "POST", "/v1/tasks", digest
+                )
+            self.assertEqual(
+                caught.exception.code, "idempotency_in_progress"
+            )
+        finally:
+            workbench.close()
+
+    def test_bound_claim_recovers_in_the_same_process_after_expiry(
+        self,
+    ) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = self.create_approved_publish(
+                workbench, "same-process"
+            )
+            run_key = "same-process-run"
+            digest = self.claim(
+                workbench, run_key, "task_action", run_path, run_body
+            )
+            with mock.patch.object(
+                state.Workbench,
+                "_finish_execution",
+                side_effect=RuntimeError("synthetic transient"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    workbench.run(
+                        task["id"],
+                        task["plan_sha256"],
+                        request_key=run_key,
+                    )
+            # The live bounded lease still blocks recovery even in the
+            # process that owns the binding.
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.idempotency_claim(
+                    run_key, "POST", run_path, digest
+                )
+            self.assertEqual(
+                caught.exception.code, "idempotency_in_progress"
+            )
+            self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+            replay = workbench.idempotency_claim(
+                run_key, "POST", run_path, digest
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"]["status"], "succeeded")
+            self.assertEqual(
+                replay["body"]["attempt_id"], task["attempt_id"]
+            )
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "succeeded"
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task["plan"]["batch_id"],
+            )
+        finally:
+            workbench.close()
+
+    def test_reading_response_is_persisted_exactly(self) -> None:
+        workbench = self.open()
+        try:
+            first = self.post(
+                workbench,
+                "reading-1",
+                "reading",
+                "/v1/reading-events",
+                {"paper_id": "p01", "status": "read"},
+                lambda key: workbench.record_reading(
+                    "p01", "read", request_key=key
+                ),
+            )
+            self.assertEqual(first["body"]["reading"], {"p01": "read"})
+            self.post(
+                workbench,
+                "reading-2",
+                "reading",
+                "/v1/reading-events",
+                {"paper_id": "p02", "status": "deep_read"},
+                lambda key: workbench.record_reading(
+                    "p02", "deep_read", request_key=key
+                ),
+            )
+            replay = workbench.idempotency_claim(
+                "reading-1",
+                "POST",
+                "/v1/reading-events",
+                request_sha256(
+                    "reading",
+                    "/v1/reading-events",
+                    {"paper_id": "p01", "status": "read"},
+                ),
+            )
+            self.assertEqual(replay["body"], first["body"])
+            self.assertEqual(replay["body"]["reading"], {"p01": "read"})
+        finally:
+            workbench.close()
+
+
+class ApprovalInvalidationTests(WorkbenchCase):
+    def test_source_change_invalidates_approval_and_replays_error(
+        self,
+    ) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "source")
+            )
+            source_path = self.root / "source.csl.json"
+            records = json.loads(source_path.read_bytes())
+            records[0]["title"] = (
+                str(records[0].get("title", "")) + " changed"
+            )
+            source_path.write_text(
+                json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            workbench.refresh(request_key="source-refresh")
+            digest = self.claim(
+                workbench,
+                "source-run",
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.run(
+                    task["id"],
+                    task["plan_sha256"],
+                    request_key="source-run",
+                )
+            self.assertEqual(caught.exception.code, "stale_plan")
+            current = workbench.get_task(task["id"])
+            self.assertEqual(current["status"], "needs_review")
+            self.assertEqual(current["error"], "stale_plan")
+            replay = workbench.idempotency_claim(
+                "source-run", "POST", run_path, digest
+            )
+            self.assertEqual(replay["status"], 409)
+            self.assertEqual(replay["body"], {"error": "stale_plan"})
+            self.assertEqual(
+                workbench.get_task(task["id"])["events"],
+                current["events"],
+            )
+        finally:
+            workbench.close()
+
+    def test_target_drift_invalidates_approval_and_replays_error(
+        self,
+    ) -> None:
+        workbench = self.open()
+        try:
+            first, _, _, _ = self.create_approved_publish(
+                workbench, "target-first"
+            )
+            first = workbench.run(
+                first["id"], first["plan_sha256"]
+            )
+            self.assertEqual(first["status"], "succeeded")
+            active_batch = workbench.snapshot_response()["active_batch"]
+            self.assertEqual(active_batch, first["plan"]["batch_id"])
+
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "target-second")
+            )
+            generated = (
+                self.root / "vault" / "Generated" / active_batch
+            )
+            target = sorted(generated.glob("*.md"))[0]
+            with target.open("ab") as handle:
+                handle.write(b"\nsynthetic drift\n")
+            digest = self.claim(
+                workbench,
+                "target-run",
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.run(
+                    task["id"],
+                    task["plan_sha256"],
+                    request_key="target-run",
+                )
+            self.assertEqual(caught.exception.code, "target_changed")
+            current = workbench.get_task(task["id"])
+            self.assertEqual(current["status"], "needs_review")
+            self.assertEqual(current["error"], "target_changed")
+            replay = workbench.idempotency_claim(
+                "target-run", "POST", run_path, digest
+            )
+            self.assertEqual(replay["status"], 409)
+            self.assertEqual(
+                replay["body"], {"error": "target_changed"}
+            )
+            self.assertFalse(
+                (
+                    self.root
+                    / "vault"
+                    / "Generated"
+                    / task["plan"]["batch_id"]
+                ).exists()
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                active_batch,
+            )
+        finally:
+            workbench.close()
+
+
+class DirectSourceDriftTests(WorkbenchCase):
+    def test_approval_reads_the_source_without_a_refresh(self) -> None:
+        workbench = self.open()
+        try:
+            task = workbench.create_task("publish")
+            self.edit_source_title()
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.approve(task["id"], task["plan_sha256"])
+            self.assertEqual(caught.exception.code, "stale_plan")
+            current = workbench.get_task(task["id"])
+            self.assertEqual(current["status"], "awaiting_approval")
+            self.assertIsNone(current["approval"])
+            self.assertEqual(current["plan_sha256"], task["plan_sha256"])
+
+            workbench.refresh()
+            previewed = workbench.preview(task["id"])
+            self.assertEqual(previewed["status"], "awaiting_approval")
+            self.assertNotEqual(
+                previewed["plan_sha256"], task["plan_sha256"]
+            )
+            approved = workbench.approve(
+                previewed["id"], previewed["plan_sha256"]
+            )
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(
+                approved["plan"]["source_version"],
+                workbench.snapshot_response()["snapshot"]["version"],
+            )
+        finally:
+            workbench.close()
+
+    def test_run_rechecks_the_source_after_the_lease(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "unrefreshed-run")
+            )
+            # The cached snapshot still matches the frozen plan; only the
+            # files on disk changed. The run must not activate a batch
+            # built from the outdated version.
+            self.edit_source_title()
+            digest = self.claim(
+                workbench,
+                "unrefreshed-run-key",
+                "task_action",
+                run_path,
+                run_body,
+            )
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.run(
+                    task["id"],
+                    task["plan_sha256"],
+                    request_key="unrefreshed-run-key",
+                )
+            self.assertEqual(caught.exception.code, "stale_plan")
+            current = workbench.get_task(task["id"])
+            self.assertEqual(current["status"], "needs_review")
+            self.assertEqual(current["error"], "stale_plan")
+            self.assertEqual(current["effects"], [])
+            self.assertIsNone(
+                workbench.snapshot_response()["active_batch"]
+            )
+            self.assertFalse(
+                (
+                    self.root
+                    / "vault"
+                    / "Generated"
+                    / task["plan"]["batch_id"]
+                ).exists()
+            )
+            replay = workbench.idempotency_claim(
+                "unrefreshed-run-key",
+                "POST",
+                run_path,
+                digest,
+            )
+            self.assertEqual(replay["status"], 409)
+            self.assertEqual(replay["body"], {"error": "stale_plan"})
+
+            # Refresh and a new preview recover the task; the released
+            # lease does not leave it stuck as busy.
+            workbench.refresh()
+            previewed = workbench.preview(task["id"])
+            approved = workbench.approve(
+                previewed["id"], previewed["plan_sha256"]
+            )
+            ran = workbench.run(
+                approved["id"], approved["plan_sha256"]
+            )
+            self.assertEqual(ran["status"], "succeeded")
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                approved["plan"]["batch_id"],
+            )
+        finally:
+            workbench.close()
+
+    def test_finish_keeps_effects_when_the_source_drifts(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "drift-finish")
+            )
+            digest = self.claim(
+                workbench,
+                "drift-finish-key",
+                "task_action",
+                run_path,
+                run_body,
+            )
+            real_publish = publisher.publish
+
+            def publish_then_drift(root, plan):
+                result = real_publish(root, plan)
+                self.edit_source_title()
+                return result
+
+            with mock.patch.object(
+                publisher, "publish", side_effect=publish_then_drift
+            ):
+                ran = workbench.run(
+                    task["id"],
+                    task["plan_sha256"],
+                    request_key="drift-finish-key",
+                )
+            self.assertEqual(ran["status"], "needs_review")
+            self.assertEqual(ran["error"], "source_changed")
+            self.assertEqual(ran["attempt_id"], task["attempt_id"])
+            self.assertGreaterEqual(
+                len(ran["effects"]), len(task["plan"]["changes"])
+            )
+            generated = (
+                self.root
+                / "vault"
+                / "Generated"
+                / task["plan"]["batch_id"]
+            )
+            self.assertTrue(generated.is_dir())
+            self.assertIsNone(
+                workbench.snapshot_response()["active_batch"]
+            )
+            replay = workbench.idempotency_claim(
+                "drift-finish-key",
+                "POST",
+                run_path,
+                digest,
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"], ran)
+        finally:
+            workbench.close()
+
+        # Reopening must not promote the stale batch during reconciliation.
+        workbench = self.open()
+        try:
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "needs_review"
+            )
+            self.assertEqual(
+                workbench.get_task(task["id"])["error"], "source_changed"
+            )
+            self.assertIsNone(
+                workbench.snapshot_response()["active_batch"]
+            )
+        finally:
+            workbench.close()
+
+    def test_reconcile_does_not_activate_a_changed_source(self) -> None:
+        workbench = self.open()
+        try:
+            task, run_body, run_path, _ = (
+                self.create_approved_publish(workbench, "drift-crash")
+            )
+            digest = self.claim(
+                workbench,
+                "drift-crash-key",
+                "task_action",
+                run_path,
+                run_body,
+            )
+            real_publish = publisher.publish
+
+            def publish_then_drift(root, plan):
+                result = real_publish(root, plan)
+                self.edit_source_title()
+                return result
+
+            with mock.patch.object(
+                publisher, "publish", side_effect=publish_then_drift
+            ):
+                with mock.patch.object(
+                    state.Workbench,
+                    "_finish_execution",
+                    side_effect=RuntimeError("synthetic crash"),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        workbench.run(
+                            task["id"],
+                            task["plan_sha256"],
+                            request_key="drift-crash-key",
+                        )
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "running"
+            )
+        finally:
+            workbench.close()
+
+        self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+        workbench = self.open()
+        try:
+            reconciled = workbench.get_task(task["id"])
+            self.assertEqual(reconciled["status"], "needs_review")
+            self.assertEqual(reconciled["error"], "source_changed")
+            self.assertEqual(reconciled["attempt_id"], task["attempt_id"])
+            self.assertGreaterEqual(
+                len(reconciled["effects"]), len(task["plan"]["changes"])
+            )
+            self.assertIsNone(
+                workbench.snapshot_response()["active_batch"]
+            )
+            replay = workbench.idempotency_claim(
+                "drift-crash-key",
+                "POST",
+                run_path,
+                digest,
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"]["status"], "needs_review")
+            self.assertEqual(
+                replay["body"]["error"], "source_changed"
+            )
+        finally:
+            workbench.close()
+
+        workbench = self.open()
+        try:
+            self.assertIsNone(
+                workbench.snapshot_response()["active_batch"]
+            )
+            self.assertEqual(
+                workbench.get_task(task["id"])["status"], "needs_review"
+            )
+        finally:
+            workbench.close()
+
+
+class ActivationRaceTests(WorkbenchCase):
+    def test_late_reconcile_keeps_the_other_writer_active(self) -> None:
+        workbench = self.open()
+        try:
+            task_a, run_body_a, run_path_a, _ = (
+                self.create_approved_publish(workbench, "race-a")
+            )
+            task_b, _, _, _ = self.create_approved_publish(
+                workbench, "race-b"
+            )
+            # Both plans were frozen against the same baseline.
+            self.assertEqual(
+                task_a["plan"]["previous_batch"],
+                task_b["plan"]["previous_batch"],
+            )
+            key_a = "race-a-run"
+            digest_a = self.claim(
+                workbench, key_a, "task_action", run_path_a, run_body_a
+            )
+            # Writer A writes its batch and then stops before activation.
+            with mock.patch.object(
+                state.Workbench,
+                "_finish_execution",
+                side_effect=RuntimeError("synthetic crash"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    workbench.run(
+                        task_a["id"],
+                        task_a["plan_sha256"],
+                        request_key=key_a,
+                    )
+            self.assertEqual(
+                workbench.get_task(task_a["id"])["status"], "running"
+            )
+            self.clock.advance(state.DEFAULT_LEASE_TTL_SECONDS + 1)
+            # Writer B publishes and activates from the same baseline.
+            ran_b = workbench.run(
+                task_b["id"], task_b["plan_sha256"]
+            )
+            self.assertEqual(ran_b["status"], "succeeded")
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task_b["plan"]["batch_id"],
+            )
+
+            # A's old request triggers reconciliation. Its bytes are
+            # intact, but its baseline is no longer active, so it must
+            # keep B's activation and leave A's effects for review.
+            replay = workbench.idempotency_claim(
+                key_a, "POST", run_path_a, digest_a
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"]["status"], "needs_review")
+            self.assertEqual(
+                replay["body"]["error"], "target_changed"
+            )
+            self.assertEqual(
+                replay["body"]["attempt_id"], task_a["attempt_id"]
+            )
+            self.assertGreaterEqual(
+                len(replay["body"]["effects"]),
+                len(task_a["plan"]["changes"]),
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task_b["plan"]["batch_id"],
+            )
+            self.assertTrue(
+                (
+                    self.root
+                    / "vault"
+                    / "Generated"
+                    / task_a["plan"]["batch_id"]
+                ).is_dir()
+            )
+        finally:
+            workbench.close()
+
+    def test_finish_does_not_override_a_newer_active_batch(self) -> None:
+        workbench = self.open()
+        try:
+            task_a, _, _, _ = self.create_approved_publish(
+                workbench, "finish-a"
+            )
+            task_b, run_body_b, run_path_b, _ = (
+                self.create_approved_publish(workbench, "finish-b")
+            )
+            ran_a = workbench.run(
+                task_a["id"], task_a["plan_sha256"]
+            )
+            self.assertEqual(ran_a["status"], "succeeded")
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task_a["plan"]["batch_id"],
+            )
+            digest_b = self.claim(
+                workbench,
+                "finish-b-run",
+                "task_action",
+                run_path_b,
+                run_body_b,
+            )
+            # The open-time target check passes, then another writer's
+            # activation lands before this run finishes.
+            with mock.patch.object(
+                state.Workbench,
+                "_target_changed",
+                side_effect=[False, True],
+            ):
+                ran_b = workbench.run(
+                    task_b["id"],
+                    task_b["plan_sha256"],
+                    request_key="finish-b-run",
+                )
+            self.assertEqual(ran_b["status"], "needs_review")
+            self.assertEqual(ran_b["error"], "target_changed")
+            self.assertGreaterEqual(
+                len(ran_b["effects"]),
+                len(task_b["plan"]["changes"]),
+            )
+            self.assertEqual(
+                workbench.snapshot_response()["active_batch"],
+                task_a["plan"]["batch_id"],
+            )
+            replay = workbench.idempotency_claim(
+                "finish-b-run",
+                "POST",
+                run_path_b,
+                digest_b,
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"], ran_b)
+        finally:
+            workbench.close()
+
+
+class RetryConcurrencyTests(WorkbenchCase):
+    def test_retry_rejects_a_concurrent_replacement(self) -> None:
+        workbench = self.open()
+        try:
+            task = workbench.create_task("paper_audit", "p01")
+            approved = workbench.approve(
+                task["id"], task["plan_sha256"]
+            )
+            waiting = workbench.run(
+                approved["id"], approved["plan_sha256"]
+            )
+            self.assertEqual(waiting["status"], "waiting_for_acp")
+            attempt_id = waiting["attempt_id"]
+            retry_path = f"/v1/tasks/{task['id']}/retry"
+            digest = request_sha256("task_action", retry_path, {})
+            self.assertIsNone(
+                workbench.idempotency_claim(
+                    "retry-race", "POST", retry_path, digest
+                )
+            )
+            real_plan = state.Workbench._audit_plan
+
+            def plan_then_cancel(instance, *args, **kwargs):
+                result = real_plan(instance, *args, **kwargs)
+                workbench.cancel(task["id"])
+                return result
+
+            with mock.patch.object(
+                state.Workbench, "_audit_plan", plan_then_cancel
+            ):
+                with self.assertRaises(state.WorkbenchError) as caught:
+                    workbench.retry(
+                        task["id"], request_key="retry-race"
+                    )
+            self.assertEqual(caught.exception.code, "invalid_state")
+            current = workbench.get_task(task["id"])
+            self.assertEqual(current["status"], "cancelled")
+            self.assertEqual(current["attempt_id"], attempt_id)
+            self.assertEqual(current["plan_sha256"], waiting["plan_sha256"])
+            # The rejected request never bound the key, so it is
+            # recoverable instead of replaying a stale attempt.
+            workbench.idempotency_abort_unbound("retry-race")
+            self.assertIsNone(workbench.idempotency_lookup("retry-race"))
+            retried = workbench.retry(task["id"])
+            self.assertEqual(retried["status"], "awaiting_approval")
+            self.assertNotEqual(retried["attempt_id"], attempt_id)
+        finally:
+            workbench.close()
+
+
+class AuditResultTests(WorkbenchCase):
+    def test_handoff_and_verified_result_replay(self) -> None:
+        workbench = self.open()
+        try:
+            task = self.post(
+                workbench,
+                "audit-create",
+                "create_task",
+                "/v1/tasks",
+                {"kind": "paper_audit", "paper_id": "p01"},
+                lambda key: workbench.create_task(
+                    "paper_audit", "p01", request_key=key
+                ),
+            )["body"]
+            task = self.post(
+                workbench,
+                "audit-approve",
+                "task_action",
+                f"/v1/tasks/{task['id']}/approve",
+                {"plan_sha256": task["plan_sha256"]},
+                lambda key: workbench.approve(
+                    task["id"], task["plan_sha256"], request_key=key
+                ),
+            )["body"]
+            run_path = f"/v1/tasks/{task['id']}/run"
+            run_body = {"plan_sha256": task["plan_sha256"]}
+            handoff = self.post(
+                workbench,
+                "audit-run",
+                "task_action",
+                run_path,
+                run_body,
+                lambda key: workbench.run(
+                    task["id"], task["plan_sha256"], request_key=key
+                ),
+            )["body"]
+            self.assertEqual(handoff["status"], "waiting_for_acp")
+            self.assertIsNotNone(handoff["handoff"])
+            self.assertEqual(
+                handoff["handoff"]["attempt_id"], task["attempt_id"]
+            )
+            self.assertIn(
+                "results/", handoff["handoff"]["artifact_path"]
+            )
+            replay_run = workbench.idempotency_claim(
+                "audit-run",
+                "POST",
+                run_path,
+                request_sha256(
+                    "task_action", run_path, run_body
+                ),
+            )
+            self.assertEqual(replay_run["body"], handoff)
+
+            artifact_sha256 = self.write_audit_artifact(
+                task, handoff["handoff"]
+            )
+            payload = {
+                "task_id": task["id"],
+                "attempt_id": task["attempt_id"],
+                "input_sha256": task["input_sha256"],
+                "artifact_sha256": artifact_sha256,
+            }
+            result_path = f"/v1/tasks/{task['id']}/result"
+            result = self.post(
+                workbench,
+                "audit-result",
+                "task_action",
+                result_path,
+                payload,
+                lambda key: workbench.result(
+                    task["id"], payload, request_key=key
+                ),
+            )["body"]
+            self.assertEqual(result["status"], "succeeded")
+        finally:
+            workbench.close()
+
+        workbench = self.open()
+        try:
+            replay = workbench.idempotency_claim(
+                "audit-result",
+                "POST",
+                result_path,
+                request_sha256(
+                    "task_action", result_path, payload
+                ),
+            )
+            self.assertEqual(replay["status"], 200)
+            self.assertEqual(replay["body"]["status"], "succeeded")
+            self.assertEqual(
+                replay["body"]["attempt_id"], task["attempt_id"]
+            )
+        finally:
+            workbench.close()
+
+    def test_rejected_result_is_recorded_and_recoverable(self) -> None:
+        workbench = self.open()
+        try:
+            task = workbench.create_task(
+                "paper_audit", "p01", request_key="reject-create"
+            )
+            task = workbench.approve(
+                task["id"],
+                task["plan_sha256"],
+                request_key="reject-approve",
+            )
+            task = workbench.run(
+                task["id"],
+                task["plan_sha256"],
+                request_key="reject-run",
+            )
+            target = (
+                self.root
+                / "results"
+                / task["id"]
+                / task["attempt_id"]
+                / state.AUDIT_FILE_NAME
+            )
+            target.write_bytes(b'{"kind":"wrong"}\n')
+            raw = target.read_bytes()
+            payload = {
+                "task_id": task["id"],
+                "attempt_id": task["attempt_id"],
+                "input_sha256": task["input_sha256"],
+                "artifact_sha256": hashlib.sha256(raw).hexdigest(),
+            }
+            result_path = f"/v1/tasks/{task['id']}/result"
+            rejected = self.post(
+                workbench,
+                "reject-result",
+                "task_action",
+                result_path,
+                payload,
+                lambda key: workbench.result(
+                    task["id"], payload, request_key=key
+                ),
+            )["body"]
+            self.assertEqual(rejected["status"], "needs_review")
+            self.assertEqual(rejected["error"], "artifact_mismatch")
+            replay = workbench.idempotency_claim(
+                "reject-result",
+                "POST",
+                result_path,
+                request_sha256(
+                    "task_action", result_path, payload
+                ),
+            )
+            self.assertEqual(replay["body"], rejected)
+        finally:
+            workbench.close()
+
+
+class StateFileSafetyTests(WorkbenchCase):
+    def test_database_sidecar_hardlink_is_rejected(self) -> None:
+        database = self.root / "state" / state.DB_FILE_NAME
+        journal = database.with_name(database.name + "-journal")
+        self.assertFalse(os.path.lexists(journal))
+        os.link(database, journal)
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+    def test_database_sidecar_symlink_is_rejected(self) -> None:
+        database = self.root / "state" / state.DB_FILE_NAME
+        journal = database.with_name(database.name + "-journal")
+        try:
+            os.symlink(database, journal)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symbolic links unavailable: {exc}")
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+    def test_each_instance_connection_rechecks_sidecars(self) -> None:
+        workbench = self.open()
+        try:
+            database = self.root / "state" / state.DB_FILE_NAME
+            journal = database.with_name(database.name + "-journal")
+            os.link(database, journal)
+            with self.assertRaises(ValueError):
+                workbench.get_task("0" * 32)
+        finally:
+            workbench.close()
+
+    def test_ordinary_empty_sidecar_is_tolerated(self) -> None:
+        database = self.root / "state" / state.DB_FILE_NAME
+        journal = database.with_name(database.name + "-journal")
+        journal.write_bytes(b"")
+        workbench = self.open()
+        try:
+            self.assertEqual(
+                workbench.snapshot_response()["source_status"], "fresh"
+            )
+        finally:
+            workbench.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

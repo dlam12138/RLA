@@ -6,6 +6,8 @@
 
 ### 新增
 
+- P1 隔离工作台提供 24 篇合成文献、认证回环服务和 Obsidian 桌面插件。工作台支持分类与文件浏览、阅读确认、持久任务、冻结计划审批、恢复验证后的新生成批次及人工结果核验。 [工作台用法](docs/WORKBENCH.md) · [ADR-0010](docs/adr/0010-isolated-workbench.md)
+
 - 建立 P0–P5 实施计划，以已完成的 P0 为首验基线，将 Obsidian 可视化文献工作台纳入 P1 交付和验收。 [实施计划](docs/IMPLEMENTATION_PLAN.md)
 - 开发版本 `0.0.0.dev5` 为 `review-record` 增加 Vault 外的生成笔记视图，并支持从选定证据重建并核验两种 Markdown 视图。 [生成及核验笔记](docs/RECORD_REVIEW.md#生成及核验笔记)
 - 开发版本 `0.0.0.dev4` 新增 `review-record`。用导出 SHA-256 和索引锁定一条 CSL 记录，可附上最多两份经离线复核的附件包，并在 Vault 外排他创建 Markdown 核对单。 [使用指南](docs/RECORD_REVIEW.md)

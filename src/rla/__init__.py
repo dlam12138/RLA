@@ -11,4 +11,4 @@ library or cloud service. The development version is declared in
 pyproject.toml.
 """
 
-__version__ = "0.0.0.dev5"
+__version__ = "0.0.0.dev6"
