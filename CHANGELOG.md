@@ -29,6 +29,8 @@
 
 ### 状态
 
+- `0.0.0.dev5` 在 Windows x64、CPython 3.14.10 的托管验收中通过全部 424 项合成测试，含本机因权限跳过的 8 项符号链接用例。 [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23)
+- 隔离运行 Obsidian 1.15.1 Linux x64，核对笔记渲染、内链与已有页的外部变更回读，并对合成 Vault 演练排他创建和备份恢复。 [Obsidian 验收](docs/P0_PLAN.md#obsidian-合成-vault-演练)
 - `0.0.0.dev4` 在 Windows x64、CPython 3.14.10 的托管验收中通过全部 391 项合成测试，含本机因权限跳过的 7 项符号链接用例。 [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23)
 - `0.0.0.dev3` 在本机 Windows 11 x64 与 Zotero 10.0.8 的合成库实连中通过三类附件的导入、备份、恢复和应用退出后的独立核验。 [原生 Windows 验收](docs/P0_PLAN.md#原生-windows-zotero-实连验收)
 - `0.0.0.dev3` 的 Windows x64 本机离线包附带独立回放脚本、中文操作说明和 SHA-256 清单。 [本机交付](docs/P0_PLAN.md#dev3-本机离线交付包)

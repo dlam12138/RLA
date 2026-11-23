@@ -83,7 +83,7 @@ $rlaReplayArgs = @(
 
 ## GitHub Actions 托管验收
 
-`P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev4 托管验收通过，391 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)
+`P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)
 
 1. 手动作业使用独立的 `windows-2025` x64 运行器，固定 CPython `3.14.10` 和三个官方 action 的完整提交 SHA。检出使用 `contents: read`，检出完成后不保留认证凭据。运行器标签、Python 发行包和 action 发布于 2026-11-20 核对。 [运行器规格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [CPython Windows x64 发行包](https://github.com/actions/python-versions/releases/tag/3.14.10-40336797752) · [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1) · [setup-python](https://github.com/actions/setup-python/releases/tag/v7.1.0) · [upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.2)
 2. 预置步骤通过公开 PyPI 下载构建锁中的 wheel，要求二进制分发包及 SHA-256 匹配，写入本次作业的本地 wheelhouse。随后调用同一个 `scripts/verify_p0_test.py` 完成离线构建、安装来源检查和根合成测试。 [pip download](https://pip.pypa.io/en/stable/cli/pip_download/)

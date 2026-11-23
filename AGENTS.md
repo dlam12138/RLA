@@ -8,7 +8,7 @@
 
 ## 当前事实与环境
 
-- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，运行时使用标准库。Zotero 本机读取限定到调用者选定的个人库条目与附件。dev4 已通过 GitHub Actions 的 Windows x64 手动验收，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
+- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，运行时使用标准库。Zotero 本机读取限定到调用者选定的个人库条目与附件。dev5 已通过 GitHub Actions 的 Windows x64 手动验收，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
 - `Research-Library-Automation-Integrated/` 原位保留为本机只读参考树。不得编辑、移动、复制或提交其中任何文件，不得把旧文档、Schema、代码或测试描述成根项目实现。
 - 根项目使用 Git，`origin` 指向 GitHub 私有仓库，默认分支为 `main`。 [dlam12138/RLA](https://github.com/dlam12138/RLA)
 - 首验工程方向为 Windows x64、CPython 3.14.x、标准 venv、`src/rla` 与本地 wheel。CPython 3.14.10、锁定构建依赖、离线安装和锁重建已有 P0-ENV 验收证据。P0-CONTRACT 已审定合成 v1，采用标准库 JSON 和显式校验。 [P0-ENV 执行报告](docs/audits/2026-11-17-p0-env-execution.md) · [ADR-0003](docs/adr/0003-synthetic-audit-contract.md)
