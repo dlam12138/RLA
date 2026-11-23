@@ -35,6 +35,8 @@ Zotero 本机接入支持按明确键核对个人库的父条目和附件。一�
 
 离线文献核对单让用户选定一条 CSL 记录及最多两份已有附件包，核对字节摘要、记录位置、导入关系及当前副本。调用者声明记录与包的对应，RLA 在 Vault 外生成可审阅的报告。 [核对单契约](RECORD_REVIEW.md) · [ADR-0008](adr/0008-offline-record-review.md)
 
+同一条记录可在 Vault 外生成书目优先的 Markdown 笔记。核对单和笔记都能从选定证据重建并只读核验已有文件。生成文件是 RLA 的派生内容，用户照常掌控自己的手写笔记。 [生成及核验笔记](RECORD_REVIEW.md#生成及核验笔记) · [ADR-0009](adr/0009-generated-note-verification.md)
+
 ## 产品原则
 
 - 用户保有资料、笔记和最终决定权。

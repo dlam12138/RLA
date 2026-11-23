@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 开发版本 `0.0.0.dev5` 为 `review-record` 增加 Vault 外的生成笔记视图，并支持从选定证据重建并核验两种 Markdown 视图。 [生成及核验笔记](docs/RECORD_REVIEW.md#生成及核验笔记)
 - 开发版本 `0.0.0.dev4` 新增 `review-record`。用导出 SHA-256 和索引锁定一条 CSL 记录，可附上最多两份经离线复核的附件包，并在 Vault 外排他创建 Markdown 核对单。 [使用指南](docs/RECORD_REVIEW.md)
 - 新增 Zotero 合成协议回放入口，从指定 SHA-256 的 wheel 离线安装并核对存储 PDF、较大补充材料及编码文件名的链接附件。 [复跑命令](CONTRIBUTING.md#zotero-合成协议回放)
 - 开发版本 `0.0.0.dev3` 接入 Zotero 10 Local API。核验个人库中指定的文献和附件，按获批的精确计划在 RLA 本机目录新增附件副本、备份和恢复件，提供独立核验命令。 [命令接口](API.md#zotero-本机库与附件导入) · [导入契约](docs/ZOTERO_LOCAL.md)
@@ -28,6 +29,7 @@
 
 ### 状态
 
+- `0.0.0.dev4` 在 Windows x64、CPython 3.14.10 的托管验收中通过全部 391 项合成测试，含本机因权限跳过的 7 项符号链接用例。 [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23)
 - `0.0.0.dev3` 在本机 Windows 11 x64 与 Zotero 10.0.8 的合成库实连中通过三类附件的导入、备份、恢复和应用退出后的独立核验。 [原生 Windows 验收](docs/P0_PLAN.md#原生-windows-zotero-实连验收)
 - `0.0.0.dev3` 的 Windows x64 本机离线包附带独立回放脚本、中文操作说明和 SHA-256 清单。 [本机交付](docs/P0_PLAN.md#dev3-本机离线交付包)
 - `0.0.0.dev2` 的本机离线交付包附带隔离 Zotero 导出和合成清单的实测报告、复跑说明及 SHA-256 清单。 [本机交付](docs/P0_PLAN.md#本机离线交付包)

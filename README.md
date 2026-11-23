@@ -8,11 +8,12 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P0-DOC、P0-ENV 和 P0-CONTRACT 首验范围已完成。P0-READ 的验收状态和证据见 [P0 计划](docs/P0_PLAN.md)。
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
-- 开发版本 `0.0.0.dev2` 通过 GitHub Actions 的 Windows x64 手动验收，193 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev2 运行](https://github.com/dlam12138/RLA/actions/runs/44882854089)
+- 开发版本 `0.0.0.dev4` 通过 GitHub Actions 的 Windows x64 手动验收，391 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev4 运行](https://github.com/dlam12138/RLA/actions/runs/45136359766)
 - P0-WRITE 的内部合成网关已通过本地离线验收及首轮隔离演练。演练验证了备份恢复、排他创建合成新版本和独立回读对账。 [演练结果](docs/P0_PLAN.md#首轮独立演练结果)
 - P0-INTEGRATION 提供 `csl-report`，在 Obsidian Vault 外生成本地报告。已核对 Zotero 10.0.8 Linux x64 在隔离环境中生成的合成导出。 [手写夹具示例](docs/CSL_INTAKE.md#运行手写夹具) · [应用验收](docs/P0_PLAN.md#隔离-zotero-导出验收)
 - `0.0.0.dev3` 提供 Zotero 实时只读核对及附件副本导入。导入保存备份、恢复件和执行证据。 [本机 wheel](dist/rla-0.0.0.dev3-py3-none-any.whl) · [安装与用法](docs/ZOTERO_LOCAL.md) · [验收范围](docs/P0_PLAN.md#zotero-本机接入与附件导入)
 - `0.0.0.dev4` 提供单记录离线文献核对单，已通过 Windows x64 本地离线验收。 [本机 wheel](dist/rla-0.0.0.dev4-py3-none-any.whl) · [命令指南](docs/RECORD_REVIEW.md) · [验收记录](docs/P0_PLAN.md#离线文献核对单)
+- `0.0.0.dev5` 提供 Vault 外的生成笔记和只读字节核验，已通过 Windows x64 本地离线验收。 [本机 wheel](dist/dev5-3ae5749d/rla-0.0.0.dev5-py3-none-any.whl) · [验收记录](docs/P0_PLAN.md#vault-外生成笔记与只读核验)
 
 ## 从项目根开始
 
@@ -50,7 +51,9 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 
 ## 生成离线文献核对单
 
-从 CSL 报告取得导出摘要和记录索引，用 dev4 的 `review-record` 为这条文献生成一份新 Markdown。可附上已经导入的 PDF 和补充材料包。命令在离线核对后记录 CSL 出处、调用者指定的对应关系及副本完整性。 [命令示例与退出码](docs/RECORD_REVIEW.md)
+从 CSL 报告取得导出摘要和记录索引，用 `review-record` 为这条文献生成一份新 Markdown。可附上已经导入的 PDF 和补充材料包。命令在离线核对后记录 CSL 出处、调用者指定的对应关系及副本完整性。 [命令示例与退出码](docs/RECORD_REVIEW.md)
+
+dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先的派生笔记。选定同一导出、记录和附件包后，用 `--view note --check paper-note.md` 检查该文件是否与重建的字节一致。手写内容另页保存。 [生成及核验笔记](docs/RECORD_REVIEW.md#生成及核验笔记)
 
 ## 文档导航
 

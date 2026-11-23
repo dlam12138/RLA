@@ -2,7 +2,7 @@
 
 ## 状态
 
-公共实现涵盖本地合成清单、离线 CSL JSON、指定 Zotero 个人库条目的实时核对、附件副本导入和离线文献核对单。P0-WRITE 的固定合成网关另有隔离演练记录。 [P0-WRITE](docs/P0_PLAN.md#p0-write-隔离合成演练) · [离线 CSL 核对](docs/CSL_INTAKE.md) · [Zotero 接入](docs/ZOTERO_LOCAL.md) · [离线文献核对单](docs/RECORD_REVIEW.md)
+公共实现涵盖本地合成清单、离线 CSL JSON、指定 Zotero 个人库条目的实时核对、附件副本导入和 Vault 外 Markdown 的生成与核验。P0-WRITE 的固定合成网关另有隔离演练记录。 [P0-WRITE](docs/P0_PLAN.md#p0-write-隔离合成演练) · [离线 CSL 核对](docs/CSL_INTAKE.md) · [Zotero 接入](docs/ZOTERO_LOCAL.md) · [核对单与生成笔记](docs/RECORD_REVIEW.md)
 
 ## 当前交付结构
 
@@ -71,6 +71,8 @@ flowchart LR
 
 `_record_review` 复用 CSL 解码、字段展示及排他输出。它用原始字节摘要和索引定位一条记录。选定的附件包经 `_attachment_import` 离线核验，身份和版本取自同一次已对账的计划。调用者声明两类证据的对应，报告分别记录出处、导入时的关系和当次副本核验结果，交付到包外的本机目录。 [接口](docs/RECORD_REVIEW.md) · [ADR-0008](docs/adr/0008-offline-record-review.md)
 
+核对单和生成笔记使用同一套来源核验与字段投影。两种视图都通过现有文件层在 Vault 外排他交付。只读核验用相同渲染逻辑重建期望字节，再经文件层读取所选普通文件的有界字节并直接比较。候选文件匹配表示本次读取与期望字节一致。生成 Markdown 由 RLA 派生，用户手写内容另页保存。 [ADR-0009](docs/adr/0009-generated-note-verification.md)
+
 ## 产品架构扩展
 
 ~~~mermaid
@@ -108,7 +110,7 @@ flowchart LR
 | 组件 | 当前状态 | 规划职责与边界 |
 | --- | --- | --- |
 | 控制界面与编排 | 未创建 | 说明用户请求、精确计划、确认和执行状态 |
-| 领域契约 | 合成清单 v1、离线导出出处、Zotero 实例与附件导入计划、单记录离线核对单 | 进一步定义笔记、任务和其他来源的校验规则。 |
+| 领域契约 | 合成清单 v1、离线导出出处、Zotero 实例与附件导入计划、单记录核对单与生成笔记 | 进一步定义手写笔记、任务及其他来源的校验规则。 |
 | 产品只读适配器 | 离线 CSL JSON 和 Zotero Local API | 按获准范围核验对象身份并保留字段出处。 |
 | 写入网关 | 单附件副本导入 | 核对批准、对象版本、租约和数据边界。 |
 | 目标适配器 | RLA 新附件包 | 其他目标只接受经网关批准的计划。 |

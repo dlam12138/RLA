@@ -66,7 +66,11 @@ python -m rla zotero verify --output-root ROOT --name NAME
 ## 离线文献核对单
 
 ~~~text
-python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --record INDEX --output REPORT [--package-root ROOT --package NAME [--package NAME]]
+python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --record INDEX
+    [--package-root ROOT --package NAME [--package NAME]]
+    [--view review|note] (--output NAME | --check NAME)
 ~~~
 
-用原始导出 SHA-256 和零基索引选定一条 CSL 记录，在同一可信本机目录排他创建 Markdown。可附上一至两份原位通过核验的附件包。调用者声明 CSL 与附件包的对应，报告记录各自的出处。退出码 `0` 表示交付成功，`2` 表示用法错误，`3` 表示输入或包核验失败，`4` 表示输出失败。 [使用步骤与结果契约](docs/RECORD_REVIEW.md)
+用原始导出 SHA-256 和零基索引选定一条 CSL 记录，可附上一至两份原位通过核验的附件包。调用者声明 CSL 与附件包的对应，输出记录各自出处。`review` 保留默认核对单格式，`note` 提供书目优先的生成笔记。两种视图都可在同一可信本机目录排他创建，或只读比较已有文件与重建的期望字节。
+
+退出码 `0` 表示交付或匹配成功。生成的 stdout 为空，匹配时输出 `match` 和换行。`2` 表示用法错误，`3` 表示选定证据或候选核验失败，`4` 表示输出失败。 [使用步骤与结果契约](docs/RECORD_REVIEW.md)

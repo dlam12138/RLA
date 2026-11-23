@@ -215,10 +215,41 @@ def _open_input(name: str):
     return open(name, "rb", buffering=0)
 
 
-def read_input(name: str) -> bytes:
-    """Read one direct child input after identity and size checks."""
+def _file_signature(info: os.stat_result) -> tuple[int, int, int, int]:
+    return (
+        int(info.st_dev),
+        int(info.st_ino),
+        int(info.st_size),
+        int(info.st_mtime_ns),
+    )
+
+
+def _same_identity(left: os.stat_result, right: os.stat_result) -> bool:
+    return os.path.samestat(left, right) and _file_signature(
+        left
+    ) == _file_signature(right)
+
+
+def _read_child(
+    name: str,
+    read_limit: int,
+    *,
+    verify_stability: bool,
+    input_stat: os.stat_result | None = None,
+) -> tuple[bytes, os.stat_result]:
+    """Read at most ``read_limit`` bytes from one direct child ordinary file.
+
+    Inputs and check candidates share the same admission, open, handle
+    identity, bounded read, and close path. ``verify_stability`` adds the
+    candidate-only after-read handle and path identity check. When
+    ``input_stat`` is supplied, a candidate that is the same physical file is
+    rejected after the ordinary-file and handle checks and before any bytes
+    are read.
+    """
 
     validate_child_name(name)
+    if type(read_limit) is not int or read_limit < 0:
+        raise PathUsageError
     try:
         path_stat = os.lstat(name)
     except OSError as exc:
@@ -239,25 +270,96 @@ def read_input(name: str) -> bytes:
         if not os.path.samestat(path_stat, handle_stat):
             raise InputUnreadable
 
+        if input_stat is not None and os.path.samestat(
+            input_stat, handle_stat
+        ):
+            raise PathUsageError
+
         chunks: list[bytes] = []
         total = 0
-        while total <= MAX_INPUT_BYTES:
+        while total < read_limit:
             try:
-                chunk = stream.read(MAX_INPUT_BYTES + 1 - total)
+                chunk = stream.read(read_limit - total)
             except (OSError, ValueError) as exc:
                 raise InputUnreadable from exc
             if not chunk:
                 break
             chunks.append(chunk)
             total += len(chunk)
-        if total > MAX_INPUT_BYTES:
-            raise InputUnreadable
-        return b"".join(chunks)
+
+        if verify_stability:
+            try:
+                after_stat = os.fstat(stream.fileno())
+            except OSError as exc:
+                raise InputUnreadable from exc
+            if not _same_identity(handle_stat, after_stat):
+                raise InputUnreadable
     finally:
         try:
             stream.close()
         except OSError:
             pass
+
+    if verify_stability:
+        try:
+            path_after = os.lstat(name)
+            _plain_file_stat(path_after)
+        except (OSError, ValueError):
+            raise InputUnreadable from None
+        if not _same_identity(handle_stat, path_after):
+            raise InputUnreadable
+    return b"".join(chunks), handle_stat
+
+
+def read_input_with_identity(name: str) -> tuple[bytes, os.stat_result]:
+    """Read one input and return the opened handle stat with its bytes.
+
+    The identity comes from the same validated handle that supplied the bytes,
+    so a caller can compare another candidate without reopening the input.
+    """
+
+    payload, handle_stat = _read_child(
+        name, MAX_INPUT_BYTES + 1, verify_stability=False
+    )
+    if len(payload) > MAX_INPUT_BYTES:
+        raise InputUnreadable
+    return payload, handle_stat
+
+
+def read_input(name: str) -> bytes:
+    """Read one direct child input after identity and size checks."""
+
+    payload, _ = read_input_with_identity(name)
+    return payload
+
+
+def read_candidate(
+    name: str,
+    expected_length: int,
+    *,
+    input_stat: os.stat_result | None = None,
+) -> bytes:
+    """Read one direct child candidate up to ``expected_length + 1`` bytes.
+
+    The candidate is compared against an expected payload that may exceed the
+    1 MiB input limit, so the bound is the expected length plus one byte:
+    enough to prove equality or a longer file without reading the rest. The
+    candidate shares the input admission rules and adds a concentrated
+    after-read identity check, so a changed handle or path is never compared.
+    When ``input_stat`` is supplied, a candidate that resolves to the same
+    physical file is rejected as a usage error before any candidate bytes are
+    read.
+    """
+
+    if type(expected_length) is not int or expected_length < 0:
+        raise PathUsageError
+    payload, _ = _read_child(
+        name,
+        expected_length + 1,
+        verify_stability=True,
+        input_stat=input_stat,
+    )
+    return payload
 
 
 def same_child_name(left: str, right: str) -> bool:

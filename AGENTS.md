@@ -3,12 +3,12 @@
 ## 目标与范围
 
 - 正式项目根为 `E:\RLA`。从该目录开始工作；不要把嵌套的参考项目当作根项目。
-- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现覆盖本地合成清单核对、显式 CSL JSON 导出报告、Zotero 10 个人库限定读取、向 RLA 本机目录导入一份附件副本，以及组合已有离线证据的文献核对单。固定合成对象使用独立的内部演练网关。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [ADR-0005](docs/adr/0005-offline-integration-intake.md) · [ADR-0007](docs/adr/0007-zotero-local-attachment-import.md) · [ADR-0008](docs/adr/0008-offline-record-review.md)
+- RLA 的目标是在人类控制下，安全地整理研究文献、附件、笔记和任务。公共实现覆盖本地合成清单核对、显式 CSL JSON 导出报告、Zotero 10 个人库限定读取、向 RLA 本机目录导入一份附件副本，以及由已有离线证据生成与核验的文献核对单和笔记。固定合成对象使用独立的内部演练网关。 [ADR-0004](docs/adr/0004-synthetic-write-rehearsal.md) · [ADR-0005](docs/adr/0005-offline-integration-intake.md) · [ADR-0007](docs/adr/0007-zotero-local-attachment-import.md) · [ADR-0008](docs/adr/0008-offline-record-review.md) · [ADR-0009](docs/adr/0009-generated-note-verification.md)
 - 当前授权范围由用户任务决定。不得把未来计划、参考材料或本地工具可用性视为实现或操作授权。
 
 ## 当前事实与环境
 
-- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，运行时使用标准库。Zotero 本机读取限定到调用者选定的个人库条目与附件。GitHub Actions 的 Windows 手动验收已通过首次托管试跑，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
+- 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，运行时使用标准库。Zotero 本机读取限定到调用者选定的个人库条目与附件。dev4 已通过 GitHub Actions 的 Windows x64 手动验收，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
 - `Research-Library-Automation-Integrated/` 原位保留为本机只读参考树。不得编辑、移动、复制或提交其中任何文件，不得把旧文档、Schema、代码或测试描述成根项目实现。
 - 根项目使用 Git，`origin` 指向 GitHub 私有仓库，默认分支为 `main`。 [dlam12138/RLA](https://github.com/dlam12138/RLA)
 - 首验工程方向为 Windows x64、CPython 3.14.x、标准 venv、`src/rla` 与本地 wheel。CPython 3.14.10、锁定构建依赖、离线安装和锁重建已有 P0-ENV 验收证据。P0-CONTRACT 已审定合成 v1，采用标准库 JSON 和显式校验。 [P0-ENV 执行报告](docs/audits/2026-11-17-p0-env-execution.md) · [ADR-0003](docs/adr/0003-synthetic-audit-contract.md)
