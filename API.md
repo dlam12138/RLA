@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对，以及 P1 隔离文献工作台。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台及 P2 可恢复导入演练。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -85,3 +85,38 @@ python -m rla workbench serve --workspace ROOT [--port PORT]
 `init-demo` 排他创建含 24 篇合成文献的工作区。`serve` 使用该根下的 RLA 状态库，从环境读取 `RLA_WORKBENCH_TOKEN`，仅绑定 `127.0.0.1`。默认端口为 `18765`，`--port 0` 由系统分配。启动行的 JSON 包含 `host`、`port` 和 `workspace_id`。Obsidian 插件读入同一工作区的 Vault 标记后建立连接。 [工作台用法与接口](docs/WORKBENCH.md)
 
 退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
+
+## P2 可恢复导入
+
+~~~text
+python -m rla intake init --root NEW --catalog-workspace P1
+python -m rla intake scan --root ROOT (--pdf FILE | --doi DOI)
+    [--csl FILE --index INDEX] [--version KIND] [--edition TEXT] [--category-hint LABEL ...]
+python -m rla intake plan --root ROOT create --candidate ID [--category NAME]
+python -m rla intake plan --root ROOT update --candidate ID --target RECORD [--category NAME]
+python -m rla intake plan --root ROOT link-attachment --target RECORD --file FILE --role pdf|si
+python -m rla intake approve --root ROOT --plan ID --approve SHA256
+python -m rla intake apply --root ROOT --plan ID --request-key KEY
+python -m rla intake reconcile --root ROOT --plan ID
+python -m rla intake status --root ROOT
+python -m rla intake checkpoint --root ROOT --output NEW
+python -m rla intake restore-plan --checkpoint DIR --checkpoint-sha256 SHA256 --root NEW
+python -m rla intake restore --root ROOT --approve PLAN_SHA256
+python -m rla intake resume --root ROOT
+~~~
+
+`--version` 取 `unknown`、`preprint`、`accepted_manuscript` 或 `published`。用于筛选和演练的路径是明确选取的普通本机路径。新库从选定的 P1 合成清单读取已有分类，可扫描选定 PDF 或 DOI。附件关联使用合成库 Inbox 中单份明确选择的文件。每个计划仅包括一项操作，绑定当前版本、出处、目标差异与恢复位置。响应以 UTF-8 JSON 交付。
+
+扫描返回候选标识、书目差异、版本证据、文件指纹和分类匹配。DOI 可传裸标识或 `doi.org` 的 HTTP(S) URL，扫描在本地解析。分类有多个候选时，创建计划需要 `--category` 选定已有分类。预览返回 `plan_id` 和 `plan_sha256`。批准后提交使用调用者保存的请求键。回执丢失时先运行 `reconcile`，再按对账结果决定是否按原键重发。恢复预览预留一个暂停的新库，将检查点 SHA-256、记录和附件数量及新目标计划交给调用者核对。 [合成演练步骤](docs/INTAKE.md)
+
+已标记的 P2 合成库由 `intake` 管理附件写入。直接对其目录调用 `zotero import` 会收到 `reserved_root`。对账通过 JSON `status` 报告实际效果，进程退出成功也可能交付部分效果或漂移的结果。
+
+重复冲突或恢复包状态不明时，stdout 可附带 `status: "failed"`、`error`、`partial` 和 `evidence`。证据限定为冲突书目的标识与修订号，或待检查的生成包名与原因。失败的退出码及 stderr 诊断仍适用。用同一摘要复跑已完成的恢复时，`replayed` 为 `true`，并再次核验文件。
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 交付结果。扫描的候选状态为 `ready`。 |
+| `1` | 扫描已保存候选，状态为 `needs_review`。 |
+| `2` | 参数用法错误。 |
+| `3` | 输入、计划前置条件或工作区校验失败。扫描也可用此退出码交付 `missing` 候选，需读取 JSON 状态。 |
+| `4` | 输出失败或操作报告部分效果。发生部分效果时，stderr 含 `partial_output_possible`，可用计划号对账。 |

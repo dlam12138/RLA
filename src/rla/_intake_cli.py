@@ -1,0 +1,769 @@
+"""Command-line entry point for the P2 recoverable intake workspace.
+
+The public ``python -m rla intake`` command prepares one explicitly selected
+local PDF or DOI as a reviewable candidate, freezes one write operation at a
+time, records approval of the exact plan digest, applies the plan with a
+caller-held request key, and reads the result back. Checkpoints and restores
+use the same workspace boundary.
+
+The command never contacts the network and never opens Zotero, Obsidian, a
+real Vault, or a real library. It operates only on caller-selected synthetic
+workspaces below ordinary local paths. ``init`` reads the selected P1 catalog
+and its manifest, not the attachment tree, so the new workspace binds the P1
+``workspace_id`` and the exact ``catalog.json`` SHA-256.
+
+Results are one UTF-8 JSON document on stdout with LF and no BOM. Fixed
+diagnostics go to stderr. The exit codes are:
+
+``0``  The command completed and delivered its result. For ``scan`` this
+       means the stored candidate is ``ready``.
+``1``  ``scan`` stored a ``needs_review`` candidate. The JSON status is the
+       machine-readable signal; this is not a write failure.
+``2``  Command-line usage error, including malformed local path text.
+``3``  A fixed workspace, candidate, recovery, or selected-input failure.
+       For ``scan`` a stored ``missing`` candidate also returns ``3``; the
+       JSON status distinguishes it from an execution failure.
+``4``  The result could not be delivered, or a domain operation reported a
+       partial effect. ``partial_output_possible`` accompanies the latter.
+
+Domain modules are imported only inside their handlers. This keeps ``python -m
+rla`` startup and the P0/P1 commands unchanged, and lets the CLI contract be
+tested with a stand-in before the gateway, candidate, and recovery modules are
+available. Only exception classes with a string ``code`` attribute defined by
+those modules are translated; unexpected exceptions are not hidden.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any, Callable
+
+from . import _audit, _workbench_catalog as _catalog
+from ._cli import _FixedArgumentParser, _write_stderr, _write_stdout
+
+_VERSION_KINDS = (
+    "unknown",
+    "preprint",
+    "accepted_manuscript",
+    "published",
+)
+_ROLES = ("pdf", "si")
+_SCAN_STATUSES = frozenset({"ready", "needs_review", "missing"})
+_OUTPUT_CODES = frozenset({"output_error"})
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_RECORD_ID_RE = re.compile(r"[0-9a-f]{32}")
+_PACKAGE_RE = re.compile(
+    r"pkg-[0-9a-f]{12}-(?:pdf|si)-[0-9a-f]{16}"
+)
+_MAX_PROJECTED_CONFLICTS = 100
+_MAX_REVISION = 2**63 - 1
+
+
+class _CliUsage(Exception):
+    """A parsed argument violates the frozen command syntax."""
+
+
+class _CliInputError(Exception):
+    """One selected local input or the P1 catalog cannot be used."""
+
+
+def _gateway_module():
+    from . import _intake_gateway
+
+    return _intake_gateway
+
+
+def _candidate_module():
+    from . import _intake_candidate
+
+    return _intake_candidate
+
+
+def _recovery_module():
+    from . import _intake_recovery
+
+    return _intake_recovery
+
+
+def _json_bytes(value: Any) -> bytes:
+    # Escape non-ASCII, control, and surrogate code points so a title, DOI, or
+    # path cannot write terminal control bytes through stdout.
+    text = json.dumps(
+        value,
+        ensure_ascii=True,
+        indent=2,
+        allow_nan=False,
+    ) + "\n"
+    return text.encode("utf-8")
+
+
+def _write_document(value: Any) -> bool:
+    try:
+        payload = _json_bytes(value)
+    except (TypeError, ValueError, RecursionError):
+        _write_stderr("output_error\n")
+        return False
+    try:
+        _write_stdout(payload)
+    except (OSError, ValueError):
+        _write_stderr("output_error\n")
+        return False
+    return True
+
+
+def _deliver(value: Any, status_code: int = 0) -> int:
+    if not _write_document(value):
+        return 4
+    return status_code
+
+
+def _fixed_failure(code: str, status_code: int = 3) -> int:
+    _write_stderr(f"{code}\n")
+    return status_code
+
+
+def _safe_code(value: Any, fallback: str) -> str:
+    if isinstance(value, str) and _CODE_RE.fullmatch(value) is not None:
+        return value
+    return fallback
+
+
+def _project_failure_evidence(
+    code: str, evidence: Any
+) -> dict[str, Any] | None:
+    """Return only the bounded evidence shapes safe for public output."""
+
+    if type(evidence) is not dict:
+        return None
+    if code == "duplicate_conflict":
+        if set(evidence) != {"conflicts"}:
+            return None
+        conflicts = evidence["conflicts"]
+        if (
+            type(conflicts) is not list
+            or not 1 <= len(conflicts) <= _MAX_PROJECTED_CONFLICTS
+        ):
+            return None
+        projected = []
+        for item in conflicts:
+            if type(item) is not dict or set(item) != {
+                "record_id",
+                "revision",
+            }:
+                return None
+            record_id = item["record_id"]
+            revision = item["revision"]
+            if (
+                type(record_id) is not str
+                or _RECORD_ID_RE.fullmatch(record_id) is None
+                or type(revision) is not int
+                or not 1 <= revision <= _MAX_REVISION
+            ):
+                return None
+            projected.append(
+                {"record_id": record_id, "revision": revision}
+            )
+        return {"conflicts": projected}
+    if code == "restore_failed":
+        if set(evidence) != {"reason", "package"}:
+            return None
+        reason = evidence["reason"]
+        package = evidence["package"]
+        if (
+            type(reason) is not str
+            or reason != "package_unclear"
+            or type(package) is not str
+            or _PACKAGE_RE.fullmatch(package) is None
+        ):
+            return None
+        return {"reason": reason, "package": package}
+    return None
+
+
+def _domain_failure(exc: BaseException, fallback: str) -> int:
+    """Translate one gateway or recovery failure to a fixed diagnostic.
+
+    Only duplicate-conflict record identities and a generated unclear restore
+    package are projected into a failure document on stdout. Any other
+    evidence keeps stdout empty.
+    """
+
+    code = _safe_code(getattr(exc, "code", None), fallback)
+    partial = bool(getattr(exc, "partial", False))
+    evidence = _project_failure_evidence(
+        code, getattr(exc, "evidence", None)
+    )
+    if evidence is not None:
+        document = {
+            "status": "failed",
+            "error": code,
+            "partial": partial,
+            "evidence": evidence,
+        }
+        if not _write_document(document):
+            return 4
+    if partial:
+        _write_stderr(f"{code}\npartial_output_possible\n")
+        return 4
+    if code == "usage_error":
+        _write_stderr("usage_error\n")
+        return 2
+    if code in _OUTPUT_CODES:
+        _write_stderr("output_error\n")
+        return 4
+    _write_stderr(f"{code}\n")
+    return 3
+
+
+def _usage_path(value: str) -> Path:
+    try:
+        return _catalog._absolute_local_path(value)
+    except ValueError as exc:
+        raise _CliUsage from exc
+
+
+def _text(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\x00" in value
+        or not value.strip()
+    ):
+        raise _CliUsage
+    return value
+
+
+def _optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    return _text(value)
+
+
+def _sha256(value: Any) -> str:
+    if not isinstance(value, str) or _HEX64_RE.fullmatch(value) is None:
+        raise _CliUsage
+    return value
+
+
+def _list_of(value: Any, item_type: type) -> bool:
+    return isinstance(value, (list, tuple)) and all(
+        isinstance(item, item_type) for item in value
+    )
+
+
+def _run_init(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    catalog_root = _usage_path(args.catalog_workspace)
+
+    try:
+        workspace_id = _catalog.open_workspace(catalog_root)
+        manifest_payload = _catalog.read_file(
+            catalog_root / _catalog.CATALOG_NAME,
+            _catalog.MAX_CATALOG_BYTES,
+        )
+        manifest = _audit.decode_json(manifest_payload)
+        _catalog._validate_manifest(manifest, workspace_id)
+    except (ValueError, OSError) as exc:
+        raise _CliInputError from exc
+
+    categories = [category["name"] for category in manifest["categories"]]
+    catalog_source = {
+        "workspace_id": workspace_id,
+        "catalog_sha256": hashlib.sha256(manifest_payload).hexdigest(),
+    }
+
+    module = _gateway_module()
+    try:
+        result = module.init_workspace(
+            root,
+            categories,
+            catalog_source,
+            paused=False,
+        )
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_scan(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    pdf = _usage_path(args.pdf) if args.pdf is not None else None
+    csl = _usage_path(args.csl) if args.csl is not None else None
+    doi = _text(args.doi) if args.doi is not None else None
+    if (csl is None) != (args.index is None):
+        raise _CliUsage
+    if args.index is not None and args.index < 0:
+        raise _CliUsage
+    edition = _optional_text(args.edition)
+    labels = tuple(_text(label) for label in args.category_hint)
+
+    module = _gateway_module()
+    try:
+        gateway = module.IntakeGateway(root)
+        categories = gateway.categories()
+        records = gateway.records()
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    if not _list_of(categories, str) or not _list_of(records, dict):
+        return _fixed_failure("gateway_error")
+
+    candidate_module = _candidate_module()
+    try:
+        candidate = candidate_module.scan_candidate(
+            pdf=pdf,
+            doi=doi,
+            csl=csl,
+            index=args.index,
+            version_kind=args.version,
+            edition=edition,
+            labels=labels,
+            categories=tuple(categories),
+            records=tuple(records),
+        )
+    except (ValueError, OSError) as exc:
+        raise _CliInputError from exc
+    if not isinstance(candidate, dict):
+        return _fixed_failure("candidate_invalid")
+    candidate_status = candidate.get("status")
+    if candidate_status not in _SCAN_STATUSES:
+        return _fixed_failure("candidate_invalid")
+
+    try:
+        stored = gateway.store_candidate(candidate)
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    if not isinstance(stored, dict):
+        return _fixed_failure("gateway_error")
+    stored_status = stored.get("status")
+    if stored_status is not None and stored_status not in _SCAN_STATUSES:
+        return _fixed_failure("candidate_invalid")
+
+    status = stored_status if stored_status is not None else candidate_status
+    if status == "ready":
+        return _deliver(stored)
+    if status == "needs_review":
+        return _deliver(stored, 1)
+    return _deliver(stored, 3)
+
+
+def _run_plan(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    action = args.plan_action
+    if action == "create":
+        candidate_id = _text(args.candidate)
+        target = None
+        category = _optional_text(args.category)
+        file = None
+        role = None
+    elif action == "update":
+        candidate_id = _text(args.candidate)
+        target = _text(args.target)
+        category = _optional_text(args.category)
+        file = None
+        role = None
+    else:
+        candidate_id = None
+        target = _text(args.target)
+        category = None
+        file = _usage_path(args.file)
+        role = args.role
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).plan(
+            action,
+            candidate_id=candidate_id,
+            target=target,
+            category=category,
+            file=file,
+            role=role,
+        )
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_approve(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    plan_id = _text(args.plan)
+    plan_sha256 = _sha256(args.approve)
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).approve(plan_id, plan_sha256)
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_apply(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    plan_id = _text(args.plan)
+    request_key = _text(args.request_key)
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).apply(plan_id, request_key)
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_reconcile(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    plan_id = _text(args.plan)
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).reconcile(plan_id)
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_status(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).status()
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_resume(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+
+    module = _gateway_module()
+    try:
+        result = module.IntakeGateway(root).resume()
+    except module.GatewayError as exc:
+        return _domain_failure(exc, "gateway_error")
+    return _deliver(result)
+
+
+def _run_checkpoint(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    output = _usage_path(args.output)
+
+    module = _recovery_module()
+    try:
+        result = module.checkpoint(root, output)
+    except module.RecoveryError as exc:
+        return _domain_failure(exc, "recovery_error")
+    return _deliver(result)
+
+
+def _run_restore_plan(args: argparse.Namespace) -> int:
+    checkpoint = _usage_path(args.checkpoint)
+    checkpoint_sha256 = _sha256(args.checkpoint_sha256)
+    root = _usage_path(args.root)
+
+    module = _recovery_module()
+    try:
+        result = module.plan_restore(checkpoint, checkpoint_sha256, root)
+    except module.RecoveryError as exc:
+        return _domain_failure(exc, "recovery_error")
+    return _deliver(result)
+
+
+def _run_restore(args: argparse.Namespace) -> int:
+    root = _usage_path(args.root)
+    plan_sha256 = _sha256(args.approve)
+
+    module = _recovery_module()
+    try:
+        result = module.restore(root, plan_sha256)
+    except module.RecoveryError as exc:
+        return _domain_failure(exc, "recovery_error")
+    return _deliver(result)
+
+
+def _add_root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--root",
+        required=True,
+        help="existing or new synthetic intake workspace (absolute path)",
+    )
+
+
+def _add_plan_parser(
+    commands: argparse._SubParsersAction,
+    name: str,
+    help_text: str,
+) -> argparse.ArgumentParser:
+    return commands.add_parser(
+        name,
+        help=help_text,
+        allow_abbrev=False,
+        color=False,
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _FixedArgumentParser(
+        prog="python -m rla intake",
+        description=(
+            "Prepare reviewable candidates and execute one approved at a time "
+            "in an isolated local intake workspace."
+        ),
+        allow_abbrev=False,
+        color=False,
+    )
+    commands = parser.add_subparsers(
+        dest="command", metavar="COMMAND", required=True
+    )
+
+    init = commands.add_parser(
+        "init",
+        help="create a new intake workspace from one P1 catalog",
+        allow_abbrev=False,
+        color=False,
+    )
+    init.add_argument(
+        "--root",
+        required=True,
+        help="new intake workspace root (absolute path)",
+    )
+    init.add_argument(
+        "--catalog-workspace",
+        required=True,
+        help="existing P1 synthetic workspace (absolute path)",
+    )
+
+    scan = commands.add_parser(
+        "scan",
+        help="analyze one selected PDF or DOI and store a candidate",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(scan)
+    source = scan.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--pdf",
+        help="explicitly selected local PDF (absolute path)",
+    )
+    source.add_argument(
+        "--doi",
+        help="DOI text for an offline bibliographic candidate",
+    )
+    scan.add_argument(
+        "--csl",
+        help="optional local CSL JSON export (absolute path)",
+    )
+    scan.add_argument(
+        "--index",
+        type=int,
+        help="zero-based record index in the selected CSL export",
+    )
+    scan.add_argument(
+        "--version",
+        choices=_VERSION_KINDS,
+        default="unknown",
+        help="declared publication version (default: unknown)",
+    )
+    scan.add_argument(
+        "--edition",
+        help="optional version edition text",
+    )
+    scan.add_argument(
+        "--category-hint",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help="existing category label to match (repeatable)",
+    )
+
+    plan = commands.add_parser(
+        "plan",
+        help="freeze one create, update, or link-attachment plan",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(plan)
+    plan_commands = plan.add_subparsers(
+        dest="plan_action", metavar="ACTION", required=True
+    )
+
+    create = _add_plan_parser(
+        plan_commands,
+        "create",
+        "preview a new record from one stored candidate",
+    )
+    create.add_argument(
+        "--candidate", required=True, help="stored candidate identifier"
+    )
+    create.add_argument(
+        "--category", help="existing category name to assign"
+    )
+
+    update = _add_plan_parser(
+        plan_commands,
+        "update",
+        "preview an update to one existing record",
+    )
+    update.add_argument(
+        "--candidate", required=True, help="stored candidate identifier"
+    )
+    update.add_argument(
+        "--target", required=True, help="existing record identifier"
+    )
+    update.add_argument(
+        "--category", help="existing category name to assign"
+    )
+
+    link = _add_plan_parser(
+        plan_commands,
+        "link-attachment",
+        "preview one attachment relation for an existing record",
+    )
+    link.add_argument(
+        "--target", required=True, help="existing record identifier"
+    )
+    link.add_argument(
+        "--file", required=True, help="Inbox file to link (absolute path)"
+    )
+    link.add_argument(
+        "--role", required=True, choices=_ROLES, help="attachment role"
+    )
+
+    approve = commands.add_parser(
+        "approve",
+        help="record approval of one frozen plan digest",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(approve)
+    approve.add_argument("--plan", required=True, help="plan identifier")
+    approve.add_argument(
+        "--approve", required=True, help="approved plan SHA-256"
+    )
+
+    apply = commands.add_parser(
+        "apply",
+        help="apply one approved plan with a caller request key",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(apply)
+    apply.add_argument("--plan", required=True, help="plan identifier")
+    apply.add_argument(
+        "--request-key",
+        required=True,
+        help="caller-held idempotency key",
+    )
+
+    reconcile = commands.add_parser(
+        "reconcile",
+        help="read back one plan and its actual effect",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(reconcile)
+    reconcile.add_argument("--plan", required=True, help="plan identifier")
+
+    status = commands.add_parser(
+        "status",
+        help="read the workspace status",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(status)
+
+    checkpoint = commands.add_parser(
+        "checkpoint",
+        help="write a portable checkpoint to a new directory",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(checkpoint)
+    checkpoint.add_argument(
+        "--output",
+        required=True,
+        help="new checkpoint directory (absolute path)",
+    )
+
+    restore_plan = commands.add_parser(
+        "restore-plan",
+        help="stage a paused restore plan in a new root",
+        allow_abbrev=False,
+        color=False,
+    )
+    restore_plan.add_argument(
+        "--checkpoint",
+        required=True,
+        help="existing checkpoint directory (absolute path)",
+    )
+    restore_plan.add_argument(
+        "--checkpoint-sha256",
+        required=True,
+        help="approved checkpoint SHA-256",
+    )
+    restore_plan.add_argument(
+        "--root",
+        required=True,
+        help="new restore workspace root (absolute path)",
+    )
+
+    restore = commands.add_parser(
+        "restore",
+        help="restore one approved checkpoint into the staged root",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(restore)
+    restore.add_argument(
+        "--approve", required=True, help="approved restore plan SHA-256"
+    )
+
+    resume = commands.add_parser(
+        "resume",
+        help="resume the restored workspace queue",
+        allow_abbrev=False,
+        color=False,
+    )
+    _add_root(resume)
+
+    return parser
+
+
+_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "init": _run_init,
+    "scan": _run_scan,
+    "plan": _run_plan,
+    "approve": _run_approve,
+    "apply": _run_apply,
+    "reconcile": _run_reconcile,
+    "status": _run_status,
+    "checkpoint": _run_checkpoint,
+    "restore-plan": _run_restore_plan,
+    "restore": _run_restore,
+    "resume": _run_resume,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+
+    try:
+        return _HANDLERS[args.command](args)
+    except _CliUsage:
+        _write_stderr("usage_error\n")
+        return 2
+    except _CliInputError:
+        _write_stderr("input_error\n")
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -10,6 +10,7 @@
 
 - 根目录包含 `src/rla`、`pyproject.toml`、构建依赖锁和 `tests/`。公共入口为 `python -m rla`，运行时使用标准库。Zotero 本机读取限定到调用者选定的个人库条目与附件。dev5 已通过 GitHub Actions 的 Windows x64 手动验收，后续托管运行须另行授权。 [命令行接口](API.md) · [P0 计划](docs/P0_PLAN.md)
 - P1 隔离文献工作台使用 RLA 初始化的合成工作区、认证 IPv4 回环服务和仓库内 Obsidian 桌面插件。生成批次只发布到该工作区的专用目录。正式 Vault、实际同步提供方和具体 ACP 运行端按各自权限及验收门禁接入。 [工作台用法](docs/WORKBENCH.md) · [ADR-0010](docs/adr/0010-isolated-workbench.md)
+- P2 使用明确选定的本机输入生成可审阅候选，审批、书目修订、附件关联与恢复演练使用独立的 RLA 合成库。真实 Zotero 写入按具体目标逐操作验收。 [导入用法](docs/INTAKE.md) · [ADR-0011](docs/adr/0011-recoverable-intake.md)
 - `Research-Library-Automation-Integrated/` 原位保留为本机只读参考树。不得编辑、移动、复制或提交其中任何文件，不得把旧文档、Schema、代码或测试描述成根项目实现。
 - 根项目使用 Git，`origin` 指向 GitHub 私有仓库，默认分支为 `main`。 [dlam12138/RLA](https://github.com/dlam12138/RLA)
 - 首验工程方向为 Windows x64、CPython 3.14.x、标准 venv、`src/rla` 与本地 wheel。CPython 3.14.10、锁定构建依赖、离线安装和锁重建已有 P0-ENV 验收证据。P0-CONTRACT 已审定合成 v1，采用标准库 JSON 和显式校验。 [P0-ENV 执行报告](docs/audits/2026-11-17-p0-env-execution.md) · [ADR-0003](docs/adr/0003-synthetic-audit-contract.md)

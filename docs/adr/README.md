@@ -24,5 +24,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0008 离线文献核对单](0008-offline-record-review.md) | CSL 记录定位与已有附件包的离线组合核验 | Accepted（单记录及最多两份包，报告位于 Vault 外） |
 | [0009 Vault 外生成笔记与字节核验](0009-generated-note-verification.md) | 两种 Markdown 视图、派生内容所有权与只读重建比较 | Accepted（Vault 外本机目录） |
 | [0010 隔离文献工作台](0010-isolated-workbench.md) | 合成工作区、认证回环服务、任务与生成批次 | Accepted（限 P1 隔离首轮） |
+| [0011 可恢复导入与分类候选](0011-recoverable-intake.md) | 离线候选、逐操作写入授权和可移植恢复 | Accepted（限 P2 本机合成库） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。各应用组合的支持范围及数据存储、可执行 Schema、插件和部署方案仍待决定。 [隔离导出证据](../P0_PLAN.md#隔离-zotero-导出验收)

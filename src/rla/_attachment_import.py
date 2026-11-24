@@ -98,13 +98,30 @@ Failure codes (``ImportFailure.code``)
                      locator, or source identity no longer matches the plan.
 ``package_unverified``  The package is incomplete or inconsistent, or a verified
                      plan field cannot be projected.
+``reserved_root``    ``apply`` was asked to write below a P2 intake marker
+                     outside the private authority context entered by
+                     :mod:`rla._intake_gateway`, or that marker is unreadable
+                     or invalid.
 
 ``ImportFailure.partial`` defaults to false and is true only for an ``apply``
 failure after this call reserved the new package.
+
+P2 intake boundary
+------------------
+
+A root carrying ``RLA-Intake.json`` above the package root reserves writes for
+the intake gateway. ``apply`` checks every ancestor before rebuilding the
+plan and rejects an ordinary P0 CLI or direct call with ``reserved_root`` even
+when the caller knows the exact sub-plan digest. :func:`_intake_authority`
+binds one exact root and package name inside the gateway process; the
+read-only helpers (:func:`freeze`, :func:`verify`, :func:`verify_for_review`,
+and :func:`_verify_intake_package`) do not require that authority.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import json
@@ -139,6 +156,15 @@ MAX_PATH_CHARS = 4096
 _HEX_RE = re.compile(r"[0-9a-f]{64}")
 _BAD_ESCAPE_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _IS_WINDOWS = os.name == "nt"
+
+# A P2 intake workspace reserves its dedicated package root. ``apply`` refuses
+# an output root below such a marker unless this exact process context was
+# entered by the intake gateway. The marker is checked before any write.
+INTAKE_MARKER_NAME = "RLA-Intake.json"
+INTAKE_MARKER_KIND = "rla-intake-workspace-v1"
+_INTAKE_AUTHORITY: contextvars.ContextVar[tuple[str, str] | None] = (
+    contextvars.ContextVar("rla_intake_attachment_authority", default=None)
+)
 
 
 class ImportFailure(Exception):
@@ -535,6 +561,83 @@ def _read_json(path: str, code: str) -> tuple[bytes, dict]:
     except (UnicodeEncodeError, RecursionError) as exc:
         raise ImportFailure(code) from exc
     return payload, value
+
+
+# ---------------------------------------------------------------------------
+# P2 intake marker gate
+# ---------------------------------------------------------------------------
+
+
+def _intake_marker_ancestor(output_root: str) -> bool:
+    """True when ``output_root`` is inside one marked P2 intake workspace.
+
+    Every ancestor is probed without following links. A marker that exists
+    but cannot be read or does not carry the expected kind fails closed: the
+    dedicated root is reserved even when its marker was tampered with.
+    """
+
+    current = output_root
+    while True:
+        marker = _path_module().join(current, INTAKE_MARKER_NAME)
+        if os.path.lexists(marker):
+            try:
+                _, value = _read_json(marker, "reserved_root")
+            except ImportFailure:
+                raise ImportFailure("reserved_root") from None
+            if value.get("kind") != INTAKE_MARKER_KIND:
+                raise ImportFailure("reserved_root")
+            return True
+        parent = _path_module().dirname(current)
+        if parent == current:
+            return False
+        current = parent
+
+
+def _require_intake_authority(admitted: _Admitted) -> None:
+    """Refuse an ordinary ``apply`` below a P2 marker ancestor.
+
+    The intake gateway enters :func:`_intake_authority` with the exact output
+    root and package name it planned. Nothing else in this module or in the
+    P0 CLI does, so a caller that knows a valid sub-plan digest still cannot
+    write through the ordinary entry. Roots without the P2 marker keep the
+    original P0 behavior.
+
+    The complete output-root directory chain is verified before any ancestor
+    marker is probed. A chain that fails that check is left to the existing
+    P0 flow, which reports the same ``output_error`` before any write; this
+    function never probes markers through an unverified alias.
+    """
+
+    try:
+        _verify_directory(admitted.output_root, "output_error")
+    except ImportFailure:
+        return
+    if not _intake_marker_ancestor(admitted.output_root):
+        return
+    authority = _INTAKE_AUTHORITY.get()
+    if authority is None:
+        raise ImportFailure("reserved_root")
+    root, name = authority
+    if root != admitted.output_root or name != admitted.name:
+        raise ImportFailure("reserved_root")
+
+
+@contextlib.contextmanager
+def _intake_authority(output_root: str, name: str):
+    """Private capability used only by :mod:`rla._intake_gateway`.
+
+    The exact normalized root and package name are bound for the duration of
+    one context. Nested contexts restore the previous binding, and threads
+    and asynchronous tasks do not share the value.
+    """
+
+    root_path = _normalize_absolute(output_root, allow_root=True, code="usage_error")
+    package_name = _child(name, "usage_error")
+    previous = _INTAKE_AUTHORITY.set((root_path, package_name))
+    try:
+        yield
+    finally:
+        _INTAKE_AUTHORITY.reset(previous)
 
 
 # ---------------------------------------------------------------------------
@@ -1203,6 +1306,7 @@ def apply(
         role,
     )
     approval = _hex(approval_sha256, "usage_error")
+    _require_intake_authority(admitted)
 
     built = _build_plan(client, server_id, item_key, attachment_key, admitted)
     if built.sha256 != approval:
@@ -1609,16 +1713,14 @@ def _review_projection(
     }
 
 
-def verify_for_review(output_root: str, name: str) -> dict:
-    """Project one fully verified package without reopening or reading inputs.
+def _audit_for_review(output_root: str, name: str) -> tuple[dict, dict]:
+    """Verify one package once and return its projection and verified plan.
 
     The selected root is checked as a local directory before any path below it
     is probed, so a reparse-point ancestor or remote volume fails before the
     package path is touched. A single read-only audit then returns the plan
-    whose intent bytes it verified; this function never re-reads the intent
-    record and never opens the original source file. Argument faults raise
-    ``usage_error``; every incomplete, inconsistent, or unprojectable package
-    raises ``package_unverified``.
+    whose intent bytes it verified; this helper never re-reads the intent
+    record and never opens the original source file.
     """
 
     root_path = _normalize_absolute(output_root, allow_root=True, code="usage_error")
@@ -1633,9 +1735,48 @@ def verify_for_review(output_root: str, name: str) -> dict:
         raise ImportFailure("package_unverified") from None
     if audit.status != "complete" or audit.plan is None or audit.plan_sha256 is None:
         raise ImportFailure("package_unverified")
-    return _review_projection(
+    projection = _review_projection(
         audit.plan,
         _path_module().join(root_path, package_name),
         package_name,
         audit.plan_sha256,
     )
+    return projection, audit.plan
+
+
+def verify_for_review(output_root: str, name: str) -> dict:
+    """Project one fully verified package without reopening or reading inputs.
+
+    Argument faults raise ``usage_error``; every incomplete, inconsistent, or
+    unprojectable package raises ``package_unverified``.
+    """
+
+    projection, _ = _audit_for_review(output_root, name)
+    return projection
+
+
+def _verify_intake_package(output_root: str, name: str) -> dict:
+    """Project one complete package plus the verified payload location.
+
+    This is the shared read-only helper used by the P2 intake gateway. It runs
+    the same single audit and projection as :func:`verify_for_review` and then
+    validates the fixed layout to return the source name and the already
+    verified ``attachment/<source_name>`` payload path. The P0 review output
+    contract is unchanged.
+    """
+
+    projection, plan = _audit_for_review(output_root, name)
+    package_path = projection["package"]["path"]
+    source_name = _child(plan["source"]["name"], "package_unverified")
+    if plan.get("layout") != _layout(source_name):
+        raise ImportFailure("package_unverified")
+    payload_path = _path_module().join(package_path, ATTACHMENT_DIR, source_name)
+    projection["source_name"] = source_name
+    projection["payload_path"] = payload_path
+    projection["payload"] = {
+        "path": payload_path,
+        "name": source_name,
+        "bytes": projection["source"]["bytes"],
+        "sha256": projection["source"]["sha256"],
+    }
+    return projection

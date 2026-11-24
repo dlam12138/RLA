@@ -92,6 +92,10 @@ node --test tests/obsidian/workbench.test.cjs
 
 插件测试使用 Obsidian API 替身。用 RLA 新建的合成 Vault 完成桌面端验收，记录宿主与插件版本、实际打开的文献文件、阅读确认、批准与发布、恢复指纹、断连和重启。 [工作台启动与操作](docs/WORKBENCH.md) · [独立验收记录](docs/audits/2026-11-23-p1-workbench.md)
 
+### P2 可恢复导入测试
+
+同一离线 wheel 入口执行导入命令、候选判断、合成库写入和检查点恢复用例。独立验收从安装后的 wheel 启动命令，使用新合成库逐项检查批准、版本漂移、故障对账和重复执行。恢复时核对活动版本、关系和附件字节，并确认新库的队列暂停。 [合成演练步骤](docs/INTAKE.md) · [P2 验收条件](docs/IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

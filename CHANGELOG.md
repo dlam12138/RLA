@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev7` 提供 P2 可恢复导入。选定 PDF 或 DOI 后生成带来源、版本、清洗差异和已有分类匹配的候选。合成库支持逐项审批新建、更新及关联附件，并从带完整附件的检查点恢复到暂停的新库。Windows x64 离线安装及独立合成库首验通过。 [使用指南](docs/INTAKE.md) · [ADR-0011](docs/adr/0011-recoverable-intake.md) · [P2 验收](docs/audits/2026-11-24-p2-intake.md)
 - P1 隔离工作台提供 24 篇合成文献、认证回环服务和 Obsidian 桌面插件。工作台支持分类与文件浏览、阅读确认、持久任务、冻结计划审批、恢复验证后的新生成批次及人工结果核验。 [工作台用法](docs/WORKBENCH.md) · [ADR-0010](docs/adr/0010-isolated-workbench.md)
 
 - 建立 P0–P5 实施计划，以已完成的 P0 为首验基线，将 Obsidian 可视化文献工作台纳入 P1 交付和验收。 [实施计划](docs/IMPLEMENTATION_PLAN.md)

@@ -26,7 +26,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Zotero local read and attachment import: "
             "python -m rla zotero --help; "
             "Offline record review: python -m rla review-record --help; "
-            "Isolated local workbench: python -m rla workbench --help"
+            "Isolated local workbench: python -m rla workbench --help; "
+            "P2 recoverable intake: python -m rla intake --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -64,6 +65,10 @@ def _audit_exit_code(summary: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["intake"]:
+        from . import _intake_cli
+
+        return _intake_cli.main(arguments[1:])
     if arguments[:1] == ["workbench"]:
         from . import _workbench_http
 
