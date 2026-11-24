@@ -39,6 +39,22 @@ planner 明确了样本、隔离方式和验收条件。researcher 于 2026-11-2
 
 独立测试早期的记录序列化和并发竞赛断言经调整后复验。并发用例接受任一写者取得租约，以产生的批次集合和另一个请求的状态核对结果。WSL2 的第一轮跨模块符号链接补测遇到 P0 的 Windows 路径约束和隔离解释器的导入限制，随后按工作台范围复验。桌面验收发现确认弹窗关闭后焦点丢失、第二批发布接近原请求时限、外部编辑被差异摘要截断，以及文献页上的待核对按钮被布局裁切。插件恢复焦点，为发布执行及其原键重放使用 60 秒请求预算，在差异摘录中保留变更行，并把待核对操作放进可滚动区域。
 
+## Windows 原生桌面补验（2026-11-24）
+
+补验使用 `9596e01088bf42c2b64f60e5435706999a90def0` 的 dev6 wheel 和工作台插件 0.1.0，更新本报告、实施计划和变更记录。探测与测试工件保存在本机 `.tools/` 新建目录。
+
+| 检查 | 状态与证据 |
+| --- | --- |
+| Windows 原生服务与合成 Vault 前置检查 | `Pass`。独立 tester 使用 CPython 3.14.10 从本机 wheel 离线安装，核对 wheel 和三份插件文件的 SHA-256。在新工作区用 `init-demo` 核对双标记和 24 篇论文、3 个各有 9 个成员的分类、12 份笔记及 30 份附件。用 `serve` 验证动态 IPv4 回环端口、正确令牌返回 HTTP 200、无令牌及错误令牌返回 401。服务停止后观测到回环监听关闭，42 份笔记和附件的 SHA-256 与启动前逐项匹配。复跑 71 项全部通过。 [独立报告](../../.tools/p1-tester-obsidian-preaccept-20261124T111700Z/evidence/preaccept-20261124T112136Z.json) · [命令输出](../../.tools/p1-tester-obsidian-preaccept-20261124T111700Z/logs/preaccept-console-run2.txt) |
+| Windows 测试环境 | `Blocked`。当前主机为 Windows 11 家庭版 x64 24H2（`26100.4946`），无 Windows Sandbox 客户端。本机 `obsidian://` 关联指向安装目录中的 `Obsidian.exe`，文件版本为 1.8.10。当前可用机器中尚未确认有获准的独立 Windows 测试环境。 [本机探测及输入指纹](../../.tools/p1-win-native-preflight-20261124/host.json) · [Windows Sandbox 支持范围](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-overview) |
+| Obsidian 1.15.1 原生插件装载和界面交互 | `Not run`。现有 Obsidian 1.15.1 Linux 应用包的启动代码包含按需注册 `obsidian://` 的逻辑。Electron 43.8.9 的 `--user-data-dir` 参数重定向用户数据目录，Windows 协议注册经当前用户的注册表执行。 [静态检查记录](../../.tools/p1-win-native-preflight-20261124/startup-analysis.json) · [Electron 用户数据目录](https://github.com/electron/electron/blob/v43.8.9/shell/app/electron_main_delegate.cc#L229) · [Electron Windows 协议注册](https://github.com/electron/electron/blob/v43.8.9/shell/browser/browser_win.cc#L456) |
+
+首次前置运行在服务进程退出后立即探测端口，仍有一次连接成功，结果为 69/70。随后在新工作区复跑，等待到端口连接失败后核对系统监听表为空。 [首次运行记录](../../.tools/p1-tester-obsidian-preaccept-20261124T111700Z/evidence/preaccept-20261124T112040Z.json) · [复跑记录](../../.tools/p1-tester-obsidian-preaccept-20261124T111700Z/evidence/preaccept-20261124T112136Z.json)
+
+Windows 验收候选为官方 `Obsidian-1.15.1.exe`。2026-11-24 核对发布页列出的 SHA-256 为 `218c7d30acc065355ce94719dd996d5e2a2347cde3811ea5dc29380583f02b58`。安装器仅完成发布元数据核对。 [官方发布资产](https://github.com/obsidianmd/obsidian-releases/releases/expanded_assets/v1.15.1) · [版本说明](https://obsidian.md/changelog/2026-11-12-desktop-v1.15.1/)
+
+取得获准的独立 Windows x64 环境后，在其中核验安装器摘要、应用版本、独立配置目录、Vault 路径及回环连接，再复跑插件装载、导航、阅读确认、两次审批发布、恢复、漂移、断连重启和原键重放。用窗口操作、HTTP 回执和 42 份受保护文件的摘要共同核对结果。 [桌面验收探针](../../.tools/p1-obsidian-isolated-20261123/harness/scripts/workbench_probe.py)
+
 ## 后续验收边界
 
-Windows 原生 Obsidian、正式 Vault、真实 Zotero 数据、实际同步提供方、具体 ACP 运行端、托管 CI 和部署留待对应范围授权与验证。真实 Vault 的自动发布和恢复需要先验证文件所有权、并发协调和目标恢复，再取得绑定具体计划的授权。参考树的离线合成契约测试本轮未运行。 [后续门禁](../P0_PLAN.md#剩余依赖与验收条件)
+正式 Vault、真实 Zotero 数据、实际同步提供方、具体 ACP 运行端、托管 CI 和部署留待对应范围授权与验证。真实 Vault 的自动发布和恢复需要先验证文件所有权、并发协调和目标恢复，再取得绑定具体计划的授权。参考树的离线合成契约测试本轮未运行。 [后续门禁](../P0_PLAN.md#剩余依赖与验收条件)

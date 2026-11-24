@@ -40,7 +40,7 @@
 
 正式 Vault 发布按具体目标验证生成目录所有权、排他写入及恢复，并取得对应计划的批准。同步冲突仅就实际采用的同步提供方验证。真实文献创建、更新和附件关联按 P2 的逐操作门禁验证。 [目标验收条件](P0_PLAN.md#剩余依赖与验收条件)
 
-隔离首轮已核验 Windows x64 离线安装、真实 Obsidian 桌面交互、审批发布、断连对账和人工审计结果。Windows 原生 Obsidian 和正式 Vault 等目标仍按各自条件验收。 [P1 隔离验收](audits/2026-11-23-p1-workbench.md)
+隔离首轮已核验 Windows x64 离线安装、Linux Obsidian 桌面交互、审批发布、断连对账和人工审计结果。2026-11-24 补验中，Windows x64 的合成工作区和回环服务通过 71 项前置检查。Windows 原生 Obsidian 的插件装载与界面交互为 `Not run`，待可用的隔离环境。 [P1 隔离验收](audits/2026-11-23-p1-workbench.md) · [Windows 补验](audits/2026-11-23-p1-workbench.md#windows-原生桌面补验2026-11-24)
 
 ## P2 可恢复导入、清洗与分类候选
 
