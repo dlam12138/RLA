@@ -84,6 +84,15 @@ class FakeGatewayModule:
         self.gateway.reconcile.return_value = {"status": "complete"}
         self.gateway.status.return_value = {"paused": False, "records": 1}
         self.gateway.resume.return_value = {"paused": False}
+        self.gateway.check_compatibility.return_value = {
+            "kind": "rla_intake_state_check",
+            "layout_sha256": "5" * 64,
+            "schema_version": 1,
+            "status": "compatible",
+            "store": "intake",
+            "store_id": "w" * 32,
+            "store_schema_version": 1,
+        }
         self.IntakeGateway = mock.Mock(return_value=self.gateway)
         self.GatewayError = FakeGatewayError
 
@@ -292,6 +301,7 @@ class HelpAndUsageTests(IntakeCliCase):
             "apply",
             "reconcile",
             "status",
+            "check-compat",
             "checkpoint",
             "verify-checkpoint",
             "restore-plan",
@@ -343,6 +353,76 @@ class HelpAndUsageTests(IntakeCliCase):
         )
         self.assertEqual(result.code, 2)
         self.assertEqual(result.stderr, b"usage_error\n")
+
+    def test_check_compat_requires_exactly_one_target(self):
+        for argv in (
+            ("check-compat",),
+            ("check-compat", "--root", "relative-root"),
+            ("check-compat", "--state", "relative-state"),
+            (
+                "check-compat",
+                "--root",
+                str(self.base / "intake"),
+                "--state",
+                str(self.base / "trigger"),
+            ),
+        ):
+            with self.subTest(argv=argv):
+                result = self.run_intake(*argv)
+                self.assertEqual(result.code, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr, b"usage_error\n")
+
+    def test_check_compat_reports_success_busy_and_output_failure(self):
+        gateway = FakeGatewayModule()
+        result = self.run_intake(
+            "check-compat",
+            "--root",
+            str(self.base / "intake"),
+            gateway=gateway,
+        )
+        self.assertEqual((result.code, result.stderr), (0, b""))
+        document = result.json()
+        self.assertEqual(
+            set(document),
+            {
+                "kind",
+                "layout_sha256",
+                "schema_version",
+                "status",
+                "store",
+                "store_id",
+                "store_schema_version",
+            },
+        )
+        self.assertEqual(document["status"], "compatible")
+        self.assertEqual(document["store"], "intake")
+        self.assertEqual(
+            result.stdout, intake._json_bytes(document, sort_keys=True)
+        )
+
+        gateway.gateway.check_compatibility.side_effect = FakeGatewayError(
+            "busy"
+        )
+        result = self.run_intake(
+            "check-compat",
+            "--root",
+            str(self.base / "intake"),
+            gateway=gateway,
+        )
+        self.assertEqual((result.code, result.stderr), (1, b""))
+        self.assertEqual(result.json(), {"status": "busy"})
+
+        gateway.gateway.check_compatibility.side_effect = None
+        result = self.run_intake(
+            "check-compat",
+            "--root",
+            str(self.base / "intake"),
+            gateway=gateway,
+            stdout_error=True,
+        )
+        self.assertEqual((result.code, result.stdout), (4, b""))
+        self.assertEqual(result.stderr, b"output_error\n")
 
 
 class InitTests(IntakeCliCase):

@@ -34,6 +34,7 @@ from typing import Any, Callable
 
 from . import _attachment_import
 from . import _intake_candidate
+from . import _intake_state_compat as _state_compat
 
 MARKER_NAME = _attachment_import.INTAKE_MARKER_NAME
 MARKER_KIND = _attachment_import.INTAKE_MARKER_KIND
@@ -985,7 +986,9 @@ def _read_meta_json(value: str, code: str) -> Any:
         raise GatewayError(code) from None
 
 
-def _read_meta(conn: sqlite3.Connection) -> dict[str, Any]:
+def _read_meta(
+    conn: sqlite3.Connection, *, sqlite_error_code: str | None = "state_missing"
+) -> dict[str, Any]:
     code = "state_mismatch"
     try:
         rows = {
@@ -993,7 +996,9 @@ def _read_meta(conn: sqlite3.Connection) -> dict[str, Any]:
             for row in conn.execute("SELECT key, value FROM meta")
         }
     except sqlite3.Error:
-        raise GatewayError("state_missing") from None
+        if sqlite_error_code is None:
+            raise
+        raise GatewayError(sqlite_error_code) from None
     required = {
         "schema_version",
         "workspace_id",
@@ -1057,8 +1062,8 @@ def _load_marker(root: str) -> dict[str, Any]:
         raise GatewayError("workspace_uninitialized")
     try:
         payload, value = _attachment_import._read_json(path, "invalid_marker")
-    except _attachment_import.ImportFailure:
-        raise GatewayError("invalid_marker") from None
+    except _attachment_import.ImportFailure as exc:
+        raise GatewayError("invalid_marker") from exc
     try:
         expected = _pretty(value)
     except GatewayError:
@@ -1068,7 +1073,7 @@ def _load_marker(root: str) -> dict[str, Any]:
     if value.get("kind") != MARKER_KIND:
         raise GatewayError("invalid_marker")
     if value.get("schema_version") != SCHEMA_VERSION:
-        raise GatewayError("invalid_marker")
+        raise GatewayError("state_mismatch")
     _hex32(value.get("workspace_id"), "invalid_marker")
     _validate_categories(value.get("categories"), "invalid_marker")
     source = value.get("catalog_source")
@@ -1079,6 +1084,29 @@ def _load_marker(root: str) -> dict[str, Any]:
         raise GatewayError("invalid_marker")
     _parse_iso(value.get("created_at"), "invalid_marker")
     return value
+
+
+def _compatibility_import_error_code(exc: Exception) -> str:
+    """Classify wrapped filesystem failures without exposing their details."""
+
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, FileNotFoundError):
+            return "state_missing"
+        if isinstance(cause, NotADirectoryError):
+            return "state_invalid"
+        if isinstance(cause, OSError):
+            return "state_unavailable"
+        cause = cause.__cause__
+    return "state_invalid"
+
+
+def _sqlite_compatibility_error_code(exc: sqlite3.Error) -> str:
+    code = getattr(exc, "sqlite_errorcode", None)
+    base = code & 0xFF if isinstance(code, int) else None
+    if base in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+        return "state_mismatch"
+    return "state_error"
 
 
 def _check_layout(root: str) -> None:
@@ -1116,10 +1144,21 @@ def _check_layout(root: str) -> None:
         DB_NAME,
         DB_NAME + "-wal",
         DB_NAME + "-shm",
+        DB_NAME + "-journal",
         RESTORE_PLAN_NAME,
     }
     if DB_NAME not in state_entries or not state_entries.issubset(allowed_state):
         raise GatewayError(code)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path = _join(root, STATE_DIR, DB_NAME + suffix)
+        if not os.path.lexists(path):
+            if not suffix:
+                raise GatewayError("state_missing")
+            continue
+        try:
+            _attachment_import._plain(path, code)
+        except _attachment_import.ImportFailure:
+            raise GatewayError(code) from None
     if os.path.lexists(_join(root, STATE_DIR, RESTORE_PLAN_NAME)):
         try:
             _attachment_import._plain(
@@ -1138,7 +1177,10 @@ def _connect(root: str) -> sqlite3.Connection:
     except _attachment_import.ImportFailure:
         raise GatewayError("state_missing") from None
     try:
-        conn = sqlite3.connect(path, timeout=10.0, isolation_level=None)
+        uri = Path(path).as_uri() + "?mode=rw"
+        conn = sqlite3.connect(
+            uri, uri=True, timeout=10.0, isolation_level=None
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA synchronous=FULL")
@@ -1762,6 +1804,253 @@ class IntakeGateway:
         if self._fault_hook is not None:
             self._fault_hook(moment)
 
+    def _check_database_compatibility(
+        self, conn: sqlite3.Connection, marker: dict[str, Any]
+    ) -> dict[str, Any]:
+        if not _state_compat.layout_matches(conn, "intake"):
+            raise GatewayError("state_mismatch")
+        try:
+            meta = _read_meta(conn, sqlite_error_code=None)
+        except GatewayError as exc:
+            if exc.code in {"state_missing", "state_mismatch"}:
+                raise GatewayError("state_mismatch") from None
+            raise
+        _compare_marker(marker, meta)
+        return meta
+
+    def _probe_readonly(
+        self, marker: dict[str, Any]
+    ) -> dict[str, Any]:
+        conn = None
+        try:
+            conn = _state_compat.open_readonly_database(
+                _db_path(self._root), timeout=10.0
+            )
+            _state_compat.begin_readonly_snapshot(conn)
+            meta = self._check_database_compatibility(conn, marker)
+            conn.execute("COMMIT")
+            return meta
+        except GatewayError:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        except sqlite3.Error as exc:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise GatewayError(_sqlite_compatibility_error_code(exc)) from None
+        except (OSError, ValueError):
+            raise GatewayError("state_error") from None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+    def _assert_write_compatibility(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        marker = _load_marker(self._root)
+        try:
+            self._check_database_compatibility(conn, marker)
+        except sqlite3.Error as exc:
+            raise GatewayError(
+                _sqlite_compatibility_error_code(exc)
+            ) from None
+
+    @contextlib.contextmanager
+    def _write_transaction(self, conn: sqlite3.Connection):
+        # The hook deliberately runs before BEGIN IMMEDIATE so regression
+        # tests can commit a concurrent schema change in this narrow window.
+        self._hook("before_write_lock")
+        with _transaction(conn):
+            self._assert_write_compatibility(conn)
+            yield
+
+    def check_compatibility(self) -> dict[str, Any]:
+        """Read-only compatibility report for the existing P2 workspace."""
+
+        root = self._root
+        try:
+            _attachment_import._verify_directory(root, "state_invalid")
+        except _attachment_import.ImportFailure as exc:
+            raise GatewayError(
+                _compatibility_import_error_code(exc)
+            ) from None
+
+        marker_path = _marker_path(root)
+        database_path = _db_path(root)
+        try:
+            marker_info = os.lstat(marker_path)
+        except FileNotFoundError:
+            raise GatewayError("state_missing") from None
+        except OSError:
+            raise GatewayError("state_unavailable") from None
+        try:
+            _attachment_import._files._plain_file_stat(marker_info)
+        except _attachment_import._files.InputUnreadable:
+            raise GatewayError("state_invalid") from None
+
+        try:
+            _attachment_import._verify_directory(
+                _join(root, STATE_DIR), "state_invalid"
+            )
+        except _attachment_import.ImportFailure as exc:
+            raise GatewayError(
+                _compatibility_import_error_code(exc)
+            ) from None
+
+        try:
+            database_info = os.lstat(database_path)
+        except FileNotFoundError:
+            raise GatewayError("state_missing") from None
+        except NotADirectoryError:
+            raise GatewayError("state_invalid") from None
+        except PermissionError:
+            raise GatewayError("state_unavailable") from None
+        except OSError:
+            raise GatewayError("state_unavailable") from None
+        try:
+            _attachment_import._files._plain_file_stat(database_info)
+        except _attachment_import._files.InputUnreadable:
+            raise GatewayError("state_invalid") from None
+
+        try:
+            entries = set(os.listdir(root))
+            expected = {
+                MARKER_NAME, INBOX_DIR, LIBRARY_DIR, STATE_DIR, BACKUPS_DIR
+            }
+            if entries != expected:
+                raise GatewayError("state_invalid")
+            for name in (INBOX_DIR, LIBRARY_DIR, STATE_DIR, BACKUPS_DIR):
+                _attachment_import._verify_directory(
+                    _join(root, name), "state_invalid"
+                )
+            if set(os.listdir(_join(root, LIBRARY_DIR))) != {
+                RECORDS_DIR, PACKAGES_DIR
+            }:
+                raise GatewayError("state_invalid")
+            for name in (RECORDS_DIR, PACKAGES_DIR):
+                _attachment_import._verify_directory(
+                    _join(root, LIBRARY_DIR, name), "state_invalid"
+                )
+            state_dir = _join(root, STATE_DIR)
+            state_entries = set(os.listdir(state_dir))
+            allowed = {
+                DB_NAME,
+                DB_NAME + "-wal",
+                DB_NAME + "-shm",
+                DB_NAME + "-journal",
+                RESTORE_PLAN_NAME,
+            }
+            if DB_NAME not in state_entries or not state_entries.issubset(allowed):
+                raise GatewayError("state_invalid")
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                path = _join(state_dir, DB_NAME + suffix)
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    if suffix:
+                        continue
+                    raise GatewayError("state_missing") from None
+                except PermissionError:
+                    raise GatewayError("state_unavailable") from None
+                except OSError:
+                    raise GatewayError("state_unavailable") from None
+                try:
+                    _attachment_import._files._plain_file_stat(info)
+                except _attachment_import._files.InputUnreadable:
+                    raise GatewayError("state_invalid") from None
+            restore_plan = _join(state_dir, RESTORE_PLAN_NAME)
+            if os.path.lexists(restore_plan):
+                info = os.lstat(restore_plan)
+                try:
+                    _attachment_import._files._plain_file_stat(info)
+                except _attachment_import._files.InputUnreadable:
+                    raise GatewayError("state_invalid") from None
+        except GatewayError:
+            raise
+        except PermissionError:
+            raise GatewayError("state_unavailable") from None
+        except OSError:
+            raise GatewayError("state_unavailable") from None
+        except _attachment_import.ImportFailure as exc:
+            raise GatewayError(
+                _compatibility_import_error_code(exc)
+            ) from None
+
+        try:
+            marker = _load_marker(root)
+        except GatewayError as exc:
+            if exc.code == "workspace_uninitialized":
+                raise GatewayError("state_missing") from None
+            if exc.code == "invalid_marker":
+                raise GatewayError(
+                    _compatibility_import_error_code(exc)
+                ) from None
+            if exc.code == "state_mismatch":
+                raise GatewayError("state_invalid") from None
+            raise
+        conn = None
+        try:
+            conn = _state_compat.open_readonly_database(
+                database_path, timeout=10.0
+            )
+            _state_compat.begin_readonly_snapshot(conn)
+            if not _state_compat.layout_matches(conn, "intake"):
+                raise GatewayError("state_invalid")
+            try:
+                meta = _read_meta(conn, sqlite_error_code=None)
+                _compare_marker(marker, meta)
+            except GatewayError:
+                raise GatewayError("state_invalid") from None
+            conn.execute("COMMIT")
+        except GatewayError:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        except sqlite3.Error as exc:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            code = getattr(exc, "sqlite_errorcode", None)
+            base = code & 0xFF if isinstance(code, int) else None
+            if base in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise GatewayError("busy") from None
+            if base in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+                raise GatewayError("state_invalid") from None
+            raise GatewayError("state_unavailable") from None
+        except (OSError, ValueError):
+            raise GatewayError("state_unavailable") from None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+        baseline = _state_compat.INTAKE_LAYOUT
+        return {
+            "kind": "rla_intake_state_check",
+            "layout_sha256": baseline.sha256,
+            "schema_version": 1,
+            "status": "compatible",
+            "store": baseline.store,
+            "store_id": marker["workspace_id"],
+            "store_schema_version": SCHEMA_VERSION,
+        }
+
     @contextlib.contextmanager
     def _open(self):
         try:
@@ -1770,10 +2059,29 @@ class IntakeGateway:
             raise GatewayError("invalid_root") from None
         marker = _load_marker(self._root)
         _check_layout(self._root)
+        self._probe_readonly(marker)
         conn = _connect(self._root)
         try:
-            meta = _read_meta(conn)
-            _compare_marker(marker, meta)
+            try:
+                conn.execute("BEGIN DEFERRED")
+                meta = self._check_database_compatibility(conn, marker)
+                conn.execute("COMMIT")
+            except sqlite3.Error as exc:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
+                raise GatewayError(
+                    _sqlite_compatibility_error_code(exc)
+                ) from None
+            except BaseException:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
+                raise
             yield conn, meta
         finally:
             conn.close()
@@ -1882,7 +2190,7 @@ class IntakeGateway:
         text = payload.decode("utf-8")
         with self._open() as (conn, meta):
             self._require_writable(meta)
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 row = conn.execute(
                     "SELECT status, identity_sha256, payload, digest, stored_at "
                     "FROM candidates WHERE candidate_id = ?",
@@ -2636,7 +2944,7 @@ class IntakeGateway:
         plan_id = plan["plan_id"]
         seed_digest = plan["seed_sha256"]
         text = payload.decode("utf-8")
-        with _transaction(conn):
+        with self._write_transaction(conn):
             row = conn.execute(
                 "SELECT * FROM plans WHERE plan_id = ?", (plan_id,)
             ).fetchone()
@@ -2700,7 +3008,7 @@ class IntakeGateway:
             if approval_sha != stored_sha:
                 raise GatewayError("plan_mismatch")
             now = _iso(self._now())
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 existing = conn.execute(
                     "SELECT plan_sha256, approved_at FROM approvals "
                     "WHERE plan_id = ?",
@@ -3085,7 +3393,7 @@ class IntakeGateway:
             if intent is not None:
                 state = intent["state"]
                 if state in ("complete", "unchanged"):
-                    with _transaction(conn):
+                    with self._write_transaction(conn):
                         current = self._fetch_intent(conn, plan_value)
                         if current is None or current["state"] != state:
                             raise GatewayError("in_progress")
@@ -3168,7 +3476,7 @@ class IntakeGateway:
             "replayed": False,
         }
         text = _compact(result).decode("utf-8")
-        with _transaction(conn):
+        with self._write_transaction(conn):
             current = self._fetch_intent(conn, plan_id)
             if current is not None:
                 if current["state"] in ("unchanged", "complete"):
@@ -3204,7 +3512,7 @@ class IntakeGateway:
     ) -> tuple[int, str]:
         now = self._now()
         now_text = _iso(now)
-        with _transaction(conn):
+        with self._write_transaction(conn):
             row, current_plan, current_sha = self._fetch_plan(conn, plan_id)
             if current_sha != plan_sha or current_plan != plan:
                 raise GatewayError("plan_invalid")
@@ -3782,7 +4090,7 @@ class IntakeGateway:
         after_bytes = _pretty(after)
         after_digest = _digest(after_bytes)
 
-        with _transaction(conn):
+        with self._write_transaction(conn):
             backup = self._write_backup(meta, plan, generation)
             self._hook("after_backup")
             self._fence_apply(
@@ -4094,7 +4402,7 @@ class IntakeGateway:
         now = self._now()
         now_text = _iso(now)
         try:
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 intent = self._fetch_intent(conn, plan_id)
                 if (
                     intent is not None
@@ -4370,22 +4678,6 @@ class IntakeGateway:
         after_digest = _digest(after_bytes)
         self._adopt_recovery(conn, plan, plan_sha, generation, holder)
         try:
-            path = plan["record"]["path"]
-            if os.path.lexists(path):
-                if (
-                    _read_file_bytes(
-                        path, MAX_RECORD_BYTES, "target_changed"
-                    )
-                    != after_bytes
-                ):
-                    raise GatewayError("target_changed")
-            else:
-                _ensure_record_dir(
-                    self._root,
-                    plan["record"]["record_id"],
-                    create=plan["operation"] == "create",
-                )
-                _write_new_bytes(path, after_bytes, "target_changed")
             result = self._commit_reconciled_effect(
                 conn,
                 plan,
@@ -4393,6 +4685,7 @@ class IntakeGateway:
                 generation,
                 holder,
                 {"state": "complete", "digest": after_digest},
+                write_record_file=True,
             )
         except BaseException:
             self._record_failure(conn, plan_id, generation, holder, True)
@@ -4710,7 +5003,7 @@ class IntakeGateway:
         plan_sha: str,
     ) -> tuple[int, str]:
         now = self._now()
-        with _transaction(conn):
+        with self._write_transaction(conn):
             row, current_plan, current_sha = self._fetch_plan(conn, plan_id)
             if current_sha != plan_sha or current_plan != plan:
                 raise GatewayError("plan_invalid")
@@ -4723,7 +5016,7 @@ class IntakeGateway:
         holder: str,
     ) -> None:
         try:
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 self._release_lease(
                     conn, generation, holder, self._now()
                 )
@@ -4742,7 +5035,7 @@ class IntakeGateway:
     ) -> None:
         now = self._now()
         now_text = _iso(now)
-        with _transaction(conn):
+        with self._write_transaction(conn):
             self._require_lease(conn, generation, holder, now)
             row, current_plan, current_sha = self._fetch_plan(
                 conn, plan["plan_id"]
@@ -4778,7 +5071,7 @@ class IntakeGateway:
     ) -> None:
         now = self._now()
         now_text = _iso(now)
-        with _transaction(conn):
+        with self._write_transaction(conn):
             self._require_lease(conn, generation, holder, now)
             intent = self._fetch_intent(conn, plan["plan_id"])
             if intent is not None and intent["state"] in (
@@ -4806,7 +5099,7 @@ class IntakeGateway:
     ) -> None:
         now = self._now()
         now_text = _iso(now)
-        with _transaction(conn):
+        with self._write_transaction(conn):
             self._require_lease(conn, generation, holder, now)
             intent = self._fetch_intent(conn, plan["plan_id"])
             if intent is None or intent["state"] not in (
@@ -4833,6 +5126,8 @@ class IntakeGateway:
         generation: int,
         holder: str,
         record_effect: dict[str, Any],
+        *,
+        write_record_file: bool = False,
     ) -> dict[str, Any]:
         now = self._now()
         now_text = _iso(now)
@@ -4856,7 +5151,7 @@ class IntakeGateway:
             "adopted": True,
         }
         result_text = _compact(result).decode("utf-8")
-        with _transaction(conn):
+        with self._write_transaction(conn):
             self._require_lease(conn, generation, holder, now)
             intent = self._fetch_intent(conn, plan["plan_id"])
             if (
@@ -4865,6 +5160,23 @@ class IntakeGateway:
                 or intent["lease_generation"] != generation
             ):
                 raise GatewayError("state_mismatch")
+            if write_record_file:
+                path = plan["record"]["path"]
+                if os.path.lexists(path):
+                    if (
+                        _read_file_bytes(
+                            path, MAX_RECORD_BYTES, "target_changed"
+                        )
+                        != after_bytes
+                    ):
+                        raise GatewayError("target_changed")
+                else:
+                    _ensure_record_dir(
+                        self._root,
+                        record_id,
+                        create=plan["operation"] == "create",
+                    )
+                    _write_new_bytes(path, after_bytes, "target_changed")
             existing = conn.execute(
                 "SELECT digest FROM records WHERE record_id = ? "
                 "AND revision = ?",
@@ -4949,7 +5261,7 @@ class IntakeGateway:
                     "restore_state": state,
                 }
             now = _iso(self._now())
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 conn.execute(
                     "UPDATE meta SET value = '0' WHERE key = 'paused'"
                 )
@@ -6011,7 +6323,7 @@ class IntakeGateway:
                 conn, plan_sha, state, normalized, items
             )
             try:
-                with _transaction(conn):
+                with self._write_transaction(conn):
                     self._require_restore_fence(
                         conn, plan_sha, generation, holder
                     )
@@ -6082,7 +6394,7 @@ class IntakeGateway:
                     conn, plan_sha, generation, holder, effects
                 )
                 if isinstance(exc, GatewayError):
-                    if effects and not exc.partial:
+                    if not exc.partial:
                         raise GatewayError(
                             exc.code,
                             partial=True,
@@ -6090,17 +6402,26 @@ class IntakeGateway:
                         ) from None
                     raise
                 raise
-            self._hook("after_restore_commit")
-            with self._open() as (verify_conn, verify_meta):
-                if not verify_meta["paused"]:
-                    raise GatewayError("readback_failed")
-                self._verify_restore_effects(
-                    verify_conn,
-                    verify_meta,
-                    normalized,
-                    items,
-                    require_db=True,
-                )
+            try:
+                self._hook("after_restore_commit")
+                with self._open() as (verify_conn, verify_meta):
+                    if not verify_meta["paused"]:
+                        raise GatewayError("readback_failed")
+                    self._verify_restore_effects(
+                        verify_conn,
+                        verify_meta,
+                        normalized,
+                        items,
+                        require_db=True,
+                    )
+            except GatewayError as exc:
+                if not exc.partial:
+                    raise GatewayError(
+                        exc.code,
+                        partial=True,
+                        evidence=exc.evidence,
+                    ) from None
+                raise
             return result
 
     def _claim_restore(
@@ -6113,7 +6434,7 @@ class IntakeGateway:
     ) -> tuple[int, str]:
         now = self._now()
         now_text = _iso(now)
-        with _transaction(conn):
+        with self._write_transaction(conn):
             current_meta = _read_meta(conn)
             if not current_meta["paused"]:
                 raise GatewayError("restore_not_paused")
@@ -6271,7 +6592,7 @@ class IntakeGateway:
         now = self._now()
         now_text = _iso(now)
         result_text = _compact(result).decode("utf-8")
-        with _transaction(conn):
+        with self._write_transaction(conn):
             self._require_lease(conn, generation, holder, now)
             intent = self._fetch_intent(
                 conn, RESTORE_INTENT_PLAN_ID
@@ -6391,7 +6712,7 @@ class IntakeGateway:
         now = self._now()
         now_text = _iso(now)
         try:
-            with _transaction(conn):
+            with self._write_transaction(conn):
                 intent = self._fetch_intent(conn, RESTORE_INTENT_PLAN_ID)
                 if (
                     intent is not None

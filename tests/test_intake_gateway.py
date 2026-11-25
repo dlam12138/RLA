@@ -13,10 +13,12 @@ import copy
 import datetime as dt
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _support  # noqa: F401  (keeps the shared test path contract explicit)
 
@@ -294,6 +296,356 @@ class IntakeGatewayTest(unittest.TestCase):
                 file_root, CATEGORIES, CATALOG_SOURCE
             )
         self.assertEqual(caught.exception.code, "invalid_root")
+
+    def test_check_compatibility_reports_the_frozen_workspace_layout(self):
+        result = self.gateway.check_compatibility()
+        self.assertEqual(
+            set(result),
+            {
+                "kind",
+                "layout_sha256",
+                "schema_version",
+                "status",
+                "store",
+                "store_id",
+                "store_schema_version",
+            },
+        )
+        self.assertEqual(result["kind"], "rla_intake_state_check")
+        self.assertEqual(result["status"], "compatible")
+        self.assertEqual(result["store"], "intake")
+        self.assertEqual(result["store_id"], self.workspace_id)
+        self.assertEqual(result["store_schema_version"], 1)
+        self.assertEqual(
+            result["layout_sha256"],
+            "53c0c93f6f353676dba031e35b44342fd8e65bfeb290881702f9c88c048bf04c",
+        )
+
+    def test_compatibility_rejects_future_meta_and_identity_mismatch(self):
+        self.execute(
+            [("UPDATE meta SET value = '2' WHERE key = 'schema_version'", ())]
+        )
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_invalid")
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.categories()
+        self.assertEqual(caught.exception.code, "state_mismatch")
+
+        self.execute(
+            [("UPDATE meta SET value = ? WHERE key = 'schema_version'", ("1",))]
+        )
+        marker_path = self.root / gateway_module.MARKER_NAME
+        marker = json.loads(marker_path.read_bytes())
+        marker["workspace_id"] = "f" * 32
+        marker_path.write_bytes(gateway_module._pretty(marker))
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_invalid")
+
+        marker["workspace_id"] = self.workspace_id
+        marker_path.write_bytes(gateway_module._pretty(marker))
+        self.execute(
+            [("UPDATE meta SET value = ? WHERE key = 'workspace_id'", ("e" * 32,))]
+        )
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_invalid")
+
+    def test_business_reopen_maps_future_marker_version_to_state_mismatch(self):
+        marker_path = self.root / gateway_module.MARKER_NAME
+        marker = json.loads(marker_path.read_bytes())
+        marker["schema_version"] = 2
+        marker_path.write_bytes(gateway_module._pretty(marker))
+
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_invalid")
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.categories()
+        self.assertEqual(caught.exception.code, "state_mismatch")
+
+    def test_compatibility_rejects_changed_schema_projection(self):
+        candidate_columns = (
+            "candidate_id TEXT NOT NULL, status TEXT NOT NULL, "
+            "identity_sha256 TEXT NOT NULL, payload TEXT NOT NULL, "
+            "digest TEXT NOT NULL, created_at TEXT NOT NULL, stored_at TEXT NOT NULL"
+        )
+        variants = {
+            "missing-table": ["DROP TABLE candidates"],
+            "missing-column": ["ALTER TABLE candidates DROP COLUMN digest"],
+            "view-for-table": [
+                "DROP TABLE candidates",
+                "CREATE VIEW candidates AS SELECT '' AS candidate_id, "
+                "'' AS status, '' AS identity_sha256, '' AS payload, "
+                "'' AS digest, '' AS created_at, '' AS stored_at",
+            ],
+            "changed-primary-key": [
+                "DROP TABLE candidates",
+                f"CREATE TABLE candidates ({candidate_columns})",
+            ],
+            "changed-composite-unique": [
+                "DROP TABLE records",
+                "CREATE TABLE records (record_id TEXT NOT NULL, revision INTEGER NOT NULL, "
+                "digest TEXT NOT NULL, record_json TEXT NOT NULL, category TEXT NOT NULL, "
+                "candidate_id TEXT, created_at TEXT NOT NULL)",
+            ],
+        }
+        for name, statements in variants.items():
+            with self.subTest(layout=name):
+                root = self.base / name
+                gateway_module.init_workspace(
+                    root, CATEGORIES, CATALOG_SOURCE
+                )
+                connection = sqlite3.connect(
+                    str(root / gateway_module.STATE_DIR / gateway_module.DB_NAME),
+                    isolation_level=None,
+                )
+                try:
+                    for statement in statements:
+                        connection.execute(statement)
+                finally:
+                    connection.close()
+                changed = gateway_module.IntakeGateway(root)
+                with self.assertRaises(gateway_module.GatewayError) as caught:
+                    changed.check_compatibility()
+                self.assertEqual(caught.exception.code, "state_invalid")
+                with self.assertRaises(gateway_module.GatewayError) as caught:
+                    changed.categories()
+                self.assertEqual(caught.exception.code, "state_mismatch")
+
+    def test_compatibility_rejects_missing_database_without_creating_it(self):
+        database = (
+            self.root / gateway_module.STATE_DIR / gateway_module.DB_NAME
+        )
+        database.unlink()
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_missing")
+        self.assertFalse(database.exists())
+
+    def test_compatibility_rejects_state_path_that_is_a_file(self):
+        state_path = self.root / gateway_module.STATE_DIR
+        moved_state = self.base / "saved-state-directory"
+        os.replace(state_path, moved_state)
+        state_path.write_bytes(b"not a directory")
+        try:
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            state_path.unlink()
+            os.replace(moved_state, state_path)
+
+    def test_compatibility_rejects_missing_marker(self):
+        (self.root / gateway_module.MARKER_NAME).unlink()
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_missing")
+
+    def test_compatibility_maps_marker_disappearing_after_path_check(self):
+        with mock.patch.object(
+            gateway_module,
+            "_load_marker",
+            side_effect=gateway_module.GatewayError(
+                "workspace_uninitialized"
+            ),
+        ):
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_missing")
+
+    def test_compatibility_maps_marker_and_directory_io_failures(self):
+        def unreadable_marker(path, code):
+            raise attachment_import.ImportFailure(code) from PermissionError(
+                "synthetic marker read denial"
+            )
+
+        with mock.patch.object(
+            attachment_import, "_read_json", side_effect=unreadable_marker
+        ):
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_unavailable")
+
+        verify_directory = attachment_import._verify_directory
+        denied_directory = os.path.normcase(
+            os.path.abspath(str(self.root / gateway_module.INBOX_DIR))
+        )
+
+        def verify_with_denial(path, code):
+            if os.path.normcase(os.path.abspath(path)) == denied_directory:
+                raise attachment_import.ImportFailure(code) from PermissionError(
+                    "synthetic directory read denial"
+                )
+            return verify_directory(path, code)
+
+        with mock.patch.object(
+            attachment_import, "_verify_directory", side_effect=verify_with_denial
+        ):
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+        self.assertEqual(caught.exception.code, "state_unavailable")
+
+    def test_compatibility_classifies_sqlite_meta_read_errors(self):
+        for message, error_code, expected in (
+            ("locked", sqlite3.SQLITE_BUSY, "busy"),
+            ("I/O failure", None, "state_unavailable"),
+        ):
+            with self.subTest(message=message):
+                error = sqlite3.OperationalError(message)
+                if error_code is not None:
+                    error.sqlite_errorcode = error_code
+                with mock.patch.object(
+                    gateway_module, "_read_meta", side_effect=error
+                ):
+                    with self.assertRaises(
+                        gateway_module.GatewayError
+                    ) as caught:
+                        self.gateway.check_compatibility()
+                self.assertEqual(caught.exception.code, expected)
+
+    def test_business_reopen_does_not_misclassify_sqlite_meta_errors(self):
+        for message, error_code in (
+            ("locked", sqlite3.SQLITE_BUSY),
+            ("I/O failure", None),
+        ):
+            with self.subTest(message=message):
+                error = sqlite3.OperationalError(message)
+                if error_code is not None:
+                    error.sqlite_errorcode = error_code
+                with mock.patch.object(
+                    gateway_module, "_read_meta", side_effect=error
+                ):
+                    with self.assertRaises(
+                        gateway_module.GatewayError
+                    ) as caught:
+                        self.gateway.categories()
+                self.assertEqual(caught.exception.code, "state_error")
+
+    def test_second_business_reopen_classifies_sqlite_compatibility_errors(
+        self,
+    ):
+        original = gateway_module.IntakeGateway._check_database_compatibility
+        for message, error_code, expected in (
+            ("busy", sqlite3.SQLITE_BUSY, "state_error"),
+            ("locked", sqlite3.SQLITE_LOCKED, "state_error"),
+            ("corrupt", sqlite3.SQLITE_CORRUPT, "state_mismatch"),
+            ("not a database", sqlite3.SQLITE_NOTADB, "state_mismatch"),
+            ("I/O failure", None, "state_error"),
+        ):
+            with self.subTest(message=message):
+                error = sqlite3.OperationalError(message)
+                if error_code is not None:
+                    error.sqlite_errorcode = error_code
+                calls = 0
+
+                def fail_second_check(gateway, conn, marker):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 2:
+                        raise error
+                    return original(gateway, conn, marker)
+
+                with mock.patch.object(
+                    gateway_module.IntakeGateway,
+                    "_check_database_compatibility",
+                    new=fail_second_check,
+                ):
+                    with self.assertRaises(
+                        gateway_module.GatewayError
+                    ) as caught:
+                        self.gateway.categories()
+                self.assertEqual(calls, 2)
+                self.assertEqual(caught.exception.code, expected)
+
+    def test_compatibility_rejects_hardlinked_marker(self):
+        marker = self.root / gateway_module.MARKER_NAME
+        alias = self.base / "intake-marker-alias.json"
+        try:
+            os.link(marker, alias)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        try:
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            alias.unlink()
+
+    def test_compatibility_rejects_hardlinked_database_alias(self):
+        database = (
+            self.root / gateway_module.STATE_DIR / gateway_module.DB_NAME
+        )
+        alias = self.base / "intake-database-alias.sqlite3"
+        try:
+            os.link(database, alias)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        try:
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            alias.unlink()
+
+    def test_compatibility_rejects_hardlinked_side_file(self):
+        side_file = Path(
+            str(
+                self.root
+                / gateway_module.STATE_DIR
+                / gateway_module.DB_NAME
+            )
+            + "-wal"
+        )
+        target = self.base / "wal-alias-target"
+        target.write_bytes(b"synthetic side file")
+        try:
+            os.link(target, side_file)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        try:
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            side_file.unlink()
+
+    def test_compatibility_reads_committed_future_version_from_wal(self):
+        database = (
+            self.root / gateway_module.STATE_DIR / gateway_module.DB_NAME
+        )
+        connection = sqlite3.connect(str(database), isolation_level=None)
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE meta SET value = '999' WHERE key = 'schema_version'"
+            )
+            connection.execute("COMMIT")
+            self.assertTrue(Path(str(database) + "-wal").exists())
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.check_compatibility()
+            self.assertEqual(caught.exception.code, "state_invalid")
+            with self.assertRaises(gateway_module.GatewayError) as caught:
+                self.gateway.categories()
+            self.assertEqual(caught.exception.code, "state_mismatch")
+        finally:
+            connection.close()
+
+    def test_write_stage_rechecks_after_probe_before_lock(self):
+        candidate = self.candidate("lock-window")
+
+        def change_layout():
+            self.execute(
+                [("CREATE INDEX concurrent_layout_change ON candidates(status)", ())]
+            )
+
+        self.hooks["before_write_lock"] = change_layout
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.store_candidate(candidate)
+        self.assertEqual(caught.exception.code, "state_mismatch")
+        self.assertEqual(self.query("SELECT candidate_id FROM candidates"), [])
 
     def test_marker_reserves_the_root_from_ordinary_p0_apply(self) -> None:
         _, _, created = self.create("reserved")
@@ -748,6 +1100,90 @@ class IntakeGatewayTest(unittest.TestCase):
             (
                 self.root / "library" / "records" / record_id / "r2.json"
             ).exists()
+        )
+
+    def test_reconcile_rechecks_layout_before_recreating_revision_file(
+        self,
+    ) -> None:
+        _, _, created = self.create("reconcile-layout-race")
+        record_id = created["record_id"]
+        source = self.inbox_file(
+            "reconcile-layout-race-si.csv", b"layout,race\n"
+        )
+        planned = self.plan_link(record_id, source, "si")
+        self.approve(planned)
+        self.gateway.apply(planned["plan_id"], "reconcile-layout-write")
+
+        record_path = (
+            self.root / "library" / "records" / record_id / "r2.json"
+        )
+        record_path.unlink()
+        first = self.query(
+            "SELECT digest FROM records WHERE record_id = ? AND revision = 1",
+            (record_id,),
+        )[0]
+        self.execute(
+            [
+                (
+                    "DELETE FROM records WHERE record_id = ? AND revision = 2",
+                    (record_id,),
+                ),
+                (
+                    "UPDATE pointers SET revision = 1, digest = ?, "
+                    "updated_at = ? WHERE record_id = ?",
+                    (first["digest"], _iso(self.current), record_id),
+                ),
+                ("DELETE FROM intents WHERE plan_id = ?", (planned["plan_id"],)),
+                (
+                    "DELETE FROM request_keys WHERE plan_id = ?",
+                    (planned["plan_id"],),
+                ),
+            ]
+        )
+        self.seed_claimed(
+            planned, request_key="reconcile-layout-recovery", live=False
+        )
+
+        lock_entries = 0
+
+        def change_layout_before_recovery_commit():
+            nonlocal lock_entries
+            lock_entries += 1
+            if lock_entries == 3:
+                self.execute(
+                    [
+                        (
+                            "CREATE INDEX concurrent_reconcile_layout "
+                            "ON candidates(status)",
+                            (),
+                        )
+                    ]
+                )
+
+        self.hooks["before_write_lock"] = change_layout_before_recovery_commit
+        with self.assertRaises(gateway_module.GatewayError) as caught:
+            self.gateway.reconcile(planned["plan_id"])
+
+        self.assertEqual(caught.exception.code, "state_mismatch")
+        self.assertGreaterEqual(lock_entries, 3)
+        self.assertFalse(record_path.exists())
+        self.assertEqual(
+            [
+                row["revision"]
+                for row in self.query(
+                    "SELECT revision FROM records WHERE record_id = ? "
+                    "ORDER BY revision",
+                    (record_id,),
+                )
+            ],
+            [1],
+        )
+        self.assertEqual(
+            self.query(
+                "SELECT revision FROM pointers WHERE record_id = ?",
+                (record_id,),
+            )[0]["revision"],
+            1,
         )
 
     def test_reconcile_reports_not_started_for_an_unstarted_link(

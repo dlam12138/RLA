@@ -28,14 +28,17 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 import uuid
 from collections import namedtuple
 from pathlib import Path
+from unittest import mock
 
 import _support
+from rla import _intake_cli, _intake_gateway, _intake_recovery
 
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -228,6 +231,136 @@ class IntakeE2ETests(unittest.TestCase):
             payload,
         )
 
+    def _prepare_linked_workspace(self, name: str) -> Path:
+        catalog_root = self.base / f"{name}-catalog"
+        intake_root = self.base / f"{name}-intake"
+        self._json(
+            "workbench", "init-demo", "--workspace", str(catalog_root)
+        )
+        initialized = self._json(
+            "intake",
+            "init",
+            "--root",
+            str(intake_root),
+            "--catalog-workspace",
+            str(catalog_root),
+        )
+        category = initialized["categories"][0]
+        inbox = intake_root / "Inbox"
+        pdf = inbox / "p01-original.pdf"
+        si = inbox / "p01-supplement.pdf"
+        for target, source in (
+            (pdf, catalog_root / "vault" / "Assets" / pdf.name),
+            (si, catalog_root / "vault" / "Assets" / si.name),
+        ):
+            target.write_bytes(source.read_bytes())
+        scan = self._json(
+            "intake",
+            "scan",
+            "--root",
+            str(intake_root),
+            "--pdf",
+            str(pdf),
+            "--csl",
+            str(catalog_root / "source.csl.json"),
+            "--index",
+            "0",
+            "--version",
+            "published",
+            "--category-hint",
+            category,
+        )
+        candidate_id = self._require_sha256(scan, "candidate_id")
+        create_plan = self._plan(
+            intake_root,
+            "create",
+            "--candidate",
+            candidate_id,
+            "--category",
+            category,
+        )
+        self._approve(intake_root, create_plan)
+        created = self._apply(
+            intake_root, create_plan, uuid.uuid4().hex, "create"
+        )
+        record_id = self._require_record_id(created)
+        link_plan = self._plan(
+            intake_root,
+            "link-attachment",
+            "--target",
+            record_id,
+            "--file",
+            str(si),
+            "--role",
+            "si",
+        )
+        self._approve(intake_root, link_plan)
+        self._apply(
+            intake_root,
+            link_plan,
+            uuid.uuid4().hex,
+            "link-attachment",
+        )
+        return intake_root
+
+    def _prepare_empty_workspace(self, name: str) -> Path:
+        catalog_root = self.base / f"{name}-catalog"
+        intake_root = self.base / f"{name}-intake"
+        self._json(
+            "workbench", "init-demo", "--workspace", str(catalog_root)
+        )
+        self._json(
+            "intake",
+            "init",
+            "--root",
+            str(intake_root),
+            "--catalog-workspace",
+            str(catalog_root),
+        )
+        return intake_root
+
+    def _restore_through_cli_with_fault(
+        self, root: Path, plan_sha256: str, fault_hook
+    ) -> tuple[int, bytes, bytes]:
+        stdout = bytearray()
+        stderr = bytearray()
+
+        def open_gateway(path):
+            return _intake_gateway.IntakeGateway(
+                path, fault_hook=fault_hook
+            )
+
+        with (
+            mock.patch.object(
+                _intake_recovery, "_open_gateway", side_effect=open_gateway
+            ),
+            mock.patch.object(
+                _intake_cli, "_write_stdout", side_effect=stdout.extend
+            ),
+            mock.patch.object(
+                _intake_cli,
+                "_write_stderr",
+                side_effect=lambda message: stderr.extend(
+                    message.encode("utf-8")
+                ),
+            ),
+        ):
+            exit_code = _intake_cli.main(
+                ["restore", "--root", str(root), "--approve", plan_sha256]
+            )
+        return exit_code, bytes(stdout), bytes(stderr)
+
+    @staticmethod
+    def _change_intake_layout(root: Path) -> None:
+        database = root / "state" / "intake.sqlite3"
+        connection = sqlite3.connect(str(database), isolation_level=None)
+        try:
+            connection.execute(
+                "CREATE INDEX e2e_incompatible_layout ON candidates(status)"
+            )
+        finally:
+            connection.close()
+
     def _active_record(self, snapshot, record_id):
         revision = snapshot["active_revisions"].get(record_id)
         self.assertIsNotNone(revision, snapshot)
@@ -279,6 +412,35 @@ class IntakeE2ETests(unittest.TestCase):
                 "active_revisions",
             )
         }
+
+    def _assert_compatibility_document(
+        self, result, *, store: str, store_id: str, layout_sha256: str
+    ) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        expected = {
+            "kind": "rla_intake_state_check",
+            "layout_sha256": layout_sha256,
+            "schema_version": 1,
+            "status": "compatible",
+            "store": store,
+            "store_id": store_id,
+            "store_schema_version": 1,
+        }
+        self.assertEqual(json.loads(result.stdout), expected)
+        self.assertEqual(
+            result.stdout,
+            (
+                json.dumps(
+                    expected,
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    indent=2,
+                    allow_nan=False,
+                )
+                + "\n"
+            ).encode("utf-8"),
+        )
 
     def _hide(self, source: Path) -> Path:
         target = self.base / (source.name + "-unavailable")
@@ -731,6 +893,444 @@ class IntakeE2ETests(unittest.TestCase):
         self.assertEqual(
             set(self._payloads(restored).values()), {si_sha256}
         )
+
+    def test_check_compat_cli_checks_both_stores_without_checkpoint(self):
+        catalog_root = self.base / "compat-catalog"
+        intake_root = self.base / "compat-intake"
+        checkpoint = self.base / "compat-checkpoint"
+        trigger_state = self.base / "compat-trigger"
+
+        self._json(
+            "workbench", "init-demo", "--workspace", str(catalog_root)
+        )
+        initialized = self._json(
+            "intake",
+            "init",
+            "--root",
+            str(intake_root),
+            "--catalog-workspace",
+            str(catalog_root),
+        )
+        result = subprocess.run(
+            self._command(("intake", "check-compat", "--root", str(intake_root))),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self._assert_compatibility_document(
+            result,
+            store="intake",
+            store_id=initialized["workspace_id"],
+            layout_sha256=(
+                "53c0c93f6f353676dba031e35b44342"
+                "fd8e65bfeb290881702f9c88c048bf04c"
+            ),
+        )
+
+        checkpoint_result = self._json(
+            "intake",
+            "checkpoint",
+            "--root",
+            str(intake_root),
+            "--output",
+            str(checkpoint),
+        )
+        trigger_init = self._json(
+            "intake",
+            "checkpoint-trigger",
+            "init",
+            "--state",
+            str(trigger_state),
+            "--checkpoint",
+            str(checkpoint),
+            "--checkpoint-sha256",
+            checkpoint_result["checkpoint_sha256"],
+        )
+        self._hide(checkpoint)
+        result = subprocess.run(
+            self._command(
+                ("intake", "check-compat", "--state", str(trigger_state))
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self._assert_compatibility_document(
+            result,
+            store="checkpoint_trigger",
+            store_id=trigger_init["trigger_id"],
+            layout_sha256=(
+                "4d3658ad2446b081c6e7e9cb4eb85dfa"
+                "ac97ce9693d9fe72e27fe5202f3f355e"
+            ),
+        )
+
+    def test_checkpoint_and_restore_reject_real_gateway_layout_changes(self):
+        intake_root = self._prepare_linked_workspace("compat-real-gateway")
+        checkpoint = self.base / "compat-valid-checkpoint"
+        checkpoint_result = self._json(
+            "intake",
+            "checkpoint",
+            "--root",
+            str(intake_root),
+            "--output",
+            str(checkpoint),
+        )
+        checkpoint_sha256 = self._require_sha256(
+            checkpoint_result, "checkpoint_sha256"
+        )
+
+        self._change_intake_layout(intake_root)
+        rejected_checkpoint = self.base / "compat-rejected-checkpoint"
+        checkpoint_failure = subprocess.run(
+            self._command(
+                (
+                    "intake",
+                    "checkpoint",
+                    "--root",
+                    str(intake_root),
+                    "--output",
+                    str(rejected_checkpoint),
+                )
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(checkpoint_failure.returncode, 3)
+        self.assertEqual(checkpoint_failure.stdout, b"")
+        self.assertEqual(checkpoint_failure.stderr, b"state_mismatch\n")
+        self.assertFalse(os.path.lexists(rejected_checkpoint))
+
+        restored_root = self.base / "compat-restore-target"
+        restore_plan = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint),
+            "--checkpoint-sha256",
+            checkpoint_sha256,
+            "--root",
+            str(restored_root),
+        )
+        self.assertEqual(restore_plan.get("packages"), 1, restore_plan)
+        packages_root = restored_root / "library" / "packages"
+        self.assertEqual(list(packages_root.iterdir()), [])
+
+        self._change_intake_layout(restored_root)
+        restore_failure = subprocess.run(
+            self._command(
+                (
+                    "intake",
+                    "restore",
+                    "--root",
+                    str(restored_root),
+                    "--approve",
+                    restore_plan["plan_sha256"],
+                )
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(restore_failure.returncode, 3)
+        self.assertEqual(restore_failure.stdout, b"")
+        self.assertEqual(restore_failure.stderr, b"state_mismatch\n")
+        self.assertNotIn(b"partial_output_possible", restore_failure.stderr)
+        self.assertEqual(list(packages_root.iterdir()), [])
+
+    def test_restore_lock_compatibility_rejection_after_readonly_freeze(self):
+        source_root = self._prepare_linked_workspace("restore-lock-attached")
+        checkpoint = self._checkpoint(
+            source_root, "restore-lock-attached-checkpoint"
+        )
+        target = self.base / "restore-lock-target"
+        planned = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint.path),
+            "--checkpoint-sha256",
+            checkpoint.sha256,
+            "--root",
+            str(target),
+        )
+        self.assertEqual(planned.get("packages"), 1, planned)
+        changed = False
+
+        def change_layout_before_write_lock(moment):
+            nonlocal changed
+            if moment == "before_write_lock" and not changed:
+                changed = True
+                self._change_intake_layout(target)
+
+        exit_code, stdout, stderr = self._restore_through_cli_with_fault(
+            target, planned["plan_sha256"], change_layout_before_write_lock
+        )
+        self.assertTrue(changed)
+        self.assertEqual(exit_code, 3)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(stderr, b"state_mismatch\n")
+        self.assertNotIn(b"partial_output_possible", stderr)
+        self.assertEqual(
+            list((target / "library" / "records").iterdir()), []
+        )
+        self.assertEqual(
+            list((target / "library" / "packages").iterdir()), []
+        )
+        connection = sqlite3.connect(
+            str(target / "state" / "intake.sqlite3")
+        )
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM records"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT value FROM meta WHERE key = 'restore_state'"
+                ).fetchone()[0],
+                "staged",
+            )
+            for table in ("intents", "leases", "request_keys"):
+                with self.subTest(table=table):
+                    self.assertEqual(
+                        connection.execute(
+                            f"SELECT COUNT(*) FROM {table}"
+                        ).fetchone()[0],
+                        0,
+                    )
+        finally:
+            connection.close()
+
+        busy_target = self.base / "restore-lock-busy-target"
+        busy_plan = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint.path),
+            "--checkpoint-sha256",
+            checkpoint.sha256,
+            "--root",
+            str(busy_target),
+        )
+
+        def report_busy_before_write_lock(moment):
+            if moment == "before_write_lock":
+                raise _intake_gateway.GatewayError("busy")
+
+        exit_code, stdout, stderr = self._restore_through_cli_with_fault(
+            busy_target,
+            busy_plan["plan_sha256"],
+            report_busy_before_write_lock,
+        )
+        self.assertEqual(exit_code, 3)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(stderr, b"busy\n")
+        self.assertNotIn(b"partial_output_possible", stderr)
+        self.assertEqual(
+            list((busy_target / "library" / "records").iterdir()), []
+        )
+
+    def test_restore_second_lock_schema_change_preserves_claim_as_partial(
+        self,
+    ):
+        source_root = self._prepare_linked_workspace(
+            "restore-lock-between-writes"
+        )
+        checkpoint = self._checkpoint(
+            source_root, "restore-lock-between-writes-checkpoint"
+        )
+        target = self.base / "restore-lock-between-writes-target"
+        planned = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint.path),
+            "--checkpoint-sha256",
+            checkpoint.sha256,
+            "--root",
+            str(target),
+        )
+        self.assertEqual(planned.get("packages"), 1, planned)
+        lock_entries = 0
+
+        def change_layout_before_second_write_lock(moment):
+            nonlocal lock_entries
+            if moment == "before_write_lock":
+                lock_entries += 1
+                if lock_entries == 2:
+                    self._change_intake_layout(target)
+
+        exit_code, stdout, stderr = self._restore_through_cli_with_fault(
+            target,
+            planned["plan_sha256"],
+            change_layout_before_second_write_lock,
+        )
+        self.assertEqual(lock_entries, 3)
+        self.assertEqual(exit_code, 4)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(
+            stderr, b"restore_failed\npartial_output_possible\n"
+        )
+        self.assertIn(b"restore_failed", stderr)
+        self.assertIn(b"partial_output_possible", stderr)
+        self.assertEqual(
+            list((target / "library" / "packages").iterdir()), []
+        )
+        self.assertEqual(
+            list((target / "library" / "records").iterdir()), []
+        )
+
+        connection = sqlite3.connect(
+            str(target / "state" / "intake.sqlite3")
+        )
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT value FROM meta WHERE key = 'restore_state'"
+                ).fetchone()[0],
+                "in_progress",
+            )
+            self.assertEqual(
+                connection.execute("SELECT state FROM intents").fetchall(),
+                [("claimed",)],
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM leases WHERE released_at IS NULL"
+                ).fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM request_keys"
+                ).fetchone()[0],
+                1,
+            )
+        finally:
+            connection.close()
+
+    def test_restore_failure_after_package_write_is_partial(
+        self,
+    ):
+        source_root = self._prepare_linked_workspace(
+            "restore-lock-with-package"
+        )
+        checkpoint = self._checkpoint(
+            source_root, "restore-lock-package-checkpoint"
+        )
+        target = self.base / "restore-lock-package-target"
+        planned = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint.path),
+            "--checkpoint-sha256",
+            checkpoint.sha256,
+            "--root",
+            str(target),
+        )
+        self.assertEqual(planned.get("packages"), 1, planned)
+        failed = False
+
+        def fail_after_package_write(moment):
+            nonlocal failed
+            if moment == "after_restore_packages" and not failed:
+                failed = True
+                raise _intake_gateway.GatewayError("state_mismatch")
+
+        exit_code, stdout, stderr = self._restore_through_cli_with_fault(
+            target, planned["plan_sha256"], fail_after_package_write
+        )
+        self.assertTrue(failed)
+        self.assertEqual(exit_code, 4)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(
+            stderr, b"restore_failed\npartial_output_possible\n"
+        )
+        self.assertIn(b"partial_output_possible", stderr)
+        package_names = [
+            path.name
+            for path in (target / "library" / "packages").iterdir()
+        ]
+        self.assertEqual(len(package_names), 1)
+        self.assertEqual(
+            list((target / "library" / "records").iterdir()), []
+        )
+
+    def test_restore_post_commit_layout_change_is_partial_on_readback(self):
+        source_root = self._prepare_linked_workspace(
+            "restore-post-commit-change"
+        )
+        checkpoint = self._checkpoint(
+            source_root, "restore-post-commit-checkpoint"
+        )
+        target = self.base / "restore-post-commit-target"
+        planned = self._json(
+            "intake",
+            "restore-plan",
+            "--checkpoint",
+            str(checkpoint.path),
+            "--checkpoint-sha256",
+            checkpoint.sha256,
+            "--root",
+            str(target),
+        )
+        changed = False
+
+        def change_layout_after_commit(moment):
+            nonlocal changed
+            if moment == "after_restore_commit" and not changed:
+                changed = True
+                self._change_intake_layout(target)
+
+        exit_code, stdout, stderr = self._restore_through_cli_with_fault(
+            target,
+            planned["plan_sha256"],
+            change_layout_after_commit,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(exit_code, 4)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(
+            stderr, b"restore_failed\npartial_output_possible\n"
+        )
+        self.assertIn(b"restore_failed", stderr)
+        self.assertIn(b"partial_output_possible", stderr)
+
+        package_paths = list((target / "library" / "packages").iterdir())
+        self.assertEqual(len(package_paths), 1)
+        attachment_dir = (
+            package_paths[0]
+            / _intake_gateway._attachment_import.ATTACHMENT_DIR
+        )
+        self.assertTrue(attachment_dir.is_dir())
+        record_files = list(
+            (target / "library" / "records").rglob("r*.json")
+        )
+        self.assertEqual(
+            len(record_files), planned["counts"]["record_versions"]
+        )
+
+        connection = sqlite3.connect(
+            str(target / "state" / "intake.sqlite3")
+        )
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT value FROM meta WHERE key = 'restore_state'"
+                ).fetchone()[0],
+                "complete",
+            )
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM records").fetchone()[0],
+                planned["counts"]["record_versions"],
+            )
+        finally:
+            connection.close()
 
 
 if __name__ == "__main__":

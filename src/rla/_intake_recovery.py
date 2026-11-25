@@ -1186,10 +1186,38 @@ def _open_gateway(root: str):
         raise RecoveryError("gateway_unavailable")
     try:
         return factory(Path(root))
-    except Exception as exc:  # noqa: BLE001 - untrusted module boundary
+    except Exception as exc:  # noqa: BLE001 - untrusted gateway boundary
         raise RecoveryError(
             "gateway_unavailable", evidence=_gateway_evidence(exc)
         ) from None
+
+
+def _check_gateway_compatibility(worker: object) -> None:
+    """Reject an incompatible target before snapshot or package work begins."""
+
+    checker = getattr(worker, "check_compatibility", None)
+    if not callable(checker):
+        raise RecoveryError("gateway_unavailable")
+    try:
+        result = checker()
+    except Exception as exc:  # noqa: BLE001 - fixed gateway boundary
+        code = getattr(exc, "code", None)
+        if (
+            isinstance(code, str)
+            and code.isascii()
+            and code
+            and code[0].islower()
+            and all(
+                character.islower() or character.isdigit() or character == "_"
+                for character in code
+            )
+        ):
+            if code == "state_invalid":
+                code = "state_mismatch"
+            raise RecoveryError(code, partial=False) from None
+        raise RecoveryError("gateway_unavailable", partial=False) from None
+    if not isinstance(result, dict) or result.get("status") != "compatible":
+        raise RecoveryError("state_mismatch", partial=False)
 
 
 def _initialize_paused_workspace(root: str, snapshot: dict) -> None:
@@ -1271,6 +1299,7 @@ def checkpoint(root: Path, output: Path) -> dict:
         output, forbidden=(source_path,), code="output_error"
     )
     worker = _open_gateway(source_path)
+    _check_gateway_compatibility(worker)
     try:
         raw = worker.export_snapshot()  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 - untrusted gateway boundary
@@ -2004,12 +2033,13 @@ def restore(root: Path, plan_sha256: str) -> dict:
     approved = _sha256(plan_sha256, "usage_error")
     root_path, root_info = _existing_directory(root, "usage_error")
     plan = _read_restore_plan(root_path, root_info, approved)
+    worker = _open_gateway(root_path)
+    _check_gateway_compatibility(worker)
     loaded = _load_checkpoint(
         plan["checkpoint"]["path"], plan["checkpoint"]["sha256"]
     )
     _check_plan_against_checkpoint(plan, loaded)
 
-    worker = _open_gateway(root_path)
     verified: set[int] = set()
     for index, (entry, review) in enumerate(
         zip(plan["packages"], plan["review"])
@@ -2042,6 +2072,27 @@ def restore(root: Path, plan_sha256: str) -> dict:
             approved,
         )
     except Exception as exc:  # noqa: BLE001 - untrusted gateway boundary
+        code = getattr(exc, "code", None)
+        partial = bool(getattr(exc, "partial", False))
+        early_rejections = {
+            "busy",
+            "invalid_marker",
+            "state_error",
+            "state_invalid",
+            "state_mismatch",
+            "state_missing",
+            "state_unavailable",
+            "workspace_uninitialized",
+        }
+        if (
+            not partial
+            and isinstance(code, str)
+            and code in early_rejections
+        ):
+            mapped_code = (
+                "state_mismatch" if code == "state_invalid" else code
+            )
+            raise RecoveryError(mapped_code, partial=False) from None
         raise RecoveryError(
             "restore_failed",
             partial=True,

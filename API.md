@@ -101,6 +101,7 @@ python -m rla intake approve --root ROOT --plan ID --approve SHA256
 python -m rla intake apply --root ROOT --plan ID --request-key KEY
 python -m rla intake reconcile --root ROOT --plan ID
 python -m rla intake status --root ROOT
+python -m rla intake check-compat (--root ROOT | --state STATE)
 python -m rla intake checkpoint --root ROOT --output NEW
 python -m rla intake verify-checkpoint --checkpoint DIR --checkpoint-sha256 SHA256
 python -m rla intake checkpoint-trigger init --state NEW --checkpoint DIR --checkpoint-sha256 SHA256
@@ -117,6 +118,24 @@ python -m rla intake resume --root ROOT
 扫描返回候选标识、书目差异、版本证据、文件指纹和分类匹配。DOI 可传裸标识或 `doi.org` 的 HTTP(S) URL，扫描在本地解析。分类有多个候选时，创建计划需要 `--category` 选定已有分类。预览返回 `plan_id` 和 `plan_sha256`。批准后提交使用调用者保存的请求键。回执丢失时先运行 `reconcile`，再按对账结果决定是否按原键重发。恢复预览预留一个暂停的新库，将检查点 SHA-256、记录和附件数量及新目标计划交给调用者核对。 [合成演练步骤](docs/INTAKE.md)
 
 已标记的 P2 合成库由 `intake` 管理附件写入。直接对其目录调用 `zotero import` 会收到 `reserved_root`。对账通过 JSON `status` 报告实际效果，进程退出成功也可能交付部分效果或漂移的结果。
+
+`check-compat` 必须且只能选择一个目标。`--root` 只读核对 P2 工作区的 `RLA-Intake.json`、固定主库 `state/intake.sqlite3`、v1 SQLite 结构指纹及库内身份和版本；`--state` 只读核对触发账本的 `binding.json`、固定主库 `trigger.sqlite3`、v1 结构指纹及绑定摘要。两种模式都不创建或迁移数据库、不读取任意数据库路径或文献文件。`--state` 不要求检查点在线，也不读取检查点或历史回执。
+
+成功时 stdout 是规范 UTF-8 JSON（无 BOM、键排序、两空格缩进、ASCII 转义和单个 LF），且恰含以下七个字段：
+
+~~~json
+{
+  "kind": "rla_intake_state_check",
+  "layout_sha256": "<64-hex>",
+  "schema_version": 1,
+  "status": "compatible",
+  "store": "intake",
+  "store_id": "<32-hex>",
+  "store_schema_version": 1
+}
+~~~
+
+账本目标的 `store` 为 `checkpoint_trigger`，`store_id` 为触发器标识。`busy` 表示有界只读等待遇到 SQLite `BUSY` 或 `LOCKED`，以仅含 `status` 的 JSON 退出 `1`，可安全重试。无效参数或路径文本退出 `2` 并写 `usage_error`；缺少标记、绑定或主库退出 `3` 并写 `state_missing`；存在但不兼容或不安全的状态退出 `3` 并写 `state_invalid`；其他读取或一致性错误退出 `3` 并写 `state_unavailable`。这些拒绝的 stdout 为空。stdout 交付失败退出 `4` 并写 `output_error`。P2 后续重开和写操作也会执行兼容性准入；每个写事务取得锁后会在首项业务操作前再次核对，拒绝不兼容的并发升级。
 
 `verify-checkpoint` 复用恢复流程的同一只读加载器，核对预期摘要、清单与快照结构、目录布局、附件字节和记录关系。它不打开网关、不读取原库，也不创建恢复根。成功文档只含 `status`（`verified`）、`workspace_id`、`checkpoint_schema_version`、`checkpoint_sha256` 和 `counts`，不含目录位置，因此同一检查点在不同副本位置得到相同回执。摘要不符时退出 `3` 并报告 `checkpoint_changed`。内容、版本或布局不符时退出 `3` 并报告 `checkpoint_invalid`。
 

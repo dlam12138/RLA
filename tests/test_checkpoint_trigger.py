@@ -680,6 +680,274 @@ class FailureAndRetryTests(TriggerCase):
 
 
 class LedgerBoundaryTests(TriggerCase):
+    def test_check_compatibility_reports_the_frozen_ledger_layout(self):
+        result = trigger.check_compatibility(self.state)
+        self.assertEqual(result.exit_code, 0)
+        document = _document(result.payload)
+        self.assertEqual(
+            set(document),
+            {
+                "kind",
+                "layout_sha256",
+                "schema_version",
+                "status",
+                "store",
+                "store_id",
+                "store_schema_version",
+            },
+        )
+        self.assertEqual(document["kind"], "rla_intake_state_check")
+        self.assertEqual(document["status"], "compatible")
+        self.assertEqual(document["store"], "checkpoint_trigger")
+        self.assertEqual(document["store_id"], self.binding()["trigger_id"])
+        self.assertEqual(document["store_schema_version"], 1)
+        self.assertEqual(
+            document["layout_sha256"],
+            "4d3658ad2446b081c6e7e9cb4eb85dfaac97ce9693d9fe72e27fe5202f3f355e",
+        )
+
+    def test_check_compatibility_does_not_require_the_checkpoint(self):
+        moved = self.base / "checkpoint-offline"
+        os.rename(self.checkpoint, moved)
+        result = trigger.check_compatibility(self.state)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(_document(result.payload)["status"], "compatible")
+
+    def test_check_compatibility_error_code_precedes_busy_message(self):
+        failures = (
+            (sqlite3.SQLITE_IOERR, "database is locked"),
+            (776, "database is busy"),
+        )
+        for code, message in failures:
+            with self.subTest(sqlite_errorcode=code):
+                error = _sqlite_error(code, message)
+                with mock.patch.object(
+                    trigger._state_compat,
+                    "open_readonly_database",
+                    side_effect=error,
+                ):
+                    with self.assertRaises(trigger.TriggerError) as caught:
+                        trigger.check_compatibility(self.state)
+                self.assertEqual(caught.exception.code, "state_unavailable")
+                self.assertEqual(caught.exception.exit_code, 3)
+
+    def test_check_compatibility_rejects_unknown_version_and_missing_db(self):
+        self.execute_state(
+            "UPDATE meta SET value = '2' WHERE key = 'schema_version'"
+        )
+        with self.assertRaises(trigger.TriggerError) as caught:
+            trigger.check_compatibility(self.state)
+        self.assertEqual(caught.exception.code, "state_invalid")
+
+        database = self.state / trigger.STATE_DB_NAME
+        database.unlink()
+        with self.assertRaises(trigger.TriggerError) as caught:
+            trigger.check_compatibility(self.state)
+        self.assertEqual(caught.exception.code, "state_missing")
+        self.assertFalse(database.exists())
+
+    def test_check_compatibility_rejects_hardlinked_side_file(self):
+        database = self.state / trigger.STATE_DB_NAME
+        side_file = Path(str(database) + "-shm")
+        target = self.base / "side-file-target"
+        target.write_bytes(b"synthetic side file")
+        try:
+            os.link(target, side_file)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        try:
+            with self.assertRaises(trigger.TriggerError) as caught:
+                trigger.check_compatibility(self.state)
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            side_file.unlink()
+
+    def test_check_compatibility_rejects_missing_or_hardlinked_binding(self):
+        binding_path = self.state / trigger.BINDING_NAME
+        binding_payload = binding_path.read_bytes()
+        binding_path.unlink()
+        with self.assertRaises(trigger.TriggerError) as caught:
+            trigger.check_compatibility(self.state)
+        self.assertEqual(caught.exception.code, "state_missing")
+
+        binding_path.write_bytes(binding_payload)
+        alias = self.base / "binding-alias.json"
+        try:
+            os.link(binding_path, alias)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        try:
+            with self.assertRaises(trigger.TriggerError) as caught:
+                trigger.check_compatibility(self.state)
+            self.assertEqual(caught.exception.code, "state_invalid")
+        finally:
+            alias.unlink()
+
+    def test_check_compatibility_rejects_schema_projection_changes(self):
+        attempts_sql = (
+            "CREATE TABLE attempts (id INTEGER PRIMARY KEY, slot TEXT NOT NULL, "
+            "retry_of TEXT NOT NULL, attempt INTEGER NOT NULL, "
+            "receipt_sha256 TEXT NOT NULL, receipt_json BLOB NOT NULL, "
+            "exit_code INTEGER NOT NULL, status TEXT NOT NULL)"
+        )
+        variants = {
+            "missing-table": ["DROP TABLE attempts"],
+            "missing-column": ["ALTER TABLE attempts DROP COLUMN status"],
+            "view-for-table": [
+                "DROP TABLE attempts",
+                "CREATE VIEW attempts AS SELECT 1 AS id, '' AS slot, "
+                "'' AS retry_of, 1 AS attempt, '' AS receipt_sha256, "
+                "X'' AS receipt_json, 0 AS exit_code, '' AS status",
+            ],
+            "changed-unique-constraints": [
+                "DROP TABLE attempts",
+                attempts_sql,
+            ],
+            "changed-primary-key": [
+                "DROP TABLE attempts",
+                "CREATE TABLE attempts (id INTEGER NOT NULL, slot TEXT NOT NULL, "
+                "retry_of TEXT NOT NULL, attempt INTEGER NOT NULL, "
+                "receipt_sha256 TEXT NOT NULL UNIQUE, receipt_json BLOB NOT NULL, "
+                "exit_code INTEGER NOT NULL, status TEXT NOT NULL, "
+                "UNIQUE(slot, retry_of), UNIQUE(slot, attempt))",
+            ],
+        }
+        for name, statements in variants.items():
+            with self.subTest(layout=name):
+                state = self.base / name
+                trigger.init_trigger(
+                    state, self.checkpoint, self.checkpoint_sha256
+                )
+                connection = sqlite3.connect(
+                    str(state / trigger.STATE_DB_NAME), isolation_level=None
+                )
+                try:
+                    for statement in statements:
+                        connection.execute(statement)
+                finally:
+                    connection.close()
+                with self.assertRaises(trigger.TriggerError) as caught:
+                    trigger.check_compatibility(state)
+                self.assertEqual(caught.exception.code, "state_invalid")
+
+                operations = {
+                    "tick": lambda: trigger.tick(
+                        state, S1, clock=lambda: NOW
+                    ),
+                    "due": lambda: trigger.due(
+                        state, S0, 3600, 3, S0, clock=lambda: NOW
+                    ),
+                }
+                for operation, run in operations.items():
+                    with self.subTest(layout=name, operation=operation):
+                        statements = []
+                        open_existing = trigger._open_existing
+
+                        def traced_open(state_path):
+                            connection = open_existing(state_path)
+                            connection.set_trace_callback(statements.append)
+                            return connection
+
+                        with mock.patch.object(
+                            trigger, "_open_existing", side_effect=traced_open
+                        ), self.verify_mock() as verifier:
+                            with self.assertRaises(
+                                trigger.TriggerError
+                            ) as caught:
+                                run()
+                            self.assertEqual(caught.exception.code, "state_invalid")
+                            verifier.assert_not_called()
+
+                        normalized = [
+                            " ".join(statement.upper().split())
+                            for statement in statements
+                        ]
+                        self.assertFalse(
+                            any("FROM ATTEMPTS" in statement for statement in normalized)
+                        )
+                        self.assertFalse(
+                            any("INTO ATTEMPTS" in statement for statement in normalized)
+                        )
+
+    def test_explicit_retry_rejects_layout_change_before_history_read(self):
+        self.corrupt_snapshot()
+        failed = self.tick(S0)
+        self.assertEqual(failed.exit_code, 3)
+        retry_of = _document(failed.payload)["receipt_sha256"]
+        original_rows = [
+            (row["receipt_sha256"], row["receipt_json"])
+            for row in self.rows()
+        ]
+        self.restore_checkpoint()
+        self.execute_state(
+            "CREATE INDEX changed_attempt_layout ON attempts(status)"
+        )
+
+        statements = []
+        open_existing = trigger._open_existing
+
+        def traced_open(state_path):
+            connection = open_existing(state_path)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with mock.patch.object(
+            trigger, "_open_existing", side_effect=traced_open
+        ), self.verify_mock() as verifier:
+            with self.assertRaises(trigger.TriggerError) as caught:
+                trigger.tick(
+                    self.state, S0, retry_of, clock=lambda: NOW_LATER
+                )
+            self.assertEqual(
+                (caught.exception.code, caught.exception.exit_code),
+                ("state_invalid", 3),
+            )
+            verifier.assert_not_called()
+
+        normalized = [" ".join(statement.upper().split()) for statement in statements]
+        self.assertFalse(any("FROM ATTEMPTS" in statement for statement in normalized))
+        self.assertFalse(any("INTO ATTEMPTS" in statement for statement in normalized))
+        self.assertEqual(
+            [
+                (row["receipt_sha256"], row["receipt_json"])
+                for row in self.rows()
+            ],
+            original_rows,
+        )
+
+    def test_check_compatibility_reads_committed_wal_version(self):
+        database = self.state / trigger.STATE_DB_NAME
+        connection = sqlite3.connect(str(database), isolation_level=None)
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE meta SET value = '999' WHERE key = 'schema_version'"
+            )
+            connection.execute("COMMIT")
+            self.assertTrue(Path(str(database) + "-wal").exists())
+            with self.assertRaises(trigger.TriggerError) as caught:
+                trigger.check_compatibility(self.state)
+            self.assertEqual(caught.exception.code, "state_invalid")
+            with self.verify_mock() as verifier:
+                with self.assertRaises(trigger.TriggerError) as caught:
+                    self.tick(S1)
+                self.assertEqual(caught.exception.code, "state_invalid")
+                with self.assertRaises(trigger.TriggerError) as caught:
+                    trigger.due(
+                        self.state,
+                        S0,
+                        3600,
+                        3,
+                        S0,
+                        clock=lambda: NOW,
+                    )
+                self.assertEqual(caught.exception.code, "state_invalid")
+                verifier.assert_not_called()
+            self.assertEqual(self.attempt_count(), 0)
+        finally:
+            connection.close()
+
     def test_missing_control_directory_or_database_is_rejected(self):
         with self.assertRaises(trigger.TriggerError) as caught:
             trigger.tick(
@@ -1222,6 +1490,46 @@ class CliTests(TriggerCase):
         self.assertEqual((code, stderr), (0, b""))
         self.assertEqual(_document(payload)["status"], "verified")
         self.assertEqual(payload, trigger._canonical_document(_document(payload)))
+
+    def test_cli_check_compat_success_busy_and_output_failure(self):
+        moved = self.base / "checkpoint-offline"
+        os.rename(self.checkpoint, moved)
+        code, stdout, stderr = self.run_intake(
+            "check-compat", "--state", str(self.state)
+        )
+        self.assertEqual((code, stderr), (0, b""))
+        document = _document(stdout)
+        self.assertEqual(document["status"], "compatible")
+        self.assertEqual(document["store"], "checkpoint_trigger")
+        self.assertEqual(stdout, trigger._canonical_document(document))
+
+        with mock.patch.object(
+            trigger, "check_compatibility", return_value=trigger._busy_output()
+        ):
+            code, stdout, stderr = self.run_intake(
+                "check-compat", "--state", str(self.state)
+            )
+        self.assertEqual((code, stderr), (1, b""))
+        self.assertEqual(_document(stdout), {"status": "busy"})
+
+        with mock.patch.object(
+            trigger,
+            "check_compatibility",
+            side_effect=trigger.TriggerError("usage_error", 2),
+        ):
+            code, stdout, stderr = self.run_intake(
+                "check-compat", "--state", str(self.state)
+            )
+        self.assertEqual((code, stdout, stderr), (2, b"", b"usage_error\n"))
+
+        with mock.patch.object(
+            trigger, "check_compatibility", return_value=trigger.check_compatibility(self.state)
+        ):
+            code, stdout, stderr = self.run_intake(
+                "check-compat", "--state", str(self.state), stdout_error=True
+            )
+        self.assertEqual((code, stdout), (4, b""))
+        self.assertEqual(stderr, b"output_error\n")
 
     def test_cli_init_and_tick_contract(self):
         state = self.base / "cli-state"

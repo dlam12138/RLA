@@ -96,21 +96,22 @@ def _trigger_module():
     return _checkpoint_trigger
 
 
-def _json_bytes(value: Any) -> bytes:
+def _json_bytes(value: Any, *, sort_keys: bool = False) -> bytes:
     # Escape non-ASCII, control, and surrogate code points so a title, DOI, or
     # path cannot write terminal control bytes through stdout.
     text = json.dumps(
         value,
         ensure_ascii=True,
+        sort_keys=sort_keys,
         indent=2,
         allow_nan=False,
     ) + "\n"
     return text.encode("utf-8")
 
 
-def _write_document(value: Any) -> bool:
+def _write_document(value: Any, *, sort_keys: bool = False) -> bool:
     try:
-        payload = _json_bytes(value)
+        payload = _json_bytes(value, sort_keys=sort_keys)
     except (TypeError, ValueError, RecursionError):
         _write_stderr("output_error\n")
         return False
@@ -122,8 +123,10 @@ def _write_document(value: Any) -> bool:
     return True
 
 
-def _deliver(value: Any, status_code: int = 0) -> int:
-    if not _write_document(value):
+def _deliver(
+    value: Any, status_code: int = 0, *, sort_keys: bool = False
+) -> int:
+    if not _write_document(value, sort_keys=sort_keys):
         return 4
     return status_code
 
@@ -459,6 +462,48 @@ def _run_status(args: argparse.Namespace) -> int:
     return _deliver(result)
 
 
+def _run_check_compat(args: argparse.Namespace) -> int:
+    if args.root is not None:
+        root = _usage_path(args.root)
+        module = _gateway_module()
+        try:
+            result = module.IntakeGateway(root).check_compatibility()
+        except module.GatewayError as exc:
+            code = _safe_code(getattr(exc, "code", None), "state_unavailable")
+            if code == "busy":
+                return _deliver({"status": "busy"}, 1, sort_keys=True)
+            if code not in {
+                "state_missing",
+                "state_invalid",
+                "state_unavailable",
+            }:
+                code = "state_unavailable"
+            return _fixed_failure(code)
+        return _deliver(result, sort_keys=True)
+
+    state = _usage_path(args.state)
+    module = _trigger_module()
+    try:
+        result = module.check_compatibility(state)
+    except module.TriggerError as exc:
+        code = _safe_code(getattr(exc, "code", None), "state_unavailable")
+        exit_code = getattr(exc, "exit_code", 3)
+        if code == "usage_error" and exit_code == 2:
+            return _fixed_failure("usage_error", 2)
+        if code == "busy":
+            return _deliver({"status": "busy"}, 1)
+        if code not in {
+            "state_missing",
+            "state_invalid",
+            "state_unavailable",
+        }:
+            code = "state_unavailable"
+        if exit_code not in {2, 3}:
+            exit_code = 3
+        return _fixed_failure(code, exit_code)
+    return _deliver_payload(result)
+
+
 def _run_resume(args: argparse.Namespace) -> int:
     root = _usage_path(args.root)
 
@@ -739,6 +784,24 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_root(status)
 
+    check_compat = commands.add_parser(
+        "check-compat",
+        help="read-only check a P2 workspace or checkpoint trigger ledger",
+        allow_abbrev=False,
+        color=False,
+    )
+    compatibility_target = check_compat.add_mutually_exclusive_group(
+        required=True
+    )
+    compatibility_target.add_argument(
+        "--root",
+        help="existing synthetic intake workspace (absolute path)",
+    )
+    compatibility_target.add_argument(
+        "--state",
+        help="existing checkpoint trigger control directory (absolute path)",
+    )
+
     checkpoint = commands.add_parser(
         "checkpoint",
         help="write a portable checkpoint to a new directory",
@@ -896,6 +959,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "apply": _run_apply,
     "reconcile": _run_reconcile,
     "status": _run_status,
+    "check-compat": _run_check_compat,
     "checkpoint": _run_checkpoint,
     "verify-checkpoint": _run_verify_checkpoint,
     "checkpoint-trigger": _run_checkpoint_trigger,

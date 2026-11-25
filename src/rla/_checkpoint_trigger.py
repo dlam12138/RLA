@@ -132,6 +132,7 @@ from typing import Callable
 
 from . import _files
 from . import _intake_recovery as _recovery
+from . import _intake_state_compat as _state_compat
 
 LEDGER_KIND = "rla_checkpoint_trigger_ledger"
 RECEIPT_KIND = "rla_checkpoint_trigger_receipt"
@@ -284,8 +285,8 @@ def _busy_output() -> TriggerOutput:
 
 def _is_busy(exc: sqlite3.Error) -> bool:
     code = getattr(exc, "sqlite_errorcode", None)
-    if isinstance(code, int) and (code & 0xFF) in {_SQLITE_BUSY, _SQLITE_LOCKED}:
-        return True
+    if isinstance(code, int):
+        return (code & 0xFF) in {_SQLITE_BUSY, _SQLITE_LOCKED}
     message = str(exc).lower()
     return "locked" in message or "busy" in message
 
@@ -385,7 +386,9 @@ def _binding_output(binding: dict) -> bytes:
     return payload
 
 
-def _read_binding(state_path: str) -> tuple[bytes, dict]:
+def _read_binding(
+    state_path: str, *, compatibility_probe: bool = False
+) -> tuple[bytes, dict]:
     """Read and validate the immutable binding before any SQLite call."""
 
     binding_path = os.path.join(state_path, BINDING_NAME)
@@ -393,7 +396,15 @@ def _read_binding(state_path: str) -> tuple[bytes, dict]:
         payload = _recovery._import._read_bytes(
             binding_path, MAX_BINDING_BYTES, "state_invalid"
         )
-    except _recovery._import.ImportFailure:
+    except _recovery._import.ImportFailure as exc:
+        if compatibility_probe:
+            cause = exc
+            while cause is not None:
+                if isinstance(cause, FileNotFoundError):
+                    raise TriggerError("state_missing", 3) from None
+                if isinstance(cause, OSError):
+                    raise TriggerError("state_unavailable", 3) from None
+                cause = cause.__cause__
         raise TriggerError("state_invalid", 3) from None
     try:
         value = _recovery._decode_json(
@@ -460,7 +471,9 @@ def _check_reserved_ancestor(state_path: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _validate_database_files(db_path: str) -> None:
+def _validate_database_files(
+    db_path: str, *, compatibility_probe: bool = False
+) -> None:
     """Check the main database and its side files before SQLite opens them.
 
     SQLite may create or retain ``-wal``, ``-shm`` and ``-journal`` files.
@@ -479,7 +492,13 @@ def _validate_database_files(db_path: str) -> None:
             if not suffix:
                 raise TriggerError("state_missing", 3) from None
             continue
+        except PermissionError:
+            if compatibility_probe:
+                raise TriggerError("state_unavailable", 3) from None
+            raise TriggerError("state_invalid", 3) from None
         except (OSError, ValueError):
+            if compatibility_probe:
+                raise TriggerError("state_unavailable", 3) from None
             raise TriggerError("state_invalid", 3) from None
         try:
             _files._plain_file_stat(info)
@@ -539,6 +558,8 @@ def _create_schema(connection: sqlite3.Connection) -> None:
 
 
 def _check_schema(connection: sqlite3.Connection) -> None:
+    if not _state_compat.layout_matches(connection, "checkpoint_trigger"):
+        raise TriggerError("state_invalid", 3)
     tables = {
         row["name"]
         for row in connection.execute(
@@ -609,6 +630,114 @@ def _load_binding(
     if meta["binding_sha256"] != binding_sha256:
         raise TriggerError("state_invalid", 3)
     return binding
+
+
+def check_compatibility(state: object) -> TriggerOutput:
+    """Read-only compatibility report for one ledger, without its checkpoint."""
+
+    state_path = _path_text(state, "usage_error")
+    if len(state_path) > _recovery.MAX_LOCATION_CHARS:
+        raise TriggerError("usage_error", 2)
+    try:
+        _recovery._import._verify_directory(state_path, "state_invalid")
+    except _recovery._import.ImportFailure as exc:
+        cause = exc
+        while cause is not None:
+            if isinstance(cause, FileNotFoundError):
+                raise TriggerError("state_missing", 3) from None
+            if isinstance(cause, OSError):
+                raise TriggerError("state_unavailable", 3) from None
+            cause = cause.__cause__
+        raise TriggerError("state_invalid", 3) from None
+
+    try:
+        entries = set(os.listdir(state_path))
+    except PermissionError:
+        raise TriggerError("state_unavailable", 3) from None
+    except OSError:
+        raise TriggerError("state_unavailable", 3) from None
+    allowed = {
+        BINDING_NAME,
+        STATE_DB_NAME,
+        STATE_DB_NAME + "-wal",
+        STATE_DB_NAME + "-shm",
+        STATE_DB_NAME + "-journal",
+    }
+    if not entries.issubset(allowed):
+        raise TriggerError("state_invalid", 3)
+    if BINDING_NAME not in entries or STATE_DB_NAME not in entries:
+        raise TriggerError("state_missing", 3)
+
+    binding_path = os.path.join(state_path, BINDING_NAME)
+    try:
+        binding_info = os.lstat(binding_path)
+    except FileNotFoundError:
+        raise TriggerError("state_missing", 3) from None
+    except PermissionError:
+        raise TriggerError("state_unavailable", 3) from None
+    except OSError:
+        raise TriggerError("state_unavailable", 3) from None
+    try:
+        _files._plain_file_stat(binding_info)
+    except _files.InputUnreadable:
+        raise TriggerError("state_invalid", 3) from None
+
+    _check_reserved_ancestor(state_path)
+    binding_payload, binding = _read_binding(
+        state_path, compatibility_probe=True
+    )
+    binding_sha256 = hashlib.sha256(binding_payload).hexdigest()
+    database_path = os.path.join(state_path, STATE_DB_NAME)
+    _validate_database_files(database_path, compatibility_probe=True)
+
+    connection = None
+    try:
+        connection = _state_compat.open_readonly_database(
+            database_path, timeout=BUSY_TIMEOUT_SECONDS
+        )
+        _state_compat.begin_readonly_snapshot(connection)
+        _load_binding(connection, binding, binding_sha256)
+        connection.execute("COMMIT")
+    except TriggerError:
+        if connection is not None:
+            _rollback(connection)
+        raise
+    except sqlite3.Error as exc:
+        if connection is not None:
+            _rollback(connection)
+        if _is_busy(exc):
+            return _busy_output()
+        code = getattr(exc, "sqlite_errorcode", None)
+        base = code & 0xFF if isinstance(code, int) else None
+        if base in {_SQLITE_CORRUPT, _SQLITE_NOTADB}:
+            raise TriggerError("state_invalid", 3) from None
+        raise TriggerError("state_unavailable", 3) from None
+    except (OSError, ValueError):
+        if connection is not None:
+            _rollback(connection)
+        raise TriggerError("state_unavailable", 3) from None
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+    baseline = _state_compat.CHECKPOINT_TRIGGER_LAYOUT
+    return TriggerOutput(
+        _document_output(
+            {
+                "kind": "rla_intake_state_check",
+                "layout_sha256": baseline.sha256,
+                "schema_version": 1,
+                "status": "compatible",
+                "store": baseline.store,
+                "store_id": binding["trigger_id"],
+                "store_schema_version": LEDGER_VERSION,
+            }
+        ),
+        0,
+    )
 
 
 def _nonnegative_int(value: object) -> bool:

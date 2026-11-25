@@ -94,7 +94,7 @@ class SampleViewTests(unittest.TestCase):
         self.assertIn("- 状态 complete（完成核对）", markdown)
 
     def test_version_metadata(self):
-        self.assertEqual(__version__, "0.0.0.dev15")
+        self.assertEqual(__version__, "0.0.0.dev16")
 
 
 class StatusTests(unittest.TestCase):

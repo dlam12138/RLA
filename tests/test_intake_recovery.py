@@ -21,6 +21,7 @@ import types
 import unittest
 from pathlib import Path
 from urllib.parse import quote
+from unittest import mock
 
 import _support  # noqa: F401  (keeps the shared test path contract explicit)
 
@@ -288,6 +289,13 @@ class FakeIntakeGateway:
 
     def _state(self):
         return _read_json(self.root / "state" / "workspace.json")
+
+    def check_compatibility(self):
+        COUNTERS["compatibility"] = COUNTERS.get("compatibility", 0) + 1
+        failure = FAULTS.get("compatibility_raises")
+        if failure:
+            raise FakeGatewayError(failure)
+        return {"status": "compatible"}
 
     def _packages_root(self):
         return self.root / "library" / "packages"
@@ -688,6 +696,9 @@ class _GatewayWithExtra:
     def __init__(self, root):
         self.root = root
 
+    def check_compatibility(self):
+        return {"status": "compatible"}
+
     def export_snapshot(self):
         return {
             "workspace_id": "ws-extra",
@@ -1006,6 +1017,18 @@ class RecoveryContractTests(unittest.TestCase):
             sorted([self.pdf_member["source_name"], self.si_member["source_name"]]),
         )
         self.assertEqual(_tree_signature(self.source), self.source_signature)
+
+    def test_checkpoint_rejects_incompatible_source_before_reservation(self):
+        parent = self.base / "checkpoints"
+        parent.mkdir(exist_ok=True)
+        output = parent / "incompatible-source"
+        FAULTS["compatibility_raises"] = "state_mismatch"
+        with self.assertRaises(_recovery.RecoveryError) as caught:
+            _recovery.checkpoint(self.source, output)
+        self.assertEqual(caught.exception.code, "state_mismatch")
+        self.assertFalse(caught.exception.partial)
+        self.assertFalse(os.path.lexists(output))
+        self.assertNotIn("export", COUNTERS)
 
     def test_checkpoint_rejects_existing_and_reserved_locations(self):
         checked = self._checkpoint()
@@ -1469,6 +1492,73 @@ class RecoveryContractTests(unittest.TestCase):
                 ],
                 "complete",
             )
+
+    def test_restore_rejects_incompatible_target_before_package_processing(self):
+        _, planned = self._planned()
+        root = self.base / "restore-root"
+        freezes_before = COUNTERS.get("freeze", 0)
+        FAULTS["compatibility_raises"] = "state_mismatch"
+        with (
+            mock.patch.object(
+                _recovery,
+                "_load_checkpoint",
+                side_effect=AssertionError(
+                    "checkpoint was read before compatibility"
+                ),
+            ) as load_checkpoint,
+            mock.patch.object(
+                _recovery,
+                "_existing_target_state",
+                side_effect=AssertionError(
+                    "package was checked before compatibility"
+                ),
+            ),
+        ):
+            with self.assertRaises(_recovery.RecoveryError) as caught:
+                _recovery.restore(root, planned["plan_sha256"])
+        load_checkpoint.assert_not_called()
+        self.assertEqual(caught.exception.code, "state_mismatch")
+        self.assertFalse(caught.exception.partial)
+        self.assertEqual(COUNTERS.get("freeze", 0), freezes_before)
+        self.assertEqual(
+            list((root / "library" / "packages").iterdir()), []
+        )
+
+    def test_restore_readonly_freeze_does_not_make_state_rejection_partial(
+        self,
+    ):
+        _, planned = self._planned()
+        root = self.base / "restore-root"
+        with (
+            mock.patch.object(
+                _recovery, "_freeze_absent_package", return_value=None
+            ) as freeze_package,
+            mock.patch.object(
+                FakeIntakeGateway,
+                "restore_snapshot",
+                side_effect=FakeGatewayError("state_mismatch", partial=False),
+            ),
+        ):
+            with self.assertRaises(_recovery.RecoveryError) as caught:
+                _recovery.restore(root, planned["plan_sha256"])
+        self.assertEqual(
+            freeze_package.call_count, len(planned["review"])
+        )
+        self.assertEqual(caught.exception.code, "state_mismatch")
+        self.assertFalse(caught.exception.partial)
+
+    def test_restore_partial_state_rejection_remains_partial(self):
+        _, planned = self._planned()
+        root = self.base / "restore-root"
+        with mock.patch.object(
+            FakeIntakeGateway,
+            "restore_snapshot",
+            side_effect=FakeGatewayError("state_mismatch", partial=True),
+        ):
+            with self.assertRaises(_recovery.RecoveryError) as caught:
+                _recovery.restore(root, planned["plan_sha256"])
+        self.assertEqual(caught.exception.code, "restore_failed")
+        self.assertTrue(caught.exception.partial)
 
     def test_restore_replay_reports_replayed_and_still_reads_back(self):
         _, planned = self._planned()

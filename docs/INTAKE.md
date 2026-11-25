@@ -94,6 +94,21 @@ $rlaSiRequestKey = [guid]::NewGuid().ToString('N')
 
 输入字节或目标版本变化后重新扫描、预览和批准。对账按计划检查修订、附件包及执行记录，也可补记已核实的效果。根据 JSON 中的 `status` 和 `retry` 决定后续操作。显示部分效果或漂移时保留文件和证据。`status --root` 显示合成库的活动修订与流程状态。
 
+## 检查状态版本兼容性
+
+重开前可用 `check-compat` 单独检查 P2 合成库或检查点触发账本。每次调用只选择一个固定目标：
+
+~~~powershell
+& $rlaRunPython -I -B -m rla intake check-compat --root $rlaIntake
+& $rlaRunPython -I -B -m rla intake check-compat --state $rlaTrigger
+~~~
+
+`--root` 核对 P2 标记、`state/intake.sqlite3` 的 v1 结构和库身份；`--state` 核对 `binding.json`、`trigger.sqlite3` 的 v1 结构和绑定摘要。兼容性依据包含自动索引在内的固定 SQLite 结构指纹，不会从待检查数据库学习新基线。两种模式均用只读连接，在同一 SQLite 快照中读取结构和身份/版本；不会创建主库、修补或迁移状态。只访问约定名称的标记、绑定和主库及受限 SQLite 旁文件，不读取 stdin、任意数据库路径、PDF、SI 或凭据。
+
+成功时交付 `status: "compatible"` 以及存储类型、32 个十六进制字符的身份、版本和结构 SHA-256。`--state` 不检查绑定路径所指的检查点是否在线，也不读取检查点或历史回执，因此可用于检查点离线时核对账本本身。SQLite `BUSY` 或 `LOCKED` 在有界等待结束后以退出码 `1` 交付 `{"status":"busy"}`；参数或路径文本错误以 `usage_error` 和退出码 `2` 返回；缺少选定目录、标记/绑定或主库以 `state_missing` 和退出码 `3` 返回；存在但身份、版本、布局、文件类型或路径边界不符以 `state_invalid` 和退出码 `3` 返回；其他读取或快照错误以 `state_unavailable` 和退出码 `3` 返回。固定失败的 stdout 为空，stderr 只有一个错误代码和 LF。stdout 写入失败以 `output_error` 和退出码 `4` 返回。
+
+正常的 P2 重开入口在业务读取前执行同一兼容性准入。每个 P2 写阶段还会在取得 `BEGIN IMMEDIATE` 锁后、第一项业务 SQL 或文件写入前再次核对布局及身份/版本。`checkpoint` 在创建输出目录前核对源库；`restore` 在检查或冻结目标附件包前核对已预留的恢复库。触发账本的 `tick`（含显式重试）和 `due` 在账本事务内先核对结构和绑定，再访问历史尝试或检查点。结构或版本不兼容时保留现场，不自动升级或修复；触发账本固定返回 `state_invalid`。
+
 ## 检查点与新库恢复
 
 选择可信本机目录下尚不存在的检查点和恢复根。检查点保存书目修订、关联、候选及已关联附件的完整字节。先读取 `checkpoint` 返回的摘要，再用该摘要预览恢复到新根。
