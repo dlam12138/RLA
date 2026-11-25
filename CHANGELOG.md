@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 增加 P3 Windows PDF 与 OCR 补验脚本及工具依赖锁。可在单独的 venv 中从合成 PDF 生成页文本，再用已安装的 RLA 核验计划和产物。 [复跑入口](CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验) · [补验记录](docs/audits/2026-11-25-p3-pdf-ocr.md)
 - `0.0.0.dev8` 增加 `paper-text`，从选定 PDF 和离线页文本预览摘要、选段或全文范围，核对人工译文及缺页，按批准摘要创建、核验和复用独立产物。 [使用指南](docs/PAPER_TEXT.md) · [ADR-0012](docs/adr/0012-offline-paper-text.md)
 - `0.0.0.dev7` 提供 P2 可恢复导入。选定 PDF 或 DOI 后生成带来源、版本、清洗差异和已有分类匹配的候选。合成库支持逐项审批新建、更新及关联附件，并从带完整附件的检查点恢复到暂停的新库。Windows x64 离线安装及独立合成库首验通过。 [使用指南](docs/INTAKE.md) · [ADR-0011](docs/adr/0011-recoverable-intake.md) · [P2 验收](docs/audits/2026-11-24-p2-intake.md)
 - P1 隔离工作台提供 24 篇合成文献、认证回环服务和 Obsidian 桌面插件。工作台支持分类与文件浏览、阅读确认、持久任务、冻结计划审批、恢复验证后的新生成批次及人工结果核验。 [工作台用法](docs/WORKBENCH.md) · [ADR-0010](docs/adr/0010-isolated-workbench.md)

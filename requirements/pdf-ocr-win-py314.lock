@@ -1,0 +1,6 @@
+# Windows x64 / CPython 3.14.10 P3 PDF/OCR engineering tool environment; wheel hashes verified against PyPI JSON.
+# Resolver: pip 26.2.2; artifacts downloaded from PyPI's configured index.
+# Used only by scripts/verify_p3_pdf_ocr.py; these are not project runtime dependencies.
+pypdfium2==5.15.2 --hash=sha256:74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd
+tesserocr==2.13.0 --hash=sha256:385820149f88e1a423a0109b6ccd5b0025400f2a3ec30e4de5bdf5a5b06d2442
+pillow==13.0.0 --hash=sha256:f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a

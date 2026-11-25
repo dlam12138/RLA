@@ -100,6 +100,47 @@ node --test tests/obsidian/workbench.test.cjs
 
 离线 wheel 入口运行 `tests/test_paper_text.py`。验收在新临时目录中使用固定页数、页文本和译文的合成夹具，检查计划批准、摘要和选段定位、全文范围覆盖、缺页或截断、额度和超时、产物重建和排他写入。独立核对 PDF 和手写文件的前后摘要。 [操作与输入契约](docs/PAPER_TEXT.md) · [P3 验收条件](docs/IMPLEMENTATION_PLAN.md#p3-按需翻译与结构提取)
 
+### P3 Windows PDF 与 OCR 补验
+
+在 Windows x64、CPython 3.14.10 下为 PDF 工具新建独立 venv。预置按哈希锁定的三个本机 wheel。需要英文 OCR 时，另外预置固定提交的 `eng.traineddata`，其 SHA-256 为 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`。来源、平台文件和实际引擎版本见补验记录。 [工具依赖锁](requirements/pdf-ocr-win-py314.lock) · [补验记录](docs/audits/2026-11-25-p3-pdf-ocr.md)
+
+~~~powershell
+$rlaPdfToolRoot = Join-Path (Resolve-Path -LiteralPath '.tools').Path ('p3-pdf-tools-' + [guid]::NewGuid().ToString('N'))
+$rlaPdfWheelhouse = 'E:\RLA\.tools\p3-pdf-toolchain-20261125T014621Z-f6cd05e0\wheelhouse'
+& '.tools/cpython-3.14.10/python.exe' -I -B -m venv $rlaPdfToolRoot
+if ($LASTEXITCODE -ne 0) { throw 'PDF 工具环境创建失败' }
+$rlaPdfToolPython = Join-Path $rlaPdfToolRoot 'Scripts/python.exe'
+$rlaSavedPipConfig = $env:PIP_CONFIG_FILE
+try {
+    $env:PIP_CONFIG_FILE = 'nul'
+    & $rlaPdfToolPython -I -B -m pip --isolated --disable-pip-version-check --no-cache-dir install --no-index --only-binary ':all:' --require-hashes --find-links $rlaPdfWheelhouse -r 'requirements/pdf-ocr-win-py314.lock'
+    if ($LASTEXITCODE -ne 0) { throw 'PDF 工具离线安装失败' }
+    & $rlaPdfToolPython -I -B -m pip --isolated --disable-pip-version-check check
+    if ($LASTEXITCODE -ne 0) { throw 'PDF 工具依赖核对失败' }
+} finally {
+    $env:PIP_CONFIG_FILE = $rlaSavedPipConfig
+}
+& $rlaPdfToolPython -I -B 'scripts/verify_p3_pdf_ocr.py' --help
+~~~
+
+脚本从仓库 `.tools/` 下的选定合成 PDF 生成页文本。下例在新工作目录中用 RLA 的合成演示件验证单页数字文本。先按离线验收摘要设置 `$rlaRunPython`。 [运行解释器](#日志退出码与运行解释器) · [验收脚本](scripts/verify_p3_pdf_ocr.py)
+
+~~~powershell
+$rlaPdfJob = Join-Path (Resolve-Path -LiteralPath '.tools').Path ('p3-pdf-example-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $rlaPdfJob -ErrorAction Stop | Out-Null
+$rlaPdfDemo = Join-Path $rlaPdfJob 'demo'
+& $rlaRunPython -I -B -m rla workbench init-demo --workspace $rlaPdfDemo
+if ($LASTEXITCODE -ne 0) { throw '合成样本初始化失败' }
+$rlaPdfInput = Join-Path $rlaPdfJob 'paper.pdf'
+Copy-Item -LiteralPath (Join-Path $rlaPdfDemo 'vault/Assets/p01-original.pdf') -Destination $rlaPdfInput -ErrorAction Stop
+& $rlaPdfToolPython -I -B 'scripts/verify_p3_pdf_ocr.py' --pdf $rlaPdfInput --page-count 1 > (Join-Path $rlaPdfJob 'pages.json') 2> (Join-Path $rlaPdfJob 'parser-report.json')
+if ($LASTEXITCODE -ne 0) { throw '单页合成文本提取失败' }
+~~~
+
+对扫描样本可用 `--ocr-model-dir` 指定 `.tools/` 下已核对的模型目录。用独立真值填写 `--page-count`。 stdout 为 UTF-8 页文本，stderr 记录各页方法、状态、实际工具版本、耗时及摘要。退出 `0` 表示本次页文本齐全，`1` 表示有标注的缺口，`2` 表示用法错误，`3` 表示前置条件失败，`4` 表示 stdout 交付失败。脚本的样本大小、渲染和时限见 `--help`。
+
+在该目录准备范围请求，使用 RLA 独立运行环境完成 `paper-text plan`、按本次摘要批准的 `submit` 以及 `verify`。核对独立页数、逐页文字和产物状态，并保存 PDF、页文本、请求、诊断与产物。合成样本只用于本机补验。 [范围请求](docs/PAPER_TEXT.md#准备文件和请求) · [产物核验流程](docs/PAPER_TEXT.md#预览批准与核验)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

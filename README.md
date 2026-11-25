@@ -7,7 +7,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - Windows x64 本机离线包包含 dev3 安装包、中文操作说明、SHA-256 清单和 Zotero 合成回放脚本。使用 CPython 3.14.10 可在解压后演练附件预览、导入和结果核对。 [离线 ZIP](dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [交付验收](docs/P0_PLAN.md#dev3-本机离线交付包)
 - P0 首验与 P1 隔离工作台首轮已完成。P1 提供 24 篇合成样本、认证回环服务和 Obsidian 桌面插件，覆盖文献浏览、阅读确认、任务审批和隔离发布。 [工作台用法](docs/WORKBENCH.md) · [P1 验收](docs/audits/2026-11-23-p1-workbench.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收](docs/P0_PLAN.md)
 - P2 提供离线 PDF 或 DOI 候选、字段清洗和版本敏感的重复提示。RLA 合成库可以逐项演练新建、更新、附件关联及新库恢复。 [导入操作](docs/INTAKE.md) · [实施阶段](docs/IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选)
-- P3 的 Windows 本机离线首验已通过。选定的页文本可按摘要、选段或全文范围核对，人工译文随页码和出处生成独立产物。 [文献页文本与译文](docs/PAPER_TEXT.md) · [P3 验收](docs/audits/2026-11-25-p3-paper-text.md)
+- P3 的 Windows 本机离线首验已通过。选定的页文本可按摘要、选段或全文范围核对，人工译文随页码和出处生成独立产物。另有从合成 PDF 生成页文本的 Windows 补验入口。 [文献页文本与译文](docs/PAPER_TEXT.md) · [离线首验](docs/audits/2026-11-25-p3-paper-text.md) · [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md)
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - 开发版本 `0.0.0.dev5` 通过 GitHub Actions 的 Windows x64 手动验收，424 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev5 运行](https://github.com/dlam12138/RLA/actions/runs/45149386863)

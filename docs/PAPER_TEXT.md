@@ -6,6 +6,8 @@
 
 使用可信的本机盘符目录，位于 Vault、Zotero 存储和手写笔记目录之外。PDF、页文本、请求、译文回传和产物分别使用该目录直属文件名。JSON 使用 UTF-8 无 BOM。调用者选择并保留使用的输入文件，以便以后重建核验。
 
+仓库的 Windows 工程验收脚本可从隔离合成 PDF 生成页文本 JSON。该脚本用单独的工具环境运行，生成文件可供下述流程读取。 [补验复跑入口](../CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验)
+
 PDF 大小上限为 256 MiB，页文本、请求和译文回传文件各自上限为 1 MiB。PDF 类型预检检查 `%PDF-` 文件头，字节摘要覆盖整个选定文件。 [文件与数据边界](../API.md#文件与数据边界)
 
 页文本以 `rla-paper-pages-v1` 标识。`source_sha256` 和 `source_bytes` 来自选定 PDF，`parser` 记录提交的页文本来源和版本。`pages` 中用从 1 起算的物理页码。状态 `ok` 表示回传了该页文本，`blank` 表示明确声明为空白，`truncated` 保留可核对的文本前缀，`failed` 表示该页提取失败。提交时缺席的预期页记为 `missing`。
