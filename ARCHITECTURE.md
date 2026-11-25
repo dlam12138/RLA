@@ -137,7 +137,7 @@ flowchart LR
 
 P3 使用现有文件层读取显式的本机文件。页文本来源提供页面及解析器版本，操作者在请求中独立给出预期页数。产物记录请求范围、缺口、已定位文本和单独的译文。核验用适用的同一组本机证据重建字节。工作台的阅读状态继续由用户确认事件提供。 [公共命令](API.md#p3-文献页文本与译文) · [契约](docs/PAPER_TEXT.md)
 
-仓库的 Windows 补验脚本从选定的合成 PDF 产生同一页文本格式，再交给安装后的 `paper-text`。PDFium 渲染、文本层读取及 Tesseract 英文 OCR 在独立工具环境中运行。工具版本、模型及逐页对照保存在独立验收记录中。 [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md)
+仓库的 Windows 工程脚本从选定的 PDF 产生同一页文本格式，再交给安装后的 `paper-text` 和 `research-review`。PDFium 渲染、文本层读取及 Tesseract 英文 OCR 在独立工具环境中运行。调用者可以提供与 PDF 摘要绑定的版面清单，按页眉、左栏、右栏、页脚交付有可核对顺序的原生文本。选区位置和交付区间随解析诊断保留。 [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md) · [显式双栏版面](CONTRIBUTING.md#p3-显式双栏版面)
 
 ### P4 离线科研证据核对
 

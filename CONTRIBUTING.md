@@ -123,7 +123,7 @@ try {
 & $rlaPdfToolPython -I -B 'scripts/verify_p3_pdf_ocr.py' --help
 ~~~
 
-脚本从仓库 `.tools/` 下的选定合成 PDF 生成页文本。下例在新工作目录中用 RLA 的合成演示件验证单页数字文本。先按离线验收摘要设置 `$rlaRunPython`。 [运行解释器](#日志退出码与运行解释器) · [验收脚本](scripts/verify_p3_pdf_ocr.py)
+脚本从仓库 `.tools/` 下的选定 PDF 生成页文本。下例在新工作目录中用 RLA 的合成演示件验证单页数字文本。先按离线验收摘要设置 `$rlaRunPython`。 [运行解释器](#日志退出码与运行解释器) · [验收脚本](scripts/verify_p3_pdf_ocr.py)
 
 ~~~powershell
 $rlaPdfJob = Join-Path (Resolve-Path -LiteralPath '.tools').Path ('p3-pdf-example-' + [guid]::NewGuid().ToString('N'))
@@ -140,6 +140,40 @@ if ($LASTEXITCODE -ne 0) { throw '单页合成文本提取失败' }
 对扫描样本可用 `--ocr-model-dir` 指定 `.tools/` 下已核对的模型目录。用独立真值填写 `--page-count`。 stdout 为 UTF-8 页文本，stderr 记录各页方法、状态、实际工具版本、耗时及摘要。退出 `0` 表示本次页文本齐全，`1` 表示有标注的缺口，`2` 表示用法错误，`3` 表示前置条件失败，`4` 表示 stdout 交付失败。脚本的样本大小、渲染和时限见 `--help`。
 
 在该目录准备范围请求，使用 RLA 独立运行环境完成 `paper-text plan`、按本次摘要批准的 `submit` 以及 `verify`。核对独立页数、逐页文字和产物状态，并保存 PDF、页文本、请求、诊断与产物。合成样本只用于本机补验。 [范围请求](docs/PAPER_TEXT.md#准备文件和请求) · [产物核验流程](docs/PAPER_TEXT.md#预览批准与核验)
+
+#### P3 显式双栏版面
+
+已有文字层且切线可以完整分开文字时，可用 `--layout` 交付选定页面的四区版面。清单与 PDF 均需使用 `.tools/` 下的绝对路径。清单上限为 64 KiB，使用 UTF-8 无 BOM，schema 为 `rla-p3-layout-v1`。填写独立取得的物理页数和原 PDF 字节的 SHA-256。每个 `pages` 项填写物理页号 `page`、PDF 画布的 `bbox`（左、下、右、上）、栏线 `x` 和页眉、页脚分界 `header_y`、`footer_y`。页号从 1 起，按升序填写且互异。三条切线均位于画布内，`footer_y` 小于 `header_y`。
+
+下例适用于已留存的 10 页公开论文。它用同一工具解释器，在新目录中锁定第 8–10 页的版面并保留 stdout 和 stderr。其他论文需单独量取坐标并核对版面。 [公开论文样本记录](docs/audits/2026-11-25-p4-public-paper.md#样本与逐页对照)
+
+~~~powershell
+$rlaLayoutPdf = (Resolve-Path -LiteralPath '.tools/p4-public-paper-20261125T034400Z-c7308b1e/paper.pdf').Path
+$rlaLayoutPdfSha = '89fbc82fb26ba9383f257f8f67b0dd2fce5844f17a8221f1039320c7b57a5508'
+if ((Get-FileHash -LiteralPath $rlaLayoutPdf -Algorithm SHA256).Hash.ToLowerInvariant() -ne $rlaLayoutPdfSha) {
+    throw 'PDF 版本不匹配'
+}
+$rlaLayoutJob = Join-Path (Resolve-Path -LiteralPath '.tools').Path ('p3-layout-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $rlaLayoutJob -ErrorAction Stop | Out-Null
+$rlaLayoutPath = Join-Path $rlaLayoutJob 'layout.json'
+@{
+    schema = 'rla-p3-layout-v1'
+    pdf_sha256 = $rlaLayoutPdfSha
+    page_count = 10
+    pages = @(8..10 | ForEach-Object {
+        @{page = $_; bbox = @(0, 0, 595.2760009765625, 790.8660278320312)
+          x = 297.63800048828125; header_y = 752; footer_y = 33}
+    })
+} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $rlaLayoutPath -Encoding utf8NoBOM
+& $rlaPdfToolPython -I -B -X utf8 'scripts/verify_p3_pdf_ocr.py' --pdf $rlaLayoutPdf --page-count 10 --layout $rlaLayoutPath > (Join-Path $rlaLayoutJob 'pages.json') 2> (Join-Path $rlaLayoutJob 'parser-report.json')
+$rlaLayoutExit = $LASTEXITCODE
+~~~
+
+按页眉、左栏、右栏、页脚读取所列页面。清单不合契约或与选定 PDF 不匹配时，退出 `3`，由 stderr 给出诊断。在已绑定的清单中，跨切线、无法核对的顺序、可能遮挡文字的绘图、显式裁切或图文混排会留下逐页缺口。其他页仍使用既有提取规则。若触发字符或输出大小上限，已交付文本保留有序前缀。
+
+页文本中的解析器名称绑定规则版本和清单 SHA-256。诊断还按区域给出坐标、已交付 Unicode 码点区间和原样文本 SHA-256。上述样本预期退出 `1` 并保留第 1–7 页的混排缺口。单篇样本仍需对照渲染，特别是栏序、断词和与正文相邻的上标引文。
+
+根测试中的 `test_p3_pdf_layout.py` 用标准库核对严格清单、几何排序、区间摘要和截断前缀。实际 PDF 解析需使用上面的独立工具环境。 [版面回归](tests/test_p3_pdf_layout.py) · [分栏与交接验收](docs/audits/2026-11-25-p3-native-layout.md)
 
 ### P4 离线科研证据测试
 

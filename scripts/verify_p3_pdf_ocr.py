@@ -33,6 +33,17 @@ The script deliberately recognizes only a narrow synthetic acceptance shape:
 * a scan page whose only active content is a full-page image, optionally OCRed
   at 300 DPI with the explicitly supplied fixed ``eng`` model.
 
+An optional ``--layout`` manifest names physical pages and gives each one a
+PDF canvas bbox, a vertical column cut, and header/footer cut lines. Only those
+pages use the explicit four-region rules, in the fixed order header, left,
+right, footer. A layout page passes only when every active text object and
+every non-whitespace character lies completely and uniquely in one region,
+full-page/object/region non-whitespace character multisets agree, and each
+region can be reconstructed in reading order from char geometry. Inert LINK
+annotations with no border, color or drawing are allowed; any other annotation
+is a page gap. Pages that cannot be proved are ``failed``/``unsupported`` and
+later pages continue. Without ``--layout`` the original behavior is unchanged.
+
 Invisible text, mixed text and image, vector-only pages, rotated pages,
 obvious side-by-side text blocks, unsupported object types, and annotated
 or non-white empty pages fail conservatively. Side-by-side detection compares
@@ -97,6 +108,15 @@ MAX_TEXT_UNITS = 2_000_000
 MAX_WORKER_OUTPUT_BYTES = 2 * 1024 * 1024
 MAX_META_CHARS = 128
 
+MAX_LAYOUT_BYTES = 64 * 1024
+MAX_LAYOUT_COORDINATE = 10_000_000.0
+MAX_LAYOUT_ANNOTATIONS = 1_000
+MAX_LAYOUT_AP_BYTES = 64 * 1024
+MAX_LAYOUT_LINES = 2_000
+MAX_LAYOUT_PATHS = 1_000
+MAX_LAYOUT_GEOMETRY_STEPS = 20_000_000
+LAYOUT_EPSILON = 1e-6
+
 _READ_CHUNK = 1024 * 1024
 _PDF_SIGNATURE = b"%PDF-"
 _REPARSE_POINT = 0x400
@@ -124,8 +144,14 @@ _PROBE_TIMEOUT_NS = 30_000_000_000
 _WORKER_CLEANUP_SECONDS = 5.0
 
 _WORKER_FLAG = "--rla-p3-page-worker"
-_WORKER_METHODS = frozenset({"pdfium-text", "ocr-eng-300dpi"})
+_WORKER_METHODS = frozenset(
+    {"pdfium-text", "pdfium-layout-v1", "ocr-eng-300dpi"}
+)
 _REPORT_SCHEMA = "rla-p3-pdf-ocr-report-v1"
+_LAYOUT_SCHEMA = "rla-p3-layout-v1"
+_LAYOUT_RULE_VERSION = "rla-p3-native-layout-v1"
+_LAYOUT_METHOD = "pdfium-layout-v1"
+_LAYOUT_REGION_NAMES = ("header", "left", "right", "footer")
 
 _HEX_RE = re.compile(r"[0-9a-f]{64}")
 _DETAIL_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -674,6 +700,216 @@ def _read_pdf(
     return path, payload, digest, info
 
 
+def _strict_json_loads(payload: bytes) -> Any:
+    """Decode strict UTF-8 JSON, rejecting BOM, duplicate keys and constants."""
+
+    if payload.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("bom")
+    text = payload.decode("utf-8")
+
+    def object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate_key")
+            value[key] = item
+        return value
+
+    def constant(_value: str) -> Any:
+        raise ValueError("constant")
+
+    return json.loads(
+        text,
+        object_pairs_hook=object_pairs,
+        parse_constant=constant,
+    )
+
+
+def _layout_number(value: Any) -> float:
+    if type(value) not in (int, float):
+        raise ValueError("number")
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        raise ValueError("number") from None
+    if not math.isfinite(number) or abs(number) > MAX_LAYOUT_COORDINATE:
+        raise ValueError("number")
+    return number
+
+
+def _layout_int(value: Any, minimum: int, maximum: int) -> int:
+    if type(value) is not int or value < minimum or value > maximum:
+        raise ValueError("integer")
+    return value
+
+
+def _layout_bbox(value: Any) -> tuple[float, float, float, float]:
+    if type(value) is not list or len(value) != 4:
+        raise ValueError("bbox")
+    left, bottom, right, top = (
+        _layout_number(item) for item in value
+    )
+    if not (left < right and bottom < top):
+        raise ValueError("bbox")
+    return left, bottom, right, top
+
+
+def _validate_layout_geometry(
+    value: dict[str, Any], *, require_page: bool
+) -> dict[str, Any]:
+    expected = {"bbox", "x", "header_y", "footer_y"}
+    if require_page:
+        expected.add("page")
+    if type(value) is not dict or set(value) != expected:
+        raise ValueError("fields")
+    bbox = _layout_bbox(value["bbox"])
+    x = _layout_number(value["x"])
+    header_y = _layout_number(value["header_y"])
+    footer_y = _layout_number(value["footer_y"])
+    left, bottom, right, top = bbox
+    if not (left < x < right):
+        raise ValueError("x")
+    if not (bottom < footer_y < header_y < top):
+        raise ValueError("lines")
+    result: dict[str, Any] = {
+        "bbox": bbox,
+        "x": x,
+        "header_y": header_y,
+        "footer_y": footer_y,
+    }
+    if require_page:
+        result["page"] = _layout_int(value["page"], 1, MAX_PAGES)
+    return result
+
+
+def _validate_layout_manifest(value: Any) -> dict[str, Any]:
+    if type(value) is not dict or set(value) != {
+        "schema",
+        "pdf_sha256",
+        "page_count",
+        "pages",
+    }:
+        raise ValueError("fields")
+    if value["schema"] != _LAYOUT_SCHEMA:
+        raise ValueError("schema")
+    digest = value["pdf_sha256"]
+    if type(digest) is not str or _HEX_RE.fullmatch(digest) is None:
+        raise ValueError("pdf_sha256")
+    page_count = _layout_int(value["page_count"], 1, MAX_PAGES)
+    raw_pages = value["pages"]
+    if type(raw_pages) is not list or not 1 <= len(raw_pages) <= MAX_PAGES:
+        raise ValueError("pages")
+    pages: list[dict[str, Any]] = []
+    previous = 0
+    for item in raw_pages:
+        page = _validate_layout_geometry(item, require_page=True)
+        if page["page"] <= previous or page["page"] > page_count:
+            raise ValueError("pages")
+        previous = page["page"]
+        pages.append(page)
+    return {
+        "schema": _LAYOUT_SCHEMA,
+        "pdf_sha256": digest,
+        "page_count": page_count,
+        "pages": pages,
+    }
+
+
+def _parse_layout_manifest(payload: bytes) -> dict[str, Any]:
+    try:
+        value = _strict_json_loads(payload)
+    except (
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        RecursionError,
+        ValueError,
+    ):
+        raise _Failure("layout_json_invalid") from None
+    try:
+        return _validate_layout_manifest(value)
+    except (KeyError, TypeError, ValueError):
+        raise _Failure("layout_invalid") from None
+
+
+def _read_layout_manifest(
+    raw: str, tools_root: str, deadline_ns: int
+) -> tuple[bytes, str, str, os.stat_result]:
+    path = _validated_path(
+        raw, tools_root, kind="file", code="layout_path_invalid"
+    )
+    payload, digest, info = _bounded_read(
+        path,
+        max_bytes=MAX_LAYOUT_BYTES,
+        deadline_ns=deadline_ns,
+        unreadable_code="layout_unreadable",
+        size_code="layout_too_large",
+    )
+    return payload, digest, path, info
+
+
+def _layout_region_rects(
+    page: dict[str, Any],
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    left, bottom, right, top = page["bbox"]
+    x = page["x"]
+    header_y = page["header_y"]
+    footer_y = page["footer_y"]
+    return [
+        ("header", (left, header_y, right, top)),
+        ("left", (left, footer_y, x, header_y)),
+        ("right", (x, footer_y, right, header_y)),
+        ("footer", (left, bottom, right, footer_y)),
+    ]
+
+
+def _layout_page_payload(page: dict[str, Any]) -> str:
+    value = {
+        "bbox": list(page["bbox"]),
+        "x": page["x"],
+        "header_y": page["header_y"],
+        "footer_y": page["footer_y"],
+    }
+    return _json_bytes(value, ascii_only=True).decode("ascii")
+
+
+def _parse_layout_page_arg(value: str) -> dict[str, Any]:
+    try:
+        decoded = _strict_json_loads(value.encode("ascii"))
+        return _validate_layout_geometry(decoded, require_page=False)
+    except (
+        KeyError,
+        TypeError,
+        UnicodeEncodeError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        RecursionError,
+        ValueError,
+    ):
+        raise _PageIssue("parse_error", "layout_args") from None
+
+
+def _box_in_rect(
+    box: tuple[float, float, float, float],
+    rect: tuple[float, float, float, float],
+) -> bool:
+    return (
+        box[0] >= rect[0] - LAYOUT_EPSILON
+        and box[1] >= rect[1] - LAYOUT_EPSILON
+        and box[2] <= rect[2] + LAYOUT_EPSILON
+        and box[3] <= rect[3] + LAYOUT_EPSILON
+    )
+
+
+def _same_box(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> bool:
+    return all(
+        abs(first[index] - second[index]) <= LAYOUT_EPSILON
+        for index in range(4)
+    )
+
+
 def _validate_model(
     raw: str, tools_root: str, deadline_ns: int
 ) -> dict[str, Any]:
@@ -926,10 +1162,18 @@ def _probe_worker(
     model_arg: str,
     deadline_ns: int,
     cwd: str,
-) -> tuple[int, dict[str, str]]:
+    want_bboxes: bool = False,
+) -> tuple[
+    int,
+    dict[str, str],
+    list[tuple[float, float, float, float]] | None,
+]:
+    worker_args = [str(len(payload)), digest, model_arg]
+    if want_bboxes:
+        worker_args.append("1")
     run = _run_worker(
         "probe",
-        [str(len(payload)), digest, model_arg],
+        worker_args,
         payload,
         limit_ns=_PROBE_TIMEOUT_NS,
         batch_deadline_ns=deadline_ns,
@@ -965,7 +1209,19 @@ def _probe_worker(
     tools = _validate_tools(value.get("tools"))
     if model_arg != "-" and value.get("model_opened") is not True:
         raise _Failure("ocr_model_unavailable")
-    return pages, tools
+    bboxes: list[tuple[float, float, float, float]] | None = None
+    if want_bboxes:
+        raw_bboxes = value.get("bboxes")
+        if type(raw_bboxes) is not list or len(raw_bboxes) != pages:
+            raise _Failure("probe_failed")
+        bboxes = []
+        for raw_box in raw_bboxes:
+            try:
+                box = _layout_bbox(raw_box)
+            except (TypeError, ValueError):
+                raise _Failure("probe_failed") from None
+            bboxes.append(box)
+    return pages, tools, bboxes
 
 
 # ---------------------------------------------------------------------------
@@ -1000,11 +1256,118 @@ def _valid_page_text(text: Any, max_chars: int) -> bool:
     return True
 
 
+def _valid_layout_meta(
+    value: Any,
+    layout_page: dict[str, Any],
+    text: str,
+    *,
+    truncated: bool,
+) -> dict[str, Any] | None:
+    """Validate the worker's self-produced per-region layout evidence."""
+
+    if type(value) is not dict or set(value) != {
+        "rule_version",
+        "page_bbox",
+        "source_chars",
+        "delivered_chars",
+        "regions",
+    }:
+        return None
+    if value["rule_version"] != _LAYOUT_RULE_VERSION:
+        return None
+    try:
+        page_bbox = _layout_bbox(value["page_bbox"])
+    except (TypeError, ValueError):
+        return None
+    if not _same_box(page_bbox, layout_page["bbox"]):
+        return None
+    source_chars = value["source_chars"]
+    delivered_chars = value["delivered_chars"]
+    if type(source_chars) is not int or not 0 <= source_chars <= MAX_TEXT_UNITS:
+        return None
+    if delivered_chars != len(text):
+        return None
+    if source_chars < delivered_chars:
+        return None
+    if truncated != (source_chars > delivered_chars):
+        return None
+
+    raw_regions = value["regions"]
+    expected_regions = _layout_region_rects(layout_page)
+    if type(raw_regions) is not list or len(raw_regions) != len(expected_regions):
+        return None
+    regions: list[dict[str, Any]] = []
+    previous_end = 0
+    for index, (raw_region, (name, rect)) in enumerate(
+        zip(raw_regions, expected_regions)
+    ):
+        if type(raw_region) is not dict or set(raw_region) != {
+            "name",
+            "order",
+            "bbox",
+            "start",
+            "end",
+            "partial",
+            "sha256",
+        }:
+            return None
+        if raw_region["name"] != name or raw_region["order"] != index:
+            return None
+        try:
+            region_bbox = _layout_bbox(raw_region["bbox"])
+        except (TypeError, ValueError):
+            return None
+        if not _same_box(region_bbox, rect):
+            return None
+        start = raw_region["start"]
+        end = raw_region["end"]
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 <= start <= end <= len(text)
+            or start < previous_end
+        ):
+            return None
+        if type(raw_region["partial"]) is not bool:
+            return None
+        digest = raw_region["sha256"]
+        if type(digest) is not str or _HEX_RE.fullmatch(digest) is None:
+            return None
+        try:
+            actual = hashlib.sha256(
+                text[start:end].encode("utf-8")
+            ).hexdigest()
+        except UnicodeEncodeError:
+            return None
+        if actual != digest:
+            return None
+        previous_end = end
+        regions.append(
+            {
+                "name": name,
+                "order": index,
+                "bbox": list(region_bbox),
+                "start": start,
+                "end": end,
+                "partial": raw_region["partial"],
+                "sha256": digest,
+            }
+        )
+    return {
+        "rule_version": _LAYOUT_RULE_VERSION,
+        "page_bbox": list(page_bbox),
+        "source_chars": source_chars,
+        "delivered_chars": delivered_chars,
+        "regions": regions,
+    }
+
+
 def _page_entry(
     value: dict[str, Any] | None,
     page_no: int,
     elapsed_ms: int,
     max_chars: int,
+    layout_page: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Map one self-produced worker page record to an internal entry."""
 
@@ -1044,11 +1407,15 @@ def _page_entry(
             return _failed_page(
                 page_no, "parse_error", "worker_method", elapsed_ms
             )
+        if layout_page is None and method == _LAYOUT_METHOD:
+            return _failed_page(
+                page_no, "unsupported", "worker_layout", elapsed_ms
+            )
         truncated = status == "truncated" or value.get("truncated") is True
         if len(text) > max_chars:
             text = text[:max_chars]
             truncated = True
-        return {
+        entry: dict[str, Any] = {
             "page": page_no,
             "kind": "text",
             "text": text,
@@ -1056,7 +1423,28 @@ def _page_entry(
             "method": method,
             "elapsed_ms": elapsed_ms,
         }
+        if layout_page is not None:
+            if method != _LAYOUT_METHOD:
+                return _failed_page(
+                    page_no, "unsupported", "worker_layout", elapsed_ms
+                )
+            layout = _valid_layout_meta(
+                value.get("layout"),
+                layout_page,
+                text,
+                truncated=truncated,
+            )
+            if layout is None:
+                return _failed_page(
+                    page_no, "unsupported", "layout_meta", elapsed_ms
+                )
+            entry["layout"] = layout
+        return entry
     if status == "blank":
+        if layout_page is not None:
+            return _failed_page(
+                page_no, "unsupported", "layout_blank", elapsed_ms
+            )
         return {"page": page_no, "kind": "blank", "elapsed_ms": elapsed_ms}
     if status == "failed":
         reason = value.get("reason")
@@ -1079,16 +1467,20 @@ def _page_worker(
     page_timeout_ns: int,
     deadline_ns: int,
     cwd: str,
+    layout_page: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool]:
+    worker_args = [
+        str(page_no),
+        str(len(payload)),
+        digest,
+        model_arg,
+        str(max_chars),
+    ]
+    if layout_page is not None:
+        worker_args.append(_layout_page_payload(layout_page))
     run = _run_worker(
         "page",
-        [
-            str(page_no),
-            str(len(payload)),
-            digest,
-            model_arg,
-            str(max_chars),
-        ],
+        worker_args,
         payload,
         limit_ns=page_timeout_ns,
         batch_deadline_ns=deadline_ns,
@@ -1112,7 +1504,56 @@ def _page_worker(
             ),
             False,
         )
-    return _page_entry(run.value, page_no, run.elapsed_ms, max_chars), False
+    return (
+        _page_entry(
+            run.value,
+            page_no,
+            run.elapsed_ms,
+            max_chars,
+            layout_page,
+        ),
+        False,
+    )
+
+
+def _clip_layout_meta(
+    layout: dict[str, Any], text: str
+) -> dict[str, Any]:
+    """Keep only the delivered ordered prefix of every verified region."""
+
+    delivered = len(text)
+    regions: list[dict[str, Any]] = []
+    for region in layout["regions"]:
+        start = min(region["start"], delivered)
+        end = min(region["end"], delivered)
+        if end < start:
+            end = start
+        partial = (
+            region["partial"]
+            or start < region["start"]
+            or end < region["end"]
+        )
+        digest = hashlib.sha256(
+            text[start:end].encode("utf-8")
+        ).hexdigest()
+        regions.append(
+            {
+                "name": region["name"],
+                "order": region["order"],
+                "bbox": list(region["bbox"]),
+                "start": start,
+                "end": end,
+                "partial": partial,
+                "sha256": digest,
+            }
+        )
+    return {
+        "rule_version": layout["rule_version"],
+        "page_bbox": list(layout["page_bbox"]),
+        "source_chars": layout["source_chars"],
+        "delivered_chars": delivered,
+        "regions": regions,
+    }
 
 
 def _materialize(
@@ -1152,17 +1593,20 @@ def _materialize(
                 status = "truncated"
                 remaining = 0
             entries.append({"page": page, "status": status, "text": piece})
-            meta.append(
-                {
-                    "page": page,
-                    "status": status,
-                    "chars": len(piece),
-                    "method": item["method"],
-                    "reason": None,
-                    "detail": None,
-                    "elapsed_ms": item["elapsed_ms"],
-                }
-            )
+            page_meta: dict[str, Any] = {
+                "page": page,
+                "status": status,
+                "chars": len(piece),
+                "method": item["method"],
+                "reason": None,
+                "detail": None,
+                "elapsed_ms": item["elapsed_ms"],
+            }
+            if item.get("layout") is not None:
+                page_meta["layout"] = _clip_layout_meta(
+                    item["layout"], piece
+                )
+            meta.append(page_meta)
         elif item["kind"] == "blank":
             entries.append({"page": page, "status": "blank"})
             meta.append(
@@ -1381,6 +1825,13 @@ def _build_parser() -> argparse.ArgumentParser:
             "<= 20,000,000 pixels; page objects <= 50,000; visible text boxes "
             "for layout checks <= 2,000; text units <= 2,000,000; probe <= "
             "30 s; default page timeout 60 s and batch timeout 600 s.\n"
+            "Optional --layout FILE must be a <= 64 KiB strict JSON manifest "
+            "below .tools; it binds the raw PDF SHA-256, actual physical page "
+            "count, and listed pages' canvas bbox/x/header_y/footer_y. Only "
+            "listed pages use the fixed header,left,right,footer regions. "
+            "Global manifest/binding failures exit 3 before stdout; an "
+            "unprovable listed page is failed/unsupported and later pages "
+            "continue. Region evidence is written to stderr.\n"
             "OCR is off by default. --ocr-model-dir must be below .tools "
             "and contain eng.traineddata with SHA-256 "
             f"{_OCR_MODEL_SHA256} and {_OCR_MODEL_BYTES} bytes; OCR uses "
@@ -1406,6 +1857,16 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         type=_page_count_value,
         help=f"independently declared page count (1..{MAX_PAGES})",
+    )
+    parser.add_argument(
+        "--layout",
+        help=(
+            "optional strict layout manifest below .tools: binds the raw PDF "
+            "SHA-256, physical page count, and selected pages with bbox, "
+            "x column cut and header/footer y cuts; fixed region order is "
+            f"header,left,right,footer (schema {_LAYOUT_SCHEMA}, rule "
+            f"{_LAYOUT_RULE_VERSION})"
+        ),
     )
     parser.add_argument(
         "--ocr-model-dir",
@@ -1453,6 +1914,9 @@ def _run(args: argparse.Namespace) -> int:
     )
     parsed_pages: list[dict[str, Any]] = []
     snapshot_dir: str | None = None
+    layout_path: str | None = None
+    layout_info: os.stat_result | None = None
+    layout_digest: str | None = None
     try:
         if not _host_supported():
             raise _Failure("host_unsupported")
@@ -1467,6 +1931,37 @@ def _run(args: argparse.Namespace) -> int:
         page_timeout_ns = int(
             args.page_timeout_seconds * 1_000_000_000
         )
+
+        layout_manifest: dict[str, Any] | None = None
+        if args.layout is not None:
+            (
+                layout_payload,
+                layout_digest,
+                layout_path,
+                layout_info,
+            ) = _read_layout_manifest(
+                args.layout, tools_root, deadline_ns
+            )
+            report["layout"] = {
+                "schema": None,
+                "rule_version": _LAYOUT_RULE_VERSION,
+                "manifest_sha256": layout_digest,
+                "manifest_bytes": len(layout_payload),
+                "pdf_sha256": None,
+                "page_count": None,
+                "selected_pages": [],
+            }
+            layout_manifest = _parse_layout_manifest(layout_payload)
+            report["layout"].update(
+                {
+                    "schema": layout_manifest["schema"],
+                    "pdf_sha256": layout_manifest["pdf_sha256"],
+                    "page_count": layout_manifest["page_count"],
+                    "selected_pages": [
+                        page["page"] for page in layout_manifest["pages"]
+                    ],
+                }
+            )
 
         model_info: dict[str, Any] | None = None
         model_arg = "-"
@@ -1490,6 +1985,11 @@ def _run(args: argparse.Namespace) -> int:
         pdf_path, payload, digest, pdf_info = _read_pdf(
             args.pdf, tools_root, deadline_ns
         )
+        if (
+            layout_manifest is not None
+            and digest != layout_manifest["pdf_sha256"]
+        ):
+            raise _Failure("layout_pdf_mismatch")
         input_report: dict[str, Any] = {
             "sha256": digest,
             "bytes": len(payload),
@@ -1500,8 +2000,13 @@ def _run(args: argparse.Namespace) -> int:
         }
         report["input"] = input_report
 
-        actual_pages, tools = _probe_worker(
-            payload, digest, model_arg, deadline_ns, root
+        actual_pages, tools, page_bboxes = _probe_worker(
+            payload,
+            digest,
+            model_arg,
+            deadline_ns,
+            root,
+            want_bboxes=layout_manifest is not None,
         )
         input_report["actual_pages"] = actual_pages
         input_report["security"] = "none"
@@ -1509,8 +2014,30 @@ def _run(args: argparse.Namespace) -> int:
         report["tools"] = tools
         if actual_pages != args.page_count:
             raise _Failure("pdf_page_count_mismatch")
+        layout_by_page: dict[int, dict[str, Any]] = {}
+        if layout_manifest is not None:
+            if actual_pages != layout_manifest["page_count"]:
+                raise _Failure("layout_page_count_mismatch")
+            if page_bboxes is None:
+                raise _Failure("layout_page_bbox_mismatch")
+            for layout_page in layout_manifest["pages"]:
+                page_no = layout_page["page"]
+                if page_no < 1 or page_no > actual_pages:
+                    raise _Failure("layout_page_bbox_mismatch")
+                if not _same_box(
+                    layout_page["bbox"], page_bboxes[page_no - 1]
+                ):
+                    raise _Failure("layout_page_bbox_mismatch")
+                layout_by_page[page_no] = layout_page
+        parser_name = _PARSER_NAME
+        if layout_manifest is not None:
+            parser_name = (
+                f"{_PARSER_NAME}-{_LAYOUT_RULE_VERSION}-{layout_digest}"
+            )
+            if len(parser_name) > MAX_META_CHARS:
+                raise _Failure("metadata_invalid")
         parser_meta = {
-            "name": _PARSER_NAME,
+            "name": parser_name,
             "version": _parser_version(
                 tools, ocr_enabled=model_info is not None
             ),
@@ -1528,6 +2055,7 @@ def _run(args: argparse.Namespace) -> int:
                 page_timeout_ns,
                 deadline_ns,
                 root,
+                layout_by_page.get(page_no),
             )
             parsed_pages.append(entry)
             if batch_limited:
@@ -1535,6 +2063,10 @@ def _run(args: argparse.Namespace) -> int:
             _check_deadline(deadline_ns)
 
         _confirm_unchanged(pdf_path, pdf_info, code="pdf_changed")
+        if layout_path is not None and layout_info is not None:
+            _confirm_unchanged(
+                layout_path, layout_info, code="layout_changed"
+            )
         _check_deadline(deadline_ns)
 
         output, output_meta, budget, total_chars = _fit_output(
@@ -1795,18 +2327,42 @@ def _open_ocr_model(model_dir: str) -> None:
                 pass
 
 
-def _probe_document(payload: bytes, model_arg: str) -> dict[str, Any]:
+def _probe_document(
+    payload: bytes, model_arg: str, want_bboxes: bool
+) -> dict[str, Any]:
     document, page_count = _open_pdf_document(payload)
     try:
         if model_arg != "-":
             _verify_model_file(model_arg)
             _open_ocr_model(model_arg)
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "kind": "probe",
             "pages": page_count,
             "model_opened": model_arg != "-",
         }
+        if want_bboxes:
+            bboxes: list[list[float]] = []
+            for page_no in range(1, page_count + 1):
+                try:
+                    page = document[page_no - 1]
+                except Exception:
+                    raise _WorkerFatal("pdf_corrupt") from None
+                try:
+                    try:
+                        box = _valid_box(page.get_bbox())
+                    except Exception:
+                        box = None
+                    if box is None:
+                        raise _WorkerFatal("pdf_corrupt")
+                    bboxes.append(list(box))
+                finally:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+            result["bboxes"] = bboxes
+        return result
     finally:
         try:
             document.close()
@@ -2115,8 +2671,549 @@ def _ocr_page(
     return _normalize_text(text)
 
 
+def _text_object_text(obj: Any, text_page: Any) -> str:
+    """Read one visible text object's own UTF-16 text without replacement."""
+
+    import pypdfium2.raw as raw
+
+    try:
+        need = int(raw.FPDFTextObj_GetText(obj.raw, text_page.raw, None, 0))
+    except Exception:
+        raise _PageIssue("parse_error", "layout_object_text") from None
+    if need < 0 or need % 2:
+        raise _PageIssue("parse_error", "layout_object_text")
+    if need > MAX_TEXT_UNITS * 2:
+        raise _PageIssue("unsupported", "text_too_large")
+    if need == 0:
+        return ""
+    try:
+        buffer = (raw.FPDF_WCHAR * (need // 2 + 1))()
+        got = int(
+            raw.FPDFTextObj_GetText(
+                obj.raw, text_page.raw, buffer, need
+            )
+        )
+    except Exception:
+        raise _PageIssue("parse_error", "layout_object_text") from None
+    if got < 0 or got > need or got % 2:
+        raise _PageIssue("parse_error", "layout_object_text")
+    data = ctypes.string_at(buffer, got)
+    try:
+        text = data.decode("utf-16-le")
+    except UnicodeDecodeError:
+        raise _PageIssue("parse_error", "layout_object_text") from None
+    if text.endswith("\x00"):
+        text = text[:-1]
+    if "\x00" in text:
+        raise _PageIssue("parse_error", "text_nul")
+    return _normalize_text(text)
+
+
+def _layout_annotation_ok(page: Any) -> None:
+    """Allow only visually inert LINK annotations on a layout page."""
+
+    import pypdfium2.raw as raw
+
+    try:
+        count = int(raw.FPDFPage_GetAnnotCount(page.raw))
+    except Exception:
+        raise _PageIssue("parse_error", "annotations") from None
+    if count < 0:
+        raise _PageIssue("parse_error", "annotations")
+    if count > MAX_LAYOUT_ANNOTATIONS:
+        raise _PageIssue("unsupported", "layout_annotations")
+    for index in range(count):
+        try:
+            annot = raw.FPDFPage_GetAnnot(page.raw, index)
+        except Exception:
+            raise _PageIssue("parse_error", "annotations") from None
+        if not annot:
+            raise _PageIssue("parse_error", "annotations")
+        try:
+            try:
+                subtype = int(raw.FPDFAnnot_GetSubtype(annot))
+            except Exception:
+                raise _PageIssue("parse_error", "annotations") from None
+            if subtype != 2:
+                raise _PageIssue("unsupported", "layout_annotation")
+            rect = raw.FS_RECTF()
+            try:
+                has_rect = bool(raw.FPDFAnnot_GetRect(annot, rect))
+            except Exception:
+                raise _PageIssue("parse_error", "annotations") from None
+            if not has_rect or _valid_box(
+                (rect.left, rect.bottom, rect.right, rect.top)
+            ) is None:
+                raise _PageIssue("unsupported", "layout_annotation")
+            horizontal = ctypes.c_float()
+            vertical = ctypes.c_float()
+            width = ctypes.c_float()
+            try:
+                has_border = bool(
+                    raw.FPDFAnnot_GetBorder(
+                        annot,
+                        ctypes.byref(horizontal),
+                        ctypes.byref(vertical),
+                        ctypes.byref(width),
+                    )
+                )
+            except Exception:
+                raise _PageIssue("parse_error", "annotations") from None
+            if not has_border or not all(
+                math.isfinite(value)
+                and abs(value) <= LAYOUT_EPSILON
+                for value in (
+                    horizontal.value,
+                    vertical.value,
+                    width.value,
+                )
+            ):
+                raise _PageIssue("unsupported", "layout_annotation")
+            for fill in (0, 1):
+                red = ctypes.c_uint()
+                green = ctypes.c_uint()
+                blue = ctypes.c_uint()
+                alpha = ctypes.c_uint()
+                try:
+                    has_color = bool(
+                        raw.FPDFAnnot_GetColor(
+                            annot,
+                            fill,
+                            ctypes.byref(red),
+                            ctypes.byref(green),
+                            ctypes.byref(blue),
+                            ctypes.byref(alpha),
+                        )
+                    )
+                except Exception:
+                    raise _PageIssue("parse_error", "annotations") from None
+                if has_color:
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_color"
+                    )
+            try:
+                object_count = int(raw.FPDFAnnot_GetObjectCount(annot))
+            except Exception:
+                raise _PageIssue("parse_error", "annotations") from None
+            if object_count != 0:
+                raise _PageIssue(
+                    "unsupported", "layout_annotation_appearance"
+                )
+            for mode in (0, 1, 2):
+                try:
+                    need = int(raw.FPDFAnnot_GetAP(annot, mode, None, 0))
+                except Exception:
+                    raise _PageIssue("parse_error", "annotations") from None
+                if need < 0 or need % 2:
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_appearance"
+                    )
+                if need > MAX_LAYOUT_AP_BYTES:
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_appearance"
+                    )
+                if need == 0:
+                    continue
+                try:
+                    buffer = (raw.FPDF_WCHAR * (need // 2 + 1))()
+                    got = int(
+                        raw.FPDFAnnot_GetAP(annot, mode, buffer, need)
+                    )
+                except Exception:
+                    raise _PageIssue("parse_error", "annotations") from None
+                if got < 0 or got > need or got % 2:
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_appearance"
+                    )
+                data = ctypes.string_at(buffer, got)
+                try:
+                    text = data.decode("utf-16-le")
+                except UnicodeDecodeError:
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_appearance"
+                    ) from None
+                tokens = text.replace("\x00", "").split()
+                if any(token not in {"q", "Q"} for token in tokens):
+                    raise _PageIssue(
+                        "unsupported", "layout_annotation_appearance"
+                    )
+        finally:
+            try:
+                raw.FPDFPage_CloseAnnot(annot)
+            except Exception:
+                pass
+
+
+def _boxes_overlap(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> bool:
+    return (
+        min(first[2], second[2]) > max(first[0], second[0]) + LAYOUT_EPSILON
+        and min(first[3], second[3]) > max(first[1], second[1]) + LAYOUT_EPSILON
+    )
+
+
+def _layout_paths_ok(
+    paths: list[tuple[float, float, float, float]],
+    text_boxes: list[tuple[float, float, float, float]],
+) -> None:
+    if len(paths) > MAX_LAYOUT_PATHS:
+        raise _PageIssue("unsupported", "layout_paths")
+    if len(paths) * len(text_boxes) > MAX_LAYOUT_GEOMETRY_STEPS:
+        raise _PageIssue("unsupported", "layout_geometry_budget")
+    for path in paths:
+        for text_box in text_boxes:
+            if _boxes_overlap(path, text_box):
+                raise _PageIssue("unsupported", "layout_path_overlap")
+
+
+def _layout_line_sequence(
+    chars: list[tuple[tuple[float, float, float, float], str]],
+) -> str:
+    """Rebuild reading order from char geometry with a bounded work budget."""
+
+    lines: list[dict[str, Any]] = []
+    steps = 0
+    for box, character in chars:
+        height = box[3] - box[1]
+        best: dict[str, Any] | None = None
+        best_overlap = 0.0
+        for line in lines:
+            steps += 1
+            if steps > MAX_LAYOUT_GEOMETRY_STEPS:
+                raise _PageIssue("unsupported", "layout_geometry_budget")
+            line_box = line["box"]
+            overlap = min(box[3], line_box[3]) - max(box[1], line_box[1])
+            min_height = min(height, line_box[3] - line_box[1])
+            if (
+                min_height > 0
+                and overlap >= 0.5 * min_height
+                and overlap > best_overlap
+            ):
+                best = line
+                best_overlap = overlap
+        if best is None:
+            lines.append({"box": list(box), "chars": [(box, character)]})
+            if len(lines) > MAX_LAYOUT_LINES:
+                raise _PageIssue("unsupported", "layout_geometry_budget")
+            continue
+        best["chars"].append((box, character))
+        line_box = best["box"]
+        best["box"] = [
+            min(line_box[0], box[0]),
+            min(line_box[1], box[1]),
+            max(line_box[2], box[2]),
+            max(line_box[3], box[3]),
+        ]
+    lines.sort(key=lambda line: (-line["box"][3], line["box"][0]))
+    pieces: list[str] = []
+    for line in lines:
+        line["chars"].sort(key=lambda item: (item[0][0], -item[0][3]))
+        pieces.extend(character for _box, character in line["chars"])
+    return "".join(pieces)
+
+
+def _layout_text_checks(text: str) -> None:
+    if "\x00" in text:
+        raise _PageIssue("parse_error", "text_nul")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _PageIssue("parse_error", "text_encode") from None
+
+
+def _layout_assemble_regions(
+    region_texts: list[
+        tuple[str, tuple[float, float, float, float], str]
+    ],
+) -> tuple[str, list[tuple[int, int]]]:
+    """Join fixed regions, adding one newline only where text would glue."""
+
+    pieces: list[str] = []
+    spans: list[list[int]] = []
+    length = 0
+    previous_text = ""
+    for _name, _rect, text in region_texts:
+        if (
+            pieces
+            and previous_text != ""
+            and text != ""
+            and not previous_text.endswith("\n")
+            and not text.startswith("\n")
+        ):
+            pieces.append("\n")
+            length += 1
+            spans[-1][1] = length
+        start = length
+        pieces.append(text)
+        length += len(text)
+        spans.append([start, length])
+        previous_text = text
+    return "".join(pieces), [(start, end) for start, end in spans]
+
+
+def _layout_text_outcome(
+    page: Any,
+    layout_page: dict[str, Any],
+    text_objects: list[
+        tuple[tuple[float, float, float, float], Any]
+    ],
+    max_chars: int,
+) -> dict[str, Any]:
+    from collections import Counter
+
+    import pypdfium2.raw as raw
+
+    try:
+        actual_bbox = _valid_box(page.get_bbox())
+    except Exception:
+        raise _PageIssue("parse_error", "page_bbox") from None
+    if actual_bbox is None or not _same_box(
+        actual_bbox, layout_page["bbox"]
+    ):
+        raise _PageIssue("unsupported", "layout_page_bbox")
+
+    try:
+        text_page = page.get_textpage()
+    except Exception:
+        raise _PageIssue("parse_error", "text_page") from None
+    try:
+        try:
+            unit_count = int(text_page.count_chars())
+        except Exception:
+            raise _PageIssue("parse_error", "text_count") from None
+        if unit_count < 0:
+            raise _PageIssue("parse_error", "text_count")
+        if unit_count > MAX_TEXT_UNITS:
+            raise _PageIssue("unsupported", "text_too_large")
+        if unit_count == 0:
+            raise _PageIssue("unsupported", "empty_text_layer")
+        try:
+            raw_full = text_page.get_text_bounded(errors="strict")
+        except UnicodeDecodeError:
+            raise _PageIssue("parse_error", "text_decode") from None
+        except Exception:
+            raise _PageIssue("parse_error", "text_extract") from None
+        if type(raw_full) is not str:
+            raise _PageIssue("parse_error", "text_type")
+        if len(raw_full) != unit_count:
+            raise _PageIssue("unsupported", "layout_text_count")
+
+        regions = _layout_region_rects(layout_page)
+        region_texts: list[tuple[str, tuple[float, float, float, float], str]] = []
+        for name, rect in regions:
+            try:
+                region_text = text_page.get_text_bounded(
+                    *rect, errors="strict"
+                )
+            except UnicodeDecodeError:
+                raise _PageIssue(
+                    "parse_error", "layout_text_decode"
+                ) from None
+            except Exception:
+                raise _PageIssue(
+                    "parse_error", "layout_text_extract"
+                ) from None
+            if type(region_text) is not str:
+                raise _PageIssue("parse_error", "layout_text_extract")
+            region_text = _normalize_text(region_text)
+            _layout_text_checks(region_text)
+            region_texts.append((name, rect, region_text))
+
+        object_texts: list[
+            tuple[tuple[float, float, float, float], str]
+        ] = []
+        for box, obj in text_objects:
+            object_text = _text_object_text(obj, text_page)
+            _layout_text_checks(object_text)
+            object_texts.append((box, object_text))
+
+        full_text = _normalize_text(raw_full)
+        _layout_text_checks(full_text)
+        if len(full_text) > MAX_TEXT_UNITS:
+            raise _PageIssue("unsupported", "text_too_large")
+        full_ns = "".join(
+            character for character in full_text if not character.isspace()
+        )
+        if full_ns == "":
+            raise _PageIssue("unsupported", "empty_text_layer")
+        full_counter = Counter(full_ns)
+
+        object_ns = "".join(
+            character
+            for _box, text in object_texts
+            for character in text
+            if not character.isspace()
+        )
+        if len(object_ns) > MAX_TEXT_UNITS:
+            raise _PageIssue("unsupported", "text_too_large")
+        if Counter(object_ns) != full_counter:
+            raise _PageIssue("unsupported", "layout_object_mismatch")
+
+        seen_text_boxes: dict[str, list[tuple[float, float, float, float]]] = {}
+        for box, text in object_texts:
+            non_ws = "".join(
+                character for character in text if not character.isspace()
+            )
+            if non_ws == "":
+                continue
+            for previous in seen_text_boxes.setdefault(non_ws, []):
+                if _boxes_overlap(box, previous):
+                    raise _PageIssue(
+                        "unsupported", "layout_duplicate_object"
+                    )
+            seen_text_boxes[non_ws].append(box)
+
+        region_object_counts = [Counter() for _ in regions]
+        for box, text in object_texts:
+            found = [
+                index
+                for index, (_name, rect) in enumerate(regions)
+                if _box_in_rect(box, rect)
+            ]
+            if not found:
+                raise _PageIssue("unsupported", "layout_object_crosses")
+            if len(found) > 1:
+                raise _PageIssue("unsupported", "layout_object_overlap")
+            region_object_counts[found[0]].update(
+                character
+                for character in text
+                if not character.isspace()
+            )
+
+        region_chars: list[
+            list[tuple[tuple[float, float, float, float], str]]
+        ] = [[] for _ in regions]
+        region_char_counts = [Counter() for _ in regions]
+        seen_chars: set[tuple[float, float, float, float, str]] = set()
+        for index in range(unit_count):
+            character = raw_full[index]
+            try:
+                code_point = int(
+                    raw.FPDFText_GetUnicode(text_page.raw, index)
+                )
+            except Exception:
+                raise _PageIssue(
+                    "unsupported", "layout_char_unicode"
+                ) from None
+            if (
+                code_point < 0
+                or code_point > 0x10FFFF
+                or chr(code_point) != character
+            ):
+                raise _PageIssue("unsupported", "layout_char_unicode")
+            if character.isspace():
+                continue
+            try:
+                char_box = _valid_box(text_page.get_charbox(index))
+            except Exception:
+                raise _PageIssue(
+                    "unsupported", "layout_char_bounds"
+                ) from None
+            if char_box is None:
+                raise _PageIssue("unsupported", "layout_char_bounds")
+            try:
+                angle = float(
+                    raw.FPDFText_GetCharAngle(text_page.raw, index)
+                )
+            except Exception:
+                raise _PageIssue(
+                    "unsupported", "layout_char_bounds"
+                ) from None
+            if not math.isfinite(angle) or abs(angle) > LAYOUT_EPSILON:
+                raise _PageIssue("unsupported", "layout_char_angle")
+            found = [
+                region_index
+                for region_index, (_name, rect) in enumerate(regions)
+                if _box_in_rect(char_box, rect)
+            ]
+            if not found:
+                raise _PageIssue("unsupported", "layout_char_crosses")
+            if len(found) > 1:
+                raise _PageIssue("unsupported", "layout_char_overlap")
+            key = (
+                round(char_box[0], 4),
+                round(char_box[1], 4),
+                round(char_box[2], 4),
+                round(char_box[3], 4),
+                character,
+            )
+            if key in seen_chars:
+                raise _PageIssue("unsupported", "layout_duplicate_char")
+            seen_chars.add(key)
+            region_index = found[0]
+            region_chars[region_index].append((char_box, character))
+            region_char_counts[region_index][character] += 1
+
+        if sum(region_char_counts, Counter()) != full_counter:
+            raise _PageIssue("unsupported", "layout_region_chars")
+
+        for index, (_name, _rect, region_text) in enumerate(region_texts):
+            region_ns = "".join(
+                character
+                for character in region_text
+                if not character.isspace()
+            )
+            if Counter(region_ns) != region_char_counts[index]:
+                raise _PageIssue("unsupported", "layout_region_chars")
+            if Counter(region_ns) != region_object_counts[index]:
+                raise _PageIssue("unsupported", "layout_object_mismatch")
+            if _layout_line_sequence(region_chars[index]) != region_ns:
+                raise _PageIssue("unsupported", "layout_reading_order")
+
+        page_text, region_spans = _layout_assemble_regions(region_texts)
+        if len(page_text) > MAX_TEXT_UNITS:
+            raise _PageIssue("unsupported", "text_too_large")
+        _layout_text_checks(page_text)
+        if page_text.strip() == "":
+            raise _PageIssue("unsupported", "empty_text_layer")
+        truncated = len(page_text) > max_chars
+        delivered = page_text[:max_chars]
+        delivered_chars = len(delivered)
+        region_meta: list[dict[str, Any]] = []
+        for index, (name, rect, _region_text) in enumerate(region_texts):
+            full_start, full_end = region_spans[index]
+            start = min(full_start, delivered_chars)
+            end = min(full_end, delivered_chars)
+            region_meta.append(
+                {
+                    "name": name,
+                    "order": index,
+                    "bbox": list(rect),
+                    "start": start,
+                    "end": end,
+                    "partial": end < full_end,
+                    "sha256": hashlib.sha256(
+                        delivered[start:end].encode("utf-8")
+                    ).hexdigest(),
+                }
+            )
+        return {
+            "status": "truncated" if truncated else "ok",
+            "text": delivered,
+            "method": _LAYOUT_METHOD,
+            "truncated": truncated,
+            "layout": {
+                "rule_version": _LAYOUT_RULE_VERSION,
+                "page_bbox": list(actual_bbox),
+                "source_chars": len(page_text),
+                "delivered_chars": delivered_chars,
+                "regions": region_meta,
+            },
+        }
+    finally:
+        try:
+            text_page.close()
+        except Exception:
+            pass
+
+
 def _analyze_page(
-    page: Any, model_arg: str, max_chars: int
+    page: Any,
+    model_arg: str,
+    max_chars: int,
+    layout_page: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     import pypdfium2.raw as raw
 
@@ -2166,13 +3263,20 @@ def _analyze_page(
 
     text_total = 0
     active_text_boxes: list[tuple[float, float, float, float]] = []
+    active_text_objects: list[
+        tuple[tuple[float, float, float, float], Any]
+    ] = []
+    bad_text_bounds = 0
     invisible_text = 0
     inactive_text = 0
+    clipped_text = 0
+    clip_render_text = 0
     image_total = 0
     active_image_boxes: list[tuple[float, float, float, float]] = []
     bad_image_bounds = 0
     inactive_image = 0
     paths = 0
+    active_path_boxes: list[tuple[float, float, float, float]] = []
     shading = 0
     forms = 0
     unknown = 0
@@ -2212,12 +3316,31 @@ def _analyze_page(
                 if render_mode in (3, 7):
                     invisible_text += 1
                     continue
+                if layout_page is not None:
+                    if render_mode in (4, 5, 6):
+                        clip_render_text += 1
+                    try:
+                        clip_path = raw.FPDFPageObj_GetClipPath(obj.raw)
+                        if not clip_path:
+                            raise RuntimeError("clip_path")
+                        clip_count = int(
+                            raw.FPDFClipPath_CountPaths(clip_path)
+                        )
+                    except Exception:
+                        raise _PageIssue(
+                            "unsupported", "layout_text_clip"
+                        ) from None
+                    if clip_count != -1:
+                        clipped_text += 1
                 try:
                     box = _valid_box(obj.get_bounds())
                 except Exception:
                     box = None
                 if box is not None:
                     active_text_boxes.append(box)
+                    active_text_objects.append((box, obj))
+                else:
+                    bad_text_bounds += 1
             elif object_type == raw.FPDF_PAGEOBJ_IMAGE:
                 image_total += 1
                 try:
@@ -2239,6 +3362,26 @@ def _analyze_page(
                     active_image_boxes.append(box)
             elif object_type == raw.FPDF_PAGEOBJ_PATH:
                 paths += 1
+                if layout_page is not None:
+                    try:
+                        active = _object_active(obj, raw)
+                    except Exception:
+                        raise _PageIssue(
+                            "unsupported", "object_state"
+                        ) from None
+                    if not active:
+                        continue
+                    try:
+                        box = _valid_box(obj.get_bounds())
+                    except Exception:
+                        box = None
+                    if box is None:
+                        raise _PageIssue(
+                            "unsupported", "layout_path_bounds"
+                        )
+                    active_path_boxes.append(box)
+                    if len(active_path_boxes) > MAX_LAYOUT_PATHS:
+                        raise _PageIssue("unsupported", "layout_paths")
             elif object_type == raw.FPDF_PAGEOBJ_SHADING:
                 shading += 1
             elif object_type == raw.FPDF_PAGEOBJ_FORM:
@@ -2265,6 +3408,18 @@ def _analyze_page(
             raise _PageIssue("unsupported", "text_bounds")
         if len(active_text_boxes) > MAX_TEXT_BOXES:
             raise _PageIssue("unsupported", "text_layout")
+        if layout_page is not None:
+            if bad_text_bounds:
+                raise _PageIssue("unsupported", "text_bounds")
+            if len(active_text_objects) > MAX_TEXT_BOXES:
+                raise _PageIssue("unsupported", "text_layout")
+            if clipped_text or clip_render_text:
+                raise _PageIssue("unsupported", "layout_text_clip")
+            _layout_paths_ok(active_path_boxes, active_text_boxes)
+            _layout_annotation_ok(page)
+            return _layout_text_outcome(
+                page, layout_page, active_text_objects, max_chars
+            )
         if _parallel_text_blocks(active_text_boxes, left, right):
             raise _PageIssue("unsupported", "parallel_text_blocks")
         return _text_outcome(
@@ -2312,6 +3467,7 @@ def _page_protocol(
     truncated: bool = False,
     reason: str | None = None,
     detail: str | None = None,
+    layout: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The single worker-side page result assembler."""
 
@@ -2325,6 +3481,8 @@ def _page_protocol(
         value["text"] = text
         value["method"] = method
         value["truncated"] = bool(truncated)
+        if layout is not None:
+            value["layout"] = layout
     elif status == "failed":
         value["reason"] = reason if reason in _PAGE_REASONS else "parse_error"
         safe = _safe_detail(detail)
@@ -2334,7 +3492,11 @@ def _page_protocol(
 
 
 def _parse_page_document(
-    payload: bytes, page_no: int, model_arg: str, max_chars: int
+    payload: bytes,
+    page_no: int,
+    model_arg: str,
+    max_chars: int,
+    layout_page: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     document, page_count = _open_pdf_document(payload)
     try:
@@ -2345,7 +3507,7 @@ def _parse_page_document(
         except Exception:
             raise _PageIssue("corrupt", "page_load") from None
         try:
-            return _analyze_page(page, model_arg, max_chars)
+            return _analyze_page(page, model_arg, max_chars, layout_page)
         finally:
             try:
                 page.close()
@@ -2359,7 +3521,7 @@ def _parse_page_document(
 
 
 def _worker_probe(args: list[str]) -> int:
-    if len(args) != 3:
+    if len(args) not in (3, 4):
         _worker_emit(_worker_failure("probe", "worker_args"))
         return 0
     try:
@@ -2369,7 +3531,10 @@ def _worker_probe(args: list[str]) -> int:
         return 0
     digest = args[1]
     model_arg = args[2]
-    if _HEX_RE.fullmatch(digest) is None or model_arg == "":
+    want_bboxes = len(args) == 4 and args[3] == "1"
+    if _HEX_RE.fullmatch(digest) is None or model_arg == "" or (
+        len(args) == 4 and args[3] not in {"0", "1"}
+    ):
         _worker_emit(_worker_failure("probe", "worker_args"))
         return 0
     payload, error = _worker_read_stdin(expected_bytes, digest)
@@ -2382,7 +3547,7 @@ def _worker_probe(args: list[str]) -> int:
         _worker_emit(_worker_failure("probe", "dependency_missing"))
         return 0
     try:
-        result = _probe_document(payload, model_arg)
+        result = _probe_document(payload, model_arg, want_bboxes)
     except _WorkerFatal as failure:
         value = _worker_failure("probe", failure.code)
         value["tools"] = tools
@@ -2398,7 +3563,7 @@ def _worker_probe(args: list[str]) -> int:
 
 
 def _worker_page(args: list[str]) -> int:
-    if len(args) != 5:
+    if len(args) not in (5, 6):
         _worker_emit(_worker_failure("page", "worker_args"))
         return 0
     try:
@@ -2410,7 +3575,8 @@ def _worker_page(args: list[str]) -> int:
         return 0
     digest = args[2]
     model_arg = args[3]
-    if _HEX_RE.fullmatch(digest) is None or model_arg == "":
+    layout_arg = args[5] if len(args) == 6 else "-"
+    if _HEX_RE.fullmatch(digest) is None or model_arg == "" or layout_arg == "":
         _worker_emit(
             _worker_failure("page", "worker_args", page=page_no)
         )
@@ -2422,8 +3588,11 @@ def _worker_page(args: list[str]) -> int:
         )
         return 0
     try:
+        layout_page = (
+            None if layout_arg == "-" else _parse_layout_page_arg(layout_arg)
+        )
         outcome = _parse_page_document(
-            payload, page_no, model_arg, max_chars
+            payload, page_no, model_arg, max_chars, layout_page
         )
     except _PageIssue as issue:
         result = _page_protocol(
