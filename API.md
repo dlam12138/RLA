@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台及 P2 可恢复导入演练。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练及 P3 页文本与译文核验。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -120,3 +120,25 @@ python -m rla intake resume --root ROOT
 | `2` | 参数用法错误。 |
 | `3` | 输入、计划前置条件或工作区校验失败。扫描也可用此退出码交付 `missing` 候选，需读取 JSON 状态。 |
 | `4` | 输出失败或操作报告部分效果。发生部分效果时，stderr 含 `partial_output_possible`，可用计划号对账。 |
+
+## P3 文献页文本与译文
+
+~~~text
+python -m rla paper-text plan --root ROOT --pdf PDF --pages PAGES --request REQUEST --output ARTIFACT
+python -m rla paper-text submit --root ROOT --pdf PDF --pages PAGES --request REQUEST --output ARTIFACT
+    --approve PLAN_SHA256 [--translation RETURN]
+python -m rla paper-text verify --root ROOT --pdf PDF --pages PAGES --request REQUEST --output ARTIFACT
+    [--translation RETURN]
+~~~
+
+`plan` 输出冻结范围、原件与输入摘要以及 `plan_sha256`。`submit` 依据经审阅的摘要核对回传，并在 Vault 外可信本机目录内新建独立产物。`verify` 用选定输入重建期望字节并只读核对已有文件。请求可选摘要、选段或全文，产物保存页码、区间、覆盖情况与版本。 [输入契约与合成示例](docs/PAPER_TEXT.md)
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 预览的提取覆盖完整，或已创建、复用、核验完整产物。 |
+| `1` | 交付部分覆盖的计划，或已创建、核验部分产物。 |
+| `2` | 用法、目录或文件名错误。 |
+| `3` | 输入、摘要绑定、已有产物核验、字符额度或本机处理期限检查失败。 |
+| `4` | 产物或 stdout 交付失败，包括与已有目标冲突。已创建目标后发生写入、读回、输入复核或回执失败时附 `partial_output_possible`，可运行 `verify` 对账。 |
+
+成功生成的计划、产物和回执均为 UTF-8 JSON。`submit` 的回执用 `created` 或 `reused` 报告交付动作，`verify` 匹配时用 `matched` 报告核验结果。两种回执均带产物 SHA-256 和 `artifact_status`。 [产物与状态](docs/PAPER_TEXT.md#预览批准与核验)

@@ -27,7 +27,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "python -m rla zotero --help; "
             "Offline record review: python -m rla review-record --help; "
             "Isolated local workbench: python -m rla workbench --help; "
-            "P2 recoverable intake: python -m rla intake --help"
+            "P2 recoverable intake: python -m rla intake --help; "
+            "P3 offline paper text: python -m rla paper-text --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -69,6 +70,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import _intake_cli
 
         return _intake_cli.main(arguments[1:])
+    if arguments[:1] == ["paper-text"]:
+        from . import _paper_text_cli
+
+        return _paper_text_cli.main(arguments[1:])
     if arguments[:1] == ["workbench"]:
         from . import _workbench_http
 

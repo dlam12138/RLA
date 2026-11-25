@@ -96,6 +96,10 @@ node --test tests/obsidian/workbench.test.cjs
 
 同一离线 wheel 入口执行导入命令、候选判断、合成库写入和检查点恢复用例。独立验收从安装后的 wheel 启动命令，使用新合成库逐项检查批准、版本漂移、故障对账和重复执行。恢复时核对活动版本、关系和附件字节，并确认新库的队列暂停。 [合成演练步骤](docs/INTAKE.md) · [P2 验收条件](docs/IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选)
 
+### P3 离线页文本与译文测试
+
+离线 wheel 入口运行 `tests/test_paper_text.py`。验收在新临时目录中使用固定页数、页文本和译文的合成夹具，检查计划批准、摘要和选段定位、全文范围覆盖、缺页或截断、额度和超时、产物重建和排他写入。独立核对 PDF 和手写文件的前后摘要。 [操作与输入契约](docs/PAPER_TEXT.md) · [P3 验收条件](docs/IMPLEMENTATION_PLAN.md#p3-按需翻译与结构提取)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)
