@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev11` 提供 Zotero 插件结果适配，核对选定译件的回执及字节指纹，并从同一条目的前后快照交付元数据差异和 CSL 投影。 [用法](docs/ZOTERO_PLUGIN_RESULTS.md)
 - P3 Windows PDF 工程脚本支持带 PDF 摘要的显式双栏版面清单，按物理页定位交付文本区间并保留未通过核对的页面。 [用法](CONTRIBUTING.md#p3-显式双栏版面)
 - `0.0.0.dev9` 增加 `research-review`，只读核对选定论文、页文本、旁证与裁定，保留科研关系、领域证据、来源分歧与页缺口，并支持重建核验报告。 [用法](docs/RESEARCH_REVIEW.md) · [ADR-0013](docs/adr/0013-offline-research-review.md)
 - 增加 P3 Windows PDF 与 OCR 补验脚本及工具依赖锁。可在单独的 venv 中从合成 PDF 生成页文本，再用已安装的 RLA 核验计划和产物。 [复跑入口](CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验) · [补验记录](docs/audits/2026-11-25-p3-pdf-ocr.md)

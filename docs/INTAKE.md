@@ -27,6 +27,8 @@ $rlaSi = Join-Path $rlaIntake 'Inbox\合成补充.pdf'
 
 选 PDF 时保存原文件路径、字节数和 SHA-256。可换用 `--doi DOI` 构建离线候选。补充 CSL 时用 `--csl` 和零基 `--index` 指定一条记录。PDF 无 DOI 时，原文摘要仍可提供重复线索。缺失文件、未知版次和书目不齐会出现在候选证据中。正文与在线元数据留给单独的后续输入。
 
+已有茉莉花辅助整理的条目可以保存前后标准 Zotero 快照。用 `plugin-result jasminum` 核对所选字段，再将新快照的单条 CSL 投影交给 `intake scan`。 [快照与投影用法](ZOTERO_PLUGIN_RESULTS.md#jasminum-元数据)
+
 检查返回的 `candidate_id`、字段差异、版本和重复线索。同一 DOI 或原文摘要可提示重复，预印本、作者终稿和期刊版保留各自身份。可重复传入 `--category-hint` 核对多个分类。创建时若匹配多个分类，用 `--category` 选定其中一个已有分类。未填字段在更新时保留当前值。 [候选与授权设计](adr/0011-recoverable-intake.md)
 
 如本地证据已声明关系，可在所选 CSL 项的 `relations` 数组中提供 `type`、`target` 和可选 `source`。例如 `{"type":"is-preprint-of","target":"10.5555/rla.demo.journal","source":"合成样本声明"}` 会作为版本关系证据。候选里的 `blocking_reasons` 标出必须先处理的输入问题，例如两个 DOI 不一致、原文缺少 PDF 文件头或 CSL 无法解析。

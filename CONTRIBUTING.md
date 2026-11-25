@@ -179,6 +179,10 @@ $rlaLayoutExit = $LASTEXITCODE
 
 根测试包含 P4 的只读命令、关系断言、引文位置、输入摘要和候选报告比较。独立验收另按合成预期逐项核对关系、领域字段和复杂页缺口。 [输入契约](docs/RESEARCH_REVIEW.md) · [P4 验收记录](docs/audits/2026-11-25-p4-research-review.md)
 
+### Zotero 插件结果测试
+
+`tests/test_plugin_results.py` 使用合成 PDF 和 Zotero 快照核对回执选择、版本约束、字段差异和 CSL 投影。按上面的离线构建入口从安装后的 wheel 运行。实际插件调用和写回在相应的隔离目标单独验收。 [输入与运行边界](docs/ZOTERO_PLUGIN_RESULTS.md)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

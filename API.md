@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练及 P3 页文本与译文核验。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练、P3 页文本与译文核验、P4 科研证据核对及 Zotero 插件结果接入。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -162,4 +162,22 @@ dev10 的报告使用 `rla-research-review-binding-v2`，原案卷与报告格�
 | `1` | 已交付或匹配保留待裁定、未核实断言、分歧或证据缺口的报告。 |
 | `2` | 命令用法、目录或文件名错误。 |
 | `3` | 输入、摘要、证据契约或候选比较失败。 |
+| `4` | stdout 交付失败。 |
+
+## Zotero 插件结果接入
+
+~~~text
+python -m rla plugin-result pdf2zh --root ROOT --original PDF [--reply REPLY]
+    [--mono PDF] [--dual PDF]
+python -m rla plugin-result jasminum --root ROOT --before BEFORE --after AFTER --item KEY
+    [--view report|csl]
+~~~
+
+两条命令以 UTF-8 JSON 交付结果。输入为可信本机盘符目录中的直属文件名。`pdf2zh` 要求至少选一份译件，记录原件和译件的 SHA-256 及大小。可选的 v4.1.8 成功回执只用于核对文件清单。`jasminum` 核对同一实例、个人库和条目的前后快照，保留受核字段差异。`--view csl` 从后一份快照交付单条 CSL 数组，可用于 `intake scan --csl FILE --index 0`。 [参数与证据范围](docs/ZOTERO_PLUGIN_RESULTS.md)
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 已交付结果报告或 CSL 数组。 |
+| `2` | 命令用法、目录或文件名错误。 |
+| `3` | 输入读取或契约核对失败。 |
 | `4` | stdout 交付失败。 |

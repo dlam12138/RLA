@@ -8,6 +8,8 @@
 
 仓库的 Windows 工程脚本在单独的工具环境中生成页文本 JSON。使用 `--layout` 可以对指定物理页提供页眉、左栏、右栏和页脚的位置。复查这类产物时，随 PDF 和页文本保存版面清单及逐页诊断，并按独立版面对照核验。 [补验复跑入口](../CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验) · [显式双栏版面](../CONTRIBUTING.md#p3-显式双栏版面)
 
+已有 zotero-pdf2zh 译件时，`plugin-result pdf2zh` 可以核对所选文件及回执，保存原件和译件指纹。用于本流程的译文仍需按下面的回传契约绑定到原文选段。 [译件结果接入](ZOTERO_PLUGIN_RESULTS.md#zotero-pdf2zh-译件)
+
 PDF 大小上限为 256 MiB，页文本、请求和译文回传文件各自上限为 1 MiB。PDF 类型预检检查 `%PDF-` 文件头，字节摘要覆盖整个选定文件。 [文件与数据边界](../API.md#文件与数据边界)
 
 页文本以 `rla-paper-pages-v1` 标识。`source_sha256` 和 `source_bytes` 来自选定 PDF，`parser` 记录提交的页文本来源和版本。`pages` 中用从 1 起算的物理页码。状态 `ok` 表示回传了该页文本，`blank` 表示明确声明为空白，`truncated` 保留可核对的文本前缀，`failed` 表示该页提取失败。提交时缺席的预期页记为 `missing`。
