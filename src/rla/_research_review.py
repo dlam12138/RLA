@@ -29,6 +29,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import re
+import unicodedata
 from typing import Any
 
 from . import _paper_text
@@ -39,7 +40,7 @@ SOURCE_SCHEMA = "rla-research-review-source-v1"
 ADJUDICATION_SCHEMA = "rla-research-review-adjudication-v1"
 REPORT_SCHEMA = "rla-research-review-report-v1"
 RESULT_SCHEMA = "rla-research-review-result-v1"
-BINDING_VERSION = "rla-research-review-binding-v1"
+BINDING_VERSION = "rla-research-review-binding-v2"
 
 AUTHOR_KINDS = ("person", "organization")
 SOURCE_KINDS = ("paper", "affiliation_page", "group_page", "registry")
@@ -1066,6 +1067,19 @@ def _unit_end(text: str, cursor: int) -> bool:
     return _clear_token_side(after, _TERM_TOKEN_EXTRA)
 
 
+def _same_line_space(character: str) -> bool:
+    """Accept a tab or a Unicode Space Separator (Zs) character.
+
+    Line, paragraph, and other control separators are excluded, so a value
+    and its unit can never be joined across a line boundary.
+    """
+
+    return (
+        character == "\t"
+        or unicodedata.category(character) == "Zs"
+    )
+
+
 def _numeric_presence(
     text: str, value: str, unit: str
 ) -> tuple[bool, bool]:
@@ -1074,8 +1088,10 @@ def _numeric_presence(
     A negative sign, digit, decimal point, or underscore immediately before
     the literal means it is part of a longer number (for example ASCII ``-``,
     Unicode minus ``−``, or ``195``). After the literal, either a token
-    boundary, or the verbatim unit separated by spaces or tabs on the same
-    line, is required. Units are never normalised or inferred.
+    boundary, or the verbatim unit separated by tabs or Unicode Space
+    Separator (Zs) characters (such as U+00A0, U+2009, or U+202F) on the same
+    line, is required. Line and paragraph separators do not join the two
+    literals. Units and values are never normalised or inferred.
     """
 
     value_present = False
@@ -1091,7 +1107,7 @@ def _numeric_presence(
             unit_cursor = after_index
             while (
                 unit_cursor < len(text)
-                and text[unit_cursor] in " \t"
+                and _same_line_space(text[unit_cursor])
             ):
                 unit_cursor += 1
             if text.startswith(unit, unit_cursor) and _unit_end(

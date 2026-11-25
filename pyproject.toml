@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rla"
-version = "0.0.0.dev9"
+version = "0.0.0.dev10"
 description = "RLA manifest audit, CSL JSON, Zotero local import, intake, and offline paper review CLI"
 requires-python = ">=3.14,<3.15"
 dependencies = []

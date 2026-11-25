@@ -37,6 +37,13 @@ GROUP_UNIT_TEXT = "Group Gamma belongs to Unit Alpha."
 PUBLICATION_DATE = "2024-05-01"
 OBSERVED_ON = "2026-11-25"
 AS_OF = "2026-11-25"
+# Produced by the actual dev9 wheel
+# (.tools/verify-p0-test-20261125T031411Z-1730c86dc7e9) from the default
+# synthetic fixture below, with BINDING_VERSION
+# "rla-research-review-binding-v1".
+DEV9_V1_CASE_SHA256 = (
+    "365271886176602750c6cdd941ae7ce5e5af1c17efe826ed779727c04e02e083"
+)
 
 
 def sha256(payload: bytes) -> str:
@@ -318,6 +325,50 @@ def tree_snapshot(root: Path) -> dict[str, tuple]:
     return result
 
 
+def binding_sha256(root: Path, version: str) -> str:
+    """Independent oracle for the binding material of the default fixture."""
+
+    pages_bytes = (root / "pages.json").read_bytes()
+    case_bytes = (root / "case.json").read_bytes()
+    sources = []
+    for name, source_id in (
+        ("aff.json", "src-aff"),
+        ("group.json", "src-group"),
+    ):
+        payload = (root / name).read_bytes()
+        sources.append(
+            {
+                "source_id": source_id,
+                "sha256": sha256(payload),
+                "bytes": len(payload),
+            }
+        )
+    material = {
+        "version": version,
+        "pdf": {
+            "sha256": sha256(PDF_BYTES),
+            "bytes": len(PDF_BYTES),
+        },
+        "pages": {
+            "sha256": sha256(pages_bytes),
+            "bytes": len(pages_bytes),
+        },
+        "case": {
+            "sha256": sha256(case_bytes),
+            "bytes": len(case_bytes),
+        },
+        "sources": sources,
+    }
+    canonical = json.dumps(
+        material,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return sha256(canonical)
+
+
 class ReviewCase(unittest.TestCase):
     def setUp(self):
         self._old_cwd = os.getcwd()
@@ -498,6 +549,26 @@ class ReviewCase(unittest.TestCase):
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(tree_snapshot(self.root), before)
         self.assertEqual(document["schema"], rr.REPORT_SCHEMA)
+        self.assertEqual(
+            document["binding_version"],
+            "rla-research-review-binding-v2",
+        )
+        self.assertEqual(
+            rr.REPORT_SCHEMA, "rla-research-review-report-v1"
+        )
+        self.assertEqual(
+            rr.CASE_SCHEMA, "rla-research-review-case-v1"
+        )
+        self.assertEqual(
+            rr.ADJUDICATION_SCHEMA,
+            "rla-research-review-adjudication-v1",
+        )
+        self.assertEqual(
+            rr.SOURCE_SCHEMA, "rla-research-review-source-v1"
+        )
+        self.assertEqual(
+            rr.RESULT_SCHEMA, "rla-research-review-result-v1"
+        )
         self.assertEqual(document["status"], "partial")
         self.assertEqual(
             document["status_reasons"], ["review_pending"]
@@ -1019,6 +1090,121 @@ class ReviewCase(unittest.TestCase):
         self.assertEqual(
             self.claim(document, "c-dft")["conclusion"], "unverified"
         )
+
+    def test_typographic_gap_rules_are_literal(self):
+        cases = [
+            ("520 eV", "520", "eV", True, True),
+            ("100 °C", "100", "°C", True, True),
+            ("85 %", "85", "%", True, True),
+            ("220 V", "220", "V", True, True),
+            ("300　K", "300", "K", True, True),
+            ("250\teV", "250", "eV", True, True),
+            ("520 eV", "520", "eV", True, False),
+            ("520 eV", "520", "eV", True, False),
+            ("520\neV", "520", "eV", True, False),
+            ("520\r\neV", "520", "eV", True, False),
+            ("520 mV", "520", "eV", True, False),
+            ("520 eV/atom", "520", "eV", True, False),
+            ("520 eV", "520", "ＥＶ", True, False),
+            ("1520 eV", "520", "eV", False, False),
+            ("520 eV", "20", "eV", False, False),
+            ("−100 °C", "100", "°C", False, False),
+            ("１００ °C", "100", "°C", False, False),
+        ]
+        for text, value, unit, value_ok, unit_ok in cases:
+            with self.subTest(
+                text=text, value=value, unit=unit
+            ):
+                self.assertEqual(
+                    rr._numeric_presence(text, value, unit),
+                    (value_ok, unit_ok),
+                )
+
+    def test_typographic_spaces_support_domain_values(self):
+        page2 = (
+            "Group Gamma lists PI Alice Example. "
+            "Sample S1 experiment E1 yields catalyst Pd/C "
+            "at 100 °C, selectivity 95 %. "
+            "DFT calculation CAL-1 uses functional PBE0 and "
+            "cutoff energy 520 eV."
+        )
+        self.write_json(
+            "pages.json",
+            pages_document(
+                [
+                    {"page": 1, "status": "ok", "text": PAGE1},
+                    {"page": 2, "status": "ok", "text": page2},
+                ]
+            ),
+        )
+        case = self.refresh_digests(base_case(self.root))
+        for claim in case["claims"]:
+            if claim["claim_id"] == "c-dft":
+                claim["value"] = "520"
+        case["claims"].append(
+            {
+                "claim_id": "c-temp",
+                "type": "catalyst",
+                "sample_id": "s1",
+                "experiment_id": "e1",
+                "field": "temperature",
+                "value": "100",
+                "unit": "°C",
+            }
+        )
+        case["evidence"] = [
+            evidence
+            for evidence in case["evidence"]
+            if evidence["evidence_id"] not in {"e-cat", "e-dft"}
+        ]
+        case["evidence"].extend(
+            [
+                page_evidence(
+                    "e-cat",
+                    "c-cat",
+                    page2,
+                    2,
+                    "selectivity 95 %",
+                    ("experiment", "e1"),
+                    PUBLICATION_DATE,
+                ),
+                page_evidence(
+                    "e-dft",
+                    "c-dft",
+                    page2,
+                    2,
+                    "cutoff energy 520 eV",
+                    ("calculation", "cal-1"),
+                    PUBLICATION_DATE,
+                ),
+                page_evidence(
+                    "e-temp",
+                    "c-temp",
+                    page2,
+                    2,
+                    "100 °C",
+                    ("experiment", "e1"),
+                    PUBLICATION_DATE,
+                ),
+            ]
+        )
+        self.write_case(case)
+        _, document = self.document()
+        for claim_id in ("c-cat", "c-dft", "c-temp"):
+            self.assertEqual(
+                self.claim(document, claim_id)["conclusion"],
+                "review_pending",
+            )
+        for evidence_id in ("e-cat", "e-dft", "e-temp"):
+            record = [
+                item
+                for item in document["evidence"]
+                if item["evidence_id"] == evidence_id
+            ][0]
+            self.assertTrue(record["value_present"])
+            self.assertTrue(record["unit_present"])
+            self.assertTrue(record["content_suitable"])
+            self.assertIn(" ", record["located_text"])
 
     def test_numeric_literals_need_tokens_and_adjacent_units(self):
         text = (
@@ -1833,6 +2019,24 @@ class ReviewCase(unittest.TestCase):
 
     def test_adjudication_binding_is_enforced(self):
         _, document = self.document()
+        dev9_sha256 = binding_sha256(
+            self.root, "rla-research-review-binding-v1"
+        )
+        self.assertEqual(dev9_sha256, DEV9_V1_CASE_SHA256)
+        self.assertEqual(
+            binding_sha256(self.root, rr.BINDING_VERSION),
+            document["case_sha256"],
+        )
+        self.assertNotEqual(dev9_sha256, document["case_sha256"])
+        self.write_review(
+            [{"claim_id": "c-auth", "decision": "confirm"}],
+            case_sha256=dev9_sha256,
+        )
+        self.fixed_stderr(
+            self.run_report(review="review.json"),
+            "adjudication_mismatch",
+        )
+
         self.write_review(
             [{"claim_id": "c-auth", "decision": "confirm"}],
             case_sha256="f" * 64,

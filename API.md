@@ -154,6 +154,8 @@ python -m rla research-review verify --root ROOT --pdf PDF --pages PAGES --case 
 
 `report` 以确定性 UTF-8 JSON 交付一篇论文的证据核对结果。`verify` 从同组选定输入重建报告，逐字节比较已保存的候选，交付含报告摘要的匹配回执。`--source` 可重复使用，每项显式选定一份旁证快照。调用者也可选定绑定案卷摘要的人工裁定。所有输入均为可信本机盘符目录中的直属文件。 [案卷、快照及核对结果](docs/RESEARCH_REVIEW.md)
 
+dev10 的报告使用 `rla-research-review-binding-v2`，原案卷与报告格式沿用 v1。用生成报告的版本做字节核验，升级后的裁定绑定重建后的案卷摘要。 [报告重建与绑定](docs/RESEARCH_REVIEW.md#报告与重建)
+
 | 退出码 | 含义 |
 | --- | --- |
 | `0` | 已交付或匹配完整核对报告。 |

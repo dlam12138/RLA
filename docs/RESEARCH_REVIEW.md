@@ -15,6 +15,8 @@
 
 案卷中的 `sources` 逐项保存 `source_id` 和原始快照 JSON 的 `file_sha256`。通过 `--source` 选择与声明一一对应的文件，最多 32 份。快照出处与日期由提供者声明。软件从已选择的本机快照核对引文。相同出处或相同引文合并为同一组旁证，真实来源的独立性由人工复核。
 
+用出版方 JATS 存档制作快照时，可在 `provenance` 中为同一论文版本使用统一的稳定出处标识，并保存原始存档与快照片段的对应关系。报告使用快照片段定位，同时保留 PDF 的逐页缺口。 [公开论文补验](audits/2026-11-25-p4-public-paper.md)
+
 标识符完整匹配 `[a-z][a-z0-9_-]{0,63}`。同类对象的标识符互异，摘要由 64 位小写十六进制字符组成，日期采用有效日历日 `YYYY-MM-DD`。案卷、快照和裁定的绑定均基于实读字节，重新排版也会改变摘要。
 
 ## 关系和领域断言
@@ -32,7 +34,7 @@
 | `catalyst` | `sample_id`、`experiment_id`、`field`、`value`、`unit` | 样品和实验下的 `catalyst`、`temperature` 或 `selectivity`。无实验标识时，`experiment_id` 用 `null`。 |
 | `dft` | `calculation_id`、`field`、`value`、`unit` | 指定计算的 `functional` 或 `cutoff_energy`。 |
 
-领域值使用人工标注的原值和单位。温度、选择性和截断能检查同一行中的完整数值及紧随其后的原样单位，中间可有空格或制表符。其他字段检查完整术语。上下文归属和单位语义由人工判断。同一实验或计算的每个字段按单值处理。多产物选择性由各自的实验标识区分，相同上下文里的竞争值保留供复核。
+领域值使用人工标注的原值和单位。温度、选择性和截断能检查同一行中的完整数值及紧随其后的原样单位。两者之间可有制表符或 Unicode 空格（一般类别 `Zs`），包括出版正文使用的细空格。其他字段检查完整术语，其 `unit` 填写非空标签，可用 `material` 或 `functional`。上下文归属和单位语义由人工判断。同一实验或计算的每个字段按单值处理。多产物选择性由各自的实验标识区分，相同上下文里的竞争值保留供复核。
 
 ## 引文、裁定和缺口
 
@@ -48,6 +50,8 @@
 ## 报告与重建
 
 `rla-research-review-report-v1` 包含 `case_sha256`、`binding_version`、`inputs`、`paper`、`page_text`、`authors`、`units`、`groups`、`sources`、`source_origins`、`claims`、`contexts`、`evidence`、`adjudication`、`coverage`、`summary` 和 `scope`。每项引文定位及其 SHA-256 与断言结论单独保存。报告状态 `complete` 或 `partial` 针对本次声明的断言和页范围，`status_reasons` 记录留待处理的原因。
+
+dev10 的数值核对使用 `rla-research-review-binding-v2`。已有 dev9 报告可用 dev9 重建核验。用 dev10 核对同一批输入时，先生成新报告，再按新的 `case_sha256` 提交人工裁定。
 
 命令通过 stdout 交付 UTF-8 JSON。使用 `verify --candidate` 时，先把原始字节保存在可信目录的新文件中。重建匹配时回执包含 `status: "matched"`、`report_status` 和 `report_sha256`。匹配的部分报告返回 `1`，输入契约与文件摘要错误返回 `3`。报告和裁定可包含作者信息及源文片段，沿用选定来源的访问范围。 [退出码](../API.md#p4-离线科研证据核对)
 

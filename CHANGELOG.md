@@ -34,6 +34,10 @@
 - 记录 P0-INTEGRATION 的接口、字段归属、访问边界和验收条件。首个候选采用单份 Zotero CSL JSON 导出和 Vault 外的报告。 [ADR-0005](docs/adr/0005-offline-integration-intake.md)
 - 新增合成 CSL JSON 导出的内部核对原型、手写夹具和根测试。报告以原字节摘要与记录序号定位观察结果，显示重复线索和未知项，并使用排他文件输出。 [原型契约](docs/CSL_INTAKE.md)
 
+### 修复
+
+- `0.0.0.dev10` 的 `research-review` 识别数值和单位之间的细空格等 Unicode 空格，同一行内按原样核对数值和单位。新报告使用绑定版本 v2，升级后须用新案卷摘要裁定。 [报告重建](docs/RESEARCH_REVIEW.md#报告与重建) · [公开论文补验](docs/audits/2026-11-25-p4-public-paper.md)
+
 ### 状态
 
 - P1 在本机 Windows x64 上完成 71 项合成工作区和回环服务前置检查，并在 Obsidian 1.15.1 中通过 59 项桌面探针检查。两批审批发布、恢复核对、断连重放及 42 份笔记和附件的摘要对账通过。 [Windows 补验](docs/audits/2026-11-23-p1-workbench.md#windows-原生桌面补验2026-11-24)
