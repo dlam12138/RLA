@@ -105,6 +105,8 @@ python -m rla intake checkpoint --root ROOT --output NEW
 python -m rla intake verify-checkpoint --checkpoint DIR --checkpoint-sha256 SHA256
 python -m rla intake checkpoint-trigger init --state NEW --checkpoint DIR --checkpoint-sha256 SHA256
 python -m rla intake checkpoint-trigger tick --state STATE --slot YYYY-MM-DDTHH:MM:SSZ [--retry-of FAILED_RECEIPT_SHA256]
+python -m rla intake checkpoint-trigger due --state STATE --start YYYY-MM-DDTHH:MM:SSZ
+    --every-seconds SECONDS --slots COUNT --wake YYYY-MM-DDTHH:MM:SSZ
 python -m rla intake restore-plan --checkpoint DIR --checkpoint-sha256 SHA256 --root NEW
 python -m rla intake restore --root ROOT --approve PLAN_SHA256
 python -m rla intake resume --root ROOT
@@ -124,12 +126,28 @@ python -m rla intake resume --root ROOT
 
 成功和失败回执都含 `trigger_id`、`slot`、`attempt`、`checkpoint_sha256`、`status`，以及核验结果或固定诊断。`receipt_sha256` 是去除该字段后的规范 JSON 正文（UTF-8、键排序、两空格缩进、ASCII 转义、LF 结尾）的 SHA-256，调用者原样转抄即可。回执先提交后输出。固定检查点失败以 `failed` 回执写入 stdout 并退出 `3`。其他拒绝只把固定代码写入 stderr，stdout 为空。`paused` 和 `busy` 退出 `1`，后者表示有界锁等待超时，可按原命令安全重发。提交后输出失败退出 `4`，此时回执已保存，重发同一命令可取回原回执。该命令不启动服务、循环或定时器，也不打开原库。
 
+`checkpoint-trigger due` 将一次投递映射到从 `--start` 起等间隔排列的有限时段。起点和 `--wake` 均使用 UTC 整秒，`--every-seconds` 为 1–86400 秒，`--slots` 为 1–64。窗口包含起点，结束于起点加间隔乘时段数，结束时刻本身在窗口外。无效参数或窗口超出可表示的日期范围时退出 `2`。调度方逐次调用，重复投递保留原参数和原 `--wake`。本机 UTC 在取得账本写锁后读取。
+
+`due` 在同一账本事务内优先检查全局最新尝试。最新尝试为失败时，按原字节和退出码交付该回执，包括计划外 `tick` 的失败。否则，窗口内的投递按起点对齐到该时段的开始时刻。该时段已有尝试时，按原字节和退出码交付其最新回执，包含成功的显式重试。用 `tick` 和原请求键取回指定尝试。首次核验共用 `tick` 的提交路径、绑定文件和账本。 [有限窗口调度手册](docs/INTAKE.md#有限窗口检查点调度)
+
+在需要判断新尝试时，按以下顺序返回首个匹配状态。即时 JSON 含 `status`、`trigger_id` 和 `slot`。投递在窗口外时 `slot` 为 `null`。即时状态不读取检查点，也不入账。锁超时沿用 `busy` 响应。
+
+| 状态 | 退出码 | 条件 |
+| --- | --- | --- |
+| `clock_behind` | `1` | 全局最新已提交时刻晚于锁内读取的本机 UTC。 |
+| `not_due` | `0` | 投递时刻晚于本机 UTC，或早于窗口起点。 |
+| `window_closed` | `0` | 本机 UTC 已到达窗口结束时刻。 |
+| `missed` | `0` | 投递落在本机 UTC 所在时段之前。 |
+| `obsolete` | `0` | 投递所在时段的起点早于账本最新时刻。 |
+
+其余投递提交该时段的一次首次核验。提交前中断后在同一时段内可重送，跨时段后按上表处理。提交后丢失输出时，重送原 `--wake` 可核对该时段，仍优先报告当前暂停。检查点失败后使用原 `tick --slot … --retry-of …` 入口显式重试。
+
 重复冲突或恢复包状态不明时，stdout 可附带 `status: "failed"`、`error`、`partial` 和 `evidence`。证据限定为冲突书目的标识与修订号，或待检查的生成包名与原因。失败的退出码及 stderr 诊断仍适用。用同一摘要复跑已完成的恢复时，`replayed` 为 `true`，并再次核验文件。
 
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 交付结果。扫描的候选状态为 `ready`。触发器 `init` 成功及 `verified`、`not_due`、`obsolete` 也返回 `0`。 |
-| `1` | 扫描已保存候选，状态为 `needs_review`。触发器为 `paused` 或 `busy`。 |
+| `0` | 交付结果。扫描的候选状态为 `ready`。触发器 `init` 成功及 `verified`、`not_due`、`obsolete`、`missed`、`window_closed` 也返回 `0`。 |
+| `1` | 扫描已保存候选，状态为 `needs_review`。触发器为 `paused`、`busy` 或 `clock_behind`。 |
 | `2` | 参数用法错误。 |
 | `3` | 输入、计划前置条件或工作区校验失败。扫描也可用此退出码交付 `missing` 候选，需读取 JSON 状态。触发器以该码交付存储的失败回执，或拒绝检查点、控制状态及重试前置条件。 |
 | `4` | 输出失败、账本失败或操作报告部分效果。发生部分效果时，stderr 含 `partial_output_possible`，可用计划号对账。 |

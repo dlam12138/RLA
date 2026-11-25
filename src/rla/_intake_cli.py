@@ -504,6 +504,10 @@ def _run_checkpoint_trigger(args: argparse.Namespace) -> int:
                 _usage_path(args.checkpoint),
                 _sha256(args.checkpoint_sha256),
             )
+        elif args.trigger_action == "due":
+            result = module.due(
+                state, args.start, args.every_seconds, args.slots, args.wake
+            )
         else:
             retry_of = (
                 None if args.retry_of is None else _sha256(args.retry_of)
@@ -816,6 +820,28 @@ def _build_parser() -> argparse.ArgumentParser:
     trigger_tick.add_argument(
         "--retry-of",
         help="failed receipt SHA-256 for the current failed slot",
+    )
+
+    trigger_due = trigger_commands.add_parser(
+        "due",
+        help="process one scheduled wake",
+        allow_abbrev=False,
+        color=False,
+    )
+    trigger_due.add_argument(
+        "--state", required=True, help="existing trigger control directory"
+    )
+    trigger_due.add_argument(
+        "--start", required=True, help="first slot as UTC whole seconds"
+    )
+    trigger_due.add_argument(
+        "--every-seconds", required=True, type=int, help="slot interval in seconds"
+    )
+    trigger_due.add_argument(
+        "--slots", required=True, type=int, help="number of scheduled slots"
+    )
+    trigger_due.add_argument(
+        "--wake", required=True, help="wake time as UTC whole seconds"
     )
 
     restore_plan = commands.add_parser(

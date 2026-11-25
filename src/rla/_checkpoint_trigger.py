@@ -2,8 +2,9 @@
 
 ``checkpoint-trigger init`` binds one existing portable P2 checkpoint to one
 exclusively created control directory. ``checkpoint-trigger tick`` handles one
-explicit UTC slot at a time and performs one call to the frozen
-``_intake_recovery.verify_checkpoint`` reader when a new due slot needs it.
+explicit UTC slot at a time. ``checkpoint-trigger due`` evaluates one wake
+against a bounded schedule. Both call the frozen
+``_intake_recovery.verify_checkpoint`` reader when a new slot needs it.
 Nothing here schedules, loops, opens the source library, or executes arbitrary
 commands.
 
@@ -932,7 +933,7 @@ def init_trigger(
 
 
 def _status_document(
-    binding: dict, status: str, exit_code: int, slot: str
+    binding: dict, status: str, exit_code: int, slot: str | None
 ) -> TriggerOutput:
     return _status_output(
         status,
@@ -1134,6 +1135,28 @@ def tick(
     slot_text, slot_time = _parse_slot(slot)
     retry = None if retry_of is None else _sha256_text(retry_of, 2)
     now = _now(clock)
+    opened = _open_state(state)
+    if isinstance(opened, TriggerOutput):
+        return opened
+    connection, binding, binding_sha256 = opened
+    try:
+        return _run_tick(
+            connection,
+            binding,
+            binding_sha256,
+            slot_text,
+            slot_time,
+            retry,
+            now,
+        )
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
+def _open_state(state: object) -> tuple[sqlite3.Connection, dict, str] | TriggerOutput:
     state_path = _path_text(state, "usage_error")
     if len(state_path) > _recovery.MAX_LOCATION_CHARS:
         raise TriggerError("state_invalid", 3)
@@ -1154,16 +1177,81 @@ def tick(
         connection = _open_existing(state_path)
     except sqlite3.Error as exc:
         return _sqlite_failure(exc, write=False)
+    return connection, binding, binding_sha256
+
+
+def due(
+    state: object, start: object, every_seconds: object, slots: object,
+    wake: object, *, clock: Callable[[], dt.datetime] | None = None,
+) -> TriggerOutput:
+    """Process one explicit wake against an existing trigger ledger."""
+    _, start_time = _parse_slot(start)
+    _, wake_time = _parse_slot(wake)
+    if type(every_seconds) is not int or not 1 <= every_seconds <= 86400:
+        raise TriggerError("usage_error", 2)
+    if type(slots) is not int or not 1 <= slots <= 64:
+        raise TriggerError("usage_error", 2)
     try:
-        return _run_tick(
-            connection,
-            binding,
-            binding_sha256,
-            slot_text,
-            slot_time,
-            retry,
-            now,
-        )
+        end = start_time + dt.timedelta(seconds=every_seconds * slots)
+    except OverflowError:
+        raise TriggerError("usage_error", 2) from None
+    slot_time = None
+    slot = None
+    if start_time <= wake_time < end:
+        offset = (wake_time - start_time) // dt.timedelta(seconds=every_seconds)
+        slot_time = start_time + dt.timedelta(seconds=offset * every_seconds)
+        slot = slot_time.isoformat(timespec="seconds").replace("+00:00", "Z")
+    opened = _open_state(state)
+    if isinstance(opened, TriggerOutput):
+        return opened
+    connection, binding, binding_sha256 = opened
+    try:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as exc:
+            return _sqlite_failure(exc, write=True)
+        stage_write = False
+        try:
+            now = _now(clock)
+            bound = _load_binding(connection, binding, binding_sha256)
+            latest = _fetch_latest(connection, bound)
+            if latest is not None and latest.status == "failed":
+                connection.execute("ROLLBACK")
+                return TriggerOutput(latest.payload, latest.exit_code)
+            if slot is not None:
+                row = connection.execute(
+                    _ROW_COLUMNS + " WHERE slot = ? ORDER BY attempt DESC LIMIT 1",
+                    (slot,),
+                ).fetchone()
+                if row is not None:
+                    receipt = _validate_row(row, bound)
+                    connection.execute("ROLLBACK")
+                    return TriggerOutput(receipt.payload, receipt.exit_code)
+            status = None
+            if latest is not None and _slot_datetime(latest.slot) > now:
+                status, code = "clock_behind", 1
+            elif wake_time > now or wake_time < start_time:
+                status, code = "not_due", 0
+            elif now >= end:
+                status, code = "window_closed", 0
+            elif slot_time is not None and now >= slot_time + dt.timedelta(seconds=every_seconds):
+                status, code = "missed", 0
+            elif latest is not None and slot is not None and latest.slot > slot:
+                status, code = "obsolete", 0
+            if status is not None:
+                connection.execute("ROLLBACK")
+                return _status_document(bound, status, code, slot)
+            # A wake outside the window has already returned not_due or
+            # window_closed, so reaching the commit requires a planned slot.
+            assert slot is not None
+            stage_write = True
+            return _commit_receipt(connection, bound, slot, None, 1)
+        except sqlite3.Error as exc:
+            _rollback(connection)
+            return _sqlite_failure(exc, write=stage_write)
+        except BaseException:
+            _rollback(connection)
+            raise
     finally:
         try:
             connection.close()

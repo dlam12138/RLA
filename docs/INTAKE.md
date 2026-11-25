@@ -273,3 +273,29 @@ $rlaTickReceipt | Select-Object status, diagnostic, slot, attempt, receipt_sha25
 本手册只覆盖显式合成库中由 RLA 管理的书目修订、候选、关系和已关联附件。未链接的 Inbox 原件、手写文件以及批准、请求键、租约和回执等运行权证不在检查点核验或恢复承诺内，继续留在各代工作区和计划记录中。
 
 本机合成验收的范围和证据见实施记录。真实 Zotero 新建、更新和关联、正式 Vault 及同步目标分别需要对应的实测与授权。 [阶段验收](IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选) · [目标验收条件](P0_PLAN.md#剩余依赖与验收条件)
+
+### 有限窗口检查点调度
+
+`checkpoint-trigger due` 用显式起点、间隔和时段数核对一次投递。它由本机前台进程逐次启动，共用 `init` 建立的控制目录，也可重开 dev14 建立的目录。安排一轮演练时保存 `--start`、`--every-seconds`、`--slots` 和 `--state`，每次唤醒另外记录 `--wake`。`--start` 和 `--wake` 都使用 UTC 整秒。命令用取得写锁后的本机 UTC 判断是否到期。 [参数和判定顺序](../API.md#p2-可恢复导入)
+
+下例沿用上面的 `$rlaRunPython` 和 `$rlaTrigger`。从一个独立初始化的合成触发器开始，在一个 40 秒窗口内做三次前台投递。每次输出都包含相应状态，只有已提交的核验会产生回执。
+
+~~~powershell
+$rlaDueFormat = "yyyy-MM-ddTHH:mm:ssZ"
+$rlaDueCulture = [Globalization.CultureInfo]::InvariantCulture
+$rlaDueStart = [DateTime]::UtcNow.ToString($rlaDueFormat, $rlaDueCulture)
+$rlaDuePeriod = 10
+$rlaDueSlots = 4
+
+foreach ($rlaDueDelay in 0, 10, 10) {
+    if ($rlaDueDelay -gt 0) { Start-Sleep -Seconds $rlaDueDelay }
+    $rlaDueWake = [DateTime]::UtcNow.ToString($rlaDueFormat, $rlaDueCulture)
+    & $rlaRunPython -I -B -m rla intake checkpoint-trigger due --state $rlaTrigger `
+      --start $rlaDueStart --every-seconds $rlaDuePeriod --slots $rlaDueSlots --wake $rlaDueWake
+    if ($LASTEXITCODE -ne 0) { break }
+}
+~~~
+
+重启后继续原窗口。新唤醒取新的 UTC 投递时刻，漏跑的旧时段跳过。补送或核对单次投递时保留原 `--wake`，只重发循环中的 `due` 命令。同一时段重复投递会取得该时段的最新回执。历史投递缺少回执时，根据当前时间报告 `missed` 或 `window_closed`。`busy` 可重送原投递。`clock_behind` 说明账本中有晚于当前本机时钟的尝试，核对时钟后再投递。
+
+触发器暂停时，`due` 优先输出当前失败回执。核对并处理诊断后，用该回执的 `slot` 与 `receipt_sha256` 按上文显式重试。成功后可继续调度。同一时段的 `due` 可取得成功重试的回执，按原请求键执行 `tick` 可取回首次失败的回执。固定窗口到期后保留账本，供结果核对。 [P5 实施进度](IMPLEMENTATION_PLAN.md#p5-持续运行与异地恢复)

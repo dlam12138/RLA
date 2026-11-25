@@ -989,6 +989,199 @@ class ConcurrencyTests(TriggerCase):
         self.assertEqual(self.attempt_count(), 1)
 
 
+class DueTests(TriggerCase):
+    def due(self, wake=S0, now=NOW, start=S0, period=3600, slots=3):
+        return trigger.due(
+            self.state, start, period, slots, wake, clock=lambda: now
+        )
+
+    def test_boundaries_and_immediate_statuses(self):
+        cases = [
+            ("2026-11-25T05:59:59Z", NOW, "not_due", None),
+            (S1, trigger._slot_datetime(S0), "not_due", S1),
+            (S0, NOW, "missed", S0),
+            (
+                "2026-11-25T09:00:00Z",
+                trigger._slot_datetime("2026-11-25T09:00:00Z"),
+                "window_closed",
+                None,
+            ),
+        ]
+        with self.verify_mock(side_effect=AssertionError("unexpected read")):
+            for wake, now, status, slot in cases:
+                with self.subTest(status=status):
+                    result = self.due(wake, now)
+                    self.assertEqual(
+                        (result.exit_code, _document(result.payload)),
+                        (
+                            0,
+                            {
+                                "status": status,
+                                "slot": slot,
+                                "trigger_id": self.binding()["trigger_id"],
+                            },
+                        ),
+                    )
+        self.assertEqual(self.attempt_count(), 0)
+        result = self.due(S0, trigger._slot_datetime(S0))
+        self.assertEqual(_document(result.payload)["slot"], S0)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(self.due(S0, NOW).payload, result.payload)
+
+    def test_failure_priority_retry_and_tick_history(self):
+        self.corrupt_snapshot()
+        failed = self.due(S0, trigger._slot_datetime(S0))
+        self.assertEqual(failed.exit_code, 3)
+        self.assertEqual(self.due(S1, NOW).payload, failed.payload)
+        self.restore_checkpoint()
+        digest = _document(failed.payload)["receipt_sha256"]
+        success = self.tick(S0, digest)
+        self.assertEqual(self.due(S0, NOW).payload, success.payload)
+        self.assertEqual(self.tick(S0).payload, failed.payload)
+        self.assertEqual(self.attempt_count(), 2)
+
+    def test_manual_slot_failure_and_clock_behind(self):
+        manual = "2026-11-25T07:30:00Z"
+        self.tick(manual)
+        result = self.due(S0, trigger._slot_datetime(S0))
+        self.assertEqual(
+            (_document(result.payload)["status"], result.exit_code),
+            ("clock_behind", 1),
+        )
+        result = self.due(
+            S1, trigger._slot_datetime("2026-11-25T07:45:00Z")
+        )
+        self.assertEqual(_document(result.payload)["status"], "obsolete")
+        self.corrupt_snapshot()
+        failure = self.tick(S2, clock=lambda: NOW_LATE)
+        self.assertEqual(self.due(S0, NOW).payload, failure.payload)
+
+    def test_invalid_arguments_before_state_open(self):
+        cases = [
+            (S0, 0, 1, S0),
+            (S0, 86401, 1, S0),
+            (S0, 1, 0, S0),
+            (S0, 1, 65, S0),
+            ("bad", 1, 1, S0),
+            (S0, 1, 1, "bad"),
+            ("9999-12-31T23:59:59Z", 1, 1, S0),
+        ]
+        for start, period, slots, wake in cases:
+            with self.subTest(start=start, period=period, slots=slots, wake=wake):
+                with mock.patch.object(
+                    trigger, "_open_state", side_effect=AssertionError("opened")
+                ):
+                    with self.assertRaises(trigger.TriggerError) as error:
+                        trigger.due(self.state, start, period, slots, wake)
+                self.assertEqual(
+                    (error.exception.code, error.exception.exit_code),
+                    ("usage_error", 2),
+                )
+
+    def test_concurrent_wakes_same_slot(self):
+        barrier = threading.Barrier(2)
+        results, errors = [], []
+
+        def worker(wake):
+            try:
+                barrier.wait()
+                results.append(
+                    self.due(
+                        wake, trigger._slot_datetime("2026-11-25T06:30:00Z")
+                    )
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=worker, args=(wake,))
+            for wake in (S0, "2026-11-25T06:15:00Z")
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].payload, results[1].payload)
+        self.assertEqual(self.attempt_count(), 1)
+
+    def test_due_reads_clock_after_waiting_for_write_lock(self):
+        blocker = sqlite3.connect(
+            str(self.state / trigger.STATE_DB_NAME), isolation_level=None
+        )
+        begin_seen = threading.Event()
+        clock_called = threading.Event()
+        current = [trigger._slot_datetime(S0)]
+        results = []
+        errors = []
+        original_connect = trigger._connect
+
+        def traced_connect(path):
+            connection = original_connect(path)
+
+            def trace(statement):
+                if statement.strip().upper() == "BEGIN IMMEDIATE":
+                    begin_seen.set()
+
+            connection.set_trace_callback(trace)
+            return connection
+
+        def clock():
+            clock_called.set()
+            return current[0]
+
+        def worker():
+            try:
+                results.append(
+                    trigger.due(self.state, S0, 3600, 3, S0, clock=clock)
+                )
+            except BaseException as exc:  # noqa: BLE001 - test report
+                errors.append(exc)
+
+        blocker.execute("BEGIN IMMEDIATE")
+        try:
+            with mock.patch.object(trigger, "BUSY_TIMEOUT_SECONDS", 5), (
+                mock.patch.object(trigger, "_connect", traced_connect)
+            ), self.verify_mock() as verifier:
+                thread = threading.Thread(target=worker)
+                thread.start()
+                try:
+                    self.assertTrue(begin_seen.wait(timeout=3))
+                    self.assertFalse(clock_called.is_set())
+                    current[0] = trigger._slot_datetime(S1)
+                finally:
+                    blocker.execute("ROLLBACK")
+                    thread.join(timeout=10)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(errors, [])
+                self.assertTrue(clock_called.is_set())
+                self.assertEqual(len(results), 1)
+                self.assertEqual(results[0].exit_code, 0)
+                self.assertEqual(_document(results[0].payload)["status"], "missed")
+                verifier.assert_not_called()
+                self.assertEqual(self.attempt_count(), 0)
+        finally:
+            blocker.close()
+
+    def test_due_rejects_corrupt_older_slot_receipt(self):
+        self.assertEqual(self.tick(S0).exit_code, 0)
+        self.assertEqual(self.tick(S1).exit_code, 0)
+        self.execute_state(
+            "UPDATE attempts SET receipt_json = x'7b7d' "
+            "WHERE slot = '2026-11-25T06:00:00Z'"
+        )
+        with self.verify_mock() as verifier:
+            with self.assertRaises(trigger.TriggerError) as caught:
+                self.due(S0, NOW)
+            self.assertEqual(
+                (caught.exception.code, caught.exception.exit_code),
+                ("state_invalid", 3),
+            )
+            verifier.assert_not_called()
+        self.assertEqual(self.attempt_count(), 2)
+
+
 class CliTests(TriggerCase):
     def run_intake(self, *argv, stdout_error=False):
         stdout = bytearray()
@@ -1007,6 +1200,28 @@ class CliTests(TriggerCase):
         ):
             code = intake.main(list(argv))
         return code, bytes(stdout), bytes(stderr)
+
+    def test_cli_due(self):
+        with mock.patch.object(
+            trigger, "_utc_now", return_value=trigger._slot_datetime(S0)
+        ):
+            code, payload, stderr = self.run_intake(
+                "checkpoint-trigger",
+                "due",
+                "--state",
+                str(self.state),
+                "--start",
+                S0,
+                "--every-seconds",
+                "3600",
+                "--slots",
+                "3",
+                "--wake",
+                S0,
+            )
+        self.assertEqual((code, stderr), (0, b""))
+        self.assertEqual(_document(payload)["status"], "verified")
+        self.assertEqual(payload, trigger._canonical_document(_document(payload)))
 
     def test_cli_init_and_tick_contract(self):
         state = self.base / "cli-state"
