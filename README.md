@@ -8,6 +8,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P0 首验与 P1 隔离工作台首轮已完成。P1 提供 24 篇合成样本、认证回环服务和 Obsidian 桌面插件，覆盖文献浏览、阅读确认、任务审批和隔离发布。 [工作台用法](docs/WORKBENCH.md) · [P1 验收](docs/audits/2026-11-23-p1-workbench.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收](docs/P0_PLAN.md)
 - P2 提供离线 PDF 或 DOI 候选、字段清洗和版本敏感的重复提示。RLA 合成库可以逐项演练新建、更新、附件关联及新库恢复。 [导入操作](docs/INTAKE.md) · [实施阶段](docs/IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选)
 - P3 的 Windows 本机离线首验已通过。选定的页文本可按摘要、选段或全文范围核对，人工译文随页码和出处生成独立产物。另有从合成 PDF 生成页文本的 Windows 补验入口。 [文献页文本与译文](docs/PAPER_TEXT.md) · [离线首验](docs/audits/2026-11-25-p3-paper-text.md) · [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md)
+- P4 从选定 PDF、页文本和旁证快照核对作者与科研关系，并定位人工标注的催化和 DFT 字段。未核实断言、来源分歧和复杂页缺口随报告交付。 [科研证据核对](docs/RESEARCH_REVIEW.md)
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - 开发版本 `0.0.0.dev5` 通过 GitHub Actions 的 Windows x64 手动验收，424 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev5 运行](https://github.com/dlam12138/RLA/actions/runs/45149386863)
@@ -66,6 +67,10 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 ## 核对页文本与离线译文
 
 在 Vault 外的可信本机目录准备选定的 PDF、页文本回传和处理请求。用 `paper-text plan` 预览页码范围与产物目标，用 `paper-text submit` 提交批准摘要及所选译文，再用 `paper-text verify` 重建并核验产物。指南提供可复跑的合成示例。 [使用步骤](docs/PAPER_TEXT.md) · [命令接口](API.md#p3-文献页文本与译文)
+
+## 核对科研证据
+
+在可信本机目录选定 PDF、页文本和核对案卷，并按需选定旁证快照或人工裁定。用 `research-review report` 查看作者关系、领域值及其出处。用 `research-review verify` 重建报告并核对已有副本。 [输入与合成示例](docs/RESEARCH_REVIEW.md) · [命令接口](API.md#p4-离线科研证据核对)
 
 ## 文档导航
 

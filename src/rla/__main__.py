@@ -28,7 +28,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Offline record review: python -m rla review-record --help; "
             "Isolated local workbench: python -m rla workbench --help; "
             "P2 recoverable intake: python -m rla intake --help; "
-            "P3 offline paper text: python -m rla paper-text --help"
+            "P3 offline paper text: python -m rla paper-text --help; "
+            "P4 offline research review: python -m rla research-review --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -74,6 +75,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import _paper_text_cli
 
         return _paper_text_cli.main(arguments[1:])
+    if arguments[:1] == ["research-review"]:
+        from . import _research_review_cli
+
+        return _research_review_cli.main(arguments[1:])
     if arguments[:1] == ["workbench"]:
         from . import _workbench_http
 

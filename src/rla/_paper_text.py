@@ -18,9 +18,10 @@ deterministic UTF-8 JSON with sorted keys, LF, and no BOM.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from typing import Any
+
+from ._strict_json import canonical_bytes, json_bytes
 
 PAGES_SCHEMA = "rla-paper-pages-v1"
 REQUEST_SCHEMA = "rla-paper-text-request-v1"
@@ -112,31 +113,6 @@ def _exact(value: Any, keys: set[str], code: str) -> None:
 
 def _sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
-
-
-def canonical_bytes(value: Any) -> bytes:
-    """Return the canonical bytes used for plan and artifact digests."""
-
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def json_bytes(value: Any) -> bytes:
-    """Render one deterministic UTF-8 JSON document with LF and no BOM."""
-
-    text = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        indent=2,
-        allow_nan=False,
-    )
-    return (text + "\n").encode("utf-8")
 
 
 def _normalize_translation(value: Any, code: str) -> dict[str, str]:

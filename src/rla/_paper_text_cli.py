@@ -40,7 +40,7 @@ import re
 import time
 from typing import Any
 
-from . import _audit, _files, _paper_text
+from . import _audit, _files, _paper_text, _pdf_bytes
 from ._cli import (
     _FixedArgumentParser,
     _output_error,
@@ -48,9 +48,7 @@ from ._cli import (
     _write_stdout,
 )
 
-MAX_PDF_BYTES = 256 * 1024 * 1024
-_READ_CHUNK = 1024 * 1024
-_PDF_SIGNATURE = b"%PDF-"
+MAX_PDF_BYTES = _pdf_bytes.MAX_PDF_BYTES
 _HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -212,82 +210,13 @@ def _measure_pdf(
     """
 
     try:
-        path_stat = os.lstat(name)
-    except (OSError, ValueError):
-        raise _Failure("input_unreadable") from None
-    try:
-        _files._plain_file_stat(path_stat)
-    except _files.InputUnreadable:
-        raise _Failure("input_unreadable") from None
-    if path_stat.st_size > MAX_PDF_BYTES:
-        raise _Failure("input_too_large")
-
-    try:
-        stream = _files._open_input(name)
-    except (OSError, ValueError):
-        raise _Failure("input_unreadable") from None
-
-    try:
-        try:
-            handle_stat = os.fstat(stream.fileno())
-        except OSError:
-            raise _Failure("input_unreadable") from None
-        try:
-            _files._plain_file_stat(handle_stat)
-        except _files.InputUnreadable:
-            raise _Failure("input_unreadable") from None
-        if not os.path.samestat(path_stat, handle_stat):
-            raise _Failure("input_unreadable")
-        if handle_stat.st_size > MAX_PDF_BYTES:
-            raise _Failure("input_too_large")
-
-        digest = hashlib.sha256()
-        total = 0
-        signed = False
-        while True:
-            _check_deadline(deadline_ns)
-            try:
-                chunk = stream.read(_READ_CHUNK)
-            except (OSError, ValueError):
-                raise _Failure("input_unreadable") from None
-            if not chunk:
-                break
-            if not signed:
-                if not chunk.startswith(_PDF_SIGNATURE):
-                    raise _Failure("pdf_signature_missing")
-                signed = True
-            total += len(chunk)
-            if total > MAX_PDF_BYTES:
-                raise _Failure("input_too_large")
-            digest.update(chunk)
-
-        if not signed:
-            raise _Failure("pdf_signature_missing")
-
-        try:
-            after_stat = os.fstat(stream.fileno())
-        except OSError:
-            raise _Failure("input_unreadable") from None
-        if not _files._same_identity(handle_stat, after_stat):
-            raise _Failure("input_unreadable")
-    finally:
-        try:
-            stream.close()
-        except OSError:
-            pass
-
-    try:
-        path_after = os.lstat(name)
-        _files._plain_file_stat(path_after)
-    except (OSError, ValueError):
-        raise _Failure("input_unreadable") from None
-    except _files.InputUnreadable:
-        raise _Failure("input_unreadable") from None
-    if not _files._same_identity(handle_stat, path_after):
-        raise _Failure("input_unreadable")
-    if total != handle_stat.st_size:
-        raise _Failure("input_unreadable")
-    return digest.hexdigest(), total
+        return _pdf_bytes.measure_pdf(
+            name,
+            max_bytes=MAX_PDF_BYTES,
+            check_deadline=lambda: _check_deadline(deadline_ns),
+        )
+    except _pdf_bytes.PdfFailure as failure:
+        raise _Failure(failure.code) from None
 
 
 def _validate_names(names: list[str]) -> None:

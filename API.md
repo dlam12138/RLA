@@ -142,3 +142,22 @@ python -m rla paper-text verify --root ROOT --pdf PDF --pages PAGES --request RE
 | `4` | 产物或 stdout 交付失败，包括与已有目标冲突。已创建目标后发生写入、读回、输入复核或回执失败时附 `partial_output_possible`，可运行 `verify` 对账。 |
 
 成功生成的计划、产物和回执均为 UTF-8 JSON。`submit` 的回执用 `created` 或 `reused` 报告交付动作，`verify` 匹配时用 `matched` 报告核验结果。两种回执均带产物 SHA-256 和 `artifact_status`。 [产物与状态](docs/PAPER_TEXT.md#预览批准与核验)
+
+## P4 离线科研证据核对
+
+~~~text
+python -m rla research-review report --root ROOT --pdf PDF --pages PAGES --case CASE
+    [--source SNAPSHOT ...] [--review REVIEW]
+python -m rla research-review verify --root ROOT --pdf PDF --pages PAGES --case CASE
+    [--source SNAPSHOT ...] [--review REVIEW] --candidate REPORT
+~~~
+
+`report` 以确定性 UTF-8 JSON 交付一篇论文的证据核对结果。`verify` 从同组选定输入重建报告，逐字节比较已保存的候选，交付含报告摘要的匹配回执。`--source` 可重复使用，每项显式选定一份旁证快照。调用者也可选定绑定案卷摘要的人工裁定。所有输入均为可信本机盘符目录中的直属文件。 [案卷、快照及核对结果](docs/RESEARCH_REVIEW.md)
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 已交付或匹配完整核对报告。 |
+| `1` | 已交付或匹配保留待裁定、未核实断言、分歧或证据缺口的报告。 |
+| `2` | 命令用法、目录或文件名错误。 |
+| `3` | 输入、摘要、证据契约或候选比较失败。 |
+| `4` | stdout 交付失败。 |

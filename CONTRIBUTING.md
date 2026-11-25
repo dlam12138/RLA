@@ -141,6 +141,10 @@ if ($LASTEXITCODE -ne 0) { throw '单页合成文本提取失败' }
 
 在该目录准备范围请求，使用 RLA 独立运行环境完成 `paper-text plan`、按本次摘要批准的 `submit` 以及 `verify`。核对独立页数、逐页文字和产物状态，并保存 PDF、页文本、请求、诊断与产物。合成样本只用于本机补验。 [范围请求](docs/PAPER_TEXT.md#准备文件和请求) · [产物核验流程](docs/PAPER_TEXT.md#预览批准与核验)
 
+### P4 离线科研证据测试
+
+根测试包含 P4 的只读命令、关系断言、引文位置、输入摘要和候选报告比较。独立验收另按合成预期逐项核对关系、领域字段和复杂页缺口。 [输入契约](docs/RESEARCH_REVIEW.md) · [P4 验收记录](docs/audits/2026-11-25-p4-research-review.md)
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)
