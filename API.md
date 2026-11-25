@@ -82,9 +82,11 @@ python -m rla workbench init-demo --workspace ROOT
 python -m rla workbench serve --workspace ROOT [--port PORT]
 ~~~
 
-`init-demo` 排他创建含 24 篇合成文献的工作区。`serve` 使用该根下的 RLA 状态库，从环境读取 `RLA_WORKBENCH_TOKEN`，仅绑定 `127.0.0.1`。默认端口为 `18765`，`--port 0` 由系统分配。启动行的 JSON 包含 `host`、`port` 和 `workspace_id`。Obsidian 插件读入同一工作区的 Vault 标记后建立连接。 [工作台用法与接口](docs/WORKBENCH.md)
+`init-demo` 排他创建含 24 篇合成文献的工作区，也是唯一新建状态库的命令。`serve` 只重开该命令建立的状态库，从环境读取 `RLA_WORKBENCH_TOKEN`，仅绑定 `127.0.0.1`。默认端口为 `18765`，`--port 0` 由系统分配。启动行的 JSON 包含 `host`、`port` 和 `workspace_id`。Obsidian 插件读入同一工作区的 Vault 标记后建立连接。 [工作台用法与接口](docs/WORKBENCH.md)
 
-退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
+`serve` 在启用 WAL、执行应用 DDL 或 DML、重启对账、刷新来源和监听之前，通过只读连接核对标记身份、库内版本文本 `1` 以及 v1 必需的表和列。主库缺失、元数据表或版本缺失、必需表或列缺失（含以视图代替表）、未知版本、身份不符及不可读或非数据库文件均以固定 `workspace_error` 拒绝。重开不执行建表，只对缺失的 `idempotency` 兼容列 `owner`、`task_id` 和 `attempt_id` 在单个写事务中补列。只读连接读取已提交状态，包括尚在 `-wal` 日志中未并入主库的已提交数据。SQLite 可能为这次检查创建或保留 `-wal` 日志和 `-shm` 索引旁文件，RLA 不删除它们，保全现场时连同主库一起保留。上述拒绝只约束本次启动的应用写入、刷新和监听。 [SQLite WAL 只读数据库](https://www.sqlite.org/wal.html#read_only_databases)
+
+退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。启动拒绝时 stdout 为空。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
 
 ## P2 可恢复导入
 

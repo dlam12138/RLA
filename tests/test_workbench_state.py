@@ -9,9 +9,11 @@ the process and reopening the same synthetic SQLite state.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -1320,6 +1322,302 @@ class AuditResultTests(WorkbenchCase):
                 ),
             )
             self.assertEqual(replay["body"], rejected)
+        finally:
+            workbench.close()
+
+
+def workspace_files(root: Path) -> dict[str, bytes]:
+    """Snapshot files except SQLite WAL journal and SHM index side files.
+
+    The static fixture closes its writer before this snapshot, so the main
+    database holds the committed data. Side files created or retained by the
+    read-only check are allowed and left in place.
+    """
+
+    sidecars = {
+        state.DB_FILE_NAME + "-wal",
+        state.DB_FILE_NAME + "-shm",
+    }
+    files: dict[str, bytes] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.name in sidecars:
+            continue
+        files[path.relative_to(root).as_posix()] = path.read_bytes()
+    return files
+
+
+class StateStartupCompatibilityTests(WorkbenchCase):
+    def database(self) -> Path:
+        return self.root / "state" / state.DB_FILE_NAME
+
+    def raw(self):
+        return contextlib.closing(
+            sqlite3.connect(self.database(), isolation_level=None)
+        )
+
+    def readonly(self):
+        return contextlib.closing(
+            sqlite3.connect(
+                self.database().as_uri() + "?mode=ro", uri=True
+            )
+        )
+
+    def delete_database(self) -> None:
+        database = self.database()
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            path = database.with_name(database.name + suffix)
+            if os.path.lexists(path):
+                os.unlink(path)
+
+    def test_v1_database_reopens_with_its_snapshot(self) -> None:
+        workbench = self.open()
+        try:
+            response = workbench.snapshot_response()
+        finally:
+            workbench.close()
+        self.assertEqual(response["workspace_id"], self.workspace_id)
+        self.assertEqual(response["source_status"], "fresh")
+        with self.readonly() as connection:
+            version = connection.execute(
+                "SELECT value FROM meta WHERE key = 'schema_version'"
+            ).fetchone()[0]
+        self.assertEqual(version, "1")
+
+    def test_missing_or_mismatched_metadata_is_rejected(self) -> None:
+        with self.raw() as connection:
+            connection.execute(
+                "DELETE FROM meta WHERE key = 'schema_version'"
+            )
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+        with self.raw() as connection:
+            connection.execute(
+                "INSERT INTO meta(key, value) "
+                "VALUES ('schema_version', '1')"
+            )
+            connection.execute(
+                "UPDATE meta SET value = ? WHERE key = 'workspace_id'",
+                ("0" * 32,),
+            )
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+    def test_missing_database_is_rejected_without_creating_files(
+        self,
+    ) -> None:
+        self.delete_database()
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+        self.assertEqual(list(self.database().parent.iterdir()), [])
+
+    def test_unreadable_state_database_is_rejected(self) -> None:
+        self.delete_database()
+        self.database().write_bytes(b"not a SQLite database\n" * 16)
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+        self.delete_database()
+        with contextlib.closing(
+            sqlite3.connect(self.database())
+        ) as connection:
+            connection.execute("CREATE TABLE other (key TEXT)")
+            connection.commit()
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+
+    def test_missing_required_table_is_rejected_without_recreation(
+        self,
+    ) -> None:
+        with self.raw() as connection:
+            connection.execute("DROP TABLE tasks")
+        before = workspace_files(self.root)
+        reconcile = mock.Mock()
+        with mock.patch.object(state.Workbench, "reconcile", reconcile):
+            with self.assertRaises(ValueError):
+                state.open_workspace(self.root, clock=self.clock)
+        reconcile.assert_not_called()
+        self.assertEqual(workspace_files(self.root), before)
+        with self.readonly() as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        self.assertNotIn("tasks", tables)
+
+    def test_view_in_place_of_required_table_is_rejected(self) -> None:
+        with self.raw() as connection:
+            connection.execute(
+                "ALTER TABLE reading RENAME TO reading_rows"
+            )
+            connection.execute(
+                "CREATE VIEW reading AS "
+                "SELECT paper_id, status, updated_at FROM reading_rows"
+            )
+        before = workspace_files(self.root)
+        with self.assertRaises(ValueError):
+            state.open_workspace(self.root, clock=self.clock)
+        self.assertEqual(workspace_files(self.root), before)
+
+    def test_missing_required_column_is_rejected_without_schema_write(
+        self,
+    ) -> None:
+        with self.raw() as connection:
+            connection.execute("ALTER TABLE reading DROP COLUMN status")
+        before = workspace_files(self.root)
+        reconcile = mock.Mock()
+        with mock.patch.object(state.Workbench, "reconcile", reconcile):
+            with self.assertRaises(ValueError):
+                state.open_workspace(self.root, clock=self.clock)
+        reconcile.assert_not_called()
+        self.assertEqual(workspace_files(self.root), before)
+        with self.readonly() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(reading)")
+            }
+        self.assertNotIn("status", columns)
+
+    def test_startup_sqlite_errors_become_workspace_errors(self) -> None:
+        for name in ("prepare", "reconcile"):
+            with self.subTest(name):
+                with mock.patch.object(
+                    state.Workbench,
+                    name,
+                    side_effect=sqlite3.OperationalError("synthetic"),
+                ):
+                    with self.assertRaises(ValueError) as caught:
+                        state.open_workspace(
+                            self.root, clock=self.clock
+                        )
+                self.assertIsInstance(
+                    caught.exception.__cause__, sqlite3.OperationalError
+                )
+
+    def test_future_version_in_committed_wal_is_rejected(self) -> None:
+        with self.raw() as writer:
+            writer.execute("PRAGMA journal_mode = WAL")
+            writer.execute(
+                "UPDATE meta SET value = '2' "
+                "WHERE key = 'schema_version'"
+            )
+            with self.assertRaises(ValueError):
+                state.open_workspace(self.root, clock=self.clock)
+
+    def test_committed_wal_update_is_visible_to_reopen(self) -> None:
+        with self.raw() as writer:
+            writer.execute("PRAGMA journal_mode = WAL")
+            writer.execute(
+                "UPDATE meta SET value = 'stale' "
+                "WHERE key = 'source_status'"
+            )
+            workbench = state.open_workspace(
+                self.root, clock=self.clock
+            )
+            try:
+                response = workbench.snapshot_response()
+            finally:
+                workbench.close()
+            self.assertEqual(response["source_status"], "stale")
+
+    def test_future_database_without_old_columns_gets_no_schema_write(
+        self,
+    ) -> None:
+        self.delete_database()
+        with contextlib.closing(
+            sqlite3.connect(self.database())
+        ) as connection:
+            connection.execute(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)"
+            )
+            connection.executemany(
+                "INSERT INTO meta(key, value) VALUES (?, ?)",
+                [
+                    ("workspace_id", self.workspace_id),
+                    ("schema_version", "2"),
+                ],
+            )
+            connection.execute(
+                "CREATE TABLE idempotency ("
+                "key TEXT PRIMARY KEY, method TEXT NOT NULL, "
+                "path TEXT NOT NULL, request_sha256 TEXT NOT NULL, "
+                "status_code INTEGER, response_json TEXT, "
+                "created_at TEXT NOT NULL)"
+            )
+            connection.commit()
+
+        before = workspace_files(self.root)
+        with mock.patch.object(
+            state.Workbench,
+            "reconcile",
+            side_effect=AssertionError("reconcile must not run"),
+        ):
+            with self.assertRaises(ValueError):
+                state.open_workspace(self.root, clock=self.clock)
+        self.assertEqual(workspace_files(self.root), before)
+        self.assertLessEqual(
+            {entry.name for entry in self.database().parent.iterdir()},
+            {
+                state.DB_FILE_NAME,
+                state.DB_FILE_NAME + "-wal",
+                state.DB_FILE_NAME + "-shm",
+            },
+        )
+
+        with self.readonly() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(idempotency)"
+                )
+            }
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            journal_mode = connection.execute(
+                "PRAGMA journal_mode"
+            ).fetchone()[0]
+        self.assertFalse({"owner", "task_id", "attempt_id"} & columns)
+        self.assertNotIn("tasks", tables)
+        self.assertEqual(journal_mode, "delete")
+
+    def test_v1_old_idempotency_columns_are_added(self) -> None:
+        with self.raw() as connection:
+            for name in ("owner", "task_id", "attempt_id"):
+                connection.execute(
+                    f"ALTER TABLE idempotency DROP COLUMN {name}"
+                )
+        workbench = self.open()
+        try:
+            self.assertEqual(
+                workbench.snapshot_response()["workspace_id"],
+                self.workspace_id,
+            )
+        finally:
+            workbench.close()
+        with self.readonly() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(idempotency)"
+                )
+            }
+        self.assertTrue({"owner", "task_id", "attempt_id"} <= columns)
+
+    def test_workspace_path_with_uri_characters_reopens(self) -> None:
+        root = self.base / "工作 区 %20 #1"
+        workspace_id = state.init_demo(root, clock=self.clock)
+        workbench = state.open_workspace(root, clock=self.clock)
+        try:
+            self.assertEqual(
+                workbench.snapshot_response()["workspace_id"],
+                workspace_id,
+            )
         finally:
             workbench.close()
 

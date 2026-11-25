@@ -31,6 +31,67 @@ from typing import Any, Callable, Iterator
 
 SCHEMA_VERSION = "1"
 DB_FILE_NAME = "workbench.sqlite3"
+
+# Tables and columns present in every v1 database. The idempotency columns
+# owner, task_id, and attempt_id may be absent in older v1 files and are
+# padded during startup.
+_V1_REQUIRED_SCHEMA = {
+    "meta": frozenset({"key", "value"}),
+    "reading": frozenset({"paper_id", "status", "updated_at"}),
+    "tasks": frozenset(
+        {
+            "id",
+            "kind",
+            "paper_id",
+            "status",
+            "attempt_id",
+            "input_sha256",
+            "input_json",
+            "plan_sha256",
+            "plan_json",
+            "approval_json",
+            "events_json",
+            "effects_json",
+            "handoff_json",
+            "error",
+            "created_at",
+            "updated_at",
+        }
+    ),
+    "intents": frozenset(
+        {
+            "task_id",
+            "attempt_id",
+            "plan_sha256",
+            "source_version",
+            "payload_json",
+            "state",
+            "created_at",
+            "updated_at",
+        }
+    ),
+    "leases": frozenset(
+        {
+            "name",
+            "owner",
+            "attempt_id",
+            "source_version",
+            "acquired_at",
+            "expires_at",
+        }
+    ),
+    "idempotency": frozenset(
+        {
+            "key",
+            "method",
+            "path",
+            "request_sha256",
+            "status_code",
+            "response_json",
+            "created_at",
+        }
+    ),
+}
 PUBLISH_LEASE = "publish"
 DEFAULT_LEASE_TTL_SECONDS = 300.0
 MAX_GENERATED_BYTES = 8 * 1024 * 1024
@@ -425,38 +486,79 @@ class Workbench:
     # ------------------------------------------------------------------
     # Opening and schema
 
-    def prepare(self, *, initialize: bool) -> None:
+    def create(self) -> None:
+        """Create the state database for a newly initialized workspace.
+
+        Only the ``init-demo`` path calls this. The catalog layer created the
+        workspace root exclusively, so an existing database is rejected
+        instead of reused.
+        """
+
         catalog = _catalog()
         state_dir = catalog.validate_dir(self.state_dir)
         self.state_dir = Path(state_dir)
         self.db_path = self.state_dir / DB_FILE_NAME
-        self._ensure_database_file()
-        self._validate_state_files()
+        self._create_database_file()
 
         connection = self._connect()
         try:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = FULL")
-            self._create_schema(connection)
-            with _write_transaction(connection):
-                stored = self._get_meta(connection, "workspace_id")
-                if stored is None:
+            try:
+                connection.execute("PRAGMA journal_mode = WAL")
+                connection.execute("PRAGMA synchronous = FULL")
+                self._create_schema(connection)
+                with _write_transaction(connection):
+                    stored = self._get_meta(connection, "workspace_id")
+                    if stored not in {None, self.workspace_id}:
+                        raise ValueError("workspace mismatch")
                     self._set_meta(
                         connection, "workspace_id", self.workspace_id
                     )
-                elif stored != self.workspace_id:
-                    raise ValueError("workspace mismatch")
-                if initialize:
-                    self._set_meta(connection, "schema_version", SCHEMA_VERSION)
+                    self._set_meta(
+                        connection, "schema_version", SCHEMA_VERSION
+                    )
+            except sqlite3.Error as exc:
+                raise ValueError("state database unavailable") from exc
         finally:
             connection.close()
         self._prepared = True
 
-    def _ensure_database_file(self) -> None:
+    def prepare(self) -> None:
+        """Validate an existing state database and open it for service writes.
+
+        A read-only connection checks the stored workspace identity and schema
+        version before SQLite enables WAL or this process executes any schema
+        or data write. The read-write reopen refuses to create a missing
+        database file and repeats the check before the first startup write.
+        """
+
+        catalog = _catalog()
+        state_dir = catalog.validate_dir(self.state_dir)
+        self.state_dir = Path(state_dir)
+        self.db_path = self.state_dir / DB_FILE_NAME
+
+        connection = self._connect("ro")
+        try:
+            self._verify_existing_state(connection)
+        finally:
+            connection.close()
+
+        connection = self._connect()
+        try:
+            self._verify_existing_state(connection)
+            try:
+                connection.execute("PRAGMA journal_mode = WAL")
+                connection.execute("PRAGMA synchronous = FULL")
+                self._ensure_compatible_columns(connection)
+            except sqlite3.Error as exc:
+                raise ValueError("state database unavailable") from exc
+        finally:
+            connection.close()
+        self._prepared = True
+
+    def _create_database_file(self) -> None:
         path = self.db_path
         if os.path.lexists(path):
-            self._validate_state_file(path)
-            return
+            raise ValueError("state database already exists")
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
         flags |= getattr(os, "O_BINARY", 0)
         try:
@@ -464,6 +566,37 @@ class Workbench:
         except OSError as exc:
             raise ValueError("state database unavailable") from exc
         os.close(descriptor)
+
+    def _verify_existing_state(self, connection: sqlite3.Connection) -> None:
+        try:
+            rows = connection.execute(
+                "SELECT key, value FROM meta "
+                "WHERE key IN ('workspace_id', 'schema_version')"
+            ).fetchall()
+            stored = {row["key"]: row["value"] for row in rows}
+            if stored.get("workspace_id") != self.workspace_id:
+                raise ValueError("workspace mismatch")
+            if stored.get("schema_version") != SCHEMA_VERSION:
+                raise ValueError("unsupported schema version")
+            tables = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            for name, required in _V1_REQUIRED_SCHEMA.items():
+                if name not in tables:
+                    raise ValueError("incomplete schema")
+                columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        f'PRAGMA table_info("{name}")'
+                    )
+                }
+                if not required <= columns:
+                    raise ValueError("incomplete schema")
+        except sqlite3.Error as exc:
+            raise ValueError("state database unavailable") from exc
 
     def _validate_state_files(self) -> None:
         """Reject sidecar aliases before SQLite opens the database.
@@ -496,13 +629,18 @@ class Workbench:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("unsafe state file")
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, mode: str = "rw") -> sqlite3.Connection:
         self._validate_state_files()
-        connection = sqlite3.connect(
-            self.db_path,
-            timeout=10.0,
-            isolation_level=None,
-        )
+        try:
+            uri = self.db_path.as_uri() + "?mode=" + mode
+            connection = sqlite3.connect(
+                uri,
+                uri=True,
+                timeout=10.0,
+                isolation_level=None,
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise ValueError("state database unavailable") from exc
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 10000")
         connection.execute("PRAGMA foreign_keys = ON")
@@ -571,15 +709,21 @@ class Workbench:
             );
             """
         )
-        columns = {
-            row["name"]
-            for row in connection.execute("PRAGMA table_info(idempotency)")
-        }
-        for name in ("owner", "task_id", "attempt_id"):
-            if name not in columns:
-                connection.execute(
-                    f"ALTER TABLE idempotency ADD COLUMN {name} TEXT"
+
+    @staticmethod
+    def _ensure_compatible_columns(connection: sqlite3.Connection) -> None:
+        with _write_transaction(connection):
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(idempotency)"
                 )
+            }
+            for name in ("owner", "task_id", "attempt_id"):
+                if name not in columns:
+                    connection.execute(
+                        f"ALTER TABLE idempotency ADD COLUMN {name} TEXT"
+                    )
 
     def close(self) -> None:
         self._prepared = False
@@ -3126,7 +3270,7 @@ def init_demo(
         clock=clock,
         lease_ttl_seconds=lease_ttl_seconds,
     )
-    workbench.prepare(initialize=True)
+    workbench.create()
     try:
         workbench.refresh()
     finally:
@@ -3150,6 +3294,9 @@ def open_workspace(
         clock=clock,
         lease_ttl_seconds=lease_ttl_seconds,
     )
-    workbench.prepare(initialize=False)
-    workbench.reconcile()
+    try:
+        workbench.prepare()
+        workbench.reconcile()
+    except sqlite3.Error as exc:
+        raise ValueError("state database unavailable") from exc
     return workbench

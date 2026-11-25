@@ -34,6 +34,14 @@ $env:RLA_WORKBENCH_TOKEN = Read-Host '本次服务令牌' -MaskInput
 
 插件清单要求桌面 Obsidian 1.15.1 或更新版本。打开本次工作区的 `vault`，在该隔离 Vault 的社区插件设置里启用 RLA Workbench。通过功能区或命令面板打开工作台，填写服务端口及这次令牌。插件在内存中保留连接信息，应用或插件重启后重新连接。 [插件清单](../obsidian/rla-workbench/manifest.json) · [Obsidian 插件开发文档](https://docs.obsidian.md/Plugins/Getting%20started/Build%20a%20plugin)
 
+## 启动兼容性
+
+只有 `init-demo` 新建 `state/` 中的状态库并建表。`serve` 只重开该命令建立的工作区，先通过只读连接核对库内工作区身份、版本文本 `1` 以及 v1 必需的表和列。核对通过后才启用 WAL、补齐同版本旧列并开始重启对账。主库缺失、元数据表或版本缺失、必需表或列缺失（含以视图代替表）、未知版本、身份不符、库不可读或不是数据库文件时，命令输出固定 `workspace_error`，退出码为 `1`，stdout 为空，并且不执行重启对账、不刷新来源、不监听端口。
+
+重开不执行建表。同版本兼容只允许 `idempotency` 的 `owner`、`task_id` 和 `attempt_id` 三列缺失，并在单个写事务中补齐。
+
+只读连接读取已提交状态，包括尚在 `-wal` 日志中未并入主库的已提交数据。SQLite 可能为这次检查创建或保留 `-wal` 日志和 `-shm` 索引旁文件。RLA 不删除这些旁文件，保全现场时连同主库一起保留。拒绝路径只约束本次启动的应用写入、刷新和监听，不对 SQLite 自身的 WAL 文件行为作额外保证。 [命令行接口](../API.md#p1-隔离文献工作台) · [ADR-0010](adr/0010-isolated-workbench.md) · [SQLite WAL 只读数据库](https://www.sqlite.org/wal.html#read_only_databases)
+
 ## 浏览、确认阅读与刷新
 
 - Dashboard 分别统计唯一论文、可读手写笔记和可用附件。分类成员可重叠。Paper 展示选中记录的书目、导出摘要、索引、分类及文件状态。

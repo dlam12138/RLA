@@ -10,11 +10,13 @@ server instance simulates a process restart over the same synthetic state.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client as http_client
 import json
 import os
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
@@ -827,6 +829,86 @@ class TaskLifecycleTests(HTTPCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(replay, handed)
+
+
+class StartupCompatibilityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory(
+            prefix="rla-http-startup-test-"
+        )
+        self.base = Path(self._temp.name)
+
+    def tearDown(self) -> None:
+        self._temp.cleanup()
+
+    def run_rejected(self, root: Path) -> None:
+        stdout = mock.Mock()
+        stderr = mock.Mock()
+        server = mock.Mock()
+        refresh = mock.Mock()
+        reconcile = mock.Mock()
+        with mock.patch.dict(
+            os.environ, {http.TOKEN_ENV: TOKEN}, clear=False
+        ), mock.patch.object(
+            http, "_write_stdout", stdout
+        ), mock.patch.object(
+            http, "_write_stderr", stderr
+        ), mock.patch.object(
+            http, "create_server", server
+        ), mock.patch.object(
+            state.Workbench, "refresh", refresh
+        ), mock.patch.object(
+            state.Workbench, "reconcile", reconcile
+        ):
+            code = http.main(
+                ["serve", "--workspace", str(root), "--port", "0"]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.call_args.args[0], "workspace_error\n")
+        stdout.assert_not_called()
+        server.assert_not_called()
+        refresh.assert_not_called()
+        reconcile.assert_not_called()
+
+    def test_serve_rejects_future_version_before_refresh_or_listen(
+        self,
+    ) -> None:
+        root = self.base / "future-database"
+        state.init_demo(root)
+        database = root / "state" / state.DB_FILE_NAME
+        with contextlib.closing(
+            sqlite3.connect(database, isolation_level=None)
+        ) as connection:
+            connection.execute(
+                "UPDATE meta SET value = '2' "
+                "WHERE key = 'schema_version'"
+            )
+        before = database.read_bytes()
+        self.run_rejected(root)
+        self.assertEqual(database.read_bytes(), before)
+
+    def test_serve_rejects_incomplete_v1_schema_before_listen(
+        self,
+    ) -> None:
+        mutations = {
+            "missing-table": "DROP TABLE tasks",
+            "missing-column": (
+                "ALTER TABLE reading DROP COLUMN status"
+            ),
+        }
+        for name, statement in mutations.items():
+            with self.subTest(name):
+                root = self.base / name
+                state.init_demo(root)
+                database = root / "state" / state.DB_FILE_NAME
+                with contextlib.closing(
+                    sqlite3.connect(database, isolation_level=None)
+                ) as connection:
+                    connection.execute(statement)
+                before = database.read_bytes()
+                self.run_rejected(root)
+                self.assertEqual(database.read_bytes(), before)
 
 
 class CommandLineTests(unittest.TestCase):
