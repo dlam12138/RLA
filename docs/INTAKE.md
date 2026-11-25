@@ -67,7 +67,16 @@ $rlaPdfRequestKey = [guid]::NewGuid().ToString('N')
 & $rlaRunPython -I -B -m rla intake reconcile --root $rlaIntake --plan $rlaPdfPlanId
 ~~~
 
-确认原文关联的执行记录成功且对账无漂移后，再为 SI 单独预览。
+确认原文关联的执行记录成功且对账无漂移后，建立第一代检查点。使用尚不存在的新目录，并另行保存成功回执和 `checkpoint_sha256`。两代检查点的核验与恢复见[后文](#两代检查点核验与恢复)。
+
+~~~powershell
+$rlaCheckpointOne = Join-Path ([IO.Path]::GetTempPath()) ('rla-p2-checkpoint-1-' + [guid]::NewGuid().ToString('N'))
+$rlaReceiptOne = & $rlaRunPython -I -B -m rla intake checkpoint --root $rlaIntake --output $rlaCheckpointOne
+if ($LASTEXITCODE -ne 0) { throw '第一代检查点生成失败' }
+# 从 $rlaReceiptOne 读取 checkpoint_sha256，赋给 $rlaCheckpointShaOne，并连同回执保存到库外。
+~~~
+
+完成第一代检查点后，再为 SI 单独预览。
 
 ~~~powershell
 & $rlaRunPython -I -B -m rla intake plan --root $rlaIntake link-attachment `
@@ -103,5 +112,104 @@ $rlaRestored = Join-Path ([IO.Path]::GetTempPath()) ('rla-p2-restored-' + [guid]
 & $rlaRunPython -I -B -m rla intake restore --root $rlaRestored --approve $rlaRestoreSha
 & $rlaRunPython -I -B -m rla intake status --root $rlaRestored
 ~~~
+
+### 两代检查点核验与恢复
+
+第一代检查点已在原文关联完成后建立。按“预览并逐项执行”完成 SI 的冻结、批准、执行和对账，确认 SI 执行记录成功且对账无漂移后，建立第二代检查点。第二代使用独立的新目录，并另行保存回执和摘要。
+
+~~~powershell
+$rlaCheckpointTwo = Join-Path ([IO.Path]::GetTempPath()) ('rla-p2-checkpoint-2-' + [guid]::NewGuid().ToString('N'))
+$rlaReceiptTwo = & $rlaRunPython -I -B -m rla intake checkpoint --root $rlaIntake --output $rlaCheckpointTwo
+if ($LASTEXITCODE -ne 0) { throw '第二代检查点生成失败' }
+# 从 $rlaReceiptTwo 读取 checkpoint_sha256，赋给 $rlaCheckpointShaTwo，并连同回执保存到库外。
+~~~
+
+恢复前先核验选定代次。检查点摘要用于核验检查点，恢复计划摘要用于单独批准恢复计划。默认核验第二代。
+
+~~~powershell
+# 第二代核验失败时，人工核验第一代，再把下面两行换成第一代的目录与摘要并重跑本块。
+$rlaSelectedCheckpoint = $rlaCheckpointTwo
+$rlaSelectedCheckpointSha = $rlaCheckpointShaTwo
+& $rlaRunPython -I -B -m rla intake verify-checkpoint --checkpoint $rlaSelectedCheckpoint --checkpoint-sha256 $rlaSelectedCheckpointSha
+if ($LASTEXITCODE -ne 0) { throw '选定代次核验失败。人工核验第一代并替换选定变量后重试' }
+~~~
+
+成功回执的 `status` 为 `verified`，并给出工作区标识、检查点版本、摘要和数量，不含目录位置。把同一检查点复制到另一个可信目录后，用原摘要仍得到相同回执。摘要不符时报告 `checkpoint_changed`，内容、版本或布局不符时报告 `checkpoint_invalid`，两者都以退出码 `3` 结束，不修改检查点，也不创建恢复根。
+
+选定代次通过核验后，为它建立独立的新恢复根并冻结预览。预览返回本次的 `plan_sha256` 和逐项 `review`。
+
+~~~powershell
+$rlaRestoredSelected = Join-Path ([IO.Path]::GetTempPath()) ('rla-p2-restored-selected-' + [guid]::NewGuid().ToString('N'))
+$rlaRestorePreviewJson = & $rlaRunPython -I -B -m rla intake restore-plan --checkpoint $rlaSelectedCheckpoint --checkpoint-sha256 $rlaSelectedCheckpointSha --root $rlaRestoredSelected
+if ($LASTEXITCODE -ne 0) { $rlaRestorePreviewJson; throw '恢复预览失败' }
+$rlaRestorePreview = ($rlaRestorePreviewJson -join "`n") | ConvertFrom-Json
+$rlaRestorePreview | ConvertTo-Json -Depth 20
+$rlaReviewCount = @($rlaRestorePreview.review).Count
+if ($rlaReviewCount -ne $rlaRestorePreview.packages) { throw '预览附件数量不一致' }
+$rlaReviewKeys = 'record_id','revision','relation','role','sha256','source_name','target'
+foreach ($rlaItem in $rlaRestorePreview.review) {
+  $rlaMissing = @($rlaReviewKeys | Where-Object { $null -eq $rlaItem.PSObject.Properties[$_].Value })
+  if ($rlaMissing.Count -ne 0) { throw "预览缺少字段 $($rlaMissing -join ', ')" }
+}
+~~~
+
+只把本次预览返回的 `plan_sha256` 用于当前批准。把它赋给 `$rlaRestorePlanSha`，不要沿用上文或其他计划的 `$rlaRestoreSha`。
+
+~~~powershell
+$rlaRestorePlanSha = $rlaRestorePreview.plan_sha256
+$rlaRestoreResultJson = & $rlaRunPython -I -B -m rla intake restore --root $rlaRestoredSelected --approve $rlaRestorePlanSha
+if ($LASTEXITCODE -ne 0) { $rlaRestoreResultJson; throw '恢复执行失败' }
+$rlaRestoreResult = ($rlaRestoreResultJson -join "`n") | ConvertFrom-Json
+$rlaRestoreResult | ConvertTo-Json -Depth 20
+if ($rlaRestoreResult.status -ne 'complete' -or $rlaRestoreResult.plan_sha256 -ne $rlaRestorePlanSha -or $rlaRestoreResult.paused -ne $true -or $rlaRestoreResult.verification.snapshot -ne 'match' -or $rlaRestoreResult.verification.packages -ne $rlaReviewCount -or $rlaRestoreResult.verification.attachments -ne $rlaReviewCount) { throw '恢复结果与预览不一致' }
+~~~
+
+恢复完成后读取状态。预览的 `plan.snapshot` 是文件描述。按其中的 `path` 从选定检查点读取 `snapshot.json`，用 `sha256` 核对文件。再把快照中的 `active_revisions` 和活动记录数对照状态。
+
+~~~powershell
+$rlaSnapshotPath = Join-Path $rlaSelectedCheckpoint $rlaRestorePreview.plan.snapshot.path
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $rlaSnapshotPath).Hash.ToLowerInvariant() -ne $rlaRestorePreview.plan.snapshot.sha256) { throw '快照摘要不一致' }
+$rlaSnapshot = Get-Content -Raw -LiteralPath $rlaSnapshotPath | ConvertFrom-Json
+$rlaActiveCount = @($rlaSnapshot.active_revisions.PSObject.Properties).Count
+if ($rlaActiveCount -ne $rlaRestorePreview.counts.active_records) { throw '快照活动记录数量不一致' }
+$rlaRestoreStatusJson = & $rlaRunPython -I -B -m rla intake status --root $rlaRestoredSelected
+if ($LASTEXITCODE -ne 0) { throw '恢复库状态读取失败' }
+$rlaRestoreStatus = ($rlaRestoreStatusJson -join "`n") | ConvertFrom-Json
+$rlaRestoreStatus | ConvertTo-Json -Depth 20
+if ($rlaRestoreStatus.paused -ne $true) { throw '恢复库未保持暂停' }
+if (@($rlaRestoreStatus.active_revisions.PSObject.Properties).Count -ne $rlaActiveCount) { throw '恢复库活动记录数量不一致' }
+foreach ($rlaExpected in $rlaSnapshot.active_revisions.PSObject.Properties) {
+  $rlaActual = $rlaRestoreStatus.active_revisions.PSObject.Properties[$rlaExpected.Name]
+  if ($null -eq $rlaActual -or $rlaActual.Value -ne $rlaExpected.Value) { throw "活动修订不一致 $($rlaExpected.Name)" }
+}
+~~~
+
+按本次预览的 `review` 只读回读新根。记录文件核对关系，附件文件核对 SHA-256。
+
+~~~powershell
+foreach ($rlaItem in $rlaRestorePreview.review) {
+  $rlaRecordPath = Join-Path $rlaRestoredSelected "library\records\$($rlaItem.record_id)\r$($rlaItem.revision).json"
+  $rlaRecord = Get-Content -Raw -LiteralPath $rlaRecordPath | ConvertFrom-Json
+  if ($rlaRecord.record_id -ne $rlaItem.record_id -or $rlaRecord.revision -ne $rlaItem.revision) { throw "记录版本不一致 $rlaRecordPath" }
+  $rlaMember = $rlaRecord.attachments | Where-Object {
+    $rlaMemberRelation = if ($null -ne $_.PSObject.Properties['relation']) { $_.relation } else { $_.attachment_id }
+    $rlaMemberRelation -eq $rlaItem.relation
+  }
+  if ($null -eq $rlaMember -or $rlaMember.role -ne $rlaItem.role -or $rlaMember.sha256 -ne $rlaItem.sha256 -or $rlaMember.source_name -ne $rlaItem.source_name -or $rlaMember.bytes -ne $rlaItem.bytes) { throw "记录关系不一致 $($rlaItem.record_id)" }
+  $rlaAttachment = Join-Path $rlaItem.target (Join-Path 'attachment' $rlaItem.source_name)
+  if (-not (Test-Path -LiteralPath $rlaAttachment -PathType Leaf)) { throw "附件缺失 $rlaAttachment" }
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $rlaAttachment).Hash.ToLowerInvariant() -ne $rlaItem.sha256) { throw "附件摘要不一致 $rlaAttachment" }
+}
+~~~
+
+恢复不会自动 `resume`。需要继续处理时显式运行 `resume --root $rlaRestoredSelected`，重新核对候选涉及的来源路径和字节，再创建新计划。
+
+恢复中断或需要复盘时，保留恢复根和证据。完整目标可用原计划摘要重放 `restore`。它会只读核对并复用已有目标。目标状态不明时不要删除或覆盖，保留现场交后续核对。
+
+人工选择第一代时，把 `$rlaSelectedCheckpoint` 和 `$rlaSelectedCheckpointSha` 换成第一代的目录与可信摘要，核验通过后重新执行上面的预览、批准、恢复和回读。第一代恢复后列出两代之间已知的变更缺口，例如第二代中已记录的书目修订、附件关系或候选。按缺口重新扫描、预览和批准。
+
+两代都无法核验或恢复时，保留两代检查点、恢复根、摘要、回执和失败输出。不要删除或改写现场，交由后续核对。
+
+本手册只覆盖显式合成库中由 RLA 管理的书目修订、候选、关系和已关联附件。未链接的 Inbox 原件、手写文件以及批准、请求键、租约和回执等运行权证不在检查点核验或恢复承诺内，继续留在各代工作区和计划记录中。
 
 本机合成验收的范围和证据见实施记录。真实 Zotero 新建、更新和关联、正式 Vault 及同步目标分别需要对应的实测与授权。 [阶段验收](IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选) · [目标验收条件](P0_PLAN.md#剩余依赖与验收条件)

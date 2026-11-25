@@ -100,6 +100,7 @@ python -m rla intake apply --root ROOT --plan ID --request-key KEY
 python -m rla intake reconcile --root ROOT --plan ID
 python -m rla intake status --root ROOT
 python -m rla intake checkpoint --root ROOT --output NEW
+python -m rla intake verify-checkpoint --checkpoint DIR --checkpoint-sha256 SHA256
 python -m rla intake restore-plan --checkpoint DIR --checkpoint-sha256 SHA256 --root NEW
 python -m rla intake restore --root ROOT --approve PLAN_SHA256
 python -m rla intake resume --root ROOT
@@ -110,6 +111,8 @@ python -m rla intake resume --root ROOT
 扫描返回候选标识、书目差异、版本证据、文件指纹和分类匹配。DOI 可传裸标识或 `doi.org` 的 HTTP(S) URL，扫描在本地解析。分类有多个候选时，创建计划需要 `--category` 选定已有分类。预览返回 `plan_id` 和 `plan_sha256`。批准后提交使用调用者保存的请求键。回执丢失时先运行 `reconcile`，再按对账结果决定是否按原键重发。恢复预览预留一个暂停的新库，将检查点 SHA-256、记录和附件数量及新目标计划交给调用者核对。 [合成演练步骤](docs/INTAKE.md)
 
 已标记的 P2 合成库由 `intake` 管理附件写入。直接对其目录调用 `zotero import` 会收到 `reserved_root`。对账通过 JSON `status` 报告实际效果，进程退出成功也可能交付部分效果或漂移的结果。
+
+`verify-checkpoint` 复用恢复流程的同一只读加载器，核对预期摘要、清单与快照结构、目录布局、附件字节和记录关系。它不打开网关、不读取原库，也不创建恢复根。成功文档只含 `status`（`verified`）、`workspace_id`、`checkpoint_schema_version`、`checkpoint_sha256` 和 `counts`，不含目录位置，因此同一检查点在不同副本位置得到相同回执。摘要不符时退出 `3` 并报告 `checkpoint_changed`。内容、版本或布局不符时退出 `3` 并报告 `checkpoint_invalid`。
 
 重复冲突或恢复包状态不明时，stdout 可附带 `status: "failed"`、`error`、`partial` 和 `evidence`。证据限定为冲突书目的标识与修订号，或待检查的生成包名与原因。失败的退出码及 stderr 诊断仍适用。用同一摘要复跑已完成的恢复时，`replayed` 为 `true`，并再次核验文件。
 

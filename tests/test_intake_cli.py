@@ -117,6 +117,15 @@ class FakeRecoveryModule:
         self.checkpoint = mock.Mock(
             return_value={"checkpoint_sha256": SHA_A, "files": 2}
         )
+        self.verify_checkpoint = mock.Mock(
+            return_value={
+                "status": "verified",
+                "workspace_id": "w" * 32,
+                "checkpoint_schema_version": 1,
+                "checkpoint_sha256": SHA_A,
+                "counts": {"records": 1, "attachments": 1},
+            }
+        )
         self.plan_restore = mock.Mock(
             return_value={"plan_sha256": SHA_B, "paused": True}
         )
@@ -126,6 +135,7 @@ class FakeRecoveryModule:
     def module(self):
         return types.SimpleNamespace(
             checkpoint=self.checkpoint,
+            verify_checkpoint=self.verify_checkpoint,
             plan_restore=self.plan_restore,
             restore=self.restore,
             RecoveryError=self.RecoveryError,
@@ -283,6 +293,7 @@ class HelpAndUsageTests(IntakeCliCase):
             "reconcile",
             "status",
             "checkpoint",
+            "verify-checkpoint",
             "restore-plan",
             "restore",
             "resume",
@@ -931,6 +942,84 @@ class RecoveryTests(IntakeCliCase):
         )
         self.assertEqual(result.code, 3)
         self.assertEqual(result.stderr, b"output_exists\n")
+
+    def test_verify_checkpoint_delegates_the_checkpoint_digest(self):
+        recovery = FakeRecoveryModule()
+        checkpoint = self.base / "checkpoint"
+        result = self.run_intake(
+            "verify-checkpoint",
+            "--checkpoint",
+            str(checkpoint),
+            "--checkpoint-sha256",
+            SHA_A,
+            recovery=recovery,
+        )
+        self.assertEqual(result.code, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        recovery.verify_checkpoint.assert_called_once_with(
+            checkpoint, SHA_A
+        )
+        self.assertEqual(
+            result.json(), recovery.verify_checkpoint.return_value
+        )
+
+    def test_verify_checkpoint_rejects_invalid_arguments(self):
+        recovery = FakeRecoveryModule()
+        malformed_digest = self.run_intake(
+            "verify-checkpoint",
+            "--checkpoint",
+            str(self.base / "checkpoint"),
+            "--checkpoint-sha256",
+            "bad",
+            recovery=recovery,
+        )
+        self.assertEqual(malformed_digest.code, 2)
+        self.assertEqual(malformed_digest.stderr, b"usage_error\n")
+
+        relative_path = self.run_intake(
+            "verify-checkpoint",
+            "--checkpoint",
+            "relative-checkpoint",
+            "--checkpoint-sha256",
+            SHA_A,
+            recovery=recovery,
+        )
+        self.assertEqual(relative_path.code, 2)
+        self.assertEqual(relative_path.stderr, b"usage_error\n")
+        recovery.verify_checkpoint.assert_not_called()
+
+    def test_verify_checkpoint_reports_fixed_checkpoint_failures(self):
+        for code in ("checkpoint_changed", "checkpoint_invalid"):
+            with self.subTest(code=code):
+                recovery = FakeRecoveryModule()
+                recovery.verify_checkpoint.side_effect = FakeRecoveryError(
+                    code
+                )
+                result = self.run_intake(
+                    "verify-checkpoint",
+                    "--checkpoint",
+                    str(self.base / "checkpoint"),
+                    "--checkpoint-sha256",
+                    SHA_A,
+                    recovery=recovery,
+                )
+                self.assertEqual(result.code, 3)
+                self.assertEqual(result.stderr, code.encode() + b"\n")
+                self.assertEqual(result.stdout, b"")
+
+    def test_verify_checkpoint_output_failure_is_exit_four(self):
+        recovery = FakeRecoveryModule()
+        result = self.run_intake(
+            "verify-checkpoint",
+            "--checkpoint",
+            str(self.base / "checkpoint"),
+            "--checkpoint-sha256",
+            SHA_A,
+            recovery=recovery,
+            stdout_error=True,
+        )
+        self.assertEqual(result.code, 4)
+        self.assertEqual(result.stderr, b"output_error\n")
 
     def test_restore_plan_delegates_the_checkpoint_digest_and_new_root(self):
         recovery = FakeRecoveryModule()

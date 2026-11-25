@@ -954,7 +954,7 @@ def _normalize_manifest(
         if record_id is not None:
             _text(record_id, code, limit=MAX_ID_CHARS)
         reason = item.get("reason")
-        if reason not in _EVIDENCE_REASONS:
+        if not isinstance(reason, str) or reason not in _EVIDENCE_REASONS:
             raise RecoveryError(code)
         evidence.append(
             {
@@ -1129,6 +1129,38 @@ def _load_checkpoint(
         counts=snapshot.counts,
         evidence=snapshot.evidence,
     )
+
+
+# ---------------------------------------------------------------------------
+# Checkpoint verification
+# ---------------------------------------------------------------------------
+
+
+def verify_checkpoint(
+    checkpoint: object, checkpoint_sha256: str
+) -> dict:
+    """Verify one existing checkpoint without opening a gateway.
+
+    Verification is the same read-only ``_load_checkpoint`` path used by
+    ``plan_restore`` and ``restore``: the expected manifest digest, the v1
+    manifest and snapshot shapes, the exact directory layout, every payload
+    byte count and SHA-256, the workspace identity, the derived counts and
+    evidence, and the logical record/relation/payload mapping are all
+    rechecked. Nothing is reserved, created, written or restored, and the
+    source library is never opened.
+
+    The receipt deliberately contains no checkpoint path, so verifying a
+    copied checkpoint with the same bytes returns the same document.
+    """
+
+    loaded = _load_checkpoint(checkpoint, checkpoint_sha256)
+    return {
+        "status": "verified",
+        "workspace_id": loaded.manifest["workspace_id"],
+        "checkpoint_schema_version": loaded.manifest["schema_version"],
+        "checkpoint_sha256": loaded.sha256,
+        "counts": dict(loaded.counts),
+    }
 
 
 # ---------------------------------------------------------------------------

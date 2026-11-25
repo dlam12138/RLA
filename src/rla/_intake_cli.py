@@ -460,6 +460,18 @@ def _run_checkpoint(args: argparse.Namespace) -> int:
     return _deliver(result)
 
 
+def _run_verify_checkpoint(args: argparse.Namespace) -> int:
+    checkpoint = _usage_path(args.checkpoint)
+    checkpoint_sha256 = _sha256(args.checkpoint_sha256)
+
+    module = _recovery_module()
+    try:
+        result = module.verify_checkpoint(checkpoint, checkpoint_sha256)
+    except module.RecoveryError as exc:
+        return _domain_failure(exc, "recovery_error")
+    return _deliver(result)
+
+
 def _run_restore_plan(args: argparse.Namespace) -> int:
     checkpoint = _usage_path(args.checkpoint)
     checkpoint_sha256 = _sha256(args.checkpoint_sha256)
@@ -689,6 +701,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="new checkpoint directory (absolute path)",
     )
 
+    verify_checkpoint = commands.add_parser(
+        "verify-checkpoint",
+        help="read-only verify a portable checkpoint",
+        allow_abbrev=False,
+        color=False,
+    )
+    verify_checkpoint.add_argument(
+        "--checkpoint",
+        required=True,
+        help="existing checkpoint directory (absolute path)",
+    )
+    verify_checkpoint.add_argument(
+        "--checkpoint-sha256",
+        required=True,
+        help="expected checkpoint manifest SHA-256",
+    )
+
     restore_plan = commands.add_parser(
         "restore-plan",
         help="stage a paused restore plan in a new root",
@@ -742,6 +771,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "reconcile": _run_reconcile,
     "status": _run_status,
     "checkpoint": _run_checkpoint,
+    "verify-checkpoint": _run_verify_checkpoint,
     "restore-plan": _run_restore_plan,
     "restore": _run_restore,
     "resume": _run_resume,

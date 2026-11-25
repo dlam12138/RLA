@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev12` 增加 `intake verify-checkpoint`，用恢复流程的同一只读加载器核对选定检查点的摘要、清单、快照、目录布局、附件字节和逻辑关系。回执不含目录位置，入口不打开网关，也不创建恢复根。`docs/INTAKE.md` 同时给出两代检查点核验与恢复的操作手册。 [导入用法](docs/INTAKE.md#两代检查点核验与恢复) · [命令接口](API.md#p2-可恢复导入)
 - `0.0.0.dev11` 提供 Zotero 插件结果适配，核对选定译件的回执及字节指纹，并从同一条目的前后快照交付元数据差异和 CSL 投影。 [用法](docs/ZOTERO_PLUGIN_RESULTS.md)
 - P3 Windows PDF 工程脚本支持带 PDF 摘要的显式双栏版面清单，按物理页定位交付文本区间并保留未通过核对的页面。 [用法](CONTRIBUTING.md#p3-显式双栏版面)
 - `0.0.0.dev9` 增加 `research-review`，只读核对选定论文、页文本、旁证与裁定，保留科研关系、领域证据、来源分歧与页缺口，并支持重建核验报告。 [用法](docs/RESEARCH_REVIEW.md) · [ADR-0013](docs/adr/0013-offline-research-review.md)

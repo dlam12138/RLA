@@ -1137,6 +1137,108 @@ class RecoveryContractTests(unittest.TestCase):
         _replace_bytes(traversal / "manifest.json", payload)
         rejected(traversal, _digest(payload), "checkpoint_invalid")
 
+    # -- checkpoint verification ----------------------------------------
+
+    def test_verify_checkpoint_matches_generated_and_copied_bytes(self):
+        checked = self._checkpoint()
+        root = self.base / "checkpoints" / "checkpoint-1"
+        before = _tree_signature(root)
+        COUNTERS.clear()
+
+        receipt = _recovery.verify_checkpoint(
+            root, checked["checkpoint_sha256"]
+        )
+        self.assertEqual(
+            set(receipt),
+            {
+                "status",
+                "workspace_id",
+                "checkpoint_schema_version",
+                "checkpoint_sha256",
+                "counts",
+            },
+        )
+        self.assertEqual(receipt["status"], "verified")
+        self.assertEqual(receipt["workspace_id"], "e" * 32)
+        self.assertEqual(receipt["checkpoint_schema_version"], 1)
+        self.assertEqual(
+            receipt["checkpoint_sha256"], checked["checkpoint_sha256"]
+        )
+        self.assertEqual(receipt["counts"], self.expected_counts)
+        self.assertNotIn(str(root), json.dumps(receipt))
+        self.assertEqual(_tree_signature(root), before)
+        self.assertFalse(COUNTERS.get("gateway_open"))
+        self.assertNotIn("export", COUNTERS)
+        self.assertNotIn("init", COUNTERS)
+
+        copied = self.base / "verify-copies" / "checkpoint-1"
+        os.makedirs(copied.parent)
+        shutil.copytree(root, copied)
+        self.assertEqual(
+            _recovery.verify_checkpoint(
+                copied, checked["checkpoint_sha256"]
+            ),
+            receipt,
+        )
+        self.assertEqual(_tree_signature(copied), before)
+        self.assertEqual(_tree_signature(self.source), self.source_signature)
+
+    def test_verify_checkpoint_refuses_changed_digest_and_corruption(self):
+        checked = self._checkpoint()
+        root = self.base / "checkpoints" / "checkpoint-1"
+        good_sha = checked["checkpoint_sha256"]
+
+        def copied(name):
+            target = self.base / "verify-copies" / name
+            os.makedirs(target.parent, exist_ok=True)
+            shutil.copytree(root, target)
+            return target
+
+        def rejected(path, approved, code):
+            before = _tree_signature(path)
+            with self.assertRaises(_recovery.RecoveryError) as caught:
+                _recovery.verify_checkpoint(path, approved)
+            self.assertEqual(caught.exception.code, code)
+            self.assertFalse(caught.exception.partial)
+            self.assertEqual(_tree_signature(path), before)
+
+        rejected(root, "0" * 64, "checkpoint_changed")
+
+        tampered = copied("payload")
+        manifest = json.loads((tampered / "manifest.json").read_bytes())
+        entry = next(
+            item
+            for item in manifest["files"]
+            if item["path"] != "snapshot.json"
+        )
+        payload_path = tampered / entry["path"]
+        data = bytearray(payload_path.read_bytes())
+        data[0] = ord("Z") if data[0] != ord("Z") else ord("Q")
+        _replace_bytes(payload_path, bytes(data))
+        rejected(tampered, good_sha, "checkpoint_invalid")
+
+        future = copied("future-schema")
+        manifest = json.loads((future / "manifest.json").read_bytes())
+        manifest["schema_version"] = 2
+        _replace_bytes(future / "manifest.json", _canonical(manifest))
+        rejected(
+            future,
+            _digest(_canonical(manifest)),
+            "checkpoint_invalid",
+        )
+
+        bad_reason = copied("bad-reason")
+        manifest = json.loads((bad_reason / "manifest.json").read_bytes())
+        manifest["candidate_evidence"][0]["reason"] = []
+        _replace_bytes(bad_reason / "manifest.json", _canonical(manifest))
+        rejected(
+            bad_reason,
+            _digest(_canonical(manifest)),
+            "checkpoint_invalid",
+        )
+
+        self.assertEqual(_tree_signature(self.source), self.source_signature)
+
     # -- plan -----------------------------------------------------------
 
     def test_plan_writes_only_paused_staging_and_review_material(self):
