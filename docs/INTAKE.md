@@ -210,6 +210,66 @@ foreach ($rlaItem in $rlaRestorePreview.review) {
 
 两代都无法核验或恢复时，保留两代检查点、恢复根、摘要、回执和失败输出。不要删除或改写现场，交由后续核对。
 
+### 单次检查点触发与重试
+
+`checkpoint-trigger` 供外部调度方在自有报时下逐次调用，不创建服务、循环或定时器。`init` 先复用 `verify_checkpoint` 核验选定检查点，再排他新建控制目录、`binding.json` 和 `trigger.sqlite3`，是该账本唯一的创建入口。`binding.json` 保存控制目录与检查点的绝对路径、清单摘要、`workspace_id`、触发器标识和绑定版本。SQLite 的 `meta` 只保存账本类型、版本及绑定文件的 SHA-256。已存在的控制目录保持原字节，需要换绑另一份检查点时使用新的控制目录。控制目录必须位于检查点之外，也不能位于 P1/P2 合成工作区等保留位置。重开时先核对控制目录、保留位置和绑定文件，再打开既有普通主库，搬动后的控制目录固定拒绝。
+
+下例在 PowerShell 7.6 实测。先初始化一次控制目录，再在该目录上逐次触发。解析回执使用 `ConvertFrom-Json -DateKind String`，保留 `slot` 的原 UTC 文本。
+
+~~~powershell
+$rlaTrigger = Join-Path ([IO.Path]::GetTempPath()) ('rla-p2-trigger-' + [guid]::NewGuid().ToString('N'))
+& $rlaRunPython -I -B -m rla intake checkpoint-trigger init --state $rlaTrigger `
+  --checkpoint $rlaSelectedCheckpoint --checkpoint-sha256 $rlaSelectedCheckpointSha
+if ($LASTEXITCODE -ne 0) { throw '触发器初始化失败' }
+~~~
+
+在同一控制目录下，每次运行本块取当前 UTC 整秒时刻。要取回某次回执，使用该次调用的原时刻和重试参数重发。
+
+~~~powershell
+$rlaTriggerSlot = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", [Globalization.CultureInfo]::InvariantCulture)
+$rlaTickJson = & $rlaRunPython -I -B -m rla intake checkpoint-trigger tick --state $rlaTrigger --slot $rlaTriggerSlot
+$rlaTickCode = $LASTEXITCODE
+if ($rlaTickJson) {
+    $rlaTickJson -join "`n" | ConvertFrom-Json -DateKind String | ConvertTo-Json -Depth 20
+}
+~~~
+
+每次 `tick` 只处理一个显式 UTC 整秒时刻，并在一个 `BEGIN IMMEDIATE` 事务内完成判断与至多一次检查点读取。结果按 `status` 区分。
+
+| 状态 | 退出码 | 含义 |
+| --- | --- | --- |
+| `verified` | `0` | 检查点通过只读核验，回执已保存。 |
+| `not_due` | `0` | 该时刻尚未到期，不读取检查点，也不入账。 |
+| `obsolete` | `0` | 该时刻早于最新已提交时刻且未处理过，不读取检查点，也不入账。 |
+| `failed` | `3` | 固定报告 `checkpoint_changed` 或 `checkpoint_invalid`，失败回执已保存并暂停触发器。 |
+| `paused` | `1` | 触发器中存在未解除的失败，新的到期时刻不读取检查点，也不入账。 |
+| `busy` | `1` | 有界锁等待超时，数据库未变更，可按原命令安全重发。 |
+
+同一控制目录以 `(slot, retry-of)` 为唯一键。已提交的请求按原回执字节和原退出码重放，不重新读取检查点，即使触发器已暂停或已进入下一时刻。每个请求键至多提交一份回执。提交前中止的调用没有该键的回执，按原命令重发时可以再次核验检查点。已提交的键不会再次核验。首次尝试使用固定空 `retry-of`，不要为新的时刻自行填写该参数。
+
+失败后先核对失败回执的 `status`、`diagnostic`、`slot`、`attempt` 和退出码，确认检查点字节或清单变化的原因已经处理。只有已经取得并交付的失败回执才可作为重试依据。把 `--retry-of` 设为该回执中的 `receipt_sha256` 后才会重试。不要手工重算摘要。成功的重试解除暂停，失败的重试追加新尝试和新摘要。已用过的摘要只重放对应尝试，不能再次触发执行。其他摘要、错误时刻或没有失败记录的重试请求以固定代码拒绝，且不读取检查点。
+
+~~~powershell
+$rlaTickText = $rlaTickJson -join "`n"
+if ($rlaTickCode -ne 3 -or -not $rlaTickText) {
+    throw '没有已交付的失败回执'
+}
+$rlaTickReceipt = $rlaTickText | ConvertFrom-Json -DateKind String
+if ($rlaTickReceipt.status -ne 'failed' -or -not $rlaTickReceipt.receipt_sha256) {
+    throw '没有已交付的失败回执'
+}
+$rlaTickReceipt | Select-Object status, diagnostic, slot, attempt, receipt_sha256
+~~~
+
+核对诊断并修复检查点后，在同一个 PowerShell 会话中单独运行重试。
+
+~~~powershell
+& $rlaRunPython -I -B -m rla intake checkpoint-trigger tick --state $rlaTrigger `
+  --slot $rlaTickReceipt.slot --retry-of $rlaTickReceipt.receipt_sha256
+~~~
+
+成功、失败、`not_due`、`obsolete`、`paused` 和 `busy` 结果都以规范 JSON 写入 stdout。成功和失败回执都含 `trigger_id`、`slot`、`attempt`、`checkpoint_sha256`、`status` 和 `receipt_sha256`，另带核验结果或固定诊断。回执先提交后输出。固定检查点失败以 `failed` 回执写入 stdout 并退出 `3`。其他固定拒绝只把代码写入 stderr，stdout 为空。若 `tick` 在提交后无法写出结果而退出 `4`，回执已经保存。重发同一命令即可取回原回执，不要更换时刻或摘要。状态异常、回执损坏或账本无法读取时按固定代码失败，不自动修复、覆盖或删除账本。
+
 本手册只覆盖显式合成库中由 RLA 管理的书目修订、候选、关系和已关联附件。未链接的 Inbox 原件、手写文件以及批准、请求键、租约和回执等运行权证不在检查点核验或恢复承诺内，继续留在各代工作区和计划记录中。
 
 本机合成验收的范围和证据见实施记录。真实 Zotero 新建、更新和关联、正式 Vault 及同步目标分别需要对应的实测与授权。 [阶段验收](IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选) · [目标验收条件](P0_PLAN.md#剩余依赖与验收条件)

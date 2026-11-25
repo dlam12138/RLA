@@ -90,6 +90,12 @@ def _recovery_module():
     return _intake_recovery
 
 
+def _trigger_module():
+    from . import _checkpoint_trigger
+
+    return _checkpoint_trigger
+
+
 def _json_bytes(value: Any) -> bytes:
     # Escape non-ASCII, control, and surrogate code points so a title, DOI, or
     # path cannot write terminal control bytes through stdout.
@@ -120,6 +126,22 @@ def _deliver(value: Any, status_code: int = 0) -> int:
     if not _write_document(value):
         return 4
     return status_code
+
+
+def _deliver_payload(result: Any) -> int:
+    """Deliver one already canonical trigger document unchanged."""
+
+    payload = getattr(result, "payload", None)
+    exit_code = getattr(result, "exit_code", None)
+    if not isinstance(payload, bytes) or type(exit_code) is not int:
+        _write_stderr("output_error\n")
+        return 4
+    try:
+        _write_stdout(payload)
+    except (OSError, ValueError):
+        _write_stderr("output_error\n")
+        return 4
+    return exit_code
 
 
 def _fixed_failure(code: str, status_code: int = 3) -> int:
@@ -472,6 +494,31 @@ def _run_verify_checkpoint(args: argparse.Namespace) -> int:
     return _deliver(result)
 
 
+def _run_checkpoint_trigger(args: argparse.Namespace) -> int:
+    state = _usage_path(args.state)
+    module = _trigger_module()
+    try:
+        if args.trigger_action == "init":
+            result = module.init_trigger(
+                state,
+                _usage_path(args.checkpoint),
+                _sha256(args.checkpoint_sha256),
+            )
+        else:
+            retry_of = (
+                None if args.retry_of is None else _sha256(args.retry_of)
+            )
+            result = module.tick(state, args.slot, retry_of)
+    except module.TriggerError as exc:
+        code = _safe_code(getattr(exc, "code", None), "trigger_error")
+        exit_code = getattr(exc, "exit_code", 3)
+        if exit_code not in {2, 3, 4}:
+            exit_code = 3
+        _write_stderr(f"{code}\n")
+        return exit_code
+    return _deliver_payload(result)
+
+
 def _run_restore_plan(args: argparse.Namespace) -> int:
     checkpoint = _usage_path(args.checkpoint)
     checkpoint_sha256 = _sha256(args.checkpoint_sha256)
@@ -718,6 +765,59 @@ def _build_parser() -> argparse.ArgumentParser:
         help="expected checkpoint manifest SHA-256",
     )
 
+    checkpoint_trigger = commands.add_parser(
+        "checkpoint-trigger",
+        help="run one explicit checkpoint verification trigger",
+        allow_abbrev=False,
+        color=False,
+    )
+    trigger_commands = checkpoint_trigger.add_subparsers(
+        dest="trigger_action",
+        metavar="ACTION",
+        required=True,
+    )
+    trigger_init = trigger_commands.add_parser(
+        "init",
+        help="bind a checkpoint to a new trigger control directory",
+        allow_abbrev=False,
+        color=False,
+    )
+    trigger_init.add_argument(
+        "--state",
+        required=True,
+        help="new trigger control directory (absolute path)",
+    )
+    trigger_init.add_argument(
+        "--checkpoint",
+        required=True,
+        help="existing verified checkpoint directory (absolute path)",
+    )
+    trigger_init.add_argument(
+        "--checkpoint-sha256",
+        required=True,
+        help="expected checkpoint manifest SHA-256",
+    )
+    trigger_tick = trigger_commands.add_parser(
+        "tick",
+        help="process one explicit UTC trigger slot",
+        allow_abbrev=False,
+        color=False,
+    )
+    trigger_tick.add_argument(
+        "--state",
+        required=True,
+        help="existing trigger control directory (absolute path)",
+    )
+    trigger_tick.add_argument(
+        "--slot",
+        required=True,
+        help="UTC slot in YYYY-MM-DDTHH:MM:SSZ form",
+    )
+    trigger_tick.add_argument(
+        "--retry-of",
+        help="failed receipt SHA-256 for the current failed slot",
+    )
+
     restore_plan = commands.add_parser(
         "restore-plan",
         help="stage a paused restore plan in a new root",
@@ -772,6 +872,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "status": _run_status,
     "checkpoint": _run_checkpoint,
     "verify-checkpoint": _run_verify_checkpoint,
+    "checkpoint-trigger": _run_checkpoint_trigger,
     "restore-plan": _run_restore_plan,
     "restore": _run_restore,
     "resume": _run_resume,

@@ -103,6 +103,8 @@ python -m rla intake reconcile --root ROOT --plan ID
 python -m rla intake status --root ROOT
 python -m rla intake checkpoint --root ROOT --output NEW
 python -m rla intake verify-checkpoint --checkpoint DIR --checkpoint-sha256 SHA256
+python -m rla intake checkpoint-trigger init --state NEW --checkpoint DIR --checkpoint-sha256 SHA256
+python -m rla intake checkpoint-trigger tick --state STATE --slot YYYY-MM-DDTHH:MM:SSZ [--retry-of FAILED_RECEIPT_SHA256]
 python -m rla intake restore-plan --checkpoint DIR --checkpoint-sha256 SHA256 --root NEW
 python -m rla intake restore --root ROOT --approve PLAN_SHA256
 python -m rla intake resume --root ROOT
@@ -116,15 +118,21 @@ python -m rla intake resume --root ROOT
 
 `verify-checkpoint` 复用恢复流程的同一只读加载器，核对预期摘要、清单与快照结构、目录布局、附件字节和记录关系。它不打开网关、不读取原库，也不创建恢复根。成功文档只含 `status`（`verified`）、`workspace_id`、`checkpoint_schema_version`、`checkpoint_sha256` 和 `counts`，不含目录位置，因此同一检查点在不同副本位置得到相同回执。摘要不符时退出 `3` 并报告 `checkpoint_changed`。内容、版本或布局不符时退出 `3` 并报告 `checkpoint_invalid`。
 
+`checkpoint-trigger init` 先复用 `verify_checkpoint` 核验指定检查点，再排他新建独立控制目录、`binding.json` 和 `trigger.sqlite3`，是该账本唯一的创建入口。`binding.json` 保存控制目录与检查点的绝对路径、清单 SHA-256、`workspace_id`、触发器标识和绑定版本。SQLite 的 `meta` 只保存账本类型、版本及绑定文件的 SHA-256。控制目录已存在时保留其字节，换绑检查点须使用新的控制目录。重开时先核对控制目录、保留位置、绑定文件和路径隔离，再打开既有普通主库。搬动后的控制目录固定拒绝。缺失、异常、未知版本和链接均按固定代码拒绝。
+
+`checkpoint-trigger tick` 每次只处理一个显式 UTC 整秒时刻。同一控制目录以 `(slot, retry-of)` 为唯一键。已提交请求按原回执字节和原退出码重放，不再读取检查点，即使触发器已暂停或已进入下一时刻。每个请求键至多提交一份回执。提交前中止的调用没有该键的回执，按原命令重发时可以再次核验检查点。已提交的键不会再次核验。未来时刻返回 `not_due`，早于最新已提交时刻的未处理时刻返回 `obsolete`，两者都不入账。新时刻首次执行须已到期且晚于最新提交。对当前失败回执的有效重试会再次核验同一失败时刻。`checkpoint_changed` 或 `checkpoint_invalid` 会在同一个 `BEGIN IMMEDIATE` 事务中写入失败回执并暂停触发器。此后新的到期时刻返回 `paused`，不读取检查点也不入账。只有 `--retry-of` 精确指向当前失败时刻的最新失败回执摘要时才执行重试。重试成功解除暂停，失败追加新尝试和新摘要。已用过的 `--retry-of` 只重放其原尝试，不能作为新的执行凭据。
+
+成功和失败回执都含 `trigger_id`、`slot`、`attempt`、`checkpoint_sha256`、`status`，以及核验结果或固定诊断。`receipt_sha256` 是去除该字段后的规范 JSON 正文（UTF-8、键排序、两空格缩进、ASCII 转义、LF 结尾）的 SHA-256，调用者原样转抄即可。回执先提交后输出。固定检查点失败以 `failed` 回执写入 stdout 并退出 `3`。其他拒绝只把固定代码写入 stderr，stdout 为空。`paused` 和 `busy` 退出 `1`，后者表示有界锁等待超时，可按原命令安全重发。提交后输出失败退出 `4`，此时回执已保存，重发同一命令可取回原回执。该命令不启动服务、循环或定时器，也不打开原库。
+
 重复冲突或恢复包状态不明时，stdout 可附带 `status: "failed"`、`error`、`partial` 和 `evidence`。证据限定为冲突书目的标识与修订号，或待检查的生成包名与原因。失败的退出码及 stderr 诊断仍适用。用同一摘要复跑已完成的恢复时，`replayed` 为 `true`，并再次核验文件。
 
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 交付结果。扫描的候选状态为 `ready`。 |
-| `1` | 扫描已保存候选，状态为 `needs_review`。 |
+| `0` | 交付结果。扫描的候选状态为 `ready`。触发器 `init` 成功及 `verified`、`not_due`、`obsolete` 也返回 `0`。 |
+| `1` | 扫描已保存候选，状态为 `needs_review`。触发器为 `paused` 或 `busy`。 |
 | `2` | 参数用法错误。 |
-| `3` | 输入、计划前置条件或工作区校验失败。扫描也可用此退出码交付 `missing` 候选，需读取 JSON 状态。 |
-| `4` | 输出失败或操作报告部分效果。发生部分效果时，stderr 含 `partial_output_possible`，可用计划号对账。 |
+| `3` | 输入、计划前置条件或工作区校验失败。扫描也可用此退出码交付 `missing` 候选，需读取 JSON 状态。触发器以该码交付存储的失败回执，或拒绝检查点、控制状态及重试前置条件。 |
+| `4` | 输出失败、账本失败或操作报告部分效果。发生部分效果时，stderr 含 `partial_output_possible`，可用计划号对账。 |
 
 ## P3 文献页文本与译文
 
