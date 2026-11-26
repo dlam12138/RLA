@@ -5,7 +5,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 ## 当前状态
 
 - Windows x64 本机离线包包含 dev3 安装包、中文操作说明、SHA-256 清单和 Zotero 合成回放脚本。使用 CPython 3.14.10 可在解压后演练附件预览、导入和结果核对。 [离线 ZIP](dist/rla-0.0.0.dev3-offline-windows-x64.zip) · [交付验收](docs/P0_PLAN.md#dev3-本机离线交付包)
-- P0 首验与 P1 隔离工作台首轮已完成。P1 提供 24 篇合成样本、认证回环服务和 Obsidian 桌面插件，覆盖文献浏览、阅读确认、任务审批和隔离发布。`serve` 重开工作区时先只读核对身份、版本文本 `1` 及 v1 必需表和列，再启用 WAL、补齐旧列并开始服务。 [工作台用法](docs/WORKBENCH.md) · [启动兼容性](docs/WORKBENCH.md#启动兼容性) · [P1 验收](docs/audits/2026-11-23-p1-workbench.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收](docs/P0_PLAN.md)
+- P0 首验与 P1 隔离工作台首轮已完成。P1 提供 24 篇合成样本、认证回环服务和 Obsidian 桌面插件，覆盖文献浏览、阅读确认、任务审批和隔离发布。dev20 增加经批准计划驱动的固定 `synthetic-stdio-v1` 自动审计桥接器；服务端独立核验并排他写入单篇产物，保留原人工结果接口和六表结构。 [工作台用法](docs/WORKBENCH.md) · [桥接器决策](docs/adr/0018-restricted-workbench-bridge.md) · [P1 验收](docs/audits/2026-11-23-p1-workbench.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md) · [P0 验收](docs/P0_PLAN.md)
 - P2 提供离线 PDF 或 DOI 候选、字段清洗和版本敏感的重复提示。RLA 合成库可以逐项演练新建、更新、附件关联及新库恢复，并可在恢复前只读核验检查点。`intake check-compat` 可只读检查 P2 状态库或触发账本的固定 v1 结构、身份和版本；不兼容时业务入口拒绝继续，不自动迁移。调度方可用 `checkpoint-trigger due` 在有限窗口内逐次投递，重启后从同一账本取回回执并跳过漏跑时段。dev18 增加显式多代检查点保留计划与候选逐字节核验，计划不会删除检查点。 [导入操作](docs/INTAKE.md) · [状态兼容性](docs/INTAKE.md#检查状态版本兼容性) · [多代保留手册](docs/CHECKPOINT_RETENTION.md)
 - P3 的 Windows 本机离线首验已通过。选定的页文本可按摘要、选段或全文范围核对，人工译文随页码和出处生成独立产物。Windows 工程脚本可生成页文本，并支持按选定页面的显式双栏版面提取。 [文献页文本与译文](docs/PAPER_TEXT.md) · [离线首验](docs/audits/2026-11-25-p3-paper-text.md) · [PDF 补验入口](CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验)
 - P4 从选定 PDF、页文本和旁证快照核对作者与科研关系，并定位人工标注的催化和 DFT 字段。未核实断言、来源分歧和复杂页缺口随报告交付。 [科研证据核对](docs/RESEARCH_REVIEW.md)
@@ -94,6 +94,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [实施计划](docs/IMPLEMENTATION_PLAN.md) 记录 P0–P5 的阶段交付、依赖和验收条件。
 - [P0 验收记录](docs/P0_PLAN.md) 保存首验范围、实测结果和原始证据索引。
 - [P1 隔离工作台](docs/WORKBENCH.md) 提供合成 Vault、启动方法及任务和发布流程。
+- [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md) 记录 P1 固定 worker 桥接、租约与结果写入边界。
 - [首验合成核对契约](docs/CONTRACT.md)：已审定的合成清单、核对摘要和 Markdown 报告 v1
 - [命令行接口](API.md)：调用、退出码和文件边界
 - [环境与依赖决策](docs/ENVIRONMENT.md)：工程目标、本机证据和验证范围

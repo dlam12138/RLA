@@ -83,9 +83,21 @@ $rlaReplayArgs = @(
 
 ### P1 工作台测试
 
-离线 wheel 验收入口会执行工作台的 Python 用例，包括合成目录、回环协议、任务状态、发布和恢复。插件工件由仓库提供，从项目根用 Node 运行独立测试。 [工作台用法](docs/WORKBENCH.md) · [插件测试](tests/obsidian/workbench.test.cjs)
+离线 wheel 验收入口会执行工作台的 Python 用例，包括合成目录、回环协议、任务状态、发布和恢复。dev20 的定向验证分别运行状态、HTTP、桥接器、端到端、恢复就绪及公共 CLI 回归；下面示例只执行这些目标文件，不启动完整发现集。插件工件由仓库提供，从项目根用 Node 运行独立测试。 [工作台用法](docs/WORKBENCH.md) · [桥接器决策](docs/adr/0018-restricted-workbench-bridge.md) · [插件测试](tests/obsidian/workbench.test.cjs)
 
 ~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+foreach ($testFile in @(
+    'test_workbench_state.py',
+    'test_workbench_http.py',
+    'test_workbench_bridge.py',
+    'test_workbench_bridge_e2e.py',
+    'test_recovery_readiness.py',
+    'test_audit.py'
+)) {
+    & '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p $testFile -v
+    if ($LASTEXITCODE -ne 0) { throw "失败：$testFile" }
+}
 node --check obsidian/rla-workbench/main.js
 node --test tests/obsidian/workbench.test.cjs
 ~~~

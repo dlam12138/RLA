@@ -55,6 +55,18 @@ $env:RLA_WORKBENCH_TOKEN = Read-Host '本次服务令牌' -MaskInput
 
 Paper 审计任务批准并开始后会提供人工交接。展开交接输入，依照 `required_artifact` 和冻结书目准备一份 UTF-8 JSON，保存到当前尝试的工作区相对路径。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <产物路径>` 计算实际文件摘要。在任务页提交摘要，插件同时附上已显示的任务标识、尝试标识和输入摘要。服务独立读取文件并核对摘要和冻结输入中的对应字段。具体 ACP 运行环境需单独选定和验收。 [ACP v1 规范](https://agentclientprotocol.com/protocol/v1/session-setup)
 
+需要本机固定 worker 执行时，选择 **新建自动审计任务**。自动模式写入精确请求 `{ "kind": "paper_audit", "paper_id": "p01", "executor": "synthetic-stdio-v1" }`（将示例论文 ID 换成当前选中项）。随后仍需预览完整计划并批准其摘要；计划绑定执行器、`create-exclusive-v1` 结果策略和规范产物摘要。重新预览或重试会生成新尝试并清除旧批准，必须再次审阅和批准。
+
+批准并开始后，服务为当前尝试建立最长 300 秒的租约。自动交接会显示固定产物路径及租约截止时间；重放交接不会延长租约。保持服务和插件连接后，在任务区复制 **受限本机 worker 命令**。在另一个 PowerShell 窗口输入同一服务令牌并执行复制的命令：
+
+~~~powershell
+$env:RLA_WORKBENCH_TOKEN = Read-Host '本次服务令牌' -MaskInput
+~~~
+
+命令只带端口和已批准绑定，不含令牌、路径或任意命令。`drive-once` 只连 `127.0.0.1`，核对最新任务、冻结输入、批准计划和快照摘要，再启动包内固定 worker。worker 通过一帧有界 JSON-RPC stdio 请求接收所选单篇论文，不接收整库快照、预期产物摘要、目标路径或凭据。Windows worker 受单进程 Job 限制；服务取消、尝试变化、租约到期、失联或 worker 超时会终止进程。
+
+worker 只返回规范产物摘要。服务在同一写事务中重新核对批准、来源、执行意图和租约，独立重建产物，并通过排他创建和稳定读回写入 `results/<task>/<attempt>/paper-audit.json`。即使文件已存在且内容相同，也不会覆盖；写入与终态提交之间发生中断时保留文件并将任务置为 `needs_review`。自动任务拒绝人工四字段结果；人工任务继续使用原四字段结果。重试自动任务时会重新预览并批准新尝试。
+
 写入响应中断时，关闭确认窗口并恢复工作区连接。在 **待核对操作** 中选 **查询回执**，读取当前快照和任务记录。新建任务的同类记录可能来自另一个客户端，只会显示为候选线索。需要确切回执时，选 **使用原键重放**，检查原请求内容后确认 **重放原请求**。服务已处理的请求会返回原回执。插件在同一次 Obsidian 会话中重连同一工作区时保留该请求，退出应用或重新加载插件会清空内存中的请求键。 [回环接口](#回环-json-接口)
 
 ## 工作区布局
@@ -66,7 +78,7 @@ Paper 审计任务批准并开始后会提供人工交接。展开交接输入�
 | `vault/Generated/` | RLA 单一生成者交付的版本化目录 |
 | `state/` | RLA 快照、任务状态与有序事件 |
 | `backups/`、`restores/` | 写入前证据与独立恢复副本 |
-| `results/` | 人工交接预留的产物位置 |
+| `results/` | 人工或自动审计按尝试排他的产物位置 |
 
 工作区和 Vault 各保存一份 `RLA-Workbench.json`。两者记录同一工作区身份。对于服务端输出的 Vault 相对路径，`Generated/`、`Handwritten/` 和 `Assets/` 是插件的导航范围。发布恢复位置和任务效果用工作区相对路径表示。 [架构](../ARCHITECTURE.md#p1-隔离文献工作台)
 
@@ -80,12 +92,12 @@ Paper 审计任务批准并开始后会提供人工交接。展开交接输入�
 | `POST /v1/refresh` | 请求为 `{}`。读取指定合成源并返回同一快照接口。 |
 | `POST /v1/reading-events` | 请求含 `paper_id`、`status`，状态为 `read` 或 `deep_read`。 |
 | `GET /v1/tasks`、`GET /v1/tasks/{id}` | 查询任务列表或单任务，包含输入摘要、执行尝试、计划、批准、事件和已发生的效果。人工审计交接就绪后，`handoff.input` 提供完整冻结输入。 |
-| `POST /v1/tasks` | 请求含 `kind`，为 `publish` 或 `paper_audit`。后者要求 `paper_id`。 |
+| `POST /v1/tasks` | 请求含 `kind`，为 `publish` 或 `paper_audit`。后者要求 `paper_id`；可选 `executor="synthetic-stdio-v1"` 只为自动审计选择固定 worker。省略时沿用人工模式。 |
 | `POST /v1/tasks/{id}/preview` | 请求为 `{}`。冻结当前发布计划，返回变更、冲突和恢复位置。 |
 | `POST /v1/tasks/{id}/approve`、`POST /v1/tasks/{id}/run` | 请求含 `plan_sha256`。前者记录同一冻结计划的批准，后者复核批准后执行。 |
 | `POST /v1/tasks/{id}/retry`、`POST /v1/tasks/{id}/cancel` | 请求为 `{}`。重试开启新尝试，取消返回实际效果。 |
 | `POST /v1/tasks/{id}/handoff` | 请求为 `{}`。提供 Paper 审计的冻结输入和预留产物路径。 |
-| `POST /v1/tasks/{id}/result` | 请求含 `task_id`、`attempt_id`、`input_sha256` 和 `artifact_sha256`。通过本地独立核验后记录结果。 |
+| `POST /v1/tasks/{id}/result` | 人工任务使用兼容的 `task_id`、`attempt_id`、`input_sha256`、`artifact_sha256` 四字段。自动任务只接受绑定 `workspace_id`、计划摘要和 `bridge-success-v1` 摘要或固定错误码的结果。服务按已批准计划选择模式，并独立核验和写入。 |
 
 ## P5 跨存储只读探针
 

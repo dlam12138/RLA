@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev20` 增加 P1 `workbench drive-once`，为显式批准的单篇合成审计启动固定 `synthetic-stdio-v1` worker。桥接器校验输入、快照和计划绑定，监督租约与受限进程；服务独立重建产物并排他写入，人工四字段 `/result` 保持兼容，SQLite 六表结构不变。Obsidian 插件增加自动任务入口和可复制的绑定命令。 [工作台用法](docs/WORKBENCH.md) · [API](API.md#drive-once-固定-worker) · [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md)
 - `0.0.0.dev19` 增加只读 `recovery-readiness report|verify`，按顺序观察显式选定的 P1 工作台、P2 导入库和检查点，并可纳入触发账本、多代保留计划及工作流观测。报告核验可验证的跨组件身份关系，使用独立组件观察语义，不声称共享原子恢复点；命令不恢复、清理、继续队列或写入。同步提供本机路径准入、严格 JSON 证据边界和合成 PowerShell 演练。 [手册](docs/RECOVERY_READINESS.md) · [API](API.md#p5-跨存储恢复就绪检查) · [ADR-0017](docs/adr/0017-offline-recovery-readiness.md)
 - `0.0.0.dev18` 增加 `intake checkpoint-retention plan|verify`，从显式选择单与代次目录生成多代检查点保留建议并支持候选逐字节核验。命令复用恢复只读加载链，限制累计核验代数、文件和逻辑字节；不足保留摘要或存在未解决引用时保留全部代次。该功能只报告 `cleanup_candidate`，不执行清理，也不估算可释放磁盘空间。 [契约与 PowerShell 合成演练](docs/CHECKPOINT_RETENTION.md) · [API](API.md#多代检查点保留计划与核验) · [ADR-0016](docs/adr/0016-offline-checkpoint-retention.md)
 - `0.0.0.dev17` 增加只读 `workflow-observation report|verify`，从显式选择的 14 天台账计算工作流覆盖、指标与人工声明限值，并支持原始报告字节核验。缺日、未结算及未知格不补零；合成演练不替代真实两周观测，也不授权业务写入。 [契约与手册](docs/WORKFLOW_OBSERVATION.md) · [命令接口](API.md#p5-两周工作流观测) · [ADR-0015](docs/adr/0015-offline-workflow-observations.md)
@@ -46,6 +47,7 @@
 
 ### 修复
 
+- dev20 的回环 HTTP 入口在返回不支持的媒体类型前，先读取已通过长度上限的请求体，避免未读请求字节导致客户端看不到固定 `415` 响应。
 - `0.0.0.dev10` 的 `research-review` 识别数值和单位之间的细空格等 Unicode 空格，同一行内按原样核对数值和单位。新报告使用绑定版本 v2，升级后须用新案卷摘要裁定。 [报告重建](docs/RESEARCH_REVIEW.md#报告与重建) · [公开论文补验](docs/audits/2026-11-25-p4-public-paper.md)
 
 ### 状态

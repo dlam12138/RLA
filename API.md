@@ -80,13 +80,44 @@ python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --rec
 ~~~text
 python -m rla workbench init-demo --workspace ROOT
 python -m rla workbench serve --workspace ROOT [--port PORT]
+python -m rla workbench drive-once --port PORT --workspace-id W --task-id T --attempt-id A
+    --input-sha256 I --plan-sha256 P --executor synthetic-stdio-v1 [--timeout-ms MS]
 ~~~
 
 `init-demo` 排他创建含 24 篇合成文献的工作区，也是唯一新建状态库的命令。`serve` 只重开该命令建立的状态库，从环境读取 `RLA_WORKBENCH_TOKEN`，仅绑定 `127.0.0.1`。默认端口为 `18765`，`--port 0` 由系统分配。启动行的 JSON 包含 `host`、`port` 和 `workspace_id`。Obsidian 插件读入同一工作区的 Vault 标记后建立连接。 [工作台用法与接口](docs/WORKBENCH.md)
 
 `serve` 在启用 WAL、执行应用 DDL 或 DML、重启对账、刷新来源和监听之前，通过只读连接核对标记身份、库内版本文本 `1` 以及 v1 必需的表和列。主库缺失、元数据表或版本缺失、必需表或列缺失（含以视图代替表）、未知版本、身份不符及不可读或非数据库文件均以固定 `workspace_error` 拒绝。重开不执行建表，只对缺失的 `idempotency` 兼容列 `owner`、`task_id` 和 `attempt_id` 在单个写事务中补列。只读连接读取已提交状态，包括尚在 `-wal` 日志中未并入主库的已提交数据。SQLite 可能为这次检查创建或保留 `-wal` 日志和 `-shm` 索引旁文件，RLA 不删除它们，保全现场时连同主库一起保留。上述拒绝只约束本次启动的应用写入、刷新和监听。 [SQLite WAL 只读数据库](https://www.sqlite.org/wal.html#read_only_databases)
 
-退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。启动拒绝时 stdout 为空。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
+### `drive-once` 固定 worker
+
+自动审计必须由任务创建请求显式选 `executor="synthetic-stdio-v1"`，经预览和人工批准后再开始。`drive-once` 不创建、预览、批准、开始、重试或取消任务；它只执行当前传入绑定的已批准等待任务。
+
+| 选项 | 约束 |
+| --- | --- |
+| `--port` | 十进制整数，1–65535。 |
+| `--workspace-id`、`--task-id`、`--attempt-id` | 各为 32 位小写十六进制。 |
+| `--input-sha256`、`--plan-sha256` | 各为 64 位小写十六进制。 |
+| `--executor` | 唯一允许值 `synthetic-stdio-v1`。 |
+| `--timeout-ms` | 1000–30000，默认 10000。 |
+
+每个选项最多出现一次，不支持缩写。令牌只从 `RLA_WORKBENCH_TOKEN` 读取；连接固定为 IPv4 `127.0.0.1`，请求使用精确 Host 和 Bearer，不跟随重定向、不读取代理配置。接口没有工作区路径、URL、可执行路径或任意命令参数。插件可复制绑定当前已批准尝试的命令。
+
+桥接器重放交接后另行 GET 当前任务，校验工作区、任务、尝试、输入、批准计划、快照和产物路径，再将五字段绑定与所选单篇论文序列化为一个规范 JSON-RPC stdio 帧。固定 worker 只返回规范产物 SHA-256。服务端按批准模式在 `BEGIN IMMEDIATE` 内再次核验计划、执行意图、来源及租约，从冻结输入重建产物，排他创建 `results/<task>/<attempt>/paper-audit.json` 并稳定读回。自动模式拒绝原四字段人工结果；人工模式仍按原四字段处理。SQLite 表结构不变。
+
+worker 请求上限 64 KiB、stdout/stderr 各 4 KiB、HTTP 响应 4 MiB、HTTP POST 64 KiB。worker 全程受单调时钟时限和服务状态轮询监督，Windows 使用关闭即终止的单进程 Job。回执精确含 `kind`、`executor`、五字段绑定、`status`、`artifact_path`、`artifact_sha256`、`error` 共 11 键。只有 `succeeded` 且绑定、摘要、效果一致时才以规范 JSON + LF 写 stdout。
+
+| 退出码 | 行为 |
+| --- | --- |
+| `0` | 输出已核验的成功回执。 |
+| `1` | 连接、服务、状态、worker、文件或结果不确定；stdout 为空，stderr 为固定单行诊断。 |
+| `2` | 参数或令牌错误；先校验参数，再检查令牌，均发生在连接前。 |
+| `4` | 回执或 `--help` 无法写入 stdout，stderr 为 `output_error`。 |
+
+固定诊断覆盖 `service_unavailable`、`service_denied`、`invalid_response`，绑定不符，`task_cancelled`、`lease_expired`、`invalid_state`，worker 启动、超时、输出、执行、协议、绑定和摘要错误，`artifact_conflict`、`artifact_unverified` 及 `outcome_unknown`。错误响应不带任意 worker 文本或文件路径。服务取消、尝试变化或租约失效优先于并发 worker 故障。结果 POST 回执不确定时，桥接器先 GET 对账，再以原幂等键和完全相同请求字节最多重投一次；仍无法确定时报告 `outcome_unknown`。
+
+写入文件后、SQLite 终态提交前中断会保留文件并标记 `needs_review`。不能仅凭现有文件字节相同就认领。完整操作与隔离边界见 [P1 工作台手册](docs/WORKBENCH.md#审批发布与人工交接) · [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md)。
+
+`init-demo` 和 `serve` 的退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。启动拒绝时 stdout 为空。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
 
 ## P2 可恢复导入
 

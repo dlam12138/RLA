@@ -67,6 +67,19 @@ _ACTIONS_WITH_PLAN = frozenset({"approve", "run"})
 _JSON_CONTENT_TYPES = frozenset(
     {"application/json", "application/json; charset=utf-8"}
 )
+_DRIVE_ONCE_OPTIONS = frozenset(
+    {
+        "--port",
+        "--workspace-id",
+        "--task-id",
+        "--attempt-id",
+        "--input-sha256",
+        "--plan-sha256",
+        "--executor",
+        "--timeout-ms",
+        "--help",
+    }
+)
 
 
 class _RequestError(Exception):
@@ -74,6 +87,12 @@ class _RequestError(Exception):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+def _decimal_integer(value: str) -> int:
+    if not isinstance(value, str) or re.fullmatch(r"[0-9]+", value) is None:
+        raise ValueError("decimal integer required")
+    return int(value)
 
 
 def valid_token(token: Any) -> bool:
@@ -365,16 +384,19 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
                 paper_id, status, request_key=key
             )
         if name == "create_task":
-            if not set(body).issubset({"kind", "paper_id"}):
+            if not set(body).issubset({"kind", "paper_id", "executor"}):
                 raise _RequestError(400, "invalid_request")
             kind = body.get("kind")
             paper_id = body.get("paper_id")
+            executor = body.get("executor")
             if not isinstance(kind, str):
                 raise _RequestError(400, "invalid_request")
             if paper_id is not None and not isinstance(paper_id, str):
                 raise _RequestError(400, "invalid_request")
+            if "executor" in body and not isinstance(executor, str):
+                raise _RequestError(400, "invalid_request")
             return workbench.create_task(
-                kind, paper_id, request_key=key
+                kind, paper_id, executor=executor, request_key=key
             )
         if name == "task_action":
             task_id = route[1]
@@ -408,15 +430,23 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
                 task_id, plan_sha256, request_key=key
             )
         if action == "result":
-            _require_fields(
-                body,
-                {
-                    "task_id",
-                    "attempt_id",
-                    "input_sha256",
-                    "artifact_sha256",
-                },
-            )
+            manual_fields = {
+                "task_id", "attempt_id", "input_sha256", "artifact_sha256"
+            }
+            automatic_fields = {
+                "workspace_id",
+                "task_id",
+                "attempt_id",
+                "input_sha256",
+                "plan_sha256",
+                "mode",
+            }
+            if set(body) not in (
+                manual_fields,
+                automatic_fields | {"artifact_sha256"},
+                automatic_fields | {"error"},
+            ):
+                raise _RequestError(400, "invalid_request")
             for value in body.values():
                 if not isinstance(value, str):
                     raise _RequestError(400, "invalid_request")
@@ -437,12 +467,6 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
             raise _RequestError(400, "invalid_json")
         if length > MAX_BODY_BYTES:
             raise _RequestError(413, "payload_too_large")
-        content_type = self.headers.get("Content-Type")
-        if (
-            content_type is None
-            or content_type.strip().lower() not in _JSON_CONTENT_TYPES
-        ):
-            raise _RequestError(415, "unsupported_media_type")
 
         chunks = []
         remaining = length
@@ -453,6 +477,12 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
             chunks.append(chunk)
             remaining -= len(chunk)
         raw = b"".join(chunks)
+        content_type = self.headers.get("Content-Type")
+        if (
+            content_type is None
+            or content_type.strip().lower() not in _JSON_CONTENT_TYPES
+        ):
+            raise _RequestError(415, "unsupported_media_type")
         try:
             body = _workbench_state.parse_json_object(raw)
         except (UnicodeError, ValueError):
@@ -521,6 +551,43 @@ def _build_parser() -> _FixedArgumentParser:
         default=DEFAULT_PORT,
         help=f"loopback port (default: {DEFAULT_PORT}; 0 selects one)",
     )
+    drive_parser = subcommands.add_parser(
+        "drive-once",
+        help="run one already approved synthetic stdio paper audit",
+        allow_abbrev=False,
+    )
+    drive_parser.add_argument(
+        "--port", required=True, type=_decimal_integer,
+        help="authenticated service port (1–65535)",
+    )
+    drive_parser.add_argument(
+        "--workspace-id", required=True,
+        help="32-character lower-case workspace UUID",
+    )
+    drive_parser.add_argument(
+        "--task-id", required=True,
+        help="32-character lower-case task UUID",
+    )
+    drive_parser.add_argument(
+        "--attempt-id", required=True,
+        help="32-character lower-case attempt UUID",
+    )
+    drive_parser.add_argument(
+        "--input-sha256", required=True,
+        help="64-character lower-case frozen input SHA-256",
+    )
+    drive_parser.add_argument(
+        "--plan-sha256", required=True,
+        help="64-character lower-case approved plan SHA-256",
+    )
+    drive_parser.add_argument(
+        "--executor", required=True, choices=("synthetic-stdio-v1",),
+        help="fixed installed worker",
+    )
+    drive_parser.add_argument(
+        "--timeout-ms", type=_decimal_integer, default=10000,
+        help="worker wall-clock limit in milliseconds (1000–30000; default 10000)",
+    )
     return parser
 
 
@@ -533,6 +600,15 @@ def _print_startup_line(host: str, port: int, workspace_id: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["drive-once"]:
+        seen: set[str] = set()
+        for argument in arguments[1:]:
+            option = argument.partition("=")[0]
+            if option in _DRIVE_ONCE_OPTIONS:
+                if option in seen:
+                    _write_stderr("usage_error\n")
+                    return 2
+                seen.add(option)
     parser = _build_parser()
     try:
         parsed = parser.parse_args(arguments)
@@ -550,6 +626,60 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             _write_stdout(_json_bytes({"workspace_id": workspace_id}) + b"\n")
+        except (OSError, ValueError):
+            _write_stderr("output_error\n")
+            return 4
+        return 0
+
+    if command == "drive-once":
+        if (
+            not 1 <= parsed.port <= 65535
+            or not 1000 <= parsed.timeout_ms <= 30000
+            or re.fullmatch(r"[0-9a-f]{32}", parsed.workspace_id) is None
+            or re.fullmatch(r"[0-9a-f]{32}", parsed.task_id) is None
+            or re.fullmatch(r"[0-9a-f]{32}", parsed.attempt_id) is None
+            or re.fullmatch(r"[0-9a-f]{64}", parsed.input_sha256) is None
+            or re.fullmatch(r"[0-9a-f]{64}", parsed.plan_sha256) is None
+            or parsed.executor != "synthetic-stdio-v1"
+        ):
+            _write_stderr("usage_error\n")
+            return 2
+        token = os.environ.get(TOKEN_ENV)
+        if not valid_token(token):
+            _write_stderr("token_error\n")
+            return 2
+        from . import _workbench_bridge
+
+        try:
+            receipt = _workbench_bridge.drive_once(
+                port=parsed.port,
+                workspace_id=parsed.workspace_id,
+                task_id=parsed.task_id,
+                attempt_id=parsed.attempt_id,
+                input_sha256=parsed.input_sha256,
+                plan_sha256=parsed.plan_sha256,
+                executor=parsed.executor,
+                token=token,
+                timeout_ms=parsed.timeout_ms,
+            )
+        except _workbench_bridge.BridgeError as exc:
+            if exc.code == "usage_error":
+                _write_stderr("usage_error\n")
+                return 2
+            _write_stderr(exc.code + "\n")
+            return 1
+        try:
+            if (
+                receipt.get("status") != "succeeded"
+                or receipt.get("workspace_id") != parsed.workspace_id
+                or receipt.get("task_id") != parsed.task_id
+                or receipt.get("attempt_id") != parsed.attempt_id
+                or receipt.get("input_sha256") != parsed.input_sha256
+                or receipt.get("plan_sha256") != parsed.plan_sha256
+            ):
+                _write_stderr("invalid_response\n")
+                return 1
+            _write_stdout(_workbench_bridge.canonical_json_bytes(receipt) + b"\n")
         except (OSError, ValueError):
             _write_stderr("output_error\n")
             return 4

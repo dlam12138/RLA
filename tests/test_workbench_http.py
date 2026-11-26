@@ -177,7 +177,7 @@ class HTTPCase(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while True:
             status, payload = self.request("GET", "/v1/tasks")
-            self.assertEqual(status, 200)
+            self.assertEqual(status, 200, f"HTTP response body: {payload!r}")
             if len(payload["tasks"]) >= expected:
                 return payload["tasks"]
             if time.monotonic() > deadline:
@@ -829,6 +829,110 @@ class TaskLifecycleTests(HTTPCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(replay, handed)
+
+    def test_automatic_audit_selects_its_result_mode_at_the_http_boundary(self) -> None:
+        status, created = self.request(
+            "POST",
+            "/v1/tasks",
+            body={
+                "kind": "paper_audit",
+                "paper_id": "p01",
+                "executor": state.AUTO_AUDIT_EXECUTOR,
+            },
+            key="auto-audit-create",
+        )
+        self.assertEqual(status, 200, created)
+        self.assertEqual(created["plan"]["executor"], state.AUTO_AUDIT_EXECUTOR)
+        self.assertEqual(
+            created["plan"]["result_policy"],
+            state.AUTO_AUDIT_RESULT_POLICY,
+        )
+
+        previewed_status, previewed = self.request(
+            "POST",
+            f"/v1/tasks/{created['id']}/preview",
+            body={},
+            key="auto-audit-preview",
+        )
+        self.assertEqual(previewed_status, 200, previewed)
+        self.assertEqual(previewed["plan"]["executor"], state.AUTO_AUDIT_EXECUTOR)
+        approved = self.approve(previewed, "auto-audit")
+        status, waiting = self.request(
+            "POST",
+            f"/v1/tasks/{created['id']}/run",
+            body={"plan_sha256": approved["plan_sha256"]},
+            key="auto-audit-run",
+        )
+        self.assertEqual(status, 200, waiting)
+        self.assertEqual(waiting["status"], "waiting_for_acp")
+        self.assertIn("lease_expires_at", waiting["handoff"])
+
+        result_path = f"/v1/tasks/{created['id']}/result"
+        manual_payload = {
+            "task_id": created["id"],
+            "attempt_id": created["attempt_id"],
+            "input_sha256": created["input_sha256"],
+            "artifact_sha256": "a" * 64,
+        }
+        status, rejected = self.request(
+            "POST",
+            result_path,
+            body=manual_payload,
+            key="auto-audit-manual-result",
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(rejected, {"error": "result_mode_mismatch"})
+
+        automatic_payload = {
+            "workspace_id": self.workspace_id,
+            "task_id": created["id"],
+            "attempt_id": created["attempt_id"],
+            "input_sha256": created["input_sha256"],
+            "plan_sha256": created["plan_sha256"],
+            "mode": "bridge-success-v1",
+            "artifact_sha256": created["plan"]["artifact_sha256"],
+        }
+        status, settled = self.request(
+            "POST",
+            result_path,
+            body=automatic_payload,
+            key="auto-audit-result",
+        )
+        self.assertEqual(status, 200, settled)
+        self.assertEqual(settled["status"], "succeeded")
+        artifact_path = (
+            self.root
+            / "results"
+            / created["id"]
+            / created["attempt_id"]
+            / state.AUDIT_FILE_NAME
+        )
+        artifact = state.build_paper_audit_artifact(
+            waiting["handoff"]["input"]["snapshot"],
+            "p01",
+            self.workspace_id,
+        )
+        self.assertEqual(artifact_path.read_bytes(), state.canonical_json_bytes(artifact))
+
+    def test_manual_task_rejects_automatic_result_mode(self) -> None:
+        task = self.create_audit("manual-mode")
+        payload = {
+            "workspace_id": self.workspace_id,
+            "task_id": task["id"],
+            "attempt_id": task["attempt_id"],
+            "input_sha256": task["input_sha256"],
+            "plan_sha256": task["plan_sha256"],
+            "mode": "bridge-failure-v1",
+            "error": "worker_failed",
+        }
+        status, body = self.request(
+            "POST",
+            f"/v1/tasks/{task['id']}/result",
+            body=payload,
+            key="manual-mode-auto-result",
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body, {"error": "result_mode_mismatch"})
 
 
 class StartupCompatibilityTests(unittest.TestCase):

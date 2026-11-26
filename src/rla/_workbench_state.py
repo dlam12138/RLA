@@ -24,10 +24,13 @@ import os
 import re
 import sqlite3
 import stat
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
+
+from ._workbench_worker import build_paper_audit_artifact
 
 SCHEMA_VERSION = "1"
 DB_FILE_NAME = "workbench.sqlite3"
@@ -99,6 +102,19 @@ MAX_AUDIT_BYTES = 1024 * 1024
 AUDIT_FILE_NAME = "paper-audit.json"
 PAPER_AUDIT_KIND = "rla-paper-audit-v1"
 PAPER_AUDIT_ENVELOPE_KIND = "rla-paper-audit-envelope-v1"
+AUTO_AUDIT_EXECUTOR = "synthetic-stdio-v1"
+AUTO_AUDIT_RESULT_POLICY = "create-exclusive-v1"
+AUTO_FAILURE_CODES = frozenset(
+    {
+        "worker_start_failed",
+        "worker_timeout",
+        "worker_output_limit",
+        "worker_failed",
+        "worker_protocol",
+        "worker_binding_mismatch",
+        "worker_digest_mismatch",
+    }
+)
 
 TASK_KINDS = ("publish", "paper_audit")
 READING_STATUSES = ("read", "deep_read")
@@ -250,82 +266,6 @@ def _checked_paper(snapshot: dict, paper_id: str) -> dict | None:
         if isinstance(paper, dict) and paper.get("id") == paper_id:
             return paper
     return None
-
-
-def build_paper_audit_artifact(
-    snapshot: dict, paper_id: str, workspace_id: str
-) -> dict:
-    """Build the deterministic paper audit body for one frozen snapshot.
-
-    The same function is used to describe the expected artifact to the
-    operator and to verify the returned file independently.
-    """
-
-    paper = _checked_paper(snapshot, paper_id)
-    if paper is None:
-        raise ValueError("unknown paper")
-
-    attachments = []
-    missing_roles = set()
-    raw_attachments = paper.get("attachments")
-    if not isinstance(raw_attachments, list):
-        raise ValueError("invalid attachments")
-    for attachment in raw_attachments:
-        if not isinstance(attachment, dict):
-            raise ValueError("invalid attachment")
-        role = attachment.get("role")
-        if not isinstance(role, str):
-            raise ValueError("invalid attachment role")
-        status = attachment.get("status")
-        if status not in ATTACHMENT_STATUSES:
-            raise ValueError("invalid attachment status")
-        attachments.append(
-            {
-                "role": role,
-                "path": attachment.get("path"),
-                "status": status,
-                "sha256": attachment.get("sha256"),
-                "bytes": attachment.get("bytes"),
-            }
-        )
-        if status in MISSING_ATTACHMENT_STATUSES:
-            missing_roles.add(role)
-
-    note = paper.get("note")
-    if note is not None:
-        if not isinstance(note, dict):
-            raise ValueError("invalid note")
-        note = {
-            "path": note.get("path"),
-            "status": note.get("status"),
-            "sha256": note.get("sha256"),
-        }
-
-    categories = paper.get("categories")
-    if not isinstance(categories, list):
-        raise ValueError("invalid categories")
-    provenance = paper.get("provenance")
-    if not isinstance(provenance, dict):
-        raise ValueError("invalid provenance")
-
-    return {
-        "kind": PAPER_AUDIT_KIND,
-        "workspace_id": workspace_id,
-        "snapshot_version": snapshot["version"],
-        "paper_id": paper["id"],
-        "title": paper.get("title"),
-        "authors": paper.get("authors"),
-        "year": paper.get("year"),
-        "doi": paper.get("doi"),
-        "citation_key": paper.get("citation_key"),
-        "type": paper.get("type"),
-        "categories": list(categories),
-        "attachments": attachments,
-        "missing_attachments": sorted(missing_roles),
-        "note": note,
-        "provenance": provenance,
-        "partial": bool(paper.get("partial")),
-    }
 
 
 def _checked_snapshot(value: Any) -> dict:
@@ -593,9 +533,44 @@ class Workbench:
 
         for suffix in ("", "-wal", "-shm", "-journal"):
             path = self.db_path.with_name(self.db_path.name + suffix)
-            if not os.path.lexists(path):
+            info: os.stat_result | None = None
+            for attempt in range(5):
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    # A missing main file is allowed before its exclusive
+                    # creation; SQLite sidecars may disappear on last close.
+                    break
+                except OSError as exc:
+                    retryable_sidecar_race = (
+                        suffix != ""
+                        and os.name == "nt"
+                        and isinstance(exc, PermissionError)
+                        and getattr(exc, "winerror", None) in {5, 32}
+                    )
+                    if not retryable_sidecar_race or attempt == 4:
+                        raise ValueError("state file unavailable") from exc
+                    time.sleep(0.01)
+                else:
+                    if (
+                        suffix != ""
+                        and os.name == "nt"
+                        and info.st_nlink == 0
+                        and attempt < 4
+                    ):
+                        # SQLite can expose an unlinked -shm file during its
+                        # Windows delete-pending window. Check its type and
+                        # reparse status, then re-stat within the same bound.
+                        self._validate_state_file_info(
+                            info, allow_unlinked_sidecar=True
+                        )
+                        info = None
+                        time.sleep(0.01)
+                        continue
+                    break
+            if info is None:
                 continue
-            self._validate_state_file(path)
+            self._validate_state_file_info(info)
 
     @staticmethod
     def _validate_state_file(path: Path) -> None:
@@ -603,13 +578,23 @@ class Workbench:
             info = os.lstat(path)
         except OSError as exc:
             raise ValueError("state file unavailable") from exc
+        Workbench._validate_state_file_info(info)
+
+    @staticmethod
+    def _validate_state_file_info(
+        info: os.stat_result, *, allow_unlinked_sidecar: bool = False
+    ) -> None:
         if stat.S_ISLNK(info.st_mode):
             raise ValueError("unsafe state file")
         if getattr(info, "st_file_attributes", 0) & getattr(
             stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400
         ):
             raise ValueError("unsafe state file")
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("unsafe state file")
+        if info.st_nlink != 1 and not (
+            allow_unlinked_sidecar and info.st_nlink == 0
+        ):
             raise ValueError("unsafe state file")
 
     def _connect(self, mode: str = "rw") -> sqlite3.Connection:
@@ -961,9 +946,14 @@ class Workbench:
         kind: str,
         paper_id: str | None = None,
         *,
+        executor: str | None = None,
         request_key: str | None = None,
     ) -> dict:
         if kind not in TASK_KINDS:
+            raise WorkbenchError("invalid_request", 400)
+        if executor is not None and (
+            kind != "paper_audit" or executor != AUTO_AUDIT_EXECUTOR
+        ):
             raise WorkbenchError("invalid_request", 400)
         if kind == "publish" and paper_id is not None:
             raise WorkbenchError("invalid_request", 400)
@@ -991,7 +981,7 @@ class Workbench:
             if _checked_paper(snapshot, paper_id) is None:
                 raise WorkbenchError("unknown_paper", 400)
             input_json, input_sha256, plan = self._audit_plan(
-                task_id, attempt_id, snapshot, paper_id
+                task_id, attempt_id, snapshot, paper_id, executor=executor
             )
             error = None
             status = "awaiting_approval"
@@ -1085,6 +1075,14 @@ class Workbench:
             if snapshot is None:
                 raise WorkbenchError("no_snapshot", 409)
             input_json = _json_or_none(row["input_json"])
+            current_plan = _json_or_none(row["plan_json"])
+            executor = (
+                current_plan.get("executor")
+                if isinstance(current_plan, dict)
+                else None
+            )
+            if executor is not None and executor != AUTO_AUDIT_EXECUTOR:
+                raise WorkbenchError("invalid_state", 409)
         finally:
             connection.close()
 
@@ -1100,7 +1098,7 @@ class Workbench:
             if _checked_paper(snapshot, paper_id) is None:
                 raise WorkbenchError("unknown_paper", 400)
             input_json, input_sha256, plan = self._audit_plan(
-                task_id, attempt_id, snapshot, paper_id
+                task_id, attempt_id, snapshot, paper_id, executor=executor
             )
             error = None
             status = "awaiting_approval"
@@ -1217,6 +1215,8 @@ class Workbench:
         attempt_id: str,
         snapshot: dict,
         paper_id: str,
+        *,
+        executor: str | None = None,
     ) -> tuple[dict, str, dict]:
         artifact_path = f"results/{task_id}/{attempt_id}/{AUDIT_FILE_NAME}"
         envelope = self._paper_envelope(
@@ -1233,7 +1233,95 @@ class Workbench:
             "artifact_path": artifact_path,
             "artifact_kind": PAPER_AUDIT_KIND,
         }
+        if executor is not None:
+            artifact = build_paper_audit_artifact(
+                snapshot, paper_id, self.workspace_id
+            )
+            plan.update(
+                {
+                    "executor": executor,
+                    "result_policy": AUTO_AUDIT_RESULT_POLICY,
+                    "artifact_sha256": sha256_hex(
+                        canonical_json_bytes(artifact)
+                    ),
+                }
+            )
         return envelope, input_sha256, plan
+
+    def _automatic_audit_artifact(
+        self, row: sqlite3.Row, plan: Any, envelope: Any
+    ) -> tuple[dict, bytes]:
+        expected_fields = {
+            "kind",
+            "task_id",
+            "attempt_id",
+            "paper_id",
+            "snapshot_version",
+            "input_sha256",
+            "artifact_path",
+            "artifact_kind",
+            "executor",
+            "result_policy",
+            "artifact_sha256",
+        }
+        if (
+            row["kind"] != "paper_audit"
+            or not isinstance(plan, dict)
+            or set(plan) != expected_fields
+            or plan.get("executor") != AUTO_AUDIT_EXECUTOR
+            or plan.get("result_policy") != AUTO_AUDIT_RESULT_POLICY
+            or plan.get("kind") != "paper_audit"
+            or plan.get("artifact_kind") != PAPER_AUDIT_KIND
+            or plan.get("task_id") != row["id"]
+            or plan.get("attempt_id") != row["attempt_id"]
+            or plan.get("input_sha256") != row["input_sha256"]
+            or plan.get("artifact_path")
+            != f"results/{row['id']}/{row['attempt_id']}/{AUDIT_FILE_NAME}"
+            or not _is_sha256(plan.get("artifact_sha256"))
+            or sha256_hex(canonical_json_bytes(plan)) != row["plan_sha256"]
+            or not isinstance(envelope, dict)
+            or sha256_hex(canonical_json_bytes(envelope)) != row["input_sha256"]
+            or envelope.get("kind") != PAPER_AUDIT_ENVELOPE_KIND
+            or envelope.get("task_id") != row["id"]
+            or envelope.get("attempt_id") != row["attempt_id"]
+            or envelope.get("workspace_id") != self.workspace_id
+            or envelope.get("paper_id") != plan.get("paper_id")
+            or envelope.get("snapshot_version") != plan.get("snapshot_version")
+            or envelope.get("artifact_path") != plan.get("artifact_path")
+        ):
+            raise WorkbenchError("invalid_state", 409)
+        approval = _json_or_none(row["approval_json"])
+        if (
+            not isinstance(approval, dict)
+            or approval.get("plan_sha256") != row["plan_sha256"]
+            or approval.get("input_sha256") != row["input_sha256"]
+            or approval.get("source_version") != plan.get("snapshot_version")
+        ):
+            raise WorkbenchError("invalid_state", 409)
+        snapshot = envelope.get("snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("version") != plan.get(
+            "snapshot_version"
+        ):
+            raise WorkbenchError("invalid_state", 409)
+        try:
+            _checked_snapshot(snapshot)
+            version_input = {
+                key: value for key, value in snapshot.items() if key != "version"
+            }
+            if sha256_hex(canonical_json_bytes(version_input)) != snapshot["version"]:
+                raise ValueError("snapshot digest mismatch")
+            artifact = build_paper_audit_artifact(
+                snapshot, plan["paper_id"], self.workspace_id
+            )
+            artifact_bytes = canonical_json_bytes(artifact)
+        except (KeyError, TypeError, ValueError):
+            raise WorkbenchError("invalid_state", 409) from None
+        if (
+            len(artifact_bytes) > MAX_AUDIT_BYTES
+            or sha256_hex(artifact_bytes) != plan["artifact_sha256"]
+        ):
+            raise WorkbenchError("invalid_state", 409)
+        return artifact, artifact_bytes
 
     def _paper_envelope(
         self,
@@ -1509,94 +1597,146 @@ class Workbench:
                                 now,
                             )
                 else:
-                    self._reserve_result_directory(task_id, "")
-                    self._reserve_result_directory(task_id, attempt_id)
-                    events = _json_or_none(row["events_json"]) or []
-                    events.append(
-                        {
-                            "type": "run_started",
-                            "at": now,
+                    automatic = "executor" in plan
+                    if automatic and plan.get("executor") != AUTO_AUDIT_EXECUTOR:
+                        raise WorkbenchError("invalid_state", 409)
+                    source_version = plan.get("snapshot_version")
+                    artifact_path = plan.get("artifact_path")
+                    if automatic:
+                        envelope = _json_or_none(row["input_json"])
+                        self._automatic_audit_artifact(row, plan, envelope)
+                        actual = self._actual_snapshot()
+                        target = self.root / "results" / task_id / attempt_id / AUDIT_FILE_NAME
+                        if (
+                            actual is None
+                            or actual.get("version") != source_version
+                        ):
+                            self._mark_needs_review(
+                                connection, row, "stale_plan", now_value
+                            )
+                            outcome = "stale_plan"
+                        elif os.path.lexists(target):
+                            self._mark_auto_artifact_review(
+                                connection,
+                                row,
+                                artifact_path,
+                                "artifact_conflict",
+                                now,
+                            )
+                            outcome = "artifact_conflict"
+                        elif not self._acquire_lease(
+                            connection,
+                            "paper_audit:" + task_id,
+                            attempt_id,
+                            attempt_id,
+                            source_version,
+                            now_value,
+                        ):
+                            outcome = "busy"
+                    if outcome == "started":
+                        self._reserve_result_directory(task_id, "")
+                        self._reserve_result_directory(task_id, attempt_id)
+                        prior_intent = connection.execute(
+                            "SELECT attempt_id FROM intents WHERE task_id = ?",
+                            (task_id,),
+                        ).fetchone()
+                        if automatic and prior_intent is not None and prior_intent["attempt_id"] == attempt_id:
+                            raise WorkbenchError("invalid_state", 409)
+                        events = _json_or_none(row["events_json"]) or []
+                        events.append(
+                            {
+                                "type": "run_started",
+                                "at": now,
+                                "attempt_id": attempt_id,
+                                "plan_sha256": plan_sha256,
+                            }
+                        )
+                        events.append(
+                            {
+                                "type": "handoff_ready",
+                                "at": now,
+                                "attempt_id": attempt_id,
+                                "plan_sha256": plan_sha256,
+                            }
+                        )
+                        intent = {
+                            "kind": "paper_audit",
+                            "task_id": task_id,
                             "attempt_id": attempt_id,
                             "plan_sha256": plan_sha256,
+                            "source_version": source_version,
+                            "artifact_path": artifact_path,
                         }
-                    )
-                    events.append(
-                        {
-                            "type": "handoff_ready",
-                            "at": now,
-                            "attempt_id": attempt_id,
-                            "plan_sha256": plan_sha256,
-                        }
-                    )
-                    intent = {
-                        "kind": "paper_audit",
-                        "task_id": task_id,
-                        "attempt_id": attempt_id,
-                        "plan_sha256": plan_sha256,
-                        "source_version": plan.get("snapshot_version"),
-                        "artifact_path": plan.get("artifact_path"),
-                    }
-                    self._save_intent(
-                        connection,
-                        task_id,
-                        attempt_id,
-                        plan_sha256,
-                        plan.get("snapshot_version"),
-                        intent,
-                        now,
-                    )
-                    connection.execute(
-                        """
-                        UPDATE tasks SET status = 'waiting_for_acp',
-                            events_json = ?, error = NULL, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            canonical_json_bytes(events).decode("utf-8"),
-                            now,
+                        if automatic:
+                            intent.update(
+                                {
+                                    "executor": AUTO_AUDIT_EXECUTOR,
+                                    "result_policy": AUTO_AUDIT_RESULT_POLICY,
+                                    "artifact_sha256": plan["artifact_sha256"],
+                                }
+                            )
+                        self._save_intent(
+                            connection,
                             task_id,
-                        ),
-                    )
-                    current = self._task_row(connection, task_id)
-                    handoff = self._handoff_for(current)
-                    connection.execute(
-                        """
-                        UPDATE tasks SET handoff_json = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            canonical_json_bytes(handoff).decode("utf-8"),
+                            attempt_id,
+                            plan_sha256,
+                            source_version,
+                            intent,
                             now,
+                        )
+                        connection.execute(
+                            """
+                            UPDATE tasks SET status = 'waiting_for_acp',
+                                events_json = ?, error = NULL, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                canonical_json_bytes(events).decode("utf-8"),
+                                now,
+                                task_id,
+                            ),
+                        )
+                        current = self._task_row(connection, task_id)
+                        handoff = self._handoff_for(current, connection)
+                        connection.execute(
+                            """
+                            UPDATE tasks SET handoff_json = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                canonical_json_bytes(handoff).decode("utf-8"),
+                                now,
+                                task_id,
+                            ),
+                        )
+                        self._update_intent_state(
+                            connection, task_id, "handoff", now
+                        )
+                        current = self._task_row(connection, task_id)
+                        task_body = self._task_json(current)
+                        self._bind_request(
+                            connection,
+                            request_key,
                             task_id,
-                        ),
-                    )
-                    self._update_intent_state(
-                        connection, task_id, "handoff", now
-                    )
-                    current = self._task_row(connection, task_id)
-                    task_body = self._task_json(current)
-                    self._bind_request(
-                        connection,
-                        request_key,
-                        task_id,
-                        attempt_id,
-                        now,
-                    )
-                    self._complete_request(
-                        connection,
-                        request_key,
-                        task_id,
-                        attempt_id,
-                        200,
-                        task_body,
-                        now,
-                    )
-                    outcome = "audit_waiting"
+                            attempt_id,
+                            now,
+                        )
+                        self._complete_request(
+                            connection,
+                            request_key,
+                            task_id,
+                            attempt_id,
+                            200,
+                            task_body,
+                            now,
+                        )
+                        outcome = "audit_waiting"
 
                 if outcome in {
                     "stale_plan",
                     "conflicts",
                     "target_changed",
+                    "artifact_conflict",
                 }:
                     self._bind_request(
                         connection,
@@ -1615,7 +1755,12 @@ class Workbench:
         finally:
             connection.close()
 
-        if outcome in {"stale_plan", "conflicts", "target_changed"}:
+        if outcome in {
+            "stale_plan",
+            "conflicts",
+            "target_changed",
+            "artifact_conflict",
+        }:
             raise WorkbenchError(outcome, 409)
         if outcome == "busy":
             raise WorkbenchError("busy", 409)
@@ -2156,7 +2301,11 @@ class Workbench:
             ),
         )
 
-    def _handoff_for(self, row: sqlite3.Row) -> dict:
+    def _handoff_for(
+        self,
+        row: sqlite3.Row,
+        connection: sqlite3.Connection | None = None,
+    ) -> dict:
         plan = _json_or_none(row["plan_json"])
         envelope = _json_or_none(row["input_json"])
         if not isinstance(plan, dict) or not isinstance(envelope, dict):
@@ -2164,7 +2313,7 @@ class Workbench:
         artifact_path = plan.get("artifact_path")
         if not isinstance(artifact_path, str):
             raise WorkbenchError("invalid_state", 409)
-        return {
+        handoff = {
             "task_id": row["id"],
             "attempt_id": row["attempt_id"],
             "input_sha256": row["input_sha256"],
@@ -2172,6 +2321,30 @@ class Workbench:
             "instructions": self._handoff_instructions(plan),
             "input": envelope,
         }
+        if plan.get("executor") == AUTO_AUDIT_EXECUTOR:
+            owns_connection = connection is None
+            if connection is None:
+                connection = self._connect()
+            try:
+                lease = connection.execute(
+                    "SELECT * FROM leases WHERE name = ?",
+                    ("paper_audit:" + row["id"],),
+                ).fetchone()
+                if (
+                    lease is None
+                    or lease["owner"] != row["attempt_id"]
+                    or lease["attempt_id"] != row["attempt_id"]
+                    or lease["source_version"] != plan.get("snapshot_version")
+                    or lease["expires_at"] <= self._now().timestamp()
+                ):
+                    raise WorkbenchError("lease_expired", 409)
+                handoff["lease_expires_at"] = _isoformat(
+                    datetime.fromtimestamp(lease["expires_at"], timezone.utc)
+                )
+            finally:
+                if owns_connection:
+                    connection.close()
+        return handoff
 
     @staticmethod
     def _lease_owned(
@@ -2219,6 +2392,43 @@ class Workbench:
             (error, canonical_json_bytes(events).decode("utf-8"), now, row["id"]),
         )
 
+    def _mark_auto_artifact_review(
+        self,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+        artifact_path: str | None,
+        error: str,
+        now: str,
+    ) -> None:
+        events = _json_or_none(row["events_json"]) or []
+        events.append(
+            {
+                "type": "needs_review",
+                "at": now,
+                "attempt_id": row["attempt_id"],
+                "plan_sha256": row["plan_sha256"],
+                "error": error,
+                "effect_count": 1 if artifact_path is not None else 0,
+            }
+        )
+        connection.execute(
+            """
+            UPDATE tasks SET status = 'needs_review', effects_json = ?,
+                events_json = ?, error = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                canonical_json_bytes(
+                    [] if artifact_path is None else [artifact_path]
+                ).decode("utf-8"),
+                canonical_json_bytes(events).decode("utf-8"),
+                error,
+                now,
+                row["id"],
+            ),
+        )
+        self._update_intent_state(connection, row["id"], "unverified", now)
+
     # ------------------------------------------------------------------
     # Retry, cancel and handoff
 
@@ -2236,6 +2446,14 @@ class Workbench:
             kind = row["kind"]
             paper_id = row["paper_id"]
             previous_input = _json_or_none(row["input_json"])
+            previous_plan = _json_or_none(row["plan_json"])
+            executor = (
+                previous_plan.get("executor")
+                if isinstance(previous_plan, dict)
+                else None
+            )
+            if executor is not None and executor != AUTO_AUDIT_EXECUTOR:
+                raise WorkbenchError("invalid_state", 409)
             if status not in {
                 "failed",
                 "partial",
@@ -2269,7 +2487,11 @@ class Workbench:
             if _checked_paper(snapshot_for_audit, paper_id) is None:
                 raise WorkbenchError("unknown_paper", 400)
             input_json, input_sha256, plan = self._audit_plan(
-                task_id, attempt_id, snapshot_for_audit, paper_id
+                task_id,
+                attempt_id,
+                snapshot_for_audit,
+                paper_id,
+                executor=executor,
             )
             error = None
             status = "awaiting_approval"
@@ -2289,6 +2511,55 @@ class Workbench:
                     # the old attempt. Reject instead of replacing a
                     # concurrent update with a stale plan.
                     raise WorkbenchError("invalid_state", 409)
+                if executor == AUTO_AUDIT_EXECUTOR:
+                    now_value = self._now()
+                    now = _isoformat(now_value)
+                    lease = connection.execute(
+                        "SELECT * FROM leases WHERE name = ?",
+                        ("paper_audit:" + task_id,),
+                    ).fetchone()
+                    if (
+                        lease is not None
+                        and lease["attempt_id"] == current["attempt_id"]
+                        and lease["expires_at"] > now_value.timestamp()
+                    ):
+                        raise WorkbenchError("busy", 409)
+                    previous_target = self.root / "results" / task_id / current["attempt_id"] / AUDIT_FILE_NAME
+                    if os.path.lexists(previous_target):
+                        previous_path = (
+                            previous_plan.get("artifact_path")
+                            if isinstance(previous_plan, dict)
+                            else f"results/{task_id}/{current['attempt_id']}/{AUDIT_FILE_NAME}"
+                        )
+                        self._mark_auto_artifact_review(
+                            connection,
+                            current,
+                            previous_path,
+                            "artifact_unverified",
+                            now,
+                        )
+                        connection.execute(
+                            "DELETE FROM leases WHERE name = ? AND attempt_id = ?",
+                            ("paper_audit:" + task_id, current["attempt_id"]),
+                        )
+                        self._bind_request(
+                            connection,
+                            request_key,
+                            task_id,
+                            current["attempt_id"],
+                            now,
+                        )
+                        body = self._task_json(self._task_row(connection, task_id))
+                        self._complete_request(
+                            connection,
+                            request_key,
+                            task_id,
+                            current["attempt_id"],
+                            200,
+                            body,
+                            now,
+                        )
+                        return body
                 # Freeze any earlier request still bound to this attempt
                 # before the task starts pointing at the new one.
                 self._settle_pending_requests(
@@ -2376,6 +2647,15 @@ class Workbench:
                 raise WorkbenchError("invalid_state", 409)
             plan = _json_or_none(row["plan_json"])
             kind = row["kind"]
+            if isinstance(plan, dict) and "executor" in plan and (
+                plan.get("executor") != AUTO_AUDIT_EXECUTOR
+            ):
+                raise WorkbenchError("invalid_state", 409)
+            automatic = (
+                kind == "paper_audit"
+                and isinstance(plan, dict)
+                and plan.get("executor") == AUTO_AUDIT_EXECUTOR
+            )
             attempt_id = row["attempt_id"]
             plan_sha256 = row["plan_sha256"]
         finally:
@@ -2389,7 +2669,11 @@ class Workbench:
                 )
             else:
                 artifact = plan.get("artifact_path")
-                if self._artifact_present(artifact):
+                if automatic and isinstance(artifact, str) and os.path.lexists(
+                    self.root / "results" / task_id / attempt_id / AUDIT_FILE_NAME
+                ):
+                    effects = [artifact]
+                elif self._artifact_present(artifact):
                     effects = [artifact]
         now = _isoformat(self._now())
         connection = self._connect()
@@ -2407,6 +2691,42 @@ class Workbench:
                     or row["plan_sha256"] != plan_sha256
                 ):
                     raise WorkbenchError("invalid_state", 409)
+                if automatic:
+                    target = self.root / "results" / task_id / attempt_id / AUDIT_FILE_NAME
+                    if os.path.lexists(target):
+                        current_plan = _json_or_none(row["plan_json"])
+                        artifact = (
+                            current_plan.get("artifact_path")
+                            if isinstance(current_plan, dict)
+                            else f"results/{task_id}/{attempt_id}/{AUDIT_FILE_NAME}"
+                        )
+                        self._mark_auto_artifact_review(
+                            connection,
+                            row,
+                            artifact,
+                            "artifact_unverified",
+                            now,
+                        )
+                        connection.execute(
+                            "DELETE FROM leases WHERE name = ? AND attempt_id = ?",
+                            ("paper_audit:" + task_id, attempt_id),
+                        )
+                        self._bind_request(
+                            connection, request_key, task_id, attempt_id, now
+                        )
+                        body = self._task_json(
+                            self._task_row(connection, task_id)
+                        )
+                        self._complete_request(
+                            connection,
+                            request_key,
+                            task_id,
+                            attempt_id,
+                            200,
+                            body,
+                            now,
+                        )
+                        return body
                 self._settle_pending_requests(
                     connection,
                     task_id,
@@ -2468,6 +2788,29 @@ class Workbench:
             row = self._task_row(connection, task_id)
             if row["kind"] != "paper_audit":
                 raise WorkbenchError("invalid_state", 409)
+            plan = _json_or_none(row["plan_json"])
+            if isinstance(plan, dict) and "executor" in plan and (
+                plan.get("executor") != AUTO_AUDIT_EXECUTOR
+            ):
+                raise WorkbenchError("invalid_state", 409)
+            if isinstance(plan, dict) and plan.get("executor") == AUTO_AUDIT_EXECUTOR:
+                if row["status"] != "waiting_for_acp":
+                    raise WorkbenchError("invalid_state", 409)
+                lease = connection.execute(
+                    "SELECT * FROM leases WHERE name = ?",
+                    ("paper_audit:" + task_id,),
+                ).fetchone()
+                now_value = self._now()
+                if (
+                    lease is None
+                    or lease["owner"] != row["attempt_id"]
+                    or lease["attempt_id"] != row["attempt_id"]
+                    or lease["source_version"] != plan.get("snapshot_version")
+                    or lease["expires_at"] <= now_value.timestamp()
+                ):
+                    raise WorkbenchError("lease_expired", 409)
+            elif row["status"] not in {"waiting_for_acp", "needs_review"}:
+                raise WorkbenchError("invalid_state", 409)
             if row["handoff_json"] is None:
                 raise WorkbenchError("invalid_state", 409)
             return self._task_json(row)
@@ -2525,6 +2868,41 @@ class Workbench:
     ) -> dict:
         if not isinstance(payload, dict):
             raise WorkbenchError("invalid_request", 400)
+        connection = self._connect()
+        try:
+            selected_row = self._task_row(connection, task_id)
+            selected_plan = _json_or_none(selected_row["plan_json"])
+        finally:
+            connection.close()
+        if isinstance(selected_plan, dict) and "executor" in selected_plan and (
+            selected_plan.get("executor") != AUTO_AUDIT_EXECUTOR
+        ):
+            raise WorkbenchError("invalid_state", 409)
+        automatic = (
+            isinstance(selected_plan, dict)
+            and selected_plan.get("executor") == AUTO_AUDIT_EXECUTOR
+        )
+        manual_fields = {
+            "task_id", "attempt_id", "input_sha256", "artifact_sha256"
+        }
+        automatic_binding_fields = {
+            "workspace_id",
+            "task_id",
+            "attempt_id",
+            "input_sha256",
+            "plan_sha256",
+            "mode",
+        }
+        if automatic:
+            success_fields = automatic_binding_fields | {"artifact_sha256"}
+            failure_fields = automatic_binding_fields | {"error"}
+            if set(payload) not in (success_fields, failure_fields):
+                raise WorkbenchError("result_mode_mismatch", 409)
+            return self._automatic_result(
+                task_id, payload, request_key=request_key
+            )
+        if set(payload) != manual_fields:
+            raise WorkbenchError("result_mode_mismatch", 409)
         if payload.get("task_id") != task_id:
             raise WorkbenchError("task_mismatch", 409)
         attempt_id = payload.get("attempt_id")
@@ -2603,6 +2981,8 @@ class Workbench:
                 artifact_path,
                 "artifact_invalid",
                 now,
+                input_sha256=input_sha256,
+                plan_sha256=row["plan_sha256"],
                 request_key=request_key,
             )
 
@@ -2613,9 +2993,12 @@ class Workbench:
                 artifact_path,
                 "artifact_mismatch",
                 now,
+                input_sha256=input_sha256,
+                plan_sha256=row["plan_sha256"],
                 request_key=request_key,
             )
 
+        plan_sha256 = row["plan_sha256"]
         connection = self._connect()
         try:
             with _write_transaction(connection):
@@ -2623,6 +3006,17 @@ class Workbench:
                 if (
                     row["attempt_id"] != attempt_id
                     or row["status"] not in {"waiting_for_acp", "needs_review"}
+                    or row["input_sha256"] != input_sha256
+                    or row["plan_sha256"] != plan_sha256
+                ):
+                    raise WorkbenchError("invalid_state", 409)
+                approval = _json_or_none(row["approval_json"])
+                if (
+                    not isinstance(approval, dict)
+                    or approval.get("plan_sha256") != plan_sha256
+                    or approval.get("input_sha256") != input_sha256
+                    or approval.get("source_version")
+                    != plan.get("snapshot_version")
                 ):
                     raise WorkbenchError("invalid_state", 409)
                 events = _json_or_none(row["events_json"]) or []
@@ -2679,6 +3073,286 @@ class Workbench:
             connection.close()
         return body
 
+    def _automatic_result(
+        self,
+        task_id: str,
+        payload: dict,
+        *,
+        request_key: str | None = None,
+    ) -> dict:
+        if payload.get("workspace_id") != self.workspace_id:
+            raise WorkbenchError("workspace_mismatch", 409)
+        if payload.get("task_id") != task_id:
+            raise WorkbenchError("task_mismatch", 409)
+        attempt_id = payload.get("attempt_id")
+        if not _is_hex32(attempt_id):
+            raise WorkbenchError("invalid_request", 400)
+        input_sha256 = payload.get("input_sha256")
+        plan_sha256 = payload.get("plan_sha256")
+        if not _is_sha256(input_sha256) or not _is_sha256(plan_sha256):
+            raise WorkbenchError("invalid_request", 400)
+        mode = payload.get("mode")
+        if mode == "bridge-success-v1":
+            if set(payload) != {
+                "workspace_id",
+                "task_id",
+                "attempt_id",
+                "input_sha256",
+                "plan_sha256",
+                "mode",
+                "artifact_sha256",
+            }:
+                raise WorkbenchError("invalid_request", 400)
+            artifact_sha256 = payload.get("artifact_sha256")
+            if not isinstance(artifact_sha256, str) or re.fullmatch(
+                r"[0-9a-f]{64}", artifact_sha256
+            ) is None:
+                raise WorkbenchError("invalid_request", 400)
+            failure_code = None
+        elif mode == "bridge-failure-v1":
+            if set(payload) != {
+                "workspace_id",
+                "task_id",
+                "attempt_id",
+                "input_sha256",
+                "plan_sha256",
+                "mode",
+                "error",
+            }:
+                raise WorkbenchError("invalid_request", 400)
+            failure_code = payload.get("error")
+            if (
+                not isinstance(failure_code, str)
+                or failure_code not in AUTO_FAILURE_CODES
+            ):
+                raise WorkbenchError("invalid_request", 400)
+            artifact_sha256 = None
+        else:
+            raise WorkbenchError("invalid_request", 400)
+
+        connection = self._connect()
+        try:
+            with _write_transaction(connection):
+                row = self._task_row(connection, task_id)
+                if row["attempt_id"] != attempt_id:
+                    raise WorkbenchError("attempt_mismatch", 409)
+                if row["input_sha256"] != input_sha256:
+                    raise WorkbenchError("input_mismatch", 409)
+                if row["plan_sha256"] != plan_sha256:
+                    raise WorkbenchError("plan_mismatch", 409)
+                if row["kind"] != "paper_audit" or row["status"] != "waiting_for_acp":
+                    raise WorkbenchError("invalid_state", 409)
+                plan = _json_or_none(row["plan_json"])
+                envelope = _json_or_none(row["input_json"])
+                _artifact, artifact_bytes = self._automatic_audit_artifact(
+                    row, plan, envelope
+                )
+                intent = connection.execute(
+                    "SELECT * FROM intents WHERE task_id = ?", (task_id,)
+                ).fetchone()
+                if (
+                    intent is None
+                    or intent["attempt_id"] != attempt_id
+                    or intent["plan_sha256"] != plan_sha256
+                    or intent["source_version"] != plan.get("snapshot_version")
+                    or intent["state"] != "handoff"
+                ):
+                    raise WorkbenchError("invalid_state", 409)
+                intent_payload = _json_or_none(intent["payload_json"])
+                if (
+                    not isinstance(intent_payload, dict)
+                    or intent_payload.get("executor") != AUTO_AUDIT_EXECUTOR
+                    or intent_payload.get("result_policy")
+                    != AUTO_AUDIT_RESULT_POLICY
+                    or intent_payload.get("artifact_sha256")
+                    != plan.get("artifact_sha256")
+                ):
+                    raise WorkbenchError("invalid_state", 409)
+
+                now_value = self._now()
+                now = _isoformat(now_value)
+                lease_name = "paper_audit:" + task_id
+                lease = connection.execute(
+                    "SELECT * FROM leases WHERE name = ?", (lease_name,)
+                ).fetchone()
+                lease_ok = self._lease_owned(
+                    connection, lease_name, attempt_id, now_value
+                )
+                if (
+                    not lease_ok
+                    or lease is None
+                    or lease["source_version"] != plan.get("snapshot_version")
+                ):
+                    raise WorkbenchError("lease_expired", 409)
+
+                artifact_path = plan["artifact_path"]
+                target = (
+                    self.root
+                    / "results"
+                    / task_id
+                    / attempt_id
+                    / AUDIT_FILE_NAME
+                )
+
+                def finish_failure(
+                    code: str,
+                    *,
+                    review_path: str | None = None,
+                ) -> dict:
+                    if review_path is not None or code in {
+                        "artifact_conflict",
+                        "artifact_unverified",
+                    }:
+                        self._mark_auto_artifact_review(
+                            connection, row, review_path, code, now
+                        )
+                    else:
+                        events = _json_or_none(row["events_json"]) or []
+                        events.append(
+                            {
+                                "type": "failed",
+                                "at": now,
+                                "attempt_id": attempt_id,
+                                "plan_sha256": plan_sha256,
+                                "error": code,
+                                "effect_count": 0,
+                            }
+                        )
+                        connection.execute(
+                            """
+                            UPDATE tasks SET status = 'failed', effects_json = '[]',
+                                events_json = ?, error = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                canonical_json_bytes(events).decode("utf-8"),
+                                code,
+                                now,
+                                task_id,
+                            ),
+                        )
+                        self._update_intent_state(
+                            connection, task_id, "failed", now
+                        )
+                    connection.execute(
+                        "DELETE FROM leases WHERE name = ? AND attempt_id = ?",
+                        (lease_name, attempt_id),
+                    )
+                    self._bind_request(
+                        connection, request_key, task_id, attempt_id, now
+                    )
+                    body = self._task_json(self._task_row(connection, task_id))
+                    self._complete_request(
+                        connection,
+                        request_key,
+                        task_id,
+                        attempt_id,
+                        200,
+                        body,
+                        now,
+                    )
+                    return body
+
+                if os.path.lexists(target):
+                    return finish_failure(
+                        "artifact_conflict", review_path=artifact_path
+                    )
+                if failure_code is not None:
+                    return finish_failure(failure_code)
+                if artifact_sha256 != plan.get("artifact_sha256") or sha256_hex(
+                    artifact_bytes
+                ) != plan.get("artifact_sha256"):
+                    return finish_failure("worker_digest_mismatch")
+
+                catalog = _catalog()
+                try:
+                    catalog.validate_dir(target.parent)
+                    catalog.write_new(target, artifact_bytes)
+                except FileExistsError:
+                    return finish_failure(
+                        "artifact_conflict", review_path=artifact_path
+                    )
+                except (OSError, ValueError):
+                    review_path = (
+                        artifact_path if os.path.lexists(target) else None
+                    )
+                    return finish_failure(
+                        "artifact_unverified", review_path=review_path
+                    )
+                try:
+                    observed = catalog.read_file(target, MAX_AUDIT_BYTES)
+                except (OSError, ValueError):
+                    observed = None
+                if observed != artifact_bytes:
+                    return finish_failure(
+                        "artifact_unverified",
+                        review_path=(
+                            artifact_path if os.path.lexists(target) else None
+                        ),
+                    )
+                after_write = self._now()
+                if not self._lease_owned(
+                    connection, lease_name, attempt_id, after_write
+                ):
+                    now = _isoformat(after_write)
+                    return finish_failure(
+                        "lease_expired", review_path=artifact_path
+                    )
+
+                events = _json_or_none(row["events_json"]) or []
+                events.append(
+                    {
+                        "type": "result_verified",
+                        "at": now,
+                        "attempt_id": attempt_id,
+                        "plan_sha256": plan_sha256,
+                    }
+                )
+                events.append(
+                    {
+                        "type": "succeeded",
+                        "at": now,
+                        "attempt_id": attempt_id,
+                        "plan_sha256": plan_sha256,
+                        "error": None,
+                        "effect_count": 1,
+                    }
+                )
+                connection.execute(
+                    """
+                    UPDATE tasks SET status = 'succeeded', effects_json = ?,
+                        events_json = ?, error = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        canonical_json_bytes([artifact_path]).decode("utf-8"),
+                        canonical_json_bytes(events).decode("utf-8"),
+                        now,
+                        task_id,
+                    ),
+                )
+                self._update_intent_state(connection, task_id, "verified", now)
+                connection.execute(
+                    "DELETE FROM leases WHERE name = ? AND attempt_id = ?",
+                    (lease_name, attempt_id),
+                )
+                self._bind_request(
+                    connection, request_key, task_id, attempt_id, now
+                )
+                body = self._task_json(self._task_row(connection, task_id))
+                self._complete_request(
+                    connection,
+                    request_key,
+                    task_id,
+                    attempt_id,
+                    200,
+                    body,
+                    now,
+                )
+                return body
+        finally:
+            connection.close()
+
     def _reject_result(
         self,
         task_id: str,
@@ -2687,13 +3361,31 @@ class Workbench:
         code: str,
         now: str,
         *,
+        input_sha256: str,
+        plan_sha256: str,
         request_key: str | None = None,
     ) -> dict:
         connection = self._connect()
         try:
             with _write_transaction(connection):
                 row = self._task_row(connection, task_id)
-                if row["attempt_id"] != attempt_id:
+                plan = _json_or_none(row["plan_json"])
+                approval = _json_or_none(row["approval_json"])
+                if (
+                    row["kind"] != "paper_audit"
+                    or row["status"] not in {"waiting_for_acp", "needs_review"}
+                    or row["attempt_id"] != attempt_id
+                    or row["input_sha256"] != input_sha256
+                    or row["plan_sha256"] != plan_sha256
+                    or not isinstance(plan, dict)
+                    or "executor" in plan
+                    or plan.get("artifact_path") != artifact_path
+                    or not isinstance(approval, dict)
+                    or approval.get("plan_sha256") != plan_sha256
+                    or approval.get("input_sha256") != input_sha256
+                    or approval.get("source_version")
+                    != plan.get("snapshot_version")
+                ):
                     raise WorkbenchError("invalid_state", 409)
                 events = _json_or_none(row["events_json"]) or []
                 events.append(
@@ -2767,16 +3459,111 @@ class Workbench:
     # ------------------------------------------------------------------
     # Restart reconciliation
 
+    def _reconcile_auto_audit(self, observed: sqlite3.Row) -> None:
+        task_id = observed["id"]
+        attempt_id = observed["attempt_id"]
+        target = self.root / "results" / task_id / attempt_id / AUDIT_FILE_NAME
+        now_value = self._now()
+        now = _isoformat(now_value)
+        connection = self._connect()
+        try:
+            with _write_transaction(connection):
+                current = self._task_row(connection, task_id)
+                if (
+                    current["status"] != "waiting_for_acp"
+                    or current["attempt_id"] != attempt_id
+                    or current["plan_sha256"] != observed["plan_sha256"]
+                ):
+                    return
+                plan = _json_or_none(current["plan_json"])
+                if (
+                    not isinstance(plan, dict)
+                    or plan.get("executor") != AUTO_AUDIT_EXECUTOR
+                    or plan.get("artifact_path")
+                    != f"results/{task_id}/{attempt_id}/{AUDIT_FILE_NAME}"
+                ):
+                    return
+                lease_name = "paper_audit:" + task_id
+                lease = connection.execute(
+                    "SELECT * FROM leases WHERE name = ?", (lease_name,)
+                ).fetchone()
+                if os.path.lexists(target):
+                    self._mark_auto_artifact_review(
+                        connection,
+                        current,
+                        plan["artifact_path"],
+                        "artifact_unverified",
+                        now,
+                    )
+                    connection.execute(
+                        "DELETE FROM leases WHERE name = ?",
+                        (lease_name,),
+                    )
+                elif (
+                    lease is not None
+                    and lease["owner"] == attempt_id
+                    and lease["attempt_id"] == attempt_id
+                    and lease["source_version"] == plan.get("snapshot_version")
+                    and lease["expires_at"] > now_value.timestamp()
+                ):
+                    return
+                else:
+                    events = _json_or_none(current["events_json"]) or []
+                    events.append(
+                        {
+                            "type": "needs_review",
+                            "at": now,
+                            "attempt_id": attempt_id,
+                            "plan_sha256": current["plan_sha256"],
+                            "error": "lease_expired",
+                            "effect_count": 0,
+                        }
+                    )
+                    connection.execute(
+                        """
+                        UPDATE tasks SET status = 'needs_review', effects_json = '[]',
+                            events_json = ?, error = 'lease_expired', updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            canonical_json_bytes(events).decode("utf-8"),
+                            now,
+                            task_id,
+                        ),
+                    )
+                    self._update_intent_state(
+                        connection, task_id, "unverified", now
+                    )
+                    connection.execute(
+                        "DELETE FROM leases WHERE name = ? AND attempt_id = ?",
+                        (lease_name, attempt_id),
+                    )
+                settled = self._task_json(self._task_row(connection, task_id))
+                self._settle_pending_requests(
+                    connection, task_id, attempt_id, 200, settled
+                )
+        finally:
+            connection.close()
+
     def reconcile(self) -> None:
         connection = self._connect()
         try:
             rows = connection.execute(
-                "SELECT * FROM tasks WHERE status = 'running' ORDER BY rowid"
+                "SELECT * FROM tasks WHERE status IN ('running', 'waiting_for_acp') ORDER BY rowid"
             ).fetchall()
         finally:
             connection.close()
 
         for row in rows:
+            if row["status"] == "waiting_for_acp":
+                plan = _json_or_none(row["plan_json"])
+                if (
+                    row["kind"] == "paper_audit"
+                    and isinstance(plan, dict)
+                    and plan.get("executor") == AUTO_AUDIT_EXECUTOR
+                ):
+                    self._reconcile_auto_audit(row)
+                continue
             now_value = self._now()
             now = _isoformat(now_value)
             plan = _json_or_none(row["plan_json"])

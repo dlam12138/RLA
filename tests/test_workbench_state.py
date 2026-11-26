@@ -13,8 +13,10 @@ import contextlib
 import hashlib
 import json
 import os
+import queue
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1326,6 +1328,242 @@ class AuditResultTests(WorkbenchCase):
             workbench.close()
 
 
+class AutomaticAuditStateTests(WorkbenchCase):
+    def create_waiting(self, workbench, paper_id="p01"):
+        task = workbench.create_task(
+            "paper_audit", paper_id, executor=state.AUTO_AUDIT_EXECUTOR
+        )
+        self.assertEqual(task["plan"]["executor"], state.AUTO_AUDIT_EXECUTOR)
+        self.assertEqual(
+            task["plan"]["result_policy"], state.AUTO_AUDIT_RESULT_POLICY
+        )
+        previewed = workbench.preview(task["id"])
+        self.assertEqual(
+            previewed["plan"]["executor"], state.AUTO_AUDIT_EXECUTOR
+        )
+        approved = workbench.approve(
+            task["id"], previewed["plan_sha256"]
+        )
+        return task, workbench.run(task["id"], approved["plan_sha256"])
+
+    def auto_result_payload(self, task, handoff, *, mode="bridge-success-v1"):
+        payload = {
+            "workspace_id": self.workspace_id,
+            "task_id": task["id"],
+            "attempt_id": task["attempt_id"],
+            "input_sha256": task["input_sha256"],
+            "plan_sha256": task["plan_sha256"],
+            "mode": mode,
+        }
+        if mode == "bridge-success-v1":
+            artifact = state.build_paper_audit_artifact(
+                handoff["input"]["snapshot"],
+                handoff["input"]["paper_id"],
+                self.workspace_id,
+            )
+            payload["artifact_sha256"] = state.sha256_hex(
+                state.canonical_json_bytes(artifact)
+            )
+        else:
+            payload["error"] = "worker_failed"
+        return payload
+
+    def test_automatic_handoff_carries_fixed_lease_and_rejects_after_cancel(self):
+        workbench = self.open()
+        try:
+            task, waiting = self.create_waiting(workbench)
+            handoff = waiting["handoff"]
+            self.assertEqual(
+                set(handoff),
+                {
+                    "task_id",
+                    "attempt_id",
+                    "input_sha256",
+                    "artifact_path",
+                    "instructions",
+                    "input",
+                    "lease_expires_at",
+                },
+            )
+            expires = handoff["lease_expires_at"]
+            self.clock.advance(10)
+            self.assertEqual(workbench.handoff(task["id"])["handoff"], handoff)
+            connection = workbench._connect()
+            try:
+                lease = connection.execute(
+                    "SELECT * FROM leases WHERE name = ?",
+                    ("paper_audit:" + task["id"],),
+                ).fetchone()
+            finally:
+                connection.close()
+            self.assertEqual(lease["owner"], task["attempt_id"])
+            self.assertEqual(lease["attempt_id"], task["attempt_id"])
+            self.assertEqual(
+                lease["source_version"], task["plan"]["snapshot_version"]
+            )
+            self.assertEqual(
+                state._isoformat(
+                    datetime.fromtimestamp(lease["expires_at"], timezone.utc)
+                ),
+                expires,
+            )
+            workbench.cancel(task["id"])
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.handoff(task["id"])
+            self.assertEqual(caught.exception.code, "invalid_state")
+            self.assertEqual(workbench.get_task(task["id"])["status"], "cancelled")
+        finally:
+            workbench.close()
+
+    def test_automatic_result_excludes_manual_payload_and_writes_one_file(self):
+        workbench = self.open()
+        try:
+            task, waiting = self.create_waiting(workbench)
+            manual_payload = {
+                "task_id": task["id"],
+                "attempt_id": task["attempt_id"],
+                "input_sha256": task["input_sha256"],
+                "artifact_sha256": "a" * 64,
+            }
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.result(task["id"], manual_payload)
+            self.assertEqual(caught.exception.code, "result_mode_mismatch")
+
+            payload = self.auto_result_payload(task, waiting["handoff"])
+            result = workbench.result(task["id"], payload)
+            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual(
+                result["effects"], [task["plan"]["artifact_path"]]
+            )
+            target = (
+                self.root
+                / "results"
+                / task["id"]
+                / task["attempt_id"]
+                / state.AUDIT_FILE_NAME
+            )
+            expected = state.canonical_json_bytes(
+                state.build_paper_audit_artifact(
+                    waiting["handoff"]["input"]["snapshot"],
+                    "p01",
+                    self.workspace_id,
+                )
+            )
+            self.assertEqual(target.read_bytes(), expected)
+            with self.assertRaises(state.WorkbenchError) as caught:
+                workbench.result(task["id"], payload)
+            self.assertEqual(caught.exception.code, "invalid_state")
+        finally:
+            workbench.close()
+
+    def test_automatic_failure_and_retry_preserve_selected_executor(self):
+        workbench = self.open()
+        try:
+            task, waiting = self.create_waiting(workbench)
+            failed = workbench.result(
+                task["id"],
+                self.auto_result_payload(
+                    task, waiting["handoff"], mode="bridge-failure-v1"
+                ),
+            )
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["error"], "worker_failed")
+            retried = workbench.retry(task["id"])
+            self.assertEqual(retried["status"], "awaiting_approval")
+            self.assertEqual(
+                retried["plan"]["executor"], state.AUTO_AUDIT_EXECUTOR
+            )
+            self.assertNotEqual(retried["attempt_id"], task["attempt_id"])
+            self.assertNotEqual(retried["plan_sha256"], task["plan_sha256"])
+            self.assertIsNone(retried["approval"])
+        finally:
+            workbench.close()
+
+    def test_crash_after_exclusive_write_is_reconciled_for_review(self):
+        workbench = self.open()
+        task, waiting = self.create_waiting(workbench)
+        payload = self.auto_result_payload(task, waiting["handoff"])
+        catalog = state._catalog()
+        original_write = catalog.write_new
+
+        def write_then_crash(path, data):
+            original_write(path, data)
+            raise RuntimeError("simulated process stop after file creation")
+
+        try:
+            with mock.patch.object(catalog, "write_new", write_then_crash):
+                with self.assertRaises(RuntimeError):
+                    workbench.result(task["id"], payload)
+        finally:
+            workbench.close()
+        self.assertTrue(
+            (
+                self.root
+                / "results"
+                / task["id"]
+                / task["attempt_id"]
+                / state.AUDIT_FILE_NAME
+            ).is_file()
+        )
+        workbench = self.open()
+        try:
+            reconciled = workbench.get_task(task["id"])
+            self.assertEqual(reconciled["status"], "needs_review")
+            self.assertEqual(reconciled["error"], "artifact_unverified")
+            self.assertEqual(reconciled["effects"], [task["plan"]["artifact_path"]])
+        finally:
+            workbench.close()
+
+    def test_late_manual_rejection_cannot_overwrite_cancelled_or_succeeded(self):
+        workbench = self.open()
+        try:
+            task = workbench.create_task("paper_audit", "p01")
+            approved = workbench.approve(task["id"], task["plan_sha256"])
+            waiting = workbench.run(task["id"], approved["plan_sha256"])
+            artifact_sha = self.write_audit_artifact(task, waiting["handoff"])
+            path = waiting["handoff"]["artifact_path"]
+            workbench.cancel(task["id"])
+            with self.assertRaises(state.WorkbenchError) as cancelled_error:
+                workbench._reject_result(
+                    task["id"],
+                    task["attempt_id"],
+                    path,
+                    "artifact_invalid",
+                    state._isoformat(self.clock()),
+                    input_sha256=task["input_sha256"],
+                    plan_sha256=task["plan_sha256"],
+                )
+            self.assertEqual(cancelled_error.exception.code, "invalid_state")
+            self.assertEqual(workbench.get_task(task["id"])["status"], "cancelled")
+
+            task2 = workbench.create_task("paper_audit", "p01")
+            approved2 = workbench.approve(task2["id"], task2["plan_sha256"])
+            waiting2 = workbench.run(task2["id"], approved2["plan_sha256"])
+            artifact_sha2 = self.write_audit_artifact(task2, waiting2["handoff"])
+            payload = {
+                "task_id": task2["id"],
+                "attempt_id": task2["attempt_id"],
+                "input_sha256": task2["input_sha256"],
+                "artifact_sha256": artifact_sha2,
+            }
+            succeeded = workbench.result(task2["id"], payload)
+            self.assertEqual(succeeded["status"], "succeeded")
+            with self.assertRaises(state.WorkbenchError) as success_error:
+                workbench._reject_result(
+                    task2["id"],
+                    task2["attempt_id"],
+                    waiting2["handoff"]["artifact_path"],
+                    "artifact_invalid",
+                    state._isoformat(self.clock()),
+                    input_sha256=task2["input_sha256"],
+                    plan_sha256=task2["plan_sha256"],
+                )
+            self.assertEqual(success_error.exception.code, "invalid_state")
+            self.assertEqual(workbench.get_task(task2["id"])["status"], "succeeded")
+        finally:
+            workbench.close()
+
+
 def workspace_files(root: Path) -> dict[str, bytes]:
     """Snapshot files except SQLite WAL journal and SHM index side files.
 
@@ -1700,6 +1938,221 @@ class StateFileSafetyTests(WorkbenchCase):
             self.assertEqual(
                 workbench.snapshot_response()["source_status"], "fresh"
             )
+        finally:
+            workbench.close()
+
+    def test_missing_main_database_is_skipped_by_file_validation(self) -> None:
+        workbench = object.__new__(state.Workbench)
+        workbench.db_path = self.base / "not-created.sqlite3"
+        workbench._validate_state_files()
+
+    @unittest.skipUnless(
+        os.name == "nt", "Windows sharing violations are platform-specific"
+    )
+    def test_transient_sidecar_sharing_violation_that_disappears_is_ignored(self) -> None:
+        workbench = self.open()
+        sidecar = workbench.db_path.with_name(workbench.db_path.name + "-wal")
+        real_lstat = os.lstat
+        calls = 0
+
+        def flaky_lstat(path):
+            nonlocal calls
+            if Path(path) == sidecar:
+                calls += 1
+                if calls == 1:
+                    error = PermissionError(13, "sharing violation", str(path))
+                    error.winerror = 32
+                    raise error
+                raise FileNotFoundError(2, "file disappeared", str(path))
+            return real_lstat(path)
+
+        try:
+            with mock.patch.object(state.os, "lstat", side_effect=flaky_lstat):
+                workbench._validate_state_files()
+            self.assertEqual(calls, 2)
+        finally:
+            workbench.close()
+
+    @unittest.skipUnless(
+        os.name == "nt", "Windows sharing violations are platform-specific"
+    )
+    def test_transient_sidecar_sharing_violation_rechecks_file_safety(self) -> None:
+        workbench = self.open()
+        sidecar = workbench.db_path.with_name(workbench.db_path.name + "-wal")
+        sidecar.write_bytes(b"ordinary SQLite sidecar")
+        real_lstat = os.lstat
+        calls = 0
+
+        def flaky_lstat(path):
+            nonlocal calls
+            if Path(path) == sidecar and calls == 0:
+                calls += 1
+                error = PermissionError(13, "sharing violation", str(path))
+                error.winerror = 5
+                raise error
+            return real_lstat(path)
+
+        try:
+            with mock.patch.object(state.os, "lstat", side_effect=flaky_lstat):
+                workbench._validate_state_files()
+            self.assertEqual(calls, 1)
+        finally:
+            workbench.close()
+
+    @unittest.skipUnless(
+        os.name == "nt", "Windows sharing violations are platform-specific"
+    )
+    def test_unlinked_sidecar_is_rechecked_until_it_disappears(self) -> None:
+        workbench = self.open()
+        sidecar = workbench.db_path.with_name(workbench.db_path.name + "-shm")
+        info = mock.Mock(
+            st_mode=state.stat.S_IFREG | 0o600,
+            st_nlink=0,
+            st_file_attributes=0,
+        )
+        real_lstat = os.lstat
+        calls = 0
+
+        def flaky_lstat(path):
+            nonlocal calls
+            if Path(path) == sidecar:
+                calls += 1
+                if calls == 1:
+                    return info
+                raise FileNotFoundError(2, "file disappeared", str(path))
+            return real_lstat(path)
+
+        try:
+            with mock.patch.object(state.os, "lstat", side_effect=flaky_lstat):
+                workbench._validate_state_files()
+            self.assertEqual(calls, 2)
+        finally:
+            workbench.close()
+
+    @unittest.skipUnless(
+        os.name == "nt", "Windows sharing violations are platform-specific"
+    )
+    def test_persistent_unlinked_sidecar_is_rejected(self) -> None:
+        workbench = self.open()
+        sidecar = workbench.db_path.with_name(workbench.db_path.name + "-shm")
+        info = mock.Mock(
+            st_mode=state.stat.S_IFREG | 0o600,
+            st_nlink=0,
+            st_file_attributes=0,
+        )
+        calls = 0
+        real_lstat = os.lstat
+
+        def sidecar_unlinked(path):
+            nonlocal calls
+            if Path(path) == sidecar:
+                calls += 1
+                return info
+            return real_lstat(path)
+
+        try:
+            with mock.patch.object(state.os, "lstat", side_effect=sidecar_unlinked):
+                with self.assertRaisesRegex(ValueError, "unsafe state file"):
+                    workbench._validate_state_files()
+            self.assertEqual(calls, 5)
+        finally:
+            workbench.close()
+
+    @unittest.skipUnless(
+        os.name == "nt", "Windows sharing violations are platform-specific"
+    )
+    def test_persistent_sidecar_sharing_violation_is_rejected(self) -> None:
+        workbench = self.open()
+        sidecar = workbench.db_path.with_name(workbench.db_path.name + "-wal")
+        calls = 0
+
+        def blocked_lstat(path):
+            nonlocal calls
+            if Path(path) == sidecar:
+                calls += 1
+                error = PermissionError(13, "sharing violation", str(path))
+                error.winerror = 32
+                raise error
+            return os.lstat(path)
+
+        real_lstat = os.lstat
+
+        def safe_blocked_lstat(path):
+            if Path(path) == sidecar:
+                return blocked_lstat(path)
+            return real_lstat(path)
+
+        try:
+            with mock.patch.object(state.os, "lstat", side_effect=safe_blocked_lstat):
+                with self.assertRaisesRegex(ValueError, "state file unavailable"):
+                    workbench._validate_state_files()
+            self.assertEqual(calls, 5)
+        finally:
+            workbench.close()
+
+
+class ConcurrentStateFileValidationTests(WorkbenchCase):
+    def test_parallel_task_listing_and_creation_tolerates_sidecar_churn(self) -> None:
+        workbench = self.open()
+        barrier = threading.Barrier(8)
+        failures: queue.Queue[BaseException] = queue.Queue()
+
+        def run(action) -> None:
+            try:
+                barrier.wait(timeout=10)
+                action()
+            except BaseException as exc:
+                state_path = None
+                stat_info = None
+                current = exc.__traceback__
+                while current is not None:
+                    frame = current.tb_frame
+                    if frame.f_code.co_name == "_validate_state_files":
+                        state_path = frame.f_locals.get("path")
+                    elif frame.f_code.co_name == "_validate_state_file_info":
+                        stat_info = frame.f_locals.get("info")
+                    current = current.tb_next
+                failures.put((exc, state_path, stat_info))
+
+        def read_tasks() -> None:
+            for _ in range(60):
+                workbench.list_tasks()
+
+        def create_tasks() -> None:
+            for _ in range(12):
+                workbench.create_task("publish")
+
+        workers = [
+            threading.Thread(target=run, args=(read_tasks,))
+            for _ in range(4)
+        ] + [
+            threading.Thread(target=run, args=(create_tasks,))
+            for _ in range(3)
+        ]
+        try:
+            for worker in workers:
+                worker.start()
+            barrier.wait(timeout=10)
+            for worker in workers:
+                worker.join(timeout=30)
+            alive = [worker.name for worker in workers if worker.is_alive()]
+            self.assertEqual(alive, [], f"threads did not finish: {alive!r}")
+            exceptions = []
+            while True:
+                try:
+                    exceptions.append(failures.get_nowait())
+                except queue.Empty:
+                    break
+            self.assertEqual(
+                exceptions,
+                [],
+                "concurrent task access raised: "
+                + "; ".join(
+                    f"{exc!r} path={path!r} stat={info!r}"
+                    for exc, path, info in exceptions
+                ),
+            )
+            self.assertEqual(len(workbench.list_tasks()), 36)
         finally:
             workbench.close()
 

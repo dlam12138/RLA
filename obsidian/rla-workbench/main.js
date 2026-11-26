@@ -1136,6 +1136,7 @@ function normalizeHandoff(raw) {
     artifactPath: asString(raw.artifact_path),
     instructions: asString(raw.instructions),
     input: raw.input === undefined ? null : sanitizeJson(raw.input),
+    leaseExpiresAt: asString(raw.lease_expires_at),
   };
 }
 
@@ -3154,10 +3155,14 @@ class RlaWorkbenchView extends ItemView {
     const section = createSection(parent, 'Agent 任务', { action: true });
     const body = section.body;
     const createControls = computeCreateControls(this.actionContext(), paper.id);
-    createButton(section.actionEl, '新建审计任务', () => this.openCreateTask('paper_audit', paper.id), {
+    createButton(section.actionEl, '新建人工审计任务', () => this.openCreateTask('paper_audit', paper.id), {
       cls: 'rla-wb-secondary',
       disabled: !createControls.paperAudit.enabled,
       title: createControls.paperAudit.reason || '创建一个需要人工或 ACP 交接的论文审计任务。',
+    });
+    createButton(section.actionEl, '新建自动审计任务', () => this.openCreateTask('paper_audit', paper.id, 'synthetic-stdio-v1'), {
+      disabled: !createControls.paperAudit.enabled,
+      title: createControls.paperAudit.reason || '创建一个由固定 synthetic-stdio-v1 worker 执行的合成论文审计任务。',
     });
     const tasks = this.plugin.tasksForPaper(paper.id);
     if (tasks.length === 0) {
@@ -3593,6 +3598,7 @@ class RlaWorkbenchView extends ItemView {
     const section = createSection(parent, '人工交接与结果回传');
     const body = section.body;
     const handoff = task.handoff;
+    const automatic = task.plan && task.plan.executor === 'synthetic-stdio-v1';
 
     if (!handoff) {
       const note = body.createDiv({ cls: 'rla-wb-note' });
@@ -3618,7 +3624,29 @@ class RlaWorkbenchView extends ItemView {
     createKvRow(body, '交接尝试', handoff.attemptId, { code: true });
     createKvRow(body, '交接输入 SHA-256', handoff.inputSha256, { code: true });
     createKvRow(body, '预留产物位置', handoff.artifactPath, { code: true });
-    if (handoff.instructions) {
+    if (automatic && handoff.leaseExpiresAt) {
+      createKvRow(body, '执行租约截止', handoff.leaseExpiresAt, { code: true });
+    }
+    if (automatic) {
+      const session = this.plugin.session;
+      const command = session
+        ? `python -m rla workbench drive-once --port ${session.port} --workspace-id ${session.workspaceId} --task-id ${task.id} --attempt-id ${task.attemptId} --input-sha256 ${task.inputSha256} --plan-sha256 ${task.planSha256} --executor synthetic-stdio-v1`
+        : '';
+      const instructions = body.createDiv({ cls: 'rla-wb-plan-section' });
+      instructions.createEl('h4').setText('受限本机 worker 命令');
+      const pre = instructions.createEl('pre', { cls: 'rla-wb-pre' });
+      pre.setText(command || '请连接同一工作区后重新读取任务。');
+      if (command) {
+        const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+        createButton(actions, '复制命令', () => this.runAction(async () => {
+          await this.copyText(command);
+          return 'drive-once 命令已复制。';
+        }), {
+          cls: 'rla-wb-secondary',
+          title: '复制只引用当前批准任务绑定的本机命令；令牌仍从服务环境读取。',
+        });
+      }
+    } else if (handoff.instructions) {
       const instructions = body.createDiv({ cls: 'rla-wb-plan-section' });
       instructions.createEl('h4').setText('人工处理说明');
       const pre = instructions.createEl('pre', { cls: 'rla-wb-pre' });
@@ -3647,7 +3675,7 @@ class RlaWorkbenchView extends ItemView {
     });
     renderControlReasons(body, controls, ['handoff']);
 
-    this.renderResultForm(body, task, controls, binding);
+    if (!automatic) this.renderResultForm(body, task, controls, binding);
   }
 
   renderResultForm(parent, task, controls, binding) {
@@ -3901,7 +3929,7 @@ class RlaWorkbenchView extends ItemView {
     });
   }
 
-  openCreateTask(kind, paperId) {
+  openCreateTask(kind, paperId, executor = null) {
     const controls = computeCreateControls(this.actionContext(), paperId);
     const control = kind === 'publish' ? controls.publish : controls.paperAudit;
     if (!control.enabled) {
@@ -3915,6 +3943,7 @@ class RlaWorkbenchView extends ItemView {
       : `论文审计：${paper ? (paper.title || paper.id) : paperId}`;
     const context = this.actionContext();
     const details = [`类型：${kindLabel(kind)}`, `对象：${subject}`];
+    if (executor) details.push(`执行器：${executor}`);
     if (kind === 'publish') {
       details.push(
         context.activeBatch
@@ -3929,7 +3958,7 @@ class RlaWorkbenchView extends ItemView {
       confirmText: '创建任务',
       details: details.join('\n'),
       onConfirm: async () => {
-        const created = await this.plugin.createTask(kind, paperId);
+        const created = await this.plugin.createTask(kind, paperId, executor);
         this.routes.push({ name: 'task', taskId: created.id });
         this.notice = { kind: 'success', text: '任务已创建；请先预览冻结计划。' };
         this.render();
@@ -4938,7 +4967,7 @@ class RlaWorkbenchPlugin extends Plugin {
     });
   }
 
-  async createTask(kind, paperId) {
+  async createTask(kind, paperId, executor = null) {
     return this.withBusy(async () => {
       this.requireOnlineSession();
       if (kind !== 'publish' && kind !== 'paper_audit') {
@@ -4951,8 +4980,12 @@ class RlaWorkbenchPlugin extends Plugin {
       if (kind === 'paper_audit' && !paperId) {
         fail('invalid_request', '论文审计任务需要论文标识。');
       }
+      if (executor !== null && (kind !== 'paper_audit' || executor !== 'synthetic-stdio-v1')) {
+        fail('invalid_request', '执行器无效。');
+      }
       const body = { kind };
       if (kind === 'paper_audit') body.paper_id = paperId;
+      if (executor !== null) body.executor = executor;
       const response = await this.postJson(buildApiPath('tasks'), body);
       const task = normalizeTaskResponse(response);
       this.upsertTask(task);

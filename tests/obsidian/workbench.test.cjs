@@ -1133,6 +1133,33 @@ test('createTask publishes with an active batch present', async () => {
   assert.deepEqual(calls[0].body, { kind: 'publish' });
 });
 
+test('createTask sends the exact fixed automatic paper-audit request', async () => {
+  const plugin = makePlugin();
+  const calls = [];
+  plugin.postJson = async (requestPath, body) => {
+    calls.push({ requestPath, body });
+    return rawTaskResponse(makeTask({
+      id: 'task-2',
+      kind: 'paper_audit',
+      paperId: 'p1',
+      plan: { executor: 'synthetic-stdio-v1' },
+    }));
+  };
+
+  await plugin.createTask('paper_audit', 'p01', 'synthetic-stdio-v1');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].requestPath, '/v1/tasks');
+  assert.deepEqual(calls[0].body, {
+    kind: 'paper_audit',
+    paper_id: 'p01',
+    executor: 'synthetic-stdio-v1',
+  });
+  await assert.rejects(
+    () => plugin.createTask('paper_audit', 'p01', 'arbitrary-command'),
+    (error) => error.code === 'invalid_request',
+  );
+});
+
 test('createTask blocks publish only when no source snapshot exists', async () => {
   const plugin = makePlugin();
   plugin.data.envelope = makeEnvelope({
@@ -2479,6 +2506,23 @@ test('task responses accept the frozen handoff envelope around task_body', () =>
   assert.equal(task.id, 'task-1');
   assert.equal(task.status, 'waiting_for_acp');
   assert.equal(T.normalizeTaskResponse(rawTaskResponse(makeTask())).id, 'task-1');
+});
+
+test('automatic handoff normalization retains the lease deadline', () => {
+  const normalized = T.normalizeTask(rawTaskResponse(makeTask({
+    kind: 'paper_audit',
+    status: 'waiting_for_acp',
+    handoff: {
+      task_id: 'task-1',
+      attempt_id: 'attempt-1',
+      input_sha256: SHA_A,
+      artifact_path: 'results/task/attempt/paper-audit.json',
+      instructions: 'synthetic handoff',
+      input: {},
+      lease_expires_at: '2026-11-26T12:05:00Z',
+    },
+  })));
+  assert.equal(normalized.handoff.leaseExpiresAt, '2026-11-26T12:05:00Z');
 });
 
 /* ------------------------------------------------------------------ */
