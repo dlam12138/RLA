@@ -10,6 +10,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P3 的 Windows 本机离线首验已通过。选定的页文本可按摘要、选段或全文范围核对，人工译文随页码和出处生成独立产物。Windows 工程脚本可生成页文本，并支持按选定页面的显式双栏版面提取。 [文献页文本与译文](docs/PAPER_TEXT.md) · [离线首验](docs/audits/2026-11-25-p3-paper-text.md) · [PDF 补验入口](CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验)
 - P4 从选定 PDF、页文本和旁证快照核对作者与科研关系，并定位人工标注的催化和 DFT 字段。未核实断言、来源分歧和复杂页缺口随报告交付。 [科研证据核对](docs/RESEARCH_REVIEW.md)
 - `plugin-result` 核对已生成的 zotero-pdf2zh 译件，或比较茉莉花辅助整理前后的 Zotero 条目快照并生成 P2 可用的 CSL 输入。 [插件结果接入](docs/ZOTERO_PLUGIN_RESULTS.md)
+- P5 `workflow-observation` 从一份显式选定的本机 14 天台账生成可重建报告，保留缺失、未知和未结算数据，并按人工声明限值计算评估结果。此只读入口不采集真实观测、不访问外部服务，也不授权自动化或写入。 [台账与合成演练](docs/WORKFLOW_OBSERVATION.md)
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - 开发版本 `0.0.0.dev5` 通过 GitHub Actions 的 Windows x64 手动验收，424 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev5 运行](https://github.com/dlam12138/RLA/actions/runs/45149386863)
@@ -73,6 +74,10 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 
 在可信本机目录选定 PDF、页文本和核对案卷，并按需选定旁证快照或人工裁定。用 `research-review report` 查看作者关系、领域值及其出处。用 `research-review verify` 重建报告并核对已有副本。 [输入与合成示例](docs/RESEARCH_REVIEW.md) · [命令接口](API.md#p4-离线科研证据核对)
 
+## 评估两周工作流观测
+
+在可信本机目录手动准备一份严格 JSON 台账，用 `workflow-observation report` 生成两周汇总，再用 `workflow-observation verify` 对已保存报告副本做逐字节核验。指南中的 PowerShell 样本仅用于合成契约演练，不能替代真实人工观测。 [字段、计算与命令](docs/WORKFLOW_OBSERVATION.md) · [命令接口](API.md#p5-两周工作流观测)
+
 ## 文档导航
 
 - [项目规格](docs/PROJECT_SPEC.md)：目标、首版边界和待决事项
@@ -86,6 +91,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [ADR-0002](docs/adr/0002-offline-cli-environment.md)：本地离线核对报告的环境决策
 - [贡献与验证](CONTRIBUTING.md)：离线构建、根测试、文档和参考完整性检查
 - [参考资料](docs/REFERENCES.md)：旧项目材料的类别、主题和具体链接
+- [P5 工作流观测](docs/WORKFLOW_OBSERVATION.md)：14 天台账、缺口处理、评估规则和合成核验步骤
 - [Agent 兼容性](docs/AGENT_COMPATIBILITY.md)：指令文件与 Skill 的官方机制、本机版本和未验证项
 - [ADR 索引](docs/adr/README.md)：根项目决策记录
 - [CHANGELOG](CHANGELOG.md)：根项目变更

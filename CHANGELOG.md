@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev17` 增加只读 `workflow-observation report|verify`，从显式选择的 14 天台账计算工作流覆盖、指标与人工声明限值，并支持原始报告字节核验。缺日、未结算及未知格不补零；合成演练不替代真实两周观测，也不授权业务写入。 [契约与手册](docs/WORKFLOW_OBSERVATION.md) · [命令接口](API.md#p5-两周工作流观测) · [ADR-0015](docs/adr/0015-offline-workflow-observations.md)
 - `0.0.0.dev16` 增加 `intake check-compat --root|--state`，以固定 v1 SQLite 结构指纹和同快照身份/版本核验只读检查 P2 工作区或触发账本；不创建、迁移或修复状态。P2 重开和每个写阶段在取得写锁后复核兼容性，触发账本 `tick`/`due` 在查询历史尝试和读取检查点前核对结构。检查点导出在输出预留前核验源库，恢复在检查或冻结附件包前核验目标库。 [兼容性说明](docs/INTAKE.md#检查状态版本兼容性) · [命令接口](API.md#p2-可恢复导入) · [ADR-0011](docs/adr/0011-recoverable-intake.md)
 - `0.0.0.dev15` 增加 `intake checkpoint-trigger due`。调度方为每次投递提供同一有限 UTC 窗口和投递时刻。新调用只核验当前时段，报告漏跑并跳过旧时段。既有时段返回最新回执，暂停时优先交付当前失败回执。绑定、账本和首次核验提交沿用 `tick`。 [调度用法](docs/INTAKE.md#有限窗口检查点调度) · [命令接口](API.md#p2-可恢复导入)
 - `0.0.0.dev14` 增加 `intake checkpoint-trigger init|tick`，先核验检查点，再把不可变绑定写入独立控制目录的 `binding.json` 和 SQLite 账本，并由外部调度方按显式 UTC 时刻单次触发。同一 `(slot, retry-of)` 至多提交一份回执，已提交请求按原回执字节和退出码重放，提交前中止的调用可重新核验。未来和过期时刻不入账。固定检查点失败与暂停在同一事务提交，重试须精确引用当前失败回执摘要。锁等待有界，`busy` 可重发。回执先提交后输出。 [触发用法](docs/INTAKE.md#单次检查点触发与重试) · [命令接口](API.md#p2-可恢复导入)

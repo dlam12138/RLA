@@ -183,6 +183,17 @@ $rlaLayoutExit = $LASTEXITCODE
 
 `tests/test_plugin_results.py` 使用合成 PDF 和 Zotero 快照核对回执选择、版本约束、字段差异和 CSL 投影。按上面的离线构建入口从安装后的 wheel 运行。实际插件调用和写回在相应的隔离目标单独验收。 [输入与运行边界](docs/ZOTERO_PLUGIN_RESULTS.md)
 
+### P5 工作流观测测试
+
+`tests/test_workflow_observation.py` 和 `tests/test_workflow_observation_cli.py` 只用合成台账，覆盖严格 v1 契约、精确输出字节、整数阈值、缺口处理、固定诊断、直属文件边界和候选报告逐字节核验。PowerShell 合成手册见 [工作流观测](docs/WORKFLOW_OBSERVATION.md)。
+
+~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p 'test_workflow_observation*.py' -v
+~~~
+
+该测试不读取真实两周记录或外部服务。
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

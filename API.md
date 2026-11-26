@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练、P3 页文本与译文核验、P4 科研证据核对及 Zotero 插件结果接入。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练、P3 页文本与译文核验、P4 科研证据核对、Zotero 插件结果接入及 P5 两周工作流观测。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -230,4 +230,21 @@ python -m rla plugin-result jasminum --root ROOT --before BEFORE --after AFTER -
 | `0` | 已交付结果报告或 CSL 数组。 |
 | `2` | 命令用法、目录或文件名错误。 |
 | `3` | 输入读取或契约核对失败。 |
+| `4` | stdout 交付失败。 |
+
+## P5 两周工作流观测
+
+```text
+python -m rla workflow-observation report --root ROOT --ledger NAME.json
+python -m rla workflow-observation verify --root ROOT --ledger NAME.json --candidate REPORT.json
+```
+
+两条命令读取显式选定的直属 JSON 文件，报告和回执只写到 stdout。`report` 输出确定性两周汇总。`verify` 稳定读取台账、重建报告并与候选文件做原始字节比较；匹配回执带台账及报告 SHA-256。输入上限 1 MiB。不会扫描目录、打开 SQLite、连接外部服务或写入文件。`complete`/`partial` 表示指标覆盖情况；`within_limits` 仅反映操作者声明阈值的离线计算，不是写入或自动化授权。 [v1 台账、报告和 PowerShell 合成演练](docs/WORKFLOW_OBSERVATION.md) · [ADR-0015](docs/adr/0015-offline-workflow-observations.md)
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 完整报告已交付或匹配。 |
+| `1` | 部分报告已交付或匹配。 |
+| `2` | 用法、路径或文件名错误。 |
+| `3` | 台账、契约或候选失败。 |
 | `4` | stdout 交付失败。 |

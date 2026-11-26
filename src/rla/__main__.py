@@ -30,7 +30,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "P2 recoverable intake: python -m rla intake --help; "
             "P3 offline paper text: python -m rla paper-text --help; "
             "P4 offline research review: python -m rla research-review --help; "
-            "Plugin results: python -m rla plugin-result --help"
+            "Plugin results: python -m rla plugin-result --help; "
+            "P5 workflow observation: "
+            "python -m rla workflow-observation --help"
         ),
         allow_abbrev=False,
         color=False,
@@ -84,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import _plugin_results_cli
 
         return _plugin_results_cli.main(arguments[1:])
+    if arguments[:1] == ["workflow-observation"]:
+        from . import _workflow_observation_cli
+
+        return _workflow_observation_cli.main(arguments[1:])
     if arguments[:1] == ["workbench"]:
         from . import _workbench_http
 

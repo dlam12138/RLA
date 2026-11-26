@@ -243,8 +243,9 @@ def _read_child(
     identity, bounded read, and close path. ``verify_stability`` adds the
     candidate-only after-read handle and path identity check. When
     ``input_stat`` is supplied, a candidate that is the same physical file is
-    rejected after the ordinary-file and handle checks and before any bytes
-    are read.
+    rejected before any bytes are read. The caller can also compare two
+    explicit child paths before reading the first file so hard-link aliases
+    retain usage-error priority.
     """
 
     validate_child_name(name)
@@ -254,6 +255,8 @@ def _read_child(
         path_stat = os.lstat(name)
     except OSError as exc:
         raise InputUnreadable from exc
+    if input_stat is not None and os.path.samestat(input_stat, path_stat):
+        raise PathUsageError
     _plain_file_stat(path_stat)
 
     try:
@@ -287,6 +290,9 @@ def _read_child(
             chunks.append(chunk)
             total += len(chunk)
 
+        if total < min(int(handle_stat.st_size), read_limit):
+            raise InputUnreadable
+
         if verify_stability:
             try:
                 after_stat = os.fstat(stream.fileno())
@@ -311,7 +317,9 @@ def _read_child(
     return b"".join(chunks), handle_stat
 
 
-def read_input_with_identity(name: str) -> tuple[bytes, os.stat_result]:
+def read_input_with_identity(
+    name: str, *, verify_stability: bool = False
+) -> tuple[bytes, os.stat_result]:
     """Read one input and return the opened handle stat with its bytes.
 
     The identity comes from the same validated handle that supplied the bytes,
@@ -319,7 +327,9 @@ def read_input_with_identity(name: str) -> tuple[bytes, os.stat_result]:
     """
 
     payload, handle_stat = _read_child(
-        name, MAX_INPUT_BYTES + 1, verify_stability=False
+        name,
+        MAX_INPUT_BYTES + 1,
+        verify_stability=verify_stability,
     )
     if len(payload) > MAX_INPUT_BYTES:
         raise InputUnreadable
@@ -366,6 +376,26 @@ def same_child_name(left: str, right: str) -> bool:
     """Compare direct child names using Windows case-insensitive semantics."""
 
     return os.path.normcase(left) == os.path.normcase(right)
+
+
+def same_child_file(left: str, right: str) -> bool:
+    """Return whether two selected direct children identify the same file."""
+
+    validate_child_name(left)
+    validate_child_name(right)
+    try:
+        left_stat = os.lstat(left)
+        right_stat = os.lstat(right)
+    except OSError:
+        return False
+    for info in (left_stat, right_stat):
+        if stat.S_ISLNK(info.st_mode):
+            return False
+        if getattr(info, "st_file_attributes", 0) & _REPARSE_POINT:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+    return os.path.samestat(left_stat, right_stat)
 
 
 def _open_xb(name: str):
