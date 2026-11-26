@@ -212,3 +212,7 @@ $verifyResult.Stdout | ConvertFrom-Json
 ```
 
 该示例的阈值恰好相等，预期报告为 `complete`、评估为 `within_limits`、原因列表为空，核验回执为 `matched`。它只验证序列化、排他保存与字节核验流程，不代表已观察到两周实际使用，也不批准自动化或任何业务写入。
+
+## P5 跨存储就绪报告中的观测证据
+
+`recovery-readiness --observation LEDGER.json OBSERVATION.json` 可把显式台账及其已生成报告一并作为可选证据。命令依本契约从台账重建报告并核对报告原始字节，保留 `synthetic` 或 `operator_declared` 来源类别；此关系不会把观测绑定到 P1 或 P2 工作区，`workspace_binding` 固定为 `none`。`partial` 观测会要求人工注意；耗时、成本和 `within_limits` 不改变恢复就绪判断。 [跨存储操作手册](RECOVERY_READINESS.md) · [命令接口](../API.md#p5-跨存储恢复就绪检查)

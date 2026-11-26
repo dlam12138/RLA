@@ -13,6 +13,7 @@ import ctypes
 import os
 import re
 import stat
+from dataclasses import dataclass
 
 MAX_INPUT_BYTES = 1024 * 1024
 
@@ -49,6 +50,67 @@ class OutputFailure(Exception):
     def __init__(self, created: bool) -> None:
         super().__init__("output failure")
         self.created = created
+
+
+@dataclass(frozen=True)
+class DirectoryIdentity:
+    """A syntactically admitted local directory and its checked ancestors."""
+
+    path: str
+    identities: tuple[tuple[int, int], ...]
+
+
+def admit_absolute_directory(value: object) -> DirectoryIdentity:
+    """Validate one raw absolute local directory without Path normalization.
+
+    This is used by commands that compare several selected directory roots.
+    Raw syntax is checked before a ``Path`` is constructed so dot segments
+    cannot disappear during normalization.
+    """
+
+    if not isinstance(value, str):
+        raise PathUsageError
+    normalized = _validate_root_form(value)
+    if normalized == normalized[:3]:
+        raise PathUsageError
+    try:
+        _verify_root(normalized)
+    except PathUsageError:
+        raise
+
+    current = normalized[:3]
+    paths = [current]
+    for component in normalized[3:].split("\\"):
+        current = current.rstrip("\\") + "\\" + component
+        paths.append(current)
+    identities: list[tuple[int, int]] = []
+    for path in paths:
+        info = _directory_stat(path)
+        if info.st_ino == 0:
+            raise PathUsageError
+        identities.append((int(info.st_dev), int(info.st_ino)))
+    return DirectoryIdentity(normalized, tuple(identities))
+
+
+def verify_directory_identity(directory: DirectoryIdentity) -> None:
+    """Recheck every component and require the originally admitted chain."""
+
+    current = admit_absolute_directory(directory.path)
+    if current.identities != directory.identities:
+        raise PathUsageError
+
+
+def directories_related(
+    left: DirectoryIdentity, right: DirectoryIdentity
+) -> bool:
+    """Return whether two selected directories alias or contain one another."""
+
+    if os.path.normcase(left.path) == os.path.normcase(right.path):
+        return True
+    return (
+        left.identities[-1] in right.identities
+        or right.identities[-1] in left.identities
+    )
 
 
 def validate_child_name(name: str) -> None:
@@ -236,6 +298,7 @@ def _read_child(
     *,
     verify_stability: bool,
     input_stat: os.stat_result | None = None,
+    input_stats: tuple[os.stat_result, ...] = (),
 ) -> tuple[bytes, os.stat_result]:
     """Read at most ``read_limit`` bytes from one direct child ordinary file.
 
@@ -255,7 +318,8 @@ def _read_child(
         path_stat = os.lstat(name)
     except OSError as exc:
         raise InputUnreadable from exc
-    if input_stat is not None and os.path.samestat(input_stat, path_stat):
+    compared_inputs = (() if input_stat is None else (input_stat,)) + input_stats
+    if any(os.path.samestat(source, path_stat) for source in compared_inputs):
         raise PathUsageError
     _plain_file_stat(path_stat)
 
@@ -273,9 +337,7 @@ def _read_child(
         if not os.path.samestat(path_stat, handle_stat):
             raise InputUnreadable
 
-        if input_stat is not None and os.path.samestat(
-            input_stat, handle_stat
-        ):
+        if any(os.path.samestat(source, handle_stat) for source in compared_inputs):
             raise PathUsageError
 
         chunks: list[bytes] = []
@@ -318,7 +380,11 @@ def _read_child(
 
 
 def read_input_with_identity(
-    name: str, *, verify_stability: bool = False
+    name: str,
+    *,
+    verify_stability: bool = False,
+    input_stat: os.stat_result | None = None,
+    input_stats: tuple[os.stat_result, ...] = (),
 ) -> tuple[bytes, os.stat_result]:
     """Read one input and return the opened handle stat with its bytes.
 
@@ -326,10 +392,14 @@ def read_input_with_identity(
     so a caller can compare another candidate without reopening the input.
     """
 
+    read_options: dict[str, object] = {
+        "verify_stability": verify_stability
+    }
+    if input_stat is not None or input_stats:
+        read_options["input_stat"] = input_stat
+        read_options["input_stats"] = input_stats
     payload, handle_stat = _read_child(
-        name,
-        MAX_INPUT_BYTES + 1,
-        verify_stability=verify_stability,
+        name, MAX_INPUT_BYTES + 1, **read_options
     )
     if len(payload) > MAX_INPUT_BYTES:
         raise InputUnreadable
@@ -348,6 +418,7 @@ def read_candidate(
     expected_length: int,
     *,
     input_stat: os.stat_result | None = None,
+    input_stats: tuple[os.stat_result, ...] = (),
 ) -> bytes:
     """Read one direct child candidate up to ``expected_length + 1`` bytes.
 
@@ -363,12 +434,11 @@ def read_candidate(
 
     if type(expected_length) is not int or expected_length < 0:
         raise PathUsageError
-    payload, _ = _read_child(
-        name,
-        expected_length + 1,
-        verify_stability=True,
-        input_stat=input_stat,
-    )
+    read_options: dict[str, object] = {"verify_stability": True}
+    if input_stat is not None or input_stats:
+        read_options["input_stat"] = input_stat
+        read_options["input_stats"] = input_stats
+    payload, _ = _read_child(name, expected_length + 1, **read_options)
     return payload
 
 

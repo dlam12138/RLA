@@ -175,6 +175,25 @@ class CheckpointRetentionTests(unittest.TestCase):
             ],
         )
 
+    def test_plan_from_stable_selection_bytes_matches_public_planner(self):
+        checkpoint, digest, _, _ = self._checkpoint(1)
+        selection = self._selection([(1, digest, False)])
+        identity = os.lstat(self.root / "selection.json")
+        checkpoints = [("1", str(checkpoint))]
+
+        public = _retention.plan(
+            str(self.root), "selection.json", checkpoints
+        )
+        _, rebuilt = _retention._plan_from_selection_bytes(
+            str(self.root),
+            "selection.json",
+            selection,
+            identity,
+            checkpoints,
+        )
+
+        self.assertEqual(rebuilt, public.payload)
+
     def test_four_fixed_hand_calculated_objects_match_byte_for_byte(self):
         checkpoints = {}
         for generation, categories in (

@@ -1609,6 +1609,45 @@ class StateStartupCompatibilityTests(WorkbenchCase):
             }
         self.assertTrue({"owner", "task_id", "attempt_id"} <= columns)
 
+    def test_recovery_probe_reports_legacy_columns_without_migrating_them(self) -> None:
+        with self.raw() as connection:
+            connection.execute("ALTER TABLE idempotency DROP COLUMN owner")
+        before = workspace_files(self.root)
+
+        projection = state.probe_recovery_readiness(self.root)
+
+        self.assertEqual(projection["store_id"], self.workspace_id)
+        self.assertEqual(projection["missing_compat_columns"], ["owner"])
+        self.assertEqual(workspace_files(self.root), before)
+        with self.readonly() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(idempotency)"
+                )
+            }
+        self.assertNotIn("owner", columns)
+
+    def test_recovery_probe_reads_committed_wal_without_changing_it(self) -> None:
+        database = self.database()
+        with self.raw() as writer:
+            writer.execute("PRAGMA journal_mode = WAL")
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute(
+                "UPDATE meta SET value = value WHERE key = 'workspace_id'"
+            )
+            writer.execute("COMMIT")
+            wal = Path(str(database) + "-wal")
+            self.assertTrue(wal.exists())
+            database_before = database.read_bytes()
+            wal_before = wal.read_bytes()
+
+            projection = state.probe_recovery_readiness(self.root)
+
+            self.assertEqual(projection["store_id"], self.workspace_id)
+            self.assertEqual(database.read_bytes(), database_before)
+            self.assertEqual(wal.read_bytes(), wal_before)
+
     def test_workspace_path_with_uri_characters_reopens(self) -> None:
         root = self.base / "工作 区 %20 #1"
         workspace_id = state.init_demo(root, clock=self.clock)

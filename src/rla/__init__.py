@@ -10,7 +10,8 @@ intake workspace, P3 offline paper-text commands, the P4 offline research
 evidence review report and verify command, and the read-only P5 workflow
 observation report and verify commands. The adapter talks only to 127.0.0.1
 when a caller selects it; it does not discover a default library or cloud
-service. The development version is declared in pyproject.toml.
+service. P5 also provides an offline cross-store recovery-readiness report
+and verification command. The development version is declared in pyproject.toml.
 """
 
-__version__ = "0.0.0.dev18"
+__version__ = "0.0.0.dev19"

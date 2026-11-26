@@ -11,6 +11,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - P4 从选定 PDF、页文本和旁证快照核对作者与科研关系，并定位人工标注的催化和 DFT 字段。未核实断言、来源分歧和复杂页缺口随报告交付。 [科研证据核对](docs/RESEARCH_REVIEW.md)
 - `plugin-result` 核对已生成的 zotero-pdf2zh 译件，或比较茉莉花辅助整理前后的 Zotero 条目快照并生成 P2 可用的 CSL 输入。 [插件结果接入](docs/ZOTERO_PLUGIN_RESULTS.md)
 - P5 `workflow-observation` 从一份显式选定的本机 14 天台账生成可重建报告，保留缺失、未知和未结算数据，并按人工声明限值计算评估结果。此只读入口不采集真实观测、不访问外部服务，也不授权自动化或写入。 [台账与合成演练](docs/WORKFLOW_OBSERVATION.md)
+- `recovery-readiness` 并列核对显式选定的 P1 工作台、P2 导入库与检查点，可加入触发账本、保留计划和工作流观测证据。报告记录独立观察，不构成跨库原子快照、恢复批准或恢复演练。 [操作手册](docs/RECOVERY_READINESS.md) · [命令接口](API.md#p5-跨存储恢复就绪检查)
 - 合成 CLI 的首验环境为 Windows x64、CPython 3.14.10，运行时使用标准库。使用开发 wheel 安装，以 `python -m rla` 调用。 [接口](API.md) · [贡献与验证](CONTRIBUTING.md)
 - 根项目源码与文档由 Git 管理，默认分支为 `main`。本机保留只读参考树、工具环境及原始验证记录。 [GitHub 私有仓库](https://github.com/dlam12138/RLA) · [参考资料索引](docs/REFERENCES.md)
 - 开发版本 `0.0.0.dev5` 通过 GitHub Actions 的 Windows x64 手动验收，424 项合成测试全部通过，零跳过。 [托管验收](CONTRIBUTING.md#github-actions-托管验收) · [dev5 运行](https://github.com/dlam12138/RLA/actions/runs/45149386863)
@@ -82,6 +83,10 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 
 在可信本机目录手动准备一份严格 JSON 台账，用 `workflow-observation report` 生成两周汇总，再用 `workflow-observation verify` 对已保存报告副本做逐字节核验。指南中的 PowerShell 样本仅用于合成契约演练，不能替代真实人工观测。 [字段、计算与命令](docs/WORKFLOW_OBSERVATION.md) · [命令接口](API.md#p5-两周工作流观测)
 
+## 核对跨存储恢复就绪状态
+
+将明确选定的 P1、P2 和检查点目录交给 `recovery-readiness report`。命令逐个只读核验组件并比较可验证的身份关系；可选加入检查点触发账本、保留选择单与计划，或工作流观测台账与报告。保存报告后，可用 `verify` 从同一组选定证据重建并逐字节核验候选。`ready` 只表示这些独立观察未发现阻塞，不证明它们来自同一时刻或已完成恢复演练，也不授权继续队列、清理或写入。 [完整命令和合成演练](docs/RECOVERY_READINESS.md) · [命令接口](API.md#p5-跨存储恢复就绪检查)
+
 ## 文档导航
 
 - [项目规格](docs/PROJECT_SPEC.md)：目标、首版边界和待决事项
@@ -96,6 +101,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [贡献与验证](CONTRIBUTING.md)：离线构建、根测试、文档和参考完整性检查
 - [参考资料](docs/REFERENCES.md)：旧项目材料的类别、主题和具体链接
 - [P5 工作流观测](docs/WORKFLOW_OBSERVATION.md)：14 天台账、缺口处理、评估规则和合成核验步骤
+- [P5 跨存储恢复就绪检查](docs/RECOVERY_READINESS.md)：显式组件选择、跨库关系、固定状态与候选字节核验
 - [P2 多代检查点保留](docs/CHECKPOINT_RETENTION.md)：选择单 v1、累计计量、保留策略和 PowerShell 合成演练
 - [Agent 兼容性](docs/AGENT_COMPATIBILITY.md)：指令文件与 Skill 的官方机制、本机版本和未验证项
 - [ADR 索引](docs/adr/README.md)：根项目决策记录

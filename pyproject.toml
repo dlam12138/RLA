@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rla"
-version = "0.0.0.dev18"
+version = "0.0.0.dev19"
 description = "RLA offline research library audit, review, and workflow observation CLI"
 requires-python = ">=3.14,<3.15"
 dependencies = []

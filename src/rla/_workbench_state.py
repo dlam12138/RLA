@@ -139,6 +139,14 @@ class WorkbenchError(Exception):
         self.status = status
 
 
+class RecoveryReadinessError(Exception):
+    """A fixed outcome for the standalone read-only recovery probe."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def _catalog():
     from . import _workbench_catalog
 
@@ -569,32 +577,7 @@ class Workbench:
 
     def _verify_existing_state(self, connection: sqlite3.Connection) -> None:
         try:
-            rows = connection.execute(
-                "SELECT key, value FROM meta "
-                "WHERE key IN ('workspace_id', 'schema_version')"
-            ).fetchall()
-            stored = {row["key"]: row["value"] for row in rows}
-            if stored.get("workspace_id") != self.workspace_id:
-                raise ValueError("workspace mismatch")
-            if stored.get("schema_version") != SCHEMA_VERSION:
-                raise ValueError("unsupported schema version")
-            tables = {
-                row["name"]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
-            }
-            for name, required in _V1_REQUIRED_SCHEMA.items():
-                if name not in tables:
-                    raise ValueError("incomplete schema")
-                columns = {
-                    row["name"]
-                    for row in connection.execute(
-                        f'PRAGMA table_info("{name}")'
-                    )
-                }
-                if not required <= columns:
-                    raise ValueError("incomplete schema")
+            _inspect_existing_state(connection, self.workspace_id)
         except sqlite3.Error as exc:
             raise ValueError("state database unavailable") from exc
 
@@ -3300,3 +3283,156 @@ def open_workspace(
     except sqlite3.Error as exc:
         raise ValueError("state database unavailable") from exc
     return workbench
+
+
+def _inspect_existing_state(
+    connection: sqlite3.Connection, expected_workspace_id: str
+) -> list[str]:
+    """Check the shared P1 identity/version/required-column contract."""
+
+    tables = {
+        row["name"]
+        for row in connection.execute(
+            "SELECT name FROM main.sqlite_schema WHERE type = 'table'"
+        )
+    }
+    columns_by_table: dict[str, set[str]] = {}
+    for name, required in _V1_REQUIRED_SCHEMA.items():
+        if name not in tables:
+            raise ValueError("incomplete schema")
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                f'PRAGMA main.table_info("{name}")'
+            )
+        }
+        if not required <= columns:
+            raise ValueError("incomplete schema")
+        columns_by_table[name] = columns
+    rows = connection.execute(
+        "SELECT key, value FROM main.meta "
+        "WHERE key IN ('workspace_id', 'schema_version')"
+    ).fetchall()
+    stored = {row["key"]: row["value"] for row in rows}
+    if stored.get("workspace_id") != expected_workspace_id:
+        raise ValueError("workspace mismatch")
+    if stored.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("unsupported schema version")
+    return sorted(
+        {"attempt_id", "owner", "task_id"}
+        - columns_by_table["idempotency"]
+    )
+
+
+def _required_schema_sha256() -> str:
+    value = {
+        name: sorted(columns) for name, columns in _V1_REQUIRED_SCHEMA.items()
+    }
+    payload = json.dumps(
+        value,
+        ensure_ascii=True,
+        sort_keys=True,
+        indent=2,
+        allow_nan=False,
+    ).encode("ascii") + b"\n"
+    return hashlib.sha256(payload).hexdigest()
+
+
+def probe_recovery_readiness(root: str | Path) -> dict[str, Any]:
+    """Read one P1 workspace snapshot without preparing or migrating it."""
+
+    root_path = Path(root)
+    try:
+        workspace_id = _catalog().open_workspace(root_path)
+    except FileNotFoundError:
+        raise RecoveryReadinessError("state_missing") from None
+    except NotADirectoryError:
+        raise RecoveryReadinessError("state_invalid") from None
+    except PermissionError:
+        raise RecoveryReadinessError("state_unavailable") from None
+    except ValueError:
+        raise RecoveryReadinessError("state_invalid") from None
+    except OSError:
+        raise RecoveryReadinessError("state_unavailable") from None
+
+    database = root_path / "state" / DB_FILE_NAME
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path = database.with_name(database.name + suffix)
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            if suffix:
+                continue
+            raise RecoveryReadinessError("state_missing") from None
+        except NotADirectoryError:
+            raise RecoveryReadinessError("state_invalid") from None
+        except PermissionError:
+            raise RecoveryReadinessError("state_unavailable") from None
+        except OSError:
+            raise RecoveryReadinessError("state_unavailable") from None
+        try:
+            Workbench._validate_state_file(path)
+        except ValueError:
+            raise RecoveryReadinessError("state_invalid") from None
+        if info.st_ino == 0:
+            raise RecoveryReadinessError("state_invalid")
+
+    connection: sqlite3.Connection | None = None
+    try:
+        # Always use an ordinary read-only connection so SQLite sees commits
+        # that may reach the WAL after the side-file checks above. immutable=1
+        # could otherwise suppress the WAL and produce a stale observation.
+        connection = sqlite3.connect(
+            database.as_uri() + "?mode=ro",
+            uri=True,
+            timeout=10.0,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 10000")
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("BEGIN DEFERRED")
+        missing_compat_columns = _inspect_existing_state(
+            connection, workspace_id
+        )
+        connection.execute("COMMIT")
+    except ValueError:
+        if connection is not None and connection.in_transaction:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        raise RecoveryReadinessError("state_invalid") from None
+    except sqlite3.Error as exc:
+        if connection is not None and connection.in_transaction:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        code = getattr(exc, "sqlite_errorcode", None)
+        base = code & 0xFF if isinstance(code, int) else None
+        if base in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+            raise RecoveryReadinessError("busy") from None
+        if base in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+            raise RecoveryReadinessError("state_invalid") from None
+        raise RecoveryReadinessError("state_unavailable") from None
+    except OSError:
+        if connection is not None and connection.in_transaction:
+            try:
+                connection.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        raise RecoveryReadinessError("state_unavailable") from None
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+    return {
+        "store_id": workspace_id,
+        "store_schema_version": int(SCHEMA_VERSION),
+        "required_schema_sha256": _required_schema_sha256(),
+        "missing_compat_columns": missing_compat_columns,
+    }

@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入及多代检查点保留核对、P3 页文本与译文核验、P4 科研证据核对、Zotero 插件结果接入及 P5 两周工作流观测。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入及多代检查点保留核对、P3 页文本与译文核验、P4 科研证据核对、Zotero 插件结果接入及 P5 两周工作流观测和跨存储恢复就绪检查。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -243,6 +243,28 @@ python -m rla plugin-result jasminum --root ROOT --before BEFORE --after AFTER -
 | `2` | 命令用法、目录或文件名错误。 |
 | `3` | 输入读取或契约核对失败。 |
 | `4` | stdout 交付失败。 |
+
+## P5 跨存储恢复就绪检查
+
+```text
+python -m rla recovery-readiness report --workbench P1 --intake P2
+    --checkpoint CHECKPOINT --checkpoint-sha256 SHA256
+    [--checkpoint-trigger TRIGGER_STATE] [--root ROOT]
+    [--retention GENERATION SELECTION.json PLAN.json]
+    [--generation GENERATION DIRECTORY ...]
+    [--observation LEDGER.json OBSERVATION.json]
+
+python -m rla recovery-readiness verify --workbench P1 --intake P2
+    --checkpoint CHECKPOINT --checkpoint-sha256 SHA256 --root ROOT
+    --candidate REPORT.json [--checkpoint-trigger TRIGGER_STATE]
+    [--retention GENERATION SELECTION.json PLAN.json]
+    [--generation GENERATION DIRECTORY ...]
+    [--observation LEDGER.json OBSERVATION.json]
+```
+
+`--workbench`、`--intake`、`--checkpoint` 和小写 64 位 `--checkpoint-sha256` 必填。`--root` 在 `verify`、`--retention` 或 `--observation` 时必填。`--candidate` 仅用于 `verify`。`--retention` 的主代绑定到检查点目录；最多追加 31 个唯一 `--generation`。直属 JSON 文件由调用者按名称选定，不扫描目录。
+
+命令按 `workbench`、`intake`、`checkpoint`、`checkpoint_trigger`、`checkpoint_retention`、`workflow_observation` 的顺序检查已选组件。SQLite 检查各自使用普通 `mode=ro` 只读连接和事务，不使用 `immutable=1`；WAL 模式下 SQLite 引擎可能创建或保留 `-wal`/`-shm` 旁文件。该引擎例外仅限 SQLite 旁文件；RLA 应用不写入或修复主库 `.sqlite3` 或应用文件，也不删除或清理旁文件。需要回滚但无法只读打开时按 `busy`、`state_invalid` 或 `state_unavailable` 固定分类。整个报告不是跨库原子快照，`shared_recovery_point` 固定为 `false`。报告输出到 stdout；`verify` 先重建报告，再与直属候选文件逐字节比较。退出 `0` 表示 `ready`，`1` 表示 `attention_required`，`3` 表示组件未就绪或候选无法匹配，`2` 表示参数或路径准入失败，`4` 表示 stdout 交付失败。完整的路径约束、字段、阻塞码和合成演练见[恢复就绪手册](docs/RECOVERY_READINESS.md) · [ADR-0017](docs/adr/0017-offline-recovery-readiness.md)。
 
 ## P5 两周工作流观测
 

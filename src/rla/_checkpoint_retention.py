@@ -316,6 +316,8 @@ def _retention_plan(
     selection_value: object,
     checkpoint_values: object,
     candidate_value: object | None,
+    *,
+    preloaded_selection: _Selection | None = None,
 ) -> tuple[dict[str, Any], bytes, _Selection, _Directory]:
     selection_name = _child_json_name(selection_value)
     candidate_name = (
@@ -348,7 +350,11 @@ def _retention_plan(
         raise RetentionError("usage_error") from None
     _verify_root_identity(root)
 
-    selection = _load_selection(selection_name)
+    selection = (
+        _load_selection(selection_name)
+        if preloaded_selection is None
+        else preloaded_selection
+    )
     entries = {
         item["generation"]: item for item in selection.value["generations"]
     }
@@ -455,6 +461,8 @@ def _within_root(
     selection_value: object,
     checkpoint_values: object,
     candidate_value: object | None,
+    *,
+    preloaded_selection: _Selection | None = None,
 ) -> tuple[dict[str, Any], bytes, _Selection, _Directory]:
     original_directory = os.getcwd()
     try:
@@ -463,12 +471,42 @@ def _within_root(
             selection_value,
             checkpoint_values,
             candidate_value,
+            preloaded_selection=preloaded_selection,
         )
     finally:
         try:
             os.chdir(original_directory)
         except OSError:
             pass
+
+
+def _plan_from_selection_bytes(
+    root: object,
+    selection_name: object,
+    selection_payload: bytes,
+    selection_identity: os.stat_result,
+    checkpoints: object,
+) -> tuple[dict[str, Any], bytes]:
+    """Build a plan from one already stable-read and validated selection."""
+
+    name = _child_json_name(selection_name)
+    if not isinstance(selection_payload, bytes) or len(selection_payload) > _files.MAX_INPUT_BYTES:
+        raise RetentionError("selection_unreadable")
+    try:
+        value = _audit.decode_json(selection_payload)
+    except _audit._InvalidJson:
+        raise RetentionError("invalid_json") from None
+    selected = _Selection(
+        _validate_selection_value(value), selection_payload, selection_identity
+    )
+    document, payload, _, _ = _within_root(
+        root,
+        name,
+        checkpoints,
+        None,
+        preloaded_selection=selected,
+    )
+    return document, payload
 
 
 def plan(

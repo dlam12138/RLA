@@ -321,6 +321,41 @@ class IntakeGatewayTest(unittest.TestCase):
             "53c0c93f6f353676dba031e35b44342fd8e65bfeb290881702f9c88c048bf04c",
         )
 
+    def test_recovery_projection_adds_pending_state_without_changing_legacy_check(self):
+        baseline = self.gateway.check_compatibility()
+        self.assertFalse(
+            self.gateway.probe_recovery_readiness()["pending_writes"]
+        )
+        self.execute(
+            [
+                (
+                    "INSERT INTO plans(plan_id, seed_sha256, operation, "
+                    "plan_sha256, plan_json, status, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        "pending-plan",
+                        "a" * 64,
+                        "create",
+                        "b" * 64,
+                        "{}",
+                        "applying",
+                        "2026-11-24T12:00:00+00:00",
+                    ),
+                ),
+                ("UPDATE meta SET value = '1' WHERE key = 'paused'", ()),
+                (
+                    "UPDATE meta SET value = 'complete' "
+                    "WHERE key = 'restore_state'",
+                    (),
+                ),
+            ]
+        )
+        projection = self.gateway.probe_recovery_readiness()
+        self.assertTrue(projection["paused"])
+        self.assertEqual(projection["restore_state"], "complete")
+        self.assertTrue(projection["pending_writes"])
+        self.assertEqual(set(self.gateway.check_compatibility()), set(baseline))
+
     def test_compatibility_rejects_future_meta_and_identity_mismatch(self):
         self.execute(
             [("UPDATE meta SET value = '2' WHERE key = 'schema_version'", ())]

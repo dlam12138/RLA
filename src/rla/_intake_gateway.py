@@ -1873,8 +1873,10 @@ class IntakeGateway:
             self._assert_write_compatibility(conn)
             yield
 
-    def check_compatibility(self) -> dict[str, Any]:
-        """Read-only compatibility report for the existing P2 workspace."""
+    def _readonly_compatibility_state(
+        self, *, include_pending: bool = False
+    ) -> dict[str, Any]:
+        """Shared read-only marker, layout and metadata check for P2 state."""
 
         root = self._root
         try:
@@ -1998,6 +2000,7 @@ class IntakeGateway:
                 raise GatewayError("state_invalid") from None
             raise
         conn = None
+        pending_writes = False
         try:
             conn = _state_compat.open_readonly_database(
                 database_path, timeout=10.0
@@ -2010,6 +2013,19 @@ class IntakeGateway:
                 _compare_marker(marker, meta)
             except GatewayError:
                 raise GatewayError("state_invalid") from None
+            if include_pending:
+                pending_writes = (
+                    conn.execute(
+                        "SELECT 1 FROM intents "
+                        "WHERE state IN ('claimed', 'partial') LIMIT 1"
+                    ).fetchone()
+                    is not None
+                    or conn.execute(
+                        "SELECT 1 FROM plans "
+                        "WHERE status = 'applying' LIMIT 1"
+                    ).fetchone()
+                    is not None
+                )
             conn.execute("COMMIT")
         except GatewayError:
             if conn is not None:
@@ -2042,13 +2058,49 @@ class IntakeGateway:
 
         baseline = _state_compat.INTAKE_LAYOUT
         return {
+            "marker": marker,
+            "meta": meta,
+            "layout_sha256": baseline.sha256,
+            "pending_writes": pending_writes,
+        }
+
+    def check_compatibility(self) -> dict[str, Any]:
+        """Read-only compatibility report with the original seven fields."""
+
+        state = self._readonly_compatibility_state()
+        baseline = _state_compat.INTAKE_LAYOUT
+        return {
             "kind": "rla_intake_state_check",
             "layout_sha256": baseline.sha256,
             "schema_version": 1,
             "status": "compatible",
             "store": baseline.store,
-            "store_id": marker["workspace_id"],
+            "store_id": state["marker"]["workspace_id"],
             "store_schema_version": SCHEMA_VERSION,
+        }
+
+    def probe_recovery_readiness(self) -> dict[str, Any]:
+        """Project recovery state from the same read-only compatibility view."""
+
+        state = self._readonly_compatibility_state(include_pending=True)
+        meta = state["meta"]
+        source = meta["catalog_source"]
+        catalog_workspace_id = None
+        try:
+            catalog_workspace_id = _hex32(
+                source.get("workspace_id"), "state_mismatch"
+            )
+        except GatewayError:
+            pass
+        return {
+            "store_id": state["marker"]["workspace_id"],
+            "store_schema_version": SCHEMA_VERSION,
+            "layout_sha256": state["layout_sha256"],
+            "catalog_workspace_id": catalog_workspace_id,
+            "catalog_source_sha256": meta["catalog_source_sha256"],
+            "paused": meta["paused"],
+            "restore_state": meta["restore_state"],
+            "pending_writes": state["pending_writes"],
         }
 
     @contextlib.contextmanager

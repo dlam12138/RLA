@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev19` 增加只读 `recovery-readiness report|verify`，按顺序观察显式选定的 P1 工作台、P2 导入库和检查点，并可纳入触发账本、多代保留计划及工作流观测。报告核验可验证的跨组件身份关系，使用独立组件观察语义，不声称共享原子恢复点；命令不恢复、清理、继续队列或写入。同步提供本机路径准入、严格 JSON 证据边界和合成 PowerShell 演练。 [手册](docs/RECOVERY_READINESS.md) · [API](API.md#p5-跨存储恢复就绪检查) · [ADR-0017](docs/adr/0017-offline-recovery-readiness.md)
 - `0.0.0.dev18` 增加 `intake checkpoint-retention plan|verify`，从显式选择单与代次目录生成多代检查点保留建议并支持候选逐字节核验。命令复用恢复只读加载链，限制累计核验代数、文件和逻辑字节；不足保留摘要或存在未解决引用时保留全部代次。该功能只报告 `cleanup_candidate`，不执行清理，也不估算可释放磁盘空间。 [契约与 PowerShell 合成演练](docs/CHECKPOINT_RETENTION.md) · [API](API.md#多代检查点保留计划与核验) · [ADR-0016](docs/adr/0016-offline-checkpoint-retention.md)
 - `0.0.0.dev17` 增加只读 `workflow-observation report|verify`，从显式选择的 14 天台账计算工作流覆盖、指标与人工声明限值，并支持原始报告字节核验。缺日、未结算及未知格不补零；合成演练不替代真实两周观测，也不授权业务写入。 [契约与手册](docs/WORKFLOW_OBSERVATION.md) · [命令接口](API.md#p5-两周工作流观测) · [ADR-0015](docs/adr/0015-offline-workflow-observations.md)
 - `0.0.0.dev16` 增加 `intake check-compat --root|--state`，以固定 v1 SQLite 结构指纹和同快照身份/版本核验只读检查 P2 工作区或触发账本；不创建、迁移或修复状态。P2 重开和每个写阶段在取得写锁后复核兼容性，触发账本 `tick`/`due` 在查询历史尝试和读取检查点前核对结构。检查点导出在输出预留前核验源库，恢复在检查或冻结附件包前核验目标库。 [兼容性说明](docs/INTAKE.md#检查状态版本兼容性) · [命令接口](API.md#p2-可恢复导入) · [ADR-0011](docs/adr/0011-recoverable-intake.md)

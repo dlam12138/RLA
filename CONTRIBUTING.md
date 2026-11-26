@@ -204,6 +204,22 @@ $env:RLA_TEST_USE_SRC = '1'
 
 该测试不读取真实两周记录或外部服务。
 
+### P5 跨存储恢复就绪测试
+
+恢复就绪测试使用独立合成 P1、P2、检查点及可选证据，覆盖只读事务、关系投影、路径和文件实体准入、候选稳定读取、固定诊断、向后兼容及规范输出字节。工作台、导入库、触发器、保留计划等既有回归也必须一并运行，避免新增探针改变旧命令、回执或 SQLite 布局。
+
+~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p 'test_recovery_readiness*.py' -v
+~~~
+
+该测试不连接真实 Zotero、Obsidian、网络或凭据服务，也不读取用户资料。裸运行 `python -m unittest` 不会递归发现 `tests/` 下的用例；本机执行观察到 `Ran 0 tests`，所以验收命令显式指定发现目录。完整测试集从仓库根运行：
+
+~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -v
+~~~
+
 ## GitHub Actions 托管验收
 
 `P0-TEST Windows` 工作流已接入默认分支，只接受手动触发。2026-11-23 的 dev5 托管验收通过，424 项合成测试全部通过，零跳过。开发和本地验收继续使用前述离线命令。 [Windows 工作流](.github/workflows/p0-test-windows.yml) · [dev5 验收](docs/P0_PLAN.md#dev5-托管验收2026-11-23) · [dev4 验收](docs/P0_PLAN.md#dev4-托管验收2026-11-23) · [dev2 验收](docs/P0_PLAN.md#dev2-托管验收2026-11-21) · [首次试跑](docs/P0_PLAN.md#首次托管试跑2026-11-20)

@@ -713,6 +713,27 @@ class LedgerBoundaryTests(TriggerCase):
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(_document(result.payload)["status"], "compatible")
 
+    def test_legacy_check_compatibility_does_not_read_corrupt_receipt_history(self):
+        self.tick(S1)
+        connection = sqlite3.connect(
+            str(self.state / trigger.STATE_DB_NAME), isolation_level=None
+        )
+        try:
+            connection.execute(
+                "UPDATE attempts SET receipt_json = ? "
+                "WHERE id = (SELECT MAX(id) FROM attempts)",
+                (b"not-json",),
+            )
+        finally:
+            connection.close()
+
+        result = trigger.check_compatibility(self.state)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(_document(result.payload)["status"], "compatible")
+        with self.assertRaises(trigger.TriggerError) as caught:
+            trigger.probe_recovery_readiness(self.state)
+        self.assertEqual(caught.exception.code, "trigger_checkpoint_mismatch")
+
     def test_check_compatibility_error_code_precedes_busy_message(self):
         failures = (
             (sqlite3.SQLITE_IOERR, "database is locked"),

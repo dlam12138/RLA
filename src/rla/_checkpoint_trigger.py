@@ -632,8 +632,10 @@ def _load_binding(
     return binding
 
 
-def check_compatibility(state: object) -> TriggerOutput:
-    """Read-only compatibility report for one ledger, without its checkpoint."""
+def _readonly_compatibility_state(
+    state: object, *, include_latest: bool
+) -> dict | TriggerOutput:
+    """Check the binding and ledger in one read-only SQLite transaction."""
 
     state_path = _path_text(state, "usage_error")
     if len(state_path) > _recovery.MAX_LOCATION_CHARS:
@@ -691,12 +693,18 @@ def check_compatibility(state: object) -> TriggerOutput:
     _validate_database_files(database_path, compatibility_probe=True)
 
     connection = None
+    latest = None
     try:
         connection = _state_compat.open_readonly_database(
             database_path, timeout=BUSY_TIMEOUT_SECONDS
         )
         _state_compat.begin_readonly_snapshot(connection)
         _load_binding(connection, binding, binding_sha256)
+        if include_latest:
+            try:
+                latest = _fetch_latest(connection, binding)
+            except TriggerError:
+                raise TriggerError("trigger_checkpoint_mismatch", 3) from None
         connection.execute("COMMIT")
     except TriggerError:
         if connection is not None:
@@ -724,6 +732,21 @@ def check_compatibility(state: object) -> TriggerOutput:
                 pass
 
     baseline = _state_compat.CHECKPOINT_TRIGGER_LAYOUT
+    return {
+        "binding": binding,
+        "binding_sha256": binding_sha256,
+        "layout_sha256": baseline.sha256,
+        "latest": latest,
+    }
+
+
+def check_compatibility(state: object) -> TriggerOutput:
+    """Read-only compatibility report; deliberately does not read receipts."""
+
+    result = _readonly_compatibility_state(state, include_latest=False)
+    if isinstance(result, TriggerOutput):
+        return result
+    baseline = _state_compat.CHECKPOINT_TRIGGER_LAYOUT
     return TriggerOutput(
         _document_output(
             {
@@ -732,12 +755,35 @@ def check_compatibility(state: object) -> TriggerOutput:
                 "schema_version": 1,
                 "status": "compatible",
                 "store": baseline.store,
-                "store_id": binding["trigger_id"],
+                "store_id": result["binding"]["trigger_id"],
                 "store_schema_version": LEDGER_VERSION,
             }
         ),
         0,
     )
+
+
+def probe_recovery_readiness(state: object) -> dict:
+    """Return validated binding and latest-receipt evidence from one snapshot."""
+
+    result = _readonly_compatibility_state(state, include_latest=True)
+    if isinstance(result, TriggerOutput):
+        raise TriggerError("busy", 1)
+    binding = result["binding"]
+    latest = result["latest"]
+    return {
+        "store_id": binding["trigger_id"],
+        "store_schema_version": LEDGER_VERSION,
+        "layout_sha256": result["layout_sha256"],
+        "binding_sha256": result["binding_sha256"],
+        "workspace_id": binding["workspace_id"],
+        "checkpoint_sha256": binding["checkpoint_sha256"],
+        "checkpoint_path": binding["checkpoint_path"],
+        "latest_status": "none" if latest is None else latest.status,
+        "latest_receipt_sha256": (
+            None if latest is None else latest.receipt_sha256
+        ),
+    }
 
 
 def _nonnegative_int(value: object) -> bool:

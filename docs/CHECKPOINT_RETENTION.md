@@ -208,3 +208,7 @@ if ($rlaVerification.status -ne 'matched' -or $rlaVerification.plan_sha256 -ne $
 ## 固定字节回归样本
 
 根测试 `tests/test_checkpoint_retention.py` 固定核对选择单、`J(plan)`、完整计划 stdout 和匹配回执的长度与 SHA-256，并覆盖重复摘要后缀、附件计量、预算边界和检查点篡改。CLI 回归另测候选优先级、路径隔离、空 stdout 和输出断管。运行入口见[贡献指南](../CONTRIBUTING.md#p2-可恢复导入测试)。
+
+## P5 跨存储就绪报告中的保留证据
+
+`recovery-readiness --retention` 接收相同契约的选择单和计划候选，并从一次稳定读取的选择单重新构造计划，再按完整字节核对计划文件。检查点主代必须与报告的 `--checkpoint` 和摘要相符；计划 `hold` 或主代 `cleanup_candidate` 作为需人工复核状态报告。该组合只验证保留证据与检查点之间的声明关系，不执行删除或改变本手册的保留策略。 [完整用法](RECOVERY_READINESS.md) · [命令接口](../API.md#p5-跨存储恢复就绪检查)

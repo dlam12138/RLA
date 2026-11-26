@@ -87,4 +87,8 @@ Paper 审计任务批准并开始后会提供人工交接。展开交接输入�
 | `POST /v1/tasks/{id}/handoff` | 请求为 `{}`。提供 Paper 审计的冻结输入和预留产物路径。 |
 | `POST /v1/tasks/{id}/result` | 请求含 `task_id`、`attempt_id`、`input_sha256` 和 `artifact_sha256`。通过本地独立核验后记录结果。 |
 
+## P5 跨存储只读探针
+
+`recovery-readiness` 可把此工作台目录作为 `--workbench`，只读投影经过核对的 P1 UUID、版本、必需表结构摘要和 `idempotency` 兼容列缺口。探针不会调用 `serve` 的状态准备流程，不启动服务、启用 WAL 或补列；已有 SQLite 旁文件按其状态只读核验。旧状态缺少兼容列时，组件状态为 `attention_required`，不会自动迁移。完整组件顺序和报告语义见[跨存储恢复就绪手册](RECOVERY_READINESS.md) · [API](../API.md#p5-跨存储恢复就绪检查)。
+
 快照的 `source_status` 为 `fresh`、`stale` 或 `unavailable`。`fresh` 表示上次刷新读到可用源，样本中仍可存在缺件。`stale` 保留此前成功的快照及 `refreshed_at`。`unavailable` 表示暂时没有可用快照。`snapshot.version` 绑定当次书目投影与文件观察。论文以 ID 计一次，分类以成员列表统计。书目、笔记和附件分别保留声明和观察证据。

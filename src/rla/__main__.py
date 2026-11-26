@@ -70,6 +70,10 @@ def _audit_exit_code(summary: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["recovery-readiness"]:
+        from . import _recovery_readiness_cli
+
+        return _recovery_readiness_cli.main(arguments[1:])
     if arguments[:1] == ["intake"]:
         from . import _intake_cli
 
