@@ -89,6 +89,22 @@ def tree_snapshot(root) -> dict[str, tuple]:
 
 
 class ContractTests(unittest.TestCase):
+    def test_auto_layout_page_document_keeps_existing_p3_contract(self):
+        document = pages_document(
+            [
+                {"page": 1, "status": "truncated", "text": "validated prefix"},
+                {"page": 2, "status": "failed", "reason": "no_text_layer"},
+            ],
+            parser={
+                "name": "rla-p3-pdf-ocr-auto-v1-p1-2",
+                "version": "pdfium-fixed;ocr=off",
+            },
+        )
+        parsed = pt.parse_pages(document, 2)
+        self.assertEqual(parsed["parser"]["name"], "rla-p3-pdf-ocr-auto-v1-p1-2")
+        self.assertEqual(parsed["counts"], {"ok": 0, "blank": 0, "truncated": 1, "failed": 1})
+        self.assertEqual(parsed["pages"][2]["reason"], "no_text_layer")
+
     def test_pages_rejects_non_string_status(self):
         for bad_status in ([], {}, 1, True, None):
             with self.subTest(status=bad_status):

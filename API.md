@@ -236,6 +236,16 @@ python -m rla paper-text verify --root ROOT --pdf PDF --pages PAGES --request RE
 
 成功生成的计划、产物和回执均为 UTF-8 JSON。`submit` 的回执用 `created` 或 `reused` 报告交付动作，`verify` 匹配时用 `matched` 报告核验结果。两种回执均带产物 SHA-256 和 `artifact_status`。 [产物与状态](docs/PAPER_TEXT.md#预览批准与核验)
 
+### P3 PDF/OCR 工程提取脚本
+
+~~~text
+python scripts/verify_p3_pdf_ocr.py --pdf ABS_PDF --page-count N
+python scripts/verify_p3_pdf_ocr.py --pdf ABS_PDF --page-count N --auto-layout
+    [--page-range FIRST[-LAST]]
+~~~
+
+该 Windows 工程脚本须由独立 PDF 工具 venv 的 Python 以 `-I -B` 启动。`--page-count` 是调用者独立核实的物理页数，取 1–100。自动模式可选 `--page-range`，只提取范围内页面；范围必须是无前导零的正整数并位于总页数内。它与 `--layout`、`--ocr-model-dir` 互斥，且不运行 OCR。自动模式的 `parser.name` 为 `rla-p3-pdf-ocr-auto-v1-pFIRST-LAST`，`parser.version` 保留工具链版本。stdout 仍为 `rla-paper-pages-v1`；stderr 增加 `auto_layout` 决策、`layout_metrics` 和按区交付文本摘要核验。退出码沿用 PDF 补验脚本的 `0` 完整、`1` 有页级缺口或截断、`2` 参数错误、`3` 前置条件失败、`4` stdout 交付失败。运行限制及逐页复核步骤见 [贡献指南](CONTRIBUTING.md#p3-自动版面检测与多页提取)。
+
 ## P4 离线科研证据核对
 
 ~~~text

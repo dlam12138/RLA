@@ -168,7 +168,7 @@ flowchart LR
 
 P3 使用现有文件层读取显式的本机文件。页文本来源提供页面及解析器版本，操作者在请求中独立给出预期页数。产物记录请求范围、缺口、已定位文本和单独的译文。核验用适用的同一组本机证据重建字节。工作台的阅读状态继续由用户确认事件提供。 [公共命令](API.md#p3-文献页文本与译文) · [契约](docs/PAPER_TEXT.md)
 
-仓库的 Windows 工程脚本从选定的 PDF 产生同一页文本格式，再交给安装后的 `paper-text` 和 `research-review`。PDFium 渲染、文本层读取及 Tesseract 英文 OCR 在独立工具环境中运行。调用者可以提供与 PDF 摘要绑定的版面清单，按页眉、左栏、右栏、页脚交付有可核对顺序的原生文本。选区位置和交付区间随解析诊断保留。 [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md) · [显式双栏版面](CONTRIBUTING.md#p3-显式双栏版面)
+仓库的 Windows 工程脚本从选定的 PDF 产生同一页文本格式，再交给安装后的 `paper-text` 和 `research-review`。PDFium 渲染、文本层读取及 Tesseract 英文 OCR 在独立工具环境中运行。调用者可以提供与 PDF 摘要绑定的版面清单，按页眉、左栏、右栏、页脚交付有可核对顺序的原生文本。dev21 增加可选的自动单栏/双栏判定：纯标准库模块 `src/rla/_paper_layout.py` 由脚本按固定仓库相对路径加载，不进入产品依赖；`--page-range` 可限制物理页范围。自动模式把逐页分类、整数基点区域、几何指标和按已交付文本重算的摘要写入诊断，stdout 继续遵循原页文本格式。两种版面路径都保留页级失败和截断状态。 [PDF 与 OCR 补验](docs/audits/2026-11-25-p3-pdf-ocr.md) · [显式双栏版面](CONTRIBUTING.md#p3-显式双栏版面) · [自动版面决策](docs/adr/0019-offline-auto-paper-layout.md)
 
 ### Zotero 插件结果
 

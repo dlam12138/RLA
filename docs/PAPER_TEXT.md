@@ -6,7 +6,9 @@
 
 使用可信的本机盘符目录，位于 Vault、Zotero 存储和手写笔记目录之外。PDF、页文本、请求、译文回传和产物分别使用该目录直属文件名。JSON 使用 UTF-8 无 BOM。调用者选择并保留使用的输入文件，以便以后重建核验。
 
-仓库的 Windows 工程脚本在单独的工具环境中生成页文本 JSON。使用 `--layout` 可以对指定物理页提供页眉、左栏、右栏和页脚的位置。复查这类产物时，随 PDF 和页文本保存版面清单及逐页诊断，并按独立版面对照核验。 [补验复跑入口](../CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验) · [显式双栏版面](../CONTRIBUTING.md#p3-显式双栏版面)
+仓库的 Windows 工程脚本在独立工具环境中生成页文本 JSON。`--layout` 可对指定物理页提供页眉、左栏、右栏和页脚的位置；`--auto-layout` 使用 `rla-p3-auto-layout-v1` 对可验证的单栏或双栏文本几何进行分类，可用 `--page-range FIRST[-LAST]` 选择物理页子集。自动模式仍须声明独立核实的总页数，页范围不能超出总页数且最多 100 页。它与 `--layout`、`--ocr-model-dir` 互斥；自动模式不执行 OCR。
+
+两种模式都在同一独立 PDF 工具环境运行，`src/rla` 的自动几何模块仅依赖 Python 标准库。stdout 保持 `rla-paper-pages-v1`；自动模式的解析器名标明所用规则和页范围，stderr 另含逐页版面状态、缺口原因、整数基点区域、几何指标及文本摘要核验结果。旋转、图文混排、不安全图形、无法确认的顺序和不支持的版面留下页级缺口。没有可用文字层默认标为 `no_text_layer`；只有原有对象、注释和白页渲染检查均证明无内容时才标记 `blank`。请保存 PDF、页文本及 stderr 报告，并按独立版面对照复核提取结果。 [补验与命令](../CONTRIBUTING.md#p3-windows-pdf-与-ocr-补验) · [显式双栏版面](../CONTRIBUTING.md#p3-显式双栏版面) · [自动版面决策](adr/0019-offline-auto-paper-layout.md)
 
 已有 zotero-pdf2zh 译件时，`plugin-result pdf2zh` 可以核对所选文件及回执，保存原件和译件指纹。用于本流程的译文仍需按下面的回传契约绑定到原文选段。 [译件结果接入](ZOTERO_PLUGIN_RESULTS.md#zotero-pdf2zh-译件)
 

@@ -197,6 +197,25 @@ $rlaLayoutExit = $LASTEXITCODE
 
 根测试中的 `test_p3_pdf_layout.py` 用标准库核对严格清单、几何排序、区间摘要和截断前缀。实际 PDF 解析需使用上面的独立工具环境。 [版面回归](tests/test_p3_pdf_layout.py) · [分栏与交接验收](docs/audits/2026-11-25-p3-native-layout.md)
 
+#### P3 自动版面检测与多页提取
+
+dev21 的 `--auto-layout` 对选定页的文本框做保守单栏/双栏分类，并交付与现有页文本契约兼容的文本。`--page-range FIRST[-LAST]` 仅在自动模式使用，最多覆盖已声明的 100 页；页号须为无前导零正整数、从 1 起且不超过独立核实的 `--page-count`。自动模式与 `--layout`、`--ocr-model-dir` 互斥。它不运行 OCR；无法核对的方向、重叠、边带、图文混排、图形遮挡、表格或行序均作为逐页缺口保留。脚本从固定仓库相对路径载入纯标准库几何模块，PDFium/Tesseract 仍由独立工具 venv 提供。
+
+下面复用前一节留存的 10 页公开 PDF，并只选取第 8–10 页。stdout 保存页文本，stderr 保存逐页分类和区域核验报告。该样本的所选页面应完成双栏提取；对完整文件运行时，第 1–7 页仍按混排对象保留缺口。
+
+~~~powershell
+$rlaAutoJob = Join-Path ([IO.Path]::GetTempPath()) ('rla-p3-auto-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $rlaAutoJob -ErrorAction Stop | Out-Null
+& $rlaPdfToolPython -I -B -X utf8 'scripts/verify_p3_pdf_ocr.py' --pdf $rlaLayoutPdf --page-count 10 --auto-layout --page-range 8-10 > (Join-Path $rlaAutoJob 'pages-8-10.json') 2> (Join-Path $rlaAutoJob 'report-8-10.json')
+if ($LASTEXITCODE -ne 0) { throw '第 8–10 页自动提取未完整交付' }
+& $rlaPdfToolPython -I -B -X utf8 'scripts/verify_p3_pdf_ocr.py' --pdf $rlaLayoutPdf --page-count 10 --auto-layout > (Join-Path $rlaAutoJob 'pages-all.json') 2> (Join-Path $rlaAutoJob 'report-all.json')
+if ($LASTEXITCODE -ne 1) { throw '完整样本应保留第 1–7 页缺口并报告部分交付' }
+~~~
+
+`parser.name` 使用 `rla-p3-pdf-ocr-auto-v1-pFIRST-LAST`，stderr 的 `auto_layout.pages` 按阅读顺序列出区域及其整数基点框；`report.pages[].layout_metrics` 给出进入分类后的对象、栏支持、配对行、重叠和中缝计数。页文本内容、分区码点范围与 SHA-256 由父进程复核。只有通过页对象、区域和文本核验的页才输出 `ok`；截断页保留已验证的前缀。完整覆盖退出 `0`，存在缺口或截断退出 `1`，其他退出码沿用上文脚本说明。
+
+根项目 `test_paper_layout.py` 核对几何真值、边界与输入错误；`test_p3_pdf_layout.py` 核对父进程证据、CropBox 坐标、截断和参数边界。它们用标准库，不加载 PDF/OCR 包。PDF 实跑使用独立工具 venv，并按所选 PDF 的逐页诊断复核。 [自动版面 ADR](docs/adr/0019-offline-auto-paper-layout.md) · [测试](tests/test_paper_layout.py) · [桥接测试](tests/test_p3_pdf_layout.py)
+
 ### P4 离线科研证据测试
 
 根测试包含 P4 的只读命令、关系断言、引文位置、输入摘要和候选报告比较。独立验收另按合成预期逐项核对关系、领域字段和复杂页缺口。 [输入契约](docs/RESEARCH_REVIEW.md) · [P4 验收记录](docs/audits/2026-11-25-p4-research-review.md)

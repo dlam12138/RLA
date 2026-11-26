@@ -32,5 +32,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0016 多代检查点保留计划与核验](0016-offline-checkpoint-retention.md) | 显式代次、共享只读核验、累计预算和候选逐字节比较 | Accepted（限 P2 本机只读计划，不授权删除） |
 | [0017 离线跨存储恢复就绪检查](0017-offline-recovery-readiness.md) | 显式选择的 P1/P2/检查点与可选证据的顺序只读观察及关系投影 | Accepted（只报告独立观察，不形成共享恢复点） |
 | [0018 P1 受限工作台桥接器](0018-restricted-workbench-bridge.md) | 经批准的单篇审计计划、固定 stdio worker、租约监督和排他结果写入 | Accepted（限 P1 合成工作区与固定 worker） |
+| [0019 P3 离线自动版面检测](0019-offline-auto-paper-layout.md) | 独立 PDF 工具环境中的纯标准库几何分类、选页提取与证据核验 | Accepted（限 P3 工程脚本和已验证版面） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。各应用组合的支持范围及数据存储、可执行 Schema、插件和部署方案仍待决定。 [隔离导出证据](../P0_PLAN.md#隔离-zotero-导出验收)
