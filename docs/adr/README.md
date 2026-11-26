@@ -29,5 +29,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0013 离线科研证据核对](0013-offline-research-review.md) | 多来源关系、页内引文、具名裁定与领域字段 | Accepted（限 P4 本机合成首轮） |
 | [0014 Zotero 插件结果适配](0014-zotero-plugin-results.md) | 明确选定的译件回执、条目前后快照和 CSL 投影 | Accepted（限本机已生成结果） |
 | [0015 离线工作流观测](0015-offline-workflow-observations.md) | 单份 14 天台账、缺口保留、整数阈值和报告字节核验 | Accepted（限 P5 本机离线观测） |
+| [0016 多代检查点保留计划与核验](0016-offline-checkpoint-retention.md) | 显式代次、共享只读核验、累计预算和候选逐字节比较 | Accepted（限 P2 本机只读计划，不授权删除） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。各应用组合的支持范围及数据存储、可执行 Schema、插件和部署方案仍待决定。 [隔离导出证据](../P0_PLAN.md#隔离-zotero-导出验收)

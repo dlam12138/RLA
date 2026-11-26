@@ -1,6 +1,6 @@
 # 核对命令行接口
 
-使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入演练、P3 页文本与译文核验、P4 科研证据核对、Zotero 插件结果接入及 P5 两周工作流观测。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
+使用已安装开发 wheel 的 CPython 3.14.10。入口提供合成清单核对、离线 CSL JSON 核对、Zotero 本机条目核对和附件导入、单记录离线核对、P1 隔离文献工作台、P2 可恢复导入及多代检查点保留核对、P3 页文本与译文核验、P4 科研证据核对、Zotero 插件结果接入及 P5 两周工作流观测。 [构建和测试](CONTRIBUTING.md#工程环境与构建) · [合成契约](docs/CONTRACT.md) · [CSL 契约](docs/CSL_INTAKE.md) · [Zotero 和附件](docs/ZOTERO_LOCAL.md)
 
 ## 调用
 
@@ -104,6 +104,10 @@ python -m rla intake status --root ROOT
 python -m rla intake check-compat (--root ROOT | --state STATE)
 python -m rla intake checkpoint --root ROOT --output NEW
 python -m rla intake verify-checkpoint --checkpoint DIR --checkpoint-sha256 SHA256
+python -m rla intake checkpoint-retention plan --root ROOT --selection NAME
+    --checkpoint GEN DIR [--checkpoint GEN DIR ...]
+python -m rla intake checkpoint-retention verify --root ROOT --selection NAME
+    --checkpoint GEN DIR [--checkpoint GEN DIR ...] --candidate NAME
 python -m rla intake checkpoint-trigger init --state NEW --checkpoint DIR --checkpoint-sha256 SHA256
 python -m rla intake checkpoint-trigger tick --state STATE --slot YYYY-MM-DDTHH:MM:SSZ [--retry-of FAILED_RECEIPT_SHA256]
 python -m rla intake checkpoint-trigger due --state STATE --start YYYY-MM-DDTHH:MM:SSZ
@@ -138,6 +142,14 @@ python -m rla intake resume --root ROOT
 账本目标的 `store` 为 `checkpoint_trigger`，`store_id` 为触发器标识。`busy` 表示有界只读等待遇到 SQLite `BUSY` 或 `LOCKED`，以仅含 `status` 的 JSON 退出 `1`，可安全重试。无效参数或路径文本退出 `2` 并写 `usage_error`；缺少标记、绑定或主库退出 `3` 并写 `state_missing`；存在但不兼容或不安全的状态退出 `3` 并写 `state_invalid`；其他读取或一致性错误退出 `3` 并写 `state_unavailable`。这些拒绝的 stdout 为空。stdout 交付失败退出 `4` 并写 `output_error`。P2 后续重开和写操作也会执行兼容性准入；每个写事务取得锁后会在首项业务操作前再次核对，拒绝不兼容的并发升级。
 
 `verify-checkpoint` 复用恢复流程的同一只读加载器，核对预期摘要、清单与快照结构、目录布局、附件字节和记录关系。它不打开网关、不读取原库，也不创建恢复根。成功文档只含 `status`（`verified`）、`workspace_id`、`checkpoint_schema_version`、`checkpoint_sha256` 和 `counts`，不含目录位置，因此同一检查点在不同副本位置得到相同回执。摘要不符时退出 `3` 并报告 `checkpoint_changed`。内容、版本或布局不符时退出 `3` 并报告 `checkpoint_invalid`。
+
+### 多代检查点保留计划与核验
+
+`checkpoint-retention plan` 和 `verify` 只处理选择单及逐个显式给出的检查点目录。选择单是 1 MiB 以内的严格 UTF-8 v1 JSON，绑定一个 `workspace_id`、`min_keep` 和 1–32 个代次、清单 SHA-256 与 `hold` 标志。命令行代号必须与选择单集合完全相等。ROOT 是可信本机盘符非根目录；选择单和候选使用直属 `.json` 名称。目录别名、嵌套关系、链接、reparse 点和 P1/P2 保留边界均按路径准入拒绝。详细输入键集、预算、策略、输出字段和可复跑的 PowerShell 合成演练见[多代保留契约](docs/CHECKPOINT_RETENTION.md) · [ADR-0016](docs/adr/0016-offline-checkpoint-retention.md)。
+
+每次最多核验 32 代、4,096 个普通文件和 1 GiB 的已验证逻辑字节。`plan` 按代号升序使用恢复的同一只读加载链计量清单、快照与附件。不同摘要不足 `min_keep` 或有未解决引用时，状态为 `hold` 并保留全部代；否则保护包含最新代的连续后缀，使其中覆盖至少 `min_keep` 个不同摘要。逐代 `cleanup_candidate` 仅是一条逻辑审阅建议；`candidate_bytes` 不表示可安全删除的文件或实际可释放的磁盘空间。两条命令均不删除、覆盖、迁移或写入检查点，也不打开 SQLite 或写入网关。
+
+计划和匹配回执的 `ready` 状态退出 `0`，`hold` 状态退出 `1`；参数或路径错误退出 `2`，选择单、检查点、预算或候选错误退出 `3`，stdout 失败退出 `4`。错误时 stdout 为空，stderr 只有固定诊断。`verify` 在所有检查点通过后才读取候选，并按原始字节逐字节比较；候选格式或空白差异也返回 `candidate_mismatch`。
 
 `checkpoint-trigger init` 先复用 `verify_checkpoint` 核验指定检查点，再排他新建独立控制目录、`binding.json` 和 `trigger.sqlite3`，是该账本唯一的创建入口。`binding.json` 保存控制目录与检查点的绝对路径、清单 SHA-256、`workspace_id`、触发器标识和绑定版本。SQLite 的 `meta` 只保存账本类型、版本及绑定文件的 SHA-256。控制目录已存在时保留其字节，换绑检查点须使用新的控制目录。重开时先核对控制目录、保留位置、绑定文件和路径隔离，再打开既有普通主库。搬动后的控制目录固定拒绝。缺失、异常、未知版本和链接均按固定代码拒绝。
 

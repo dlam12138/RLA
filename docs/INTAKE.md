@@ -225,6 +225,12 @@ foreach ($rlaItem in $rlaRestorePreview.review) {
 
 两代都无法核验或恢复时，保留两代检查点、恢复根、摘要、回执和失败输出。不要删除或改写现场，交由后续核对。
 
+### 多代检查点保留计划与核验
+
+需要比较多代检查点时，单独准备一份选择单 v1，写入每代的代号、可信清单 SHA-256 和 `hold` 标志，再通过 `checkpoint-retention plan` 显式列出全部检查点目录。命令会逐代完成恢复流程的只读核验，再按不同清单摘要、未解决引用和最低连续后缀生成保留理由。不会扫描目录发现检查点，也不会删除或改写任何文件。
+
+保存 `plan` 的 stdout 后，可用 `checkpoint-retention verify` 对同一选择单、同一组检查点和候选文件重建计划并逐字节核对。`cleanup_candidate` 只标记待人工审阅的代次，不表示安全删除或可释放的磁盘空间。参数、选择单键集、预算、固定输出和可复跑的 PowerShell 合成演练见[多代检查点保留契约](CHECKPOINT_RETENTION.md) · [命令接口](../API.md#多代检查点保留计划与核验) · [ADR-0016](adr/0016-offline-checkpoint-retention.md)。
+
 ### 单次检查点触发与重试
 
 `checkpoint-trigger` 供外部调度方在自有报时下逐次调用，不创建服务、循环或定时器。`init` 先复用 `verify_checkpoint` 核验选定检查点，再排他新建控制目录、`binding.json` 和 `trigger.sqlite3`，是该账本唯一的创建入口。`binding.json` 保存控制目录与检查点的绝对路径、清单摘要、`workspace_id`、触发器标识和绑定版本。SQLite 的 `meta` 只保存账本类型、版本及绑定文件的 SHA-256。已存在的控制目录保持原字节，需要换绑另一份检查点时使用新的控制目录。控制目录必须位于检查点之外，也不能位于 P1/P2 合成工作区等保留位置。重开时先核对控制目录、保留位置和绑定文件，再打开既有普通主库，搬动后的控制目录固定拒绝。

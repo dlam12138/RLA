@@ -1262,6 +1262,45 @@ class RecoveryContractTests(unittest.TestCase):
 
         self.assertEqual(_tree_signature(self.source), self.source_signature)
 
+    def test_retention_measurement_preserves_checkpoint_receipt_bytes(self):
+        checked = self._checkpoint()
+        root = self.base / "checkpoints" / "checkpoint-1"
+        before_tree = _tree_signature(root)
+        before_receipt = _canonical(
+            _recovery.verify_checkpoint(root, checked["checkpoint_sha256"])
+        )
+
+        loaded, measured = _recovery._load_checkpoint_for_retention(
+            root,
+            checked["checkpoint_sha256"],
+            remaining_files=4096,
+            remaining_bytes=1_073_741_824,
+        )
+        attachment_entries = [
+            item
+            for item in loaded.manifest["files"]
+            if item["path"] != "snapshot.json"
+        ]
+        self.assertEqual(
+            measured["manifest_bytes"],
+            len((root / "manifest.json").read_bytes()),
+        )
+        self.assertEqual(
+            measured["snapshot_bytes"], loaded.manifest["snapshot"]["bytes"]
+        )
+        self.assertEqual(measured["attachment_files"], len(attachment_entries))
+        self.assertEqual(
+            measured["attachment_bytes"],
+            sum(item["bytes"] for item in attachment_entries),
+        )
+        self.assertEqual(
+            _canonical(
+                _recovery.verify_checkpoint(root, checked["checkpoint_sha256"])
+            ),
+            before_receipt,
+        )
+        self.assertEqual(_tree_signature(root), before_tree)
+
     # -- plan -----------------------------------------------------------
 
     def test_plan_writes_only_paused_staging_and_review_material(self):

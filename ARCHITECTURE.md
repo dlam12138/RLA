@@ -121,6 +121,9 @@ flowchart LR
     revisions -->|"读回对账"| state["RLA 活动版本与回执"]
     state --> checkpoint["记录、关系和完整附件检查点"]
     checkpoint --> verify["只读核验摘要、布局和附件字节"]
+    checkpoint --> retention["选择单列出的多代检查点"]
+    retention --> retention_plan["同一只读加载链计量与保留建议"]
+    retention_plan --> retention_candidate["计划候选原始字节核验"]
     checkpoint --> restore["恢复到暂停的新库"]
     clock["手工 UTC 时刻或有限窗口投递"] --> trigger["绑定文件与共用触发账本"]
     checkpoint --> trigger
@@ -130,6 +133,8 @@ flowchart LR
 ~~~
 
 合成库有独立的 Inbox、记录、附件包和流程状态。版本化书目文件保存逻辑关系，物理副本经现有附件网关核验。SQLite 持久化计划、批准、执行意图、库级租约和活动版本。新库恢复重新构建包的本机证据，保留记录关系和文件摘要。`verify-checkpoint` 复用恢复的只读加载器，在选定位置核验摘要、版本、布局、附件字节和逻辑关系。它不打开网关，也不创建恢复根，回执不含目录位置。`checkpoint-trigger` 把选定检查点绑定到独立控制目录的 `binding.json` 和 SQLite 账本，由外部调度方按显式 UTC 时刻逐次调用。重开先核对控制目录、保留位置、绑定文件和路径隔离，再打开既有普通主库。每个请求键至多提交一份回执。已提交的键重放原回执，提交前中止的调用可以在同一键上重新核验。固定核验失败在同一事务中暂停触发器，重试须引用当前失败回执摘要。该入口不包含定时器、服务或队列。 [P2 接口](API.md#p2-可恢复导入) · [恢复流程](docs/INTAKE.md#检查点与新库恢复)
+
+`checkpoint-retention` 对调用者列出的代次逐个调用恢复加载器，并从同一次核验的实际字节生成计量；不扫描 ROOT 来发现检查点，不读取 SQLite，也不访问附件网关。选择单摘要、工作区、代号集合和每个检查点摘要均须匹配。累计预算限制本次只读核验工作量。计划中的 `cleanup_candidate` 仅说明该代位于最低保留后缀之外，不构成删除授权或实际磁盘空间估算。`verify` 在全部检查点通过后才读取计划候选，并按原始字节比较。 [保留契约](docs/CHECKPOINT_RETENTION.md) · [ADR-0016](docs/adr/0016-offline-checkpoint-retention.md)
 
 `intake check-compat` 对 P2 工作区或触发账本提供独立只读核验。共享兼容模块只保存冻结的 v1 SQLite 结构投影和有限行数指纹算法；每种存储仍在自己的模块检查身份、版本和路径边界。探针以 `mode=ro` 打开固定主库，在同一只读事务快照中核对 `sqlite_schema` 与 `meta`。它包含自动索引，因而能发现主键或唯一约束变化；通过普通 SQLite 只读快照读取已提交 WAL 状态，不使用 `immutable=1`，不迁移、不修复，也不创建缺失主库。`--state` 只检查绑定和账本，不访问绑定的检查点。
 

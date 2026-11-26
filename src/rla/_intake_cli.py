@@ -96,6 +96,12 @@ def _trigger_module():
     return _checkpoint_trigger
 
 
+def _retention_module():
+    from . import _checkpoint_retention
+
+    return _checkpoint_retention
+
+
 def _json_bytes(value: Any, *, sort_keys: bool = False) -> bytes:
     # Escape non-ASCII, control, and surrogate code points so a title, DOI, or
     # path cannot write terminal control bytes through stdout.
@@ -539,6 +545,25 @@ def _run_verify_checkpoint(args: argparse.Namespace) -> int:
     return _deliver(result)
 
 
+def _run_checkpoint_retention(args: argparse.Namespace) -> int:
+    module = _retention_module()
+    try:
+        if args.retention_action == "plan":
+            result = module.plan(args.root, args.selection, args.checkpoint)
+        else:
+            result = module.verify(
+                args.root, args.selection, args.checkpoint, args.candidate
+            )
+    except module.RetentionError as exc:
+        code = _safe_code(getattr(exc, "code", None), "checkpoint_invalid")
+        if code == "usage_error":
+            return _fixed_failure("usage_error", 2)
+        if code == "output_error":
+            return _fixed_failure("output_error", 4)
+        return _fixed_failure(code)
+    return _deliver_payload(result)
+
+
 def _run_checkpoint_trigger(args: argparse.Namespace) -> int:
     state = _usage_path(args.state)
     module = _trigger_module()
@@ -612,6 +637,15 @@ def _add_plan_parser(
         allow_abbrev=False,
         color=False,
     )
+
+
+class _OnceAction(argparse.Action):
+    """Reject repeated checkpoint-retention scalar options."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "option may be specified once")
+        setattr(namespace, self.dest, values)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -832,6 +866,53 @@ def _build_parser() -> argparse.ArgumentParser:
         help="expected checkpoint manifest SHA-256",
     )
 
+    checkpoint_retention = commands.add_parser(
+        "checkpoint-retention",
+        help="read-only plan or byte-verify multi-generation checkpoint retention",
+        allow_abbrev=False,
+        color=False,
+    )
+    retention_commands = checkpoint_retention.add_subparsers(
+        dest="retention_action", metavar="ACTION", required=True
+    )
+    for action, action_help in (
+        ("plan", "build a read-only retention plan"),
+        ("verify", "byte-verify a saved retention plan"),
+    ):
+        retention = retention_commands.add_parser(
+            action,
+            help=action_help,
+            allow_abbrev=False,
+            color=False,
+        )
+        retention.add_argument(
+            "--root",
+            required=True,
+            action=_OnceAction,
+            help="trusted local directory containing selection and candidate files",
+        )
+        retention.add_argument(
+            "--selection",
+            required=True,
+            action=_OnceAction,
+            help="direct child selection JSON file name",
+        )
+        retention.add_argument(
+            "--checkpoint",
+            required=True,
+            nargs=2,
+            action="append",
+            metavar=("GEN", "DIR"),
+            help="explicit checkpoint generation and directory (repeatable)",
+        )
+        if action == "verify":
+            retention.add_argument(
+                "--candidate",
+                required=True,
+                action=_OnceAction,
+                help="direct child candidate plan JSON file name",
+            )
+
     checkpoint_trigger = commands.add_parser(
         "checkpoint-trigger",
         help="run one explicit checkpoint verification trigger",
@@ -962,6 +1043,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check-compat": _run_check_compat,
     "checkpoint": _run_checkpoint,
     "verify-checkpoint": _run_verify_checkpoint,
+    "checkpoint-retention": _run_checkpoint_retention,
     "checkpoint-trigger": _run_checkpoint_trigger,
     "restore-plan": _run_restore_plan,
     "restore": _run_restore,

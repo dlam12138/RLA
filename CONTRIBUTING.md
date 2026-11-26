@@ -96,6 +96,16 @@ node --test tests/obsidian/workbench.test.cjs
 
 同一离线 wheel 入口执行导入命令、候选判断、合成库写入和检查点恢复用例。独立验收从安装后的 wheel 启动命令，使用新合成库逐项检查批准、版本漂移、故障对账和重复执行。恢复时核对活动版本、关系和附件字节，并确认新库的队列暂停。 [合成演练步骤](docs/INTAKE.md) · [P2 验收条件](docs/IMPLEMENTATION_PLAN.md#p2-可恢复导入清洗与分类候选)
 
+dev18 多代检查点保留的合成回归覆盖固定输出字节、逐代只读计量、预算、别名与嵌套目录、候选核验和损坏优先级；恢复回归确认新增计量路径不改变原检查点核验回执。
+
+~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p 'test_checkpoint_retention*.py' -v
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p 'test_intake_recovery.py' -v
+~~~
+
+多代保留只读读取合成检查点，不执行删除；自动演练步骤见[保留契约](docs/CHECKPOINT_RETENTION.md#powershell-合成自动演练)。
+
 ### P3 离线页文本与译文测试
 
 离线 wheel 入口运行 `tests/test_paper_text.py`。验收在新临时目录中使用固定页数、页文本和译文的合成夹具，检查计划批准、摘要和选段定位、全文范围覆盖、缺页或截断、额度和超时、产物重建和排他写入。独立核对 PDF 和手写文件的前后摘要。 [操作与输入契约](docs/PAPER_TEXT.md) · [P3 验收条件](docs/IMPLEMENTATION_PLAN.md#p3-按需翻译与结构提取)

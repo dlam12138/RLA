@@ -992,6 +992,39 @@ class _LoadedCheckpoint:
     evidence: list[dict]
 
 
+@dataclasses.dataclass
+class _CheckpointRetentionMeter:
+    """Measure one checkpoint against a caller's remaining retention budget."""
+
+    remaining_files: int
+    remaining_bytes: int
+    manifest_bytes: int = 0
+    snapshot_bytes: int = 0
+    attachment_files: int = 0
+    attachment_bytes: int = 0
+
+    def preflight(self, manifest_payload: bytes, files: dict[str, dict]) -> None:
+        declared_files = 1 + len(files)
+        declared_bytes = len(manifest_payload) + sum(
+            entry["bytes"] for entry in files.values()
+        )
+        if (
+            declared_files > self.remaining_files
+            or declared_bytes > self.remaining_bytes
+        ):
+            raise RecoveryError("retention_limit")
+        self.manifest_bytes = len(manifest_payload)
+        self.attachment_files = len(files) - 1
+
+    def remaining_payload_bytes(self) -> int:
+        return (
+            self.remaining_bytes
+            - self.manifest_bytes
+            - self.snapshot_bytes
+            - self.attachment_bytes
+        )
+
+
 def _layout_names(root: str, files: dict[str, dict], code: str) -> None:
     module = _path_module()
     try:
@@ -1033,8 +1066,51 @@ def _layout_names(root: str, files: dict[str, dict], code: str) -> None:
                 raise RecoveryError(code) from None
 
 
+def _read_retention_snapshot(
+    path: str, meter: _CheckpointRetentionMeter
+) -> bytes:
+    """Read a snapshot without allowing it to exceed the remaining byte budget."""
+
+    available = meter.remaining_payload_bytes()
+    try:
+        before = _import._plain(path, "checkpoint_invalid")
+    except _import.ImportFailure:
+        raise RecoveryError("checkpoint_invalid") from None
+    if before.st_size > available:
+        raise RecoveryError("retention_limit")
+
+    try:
+        payload = _import._read_bytes(
+            path, min(MAX_SNAPSHOT_BYTES, available), "checkpoint_invalid"
+        )
+    except _import.ImportFailure:
+        try:
+            current = _import._plain(path, "checkpoint_invalid")
+        except _import.ImportFailure:
+            raise RecoveryError("checkpoint_invalid") from None
+        if current.st_size > available:
+            raise RecoveryError("retention_limit") from None
+        raise RecoveryError("checkpoint_invalid") from None
+
+    try:
+        after = os.lstat(path)
+        _files._plain_file_stat(after)
+    except (OSError, ValueError, _files.InputUnreadable):
+        raise RecoveryError("checkpoint_invalid") from None
+    if not os.path.samestat(before, after) or _import._file_signature(
+        before
+    ) != _import._file_signature(after):
+        raise RecoveryError("checkpoint_invalid")
+    if len(payload) > available:
+        raise RecoveryError("retention_limit")
+    return payload
+
+
 def _load_checkpoint(
-    checkpoint: object, checkpoint_sha256: str
+    checkpoint: object,
+    checkpoint_sha256: str,
+    *,
+    _retention: _CheckpointRetentionMeter | None = None,
 ) -> _LoadedCheckpoint:
     path, _ = _existing_directory(checkpoint, "checkpoint_invalid")
     approved = _sha256(checkpoint_sha256, "usage_error")
@@ -1056,39 +1132,72 @@ def _load_checkpoint(
     if _canonical(manifest_value) != manifest_bytes:
         raise RecoveryError("checkpoint_invalid")
     manifest, files = _normalize_manifest(manifest_value, "checkpoint_invalid")
+    if _retention is not None:
+        _retention.preflight(manifest_bytes, files)
 
     _layout_names(path, files, "checkpoint_invalid")
 
     snapshot_bytes: bytes | None = None
     measured_payloads: dict[str, dict] = {}
+    retention_payload_invalid = False
     for relative, entry in files.items():
         full_path = _join_relative(path, relative, "checkpoint_invalid")
         if relative == SNAPSHOT_NAME:
-            try:
-                payload = _import._read_bytes(
-                    full_path, MAX_SNAPSHOT_BYTES, "checkpoint_invalid"
-                )
-            except _import.ImportFailure:
-                raise RecoveryError("checkpoint_invalid") from None
+            if _retention is None:
+                try:
+                    payload = _import._read_bytes(
+                        full_path, MAX_SNAPSHOT_BYTES, "checkpoint_invalid"
+                    )
+                except _import.ImportFailure:
+                    raise RecoveryError("checkpoint_invalid") from None
+            else:
+                payload = _read_retention_snapshot(full_path, _retention)
             if (
                 len(payload) != entry["bytes"]
                 or _digest(payload) != entry["sha256"]
             ):
-                raise RecoveryError("checkpoint_invalid")
+                if _retention is None:
+                    raise RecoveryError("checkpoint_invalid")
+                retention_payload_invalid = True
             snapshot_bytes = payload
+            if _retention is not None:
+                _retention.snapshot_bytes = len(payload)
             continue
+        retention_identity = None
+        if _retention is not None:
+            try:
+                before = _import._plain(full_path, "checkpoint_invalid")
+            except _import.ImportFailure:
+                raise RecoveryError("checkpoint_invalid") from None
+            if before.st_size > _retention.remaining_payload_bytes():
+                raise RecoveryError("retention_limit")
+            retention_identity = _import._file_identity(before)
         try:
             measured = _import._walk(
-                full_path, code="checkpoint_invalid", check_parent=False
+                full_path,
+                code="checkpoint_invalid",
+                identity=retention_identity,
+                check_parent=False,
             )
         except _import.ImportFailure:
             raise RecoveryError("checkpoint_invalid") from None
         if (
+            _retention is not None
+            and measured["bytes"] > _retention.remaining_payload_bytes()
+        ):
+            raise RecoveryError("retention_limit")
+        if (
             measured["bytes"] != entry["bytes"]
             or measured["sha256"] != entry["sha256"]
         ):
-            raise RecoveryError("checkpoint_invalid")
+            if _retention is None:
+                raise RecoveryError("checkpoint_invalid")
+            retention_payload_invalid = True
         measured_payloads[relative] = measured
+        if _retention is not None:
+            _retention.attachment_bytes += measured["bytes"]
+    if retention_payload_invalid:
+        raise RecoveryError("checkpoint_invalid")
     if snapshot_bytes is None:
         raise RecoveryError("checkpoint_invalid")
 
@@ -1129,6 +1238,40 @@ def _load_checkpoint(
         counts=snapshot.counts,
         evidence=snapshot.evidence,
     )
+
+
+def _load_checkpoint_for_retention(
+    checkpoint: object,
+    checkpoint_sha256: str,
+    *,
+    remaining_files: int,
+    remaining_bytes: int,
+) -> tuple[_LoadedCheckpoint, dict[str, int]]:
+    """Load through the shared read-only chain and return same-pass byte counts."""
+
+    if (
+        type(remaining_files) is not int
+        or remaining_files < 0
+        or type(remaining_bytes) is not int
+        or remaining_bytes < 0
+    ):
+        raise RecoveryError("usage_error")
+    meter = _CheckpointRetentionMeter(remaining_files, remaining_bytes)
+    loaded = _load_checkpoint(
+        checkpoint, checkpoint_sha256, _retention=meter
+    )
+    return loaded, {
+        "manifest_bytes": meter.manifest_bytes,
+        "snapshot_bytes": meter.snapshot_bytes,
+        "attachment_files": meter.attachment_files,
+        "attachment_bytes": meter.attachment_bytes,
+        "logical_bytes": (
+            meter.manifest_bytes
+            + meter.snapshot_bytes
+            + meter.attachment_bytes
+        ),
+        "file_count": 1 + len(loaded.manifest["files"]),
+    }
 
 
 # ---------------------------------------------------------------------------
