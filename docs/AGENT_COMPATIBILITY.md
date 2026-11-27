@@ -25,7 +25,9 @@
 
 本任务期间实际调度了 Lody planner、researcher、coder、tester 和 reviewer 角色会话，并注册指向 `E:\RLA` 的本地项目；这证明发生了角色协作，不证明会话自动加载 `AGENTS.md`。Lody 版本、指令层级、热加载和独立外部 Python ACP 控制接口均未核实。不要把会话内角色工具误称为独立 ACP API。执行任何 Lody 命令前必须按主指令先完整读取对应的 `lody_help` 成功响应。
 
-DSH 的身份、版本、层级加载与指令发现机制尚未验证。本轮没有修改用户配置，也没有启动付费新会话进行探针。
+2026-11-27 在 Windows x64 核对本机 `dsh` 的包名为 `@deepseek-ai/dsh`，`dsh --version` 报告 `0.2.2-rc.1`。在专用工作目录、DSH 数据目录及指令目录，用 stdio 启动 `acp` profile。实际 `initialize` 返回协议版本 1，`session/new` 与 `session/close` 成功，进程在 stdin 关闭后退出 `0`。创建前和创建后的两次 `session/list` 都返回空列表。首轮探针曾期待新空会话立即列出，实际响应已保留。 [原始响应](../.tools/b-dsh-acp-lifecycle-5d8a8b95/stdout.jsonl) · [首次探针](../.tools/b-dsh-acp-lifecycle-6b34e55f/summary.json) · [复验摘要](../.tools/b-dsh-acp-lifecycle-5d8a8b95/summary.json)
+
+探针关闭遥测，使用仅拒绝请求的回环 HTTP 代理。代理未收到请求，无模型提示词、凭据或用户资料传入。运行证据限于 ACP stdio 控制调用。DSH 指令层级、会话恢复、模型执行和科研只读复核仍待验。 [探针](../.tools/b-dsh-acp-lifecycle-5d8a8b95/probe.py)
 
 ## Skill 发现
 

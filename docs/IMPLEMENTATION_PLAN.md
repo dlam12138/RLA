@@ -44,6 +44,8 @@
 
 2026-11-26，dev20 增加受限本机桥接命令 `workbench drive-once`、封闭 JSON-RPC 2.0 stdio 执行器 `synthetic-stdio-v1`、服务端双模式 `/result`（保留旧 4 字段人工提交并由服务在 `BEGIN IMMEDIATE` 写事务内重建、排他落盘与核验自动产物，不改变 P1 六表结构）及插件 `0.2.0`。独立验收通过全量根套件 1,043 项中 1,028 通过、15 项符号链接用例跳过（11 项 `WinError 1314`，4 项符号链接或目录符号链接不可用）、Node 插件测试 66/66、安装后 12 项黑盒（17 条子进程命令，覆盖三篇合成论文真实 `serve` + `drive-once`、取消/过期/重启对账、断管与联合 P5 `recovery-readiness` 验收）及 dev12–dev19 八版 246 条跨版回归。该桥接限定于可信 wheel 内的内置执行器；真实第三方外部 ACP 客户端/代理运行时、正式个人 Vault 发布与实际同步提供方仍按具体版本、权限和隔离目标另行验收。 [受限桥接决策](adr/0018-restricted-workbench-bridge.md) · [dev20 验收](audits/2026-11-26-p1-workbench-bridge.md)
 
+2026-11-27 在专用本机目录实测 DeepSeek Harness `0.2.2-rc.1` 的 ACP stdio 握手与空会话创建、关闭。RLA 工作台接入、模型执行和科研只读复核仍依具体目标验收。 [DSH 控制面探针](AGENT_COMPATIBILITY.md#lody-与-dsh)
+
 ## P2 可恢复导入、清洗与分类候选
 
 从选定的 PDF 或 DOI 生成候选，保存来源、版本、文件摘要及字段差异。先映射已有分类，对重叠项做人工复核。保留 Inbox 和原始资料，交付分类候选。自动分类如纳入范围，另用独立标注集核验。
