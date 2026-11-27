@@ -16,4 +16,11 @@
 
 正对照仅从案卷副本移除上述 400 eV 断言及其引文。500 eV 与其余七项均进入待裁定状态，冲突为零，12 条引文均可定位。报告和重建均退出 `1`，重建返回 `matched`，原 12 页缺口保留。报告 SHA-256 为 `12f18faaa86bfed944795b820046a01deccc4155a1ad333cde7bd44b28b4f17d`。 [正对照分析](../../.tools/p4-public-b-20261127T022305Z-41725742/p4-positive-control-analysis.json) · [验收摘要](../../.tools/p4-public-b-20261127T022305Z-41725742/qa-summary.json)
 
-P4 的 42 项定向回归通过。具名人工裁定、当前任职、PI、实际翻译和复杂表格恢复仍待验。 [定向测试](../../.tools/p4-public-b-20261127T022305Z-41725742/p4-unit-tests.txt)
+P4 的 42 项定向回归通过。具名人工裁定、实际翻译和复杂表格恢复仍待验。 [定向测试](../../.tools/p4-public-b-20261127T022305Z-41725742/p4-unit-tests.txt)
+
+## 公开机构旁证
+
+观察日为 2026-11-27。两位作者的机构旁证仅作为本节的来源观察保存。上节 P4 CLI 案卷及报告的证据限于同篇出版版。 [观察记录与响应指纹](../../.tools/p4-two-author-evidence-d52460b72cff/observations.json)
+
+- KI 的 J2-70085 项目页明示 Matej Huš 为该项目的 PI，资助自 2026-03-01 起三年。ZVKDS 的 J1-70020 名单将他列入该项目团队。KI 研究组页面另列组长，但页面无更新日期。观察日的正式任职与常设课题组 PI 仍待核实。 [KI 项目](https://www.ki.si/en/departments/department-of-catalysis-and-chemical-reaction-engineering/aris-j2-70085/) · [KI 研究组](https://www.ki.si/en/departments/department-of-catalysis-and-chemical-reaction-engineering/research-fields-1/) · [ZVKDS 名单](https://www.zvkds.si/projekti/projekt-aris-j1-70020-raziskave-historicnega-pergamenta-in-umetniskih-sredstev-na-podrocju-dediscinske-znanosti/)
+- VITO 的专家页面列出 Vesna Middelkoop，页面无更新日期。主办方的 2026 年 2 月活动记录列她为 VITO 讲者，日期依据限于该次活动。观察日的正式任职和常设课题组 PI 仍待核实。 [VITO 专家页面](https://nano.vito.be/en/solutions/design-and-synthesis/shaping-materials) · [活动记录](https://www.1cube.eu/3ed-winter-school-on-gasification-and-membrane-reactors-2/)
