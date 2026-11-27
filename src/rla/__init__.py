@@ -14,4 +14,4 @@ service. P5 also provides an offline cross-store recovery-readiness report
 and verification command. The development version is declared in pyproject.toml.
 """
 
-__version__ = "0.0.0.dev21"
+__version__ = "0.0.0.dev22"

@@ -33,6 +33,10 @@ $rlaSi = Join-Path $rlaIntake 'Inbox\合成补充.pdf'
 
 如本地证据已声明关系，可在所选 CSL 项的 `relations` 数组中提供 `type`、`target` 和可选 `source`。例如 `{"type":"is-preprint-of","target":"10.5555/rla.demo.journal","source":"合成样本声明"}` 会作为版本关系证据。候选里的 `blocking_reasons` 标出必须先处理的输入问题，例如两个 DOI 不一致、原文缺少 PDF 文件头或 CSL 无法解析。
 
+## 离线分类候选评估
+
+`intake category-eval report` 用调用者选定的本机规则表和独立合成标注集评估分类候选。`verify` 可复算同一报告并核对已保存的原始字节。人工可查看候选、重叠和误差，写入仍按下节流程独立预览和批准。 [输入、门禁与演练](INTAKE_CATEGORY_EVAL.md)
+
 ## 预览并逐项执行
 
 将读到的候选 ID 赋给 `$rlaCandidateId` 后预览新建。预览中核对目标、写前版本、变更和恢复位置。也可对已确认的记录单独预览更新或附件关系。附件关联需要选择父记录、Inbox 文件和 `pdf` 或 `si` 角色。

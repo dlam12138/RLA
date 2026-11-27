@@ -125,6 +125,8 @@ worker 请求上限 64 KiB、stdout/stderr 各 4 KiB、HTTP 响应 4 MiB、HTTP 
 python -m rla intake init --root NEW --catalog-workspace P1
 python -m rla intake scan --root ROOT (--pdf FILE | --doi DOI)
     [--csl FILE --index INDEX] [--version KIND] [--edition TEXT] [--category-hint LABEL ...]
+python -m rla intake category-eval report --root ROOT --rules RULES.json --benchmark BENCHMARK.json
+python -m rla intake category-eval verify --root ROOT --rules RULES.json --benchmark BENCHMARK.json --candidate REPORT.json
 python -m rla intake plan --root ROOT create --candidate ID [--category NAME]
 python -m rla intake plan --root ROOT update --candidate ID --target RECORD [--category NAME]
 python -m rla intake plan --root ROOT link-attachment --target RECORD --file FILE --role pdf|si
@@ -173,6 +175,12 @@ python -m rla intake resume --root ROOT
 账本目标的 `store` 为 `checkpoint_trigger`，`store_id` 为触发器标识。`busy` 表示有界只读等待遇到 SQLite `BUSY` 或 `LOCKED`，以仅含 `status` 的 JSON 退出 `1`，可安全重试。无效参数或路径文本退出 `2` 并写 `usage_error`；缺少标记、绑定或主库退出 `3` 并写 `state_missing`；存在但不兼容或不安全的状态退出 `3` 并写 `state_invalid`；其他读取或一致性错误退出 `3` 并写 `state_unavailable`。这些拒绝的 stdout 为空。stdout 交付失败退出 `4` 并写 `output_error`。P2 后续重开和写操作也会执行兼容性准入；每个写事务取得锁后会在首项业务操作前再次核对，拒绝不兼容的并发升级。
 
 `verify-checkpoint` 复用恢复流程的同一只读加载器，核对预期摘要、清单与快照结构、目录布局、附件字节和记录关系。它不打开网关、不读取原库，也不创建恢复根。成功文档只含 `status`（`verified`）、`workspace_id`、`checkpoint_schema_version`、`checkpoint_sha256` 和 `counts`，不含目录位置，因此同一检查点在不同副本位置得到相同回执。摘要不符时退出 `3` 并报告 `checkpoint_changed`。内容、版本或布局不符时退出 `3` 并报告 `checkpoint_invalid`。
+
+### 离线分类候选评估
+
+`category-eval report` 对显式选定的规则表与独立合成标注集计算候选、逐类计数与门禁结果。`verify` 重建规范报告并与点名的候选逐字节比较。所有输入使用同一本机绝对 ROOT 下不同的直属普通 `.json` 文件。结果固定要求人工复核，`auto_write_authorized` 为 `false`。
+
+报告为 `ready` 时退出 `0`，为 `attention_required` 时退出 `1`。匹配回执沿用对应报告退出码。路径或用法错误退出 `2`，输入、预算或候选错误退出 `3`，stdout 交付失败退出 `4`。 [分类评估契约和原始字节保存示例](docs/INTAKE_CATEGORY_EVAL.md)
 
 ### 多代检查点保留计划与核验
 

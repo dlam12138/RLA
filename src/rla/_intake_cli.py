@@ -564,6 +564,14 @@ def _run_checkpoint_retention(args: argparse.Namespace) -> int:
     return _deliver_payload(result)
 
 
+def _run_category_eval(args: argparse.Namespace) -> int:
+    # Keep the pure evaluator and its file boundary out of every existing
+    # intake command's import path.
+    from . import _intake_category_eval_cli
+
+    return _intake_category_eval_cli.run(args)
+
+
 def _run_checkpoint_trigger(args: argparse.Namespace) -> int:
     state = _usage_path(args.state)
     module = _trigger_module()
@@ -640,7 +648,7 @@ def _add_plan_parser(
 
 
 class _OnceAction(argparse.Action):
-    """Reject repeated checkpoint-retention scalar options."""
+    """Reject repeated scalar options in read-only intake commands."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
@@ -913,6 +921,51 @@ def _build_parser() -> argparse.ArgumentParser:
                 help="direct child candidate plan JSON file name",
             )
 
+    category_eval = commands.add_parser(
+        "category-eval",
+        help="read-only evaluate a frozen category rules table",
+        allow_abbrev=False,
+        color=False,
+    )
+    category_eval_commands = category_eval.add_subparsers(
+        dest="category_eval_action", metavar="ACTION", required=True
+    )
+    for action, action_help in (
+        ("report", "build a held-out offline category evaluation report"),
+        ("verify", "byte-verify a saved category evaluation report"),
+    ):
+        category_eval_action = category_eval_commands.add_parser(
+            action,
+            help=action_help,
+            allow_abbrev=False,
+            color=False,
+        )
+        category_eval_action.add_argument(
+            "--root",
+            required=True,
+            action=_OnceAction,
+            help="trusted local directory containing the selected JSON files",
+        )
+        category_eval_action.add_argument(
+            "--rules",
+            required=True,
+            action=_OnceAction,
+            help="direct child category rules JSON file name",
+        )
+        category_eval_action.add_argument(
+            "--benchmark",
+            required=True,
+            action=_OnceAction,
+            help="direct child held-out benchmark JSON file name",
+        )
+        if action == "verify":
+            category_eval_action.add_argument(
+                "--candidate",
+                required=True,
+                action=_OnceAction,
+                help="direct child candidate report JSON file name",
+            )
+
     checkpoint_trigger = commands.add_parser(
         "checkpoint-trigger",
         help="run one explicit checkpoint verification trigger",
@@ -1044,6 +1097,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "checkpoint": _run_checkpoint,
     "verify-checkpoint": _run_verify_checkpoint,
     "checkpoint-retention": _run_checkpoint_retention,
+    "category-eval": _run_category_eval,
     "checkpoint-trigger": _run_checkpoint_trigger,
     "restore-plan": _run_restore_plan,
     "restore": _run_restore,

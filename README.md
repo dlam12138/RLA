@@ -65,6 +65,8 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 
 ## 演练可恢复导入
 
+`intake category-eval report|verify` 可用独立合成标注集离线检查分类规则，输出候选、误差与门禁结果，再逐字节核验保存的报告。评估结果由人复核，自动写入授权恒为 `false`。 [分类评估和 PowerShell 演练](docs/INTAKE_CATEGORY_EVAL.md)
+
 用 `intake init` 从 P1 合成清单读取分类并新建 RLA 合成库。重开前可用 `intake check-compat --root` 核验其标记、SQLite v1 结构、身份和版本；对触发账本可用 `--state` 检查绑定及固定账本，不要求检查点在线。选定 PDF 或 DOI 后可以核对清洗差异及重复线索，再分项预览、批准和执行。检查点可将书目和已关联附件恢复到暂停的新库，并可在原位置或复制位置只读核验。用 `checkpoint-trigger tick` 按显式 UTC 时刻触发核验，或用 `due` 在有限窗口逐次投递。失败会暂停触发器，只有当前失败回执摘要可以显式重试。 [逐步示例](docs/INTAKE.md) · [命令接口](API.md#p2-可恢复导入)
 
 ## 生成多代检查点保留建议

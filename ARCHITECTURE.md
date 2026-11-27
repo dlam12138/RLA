@@ -117,6 +117,8 @@ flowchart LR
 
 ### P2 可恢复导入
 
+`category-eval` 从同一明确目录内的规则表和独立合成标注集生成报告。CLI 层准入并复核根及直属文件身份，评估模块把四项书目文本投给纯打分器，再将预测与金标比较。`verify` 在重建全部报告后读取候选原始字节。报告和回执经 stdout 交付给人工复核，数据流止于此处，与候选队列、SQLite 和写入网关隔离。 [分类评估契约](docs/INTAKE_CATEGORY_EVAL.md) · [ADR-0020](docs/adr/0020-offline-intake-category-evaluation.md)
+
 ~~~mermaid
 flowchart LR
     source["选定 PDF 或 DOI 与可选 CSL 记录"] --> scan["候选与字段差异"]

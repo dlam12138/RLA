@@ -1,0 +1,72 @@
+{
+  "categories": [
+    {
+      "key": "electrochemistry",
+      "p2_name": "电化学反应",
+      "terms": [
+        {
+          "key": "electrode_kinetics",
+          "phrase": "electrode kinetics"
+        },
+        {
+          "key": "hydrogen_evolution",
+          "phrase": "hydrogen evolution"
+        },
+        {
+          "key": "oxygen_evolution",
+          "phrase": "oxygen evolution"
+        },
+        {
+          "key": "oxygen_reduction",
+          "phrase": "oxygen reduction"
+        }
+      ]
+    },
+    {
+      "key": "simulation",
+      "p2_name": "原子尺度模拟",
+      "terms": [
+        {
+          "key": "density_functional_theory",
+          "phrase": "density functional theory"
+        },
+        {
+          "key": "first_principles",
+          "phrase": "first principles"
+        },
+        {
+          "key": "molecular_dynamics",
+          "phrase": "molecular dynamics"
+        },
+        {
+          "key": "monte_carlo",
+          "phrase": "monte carlo"
+        }
+      ]
+    },
+    {
+      "key": "spectroscopy",
+      "p2_name": "光谱表征",
+      "terms": [
+        {
+          "key": "infrared_spectrum",
+          "phrase": "infrared spectrum"
+        },
+        {
+          "key": "photoelectron_spectroscopy",
+          "phrase": "photoelectron spectroscopy"
+        },
+        {
+          "key": "raman_spectroscopy",
+          "phrase": "raman spectroscopy"
+        },
+        {
+          "key": "xray_absorption",
+          "phrase": "x ray absorption"
+        }
+      ]
+    }
+  ],
+  "kind": "rla_intake_category_rules",
+  "schema_version": 1
+}

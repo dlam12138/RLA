@@ -118,6 +118,15 @@ $env:RLA_TEST_USE_SRC = '1'
 
 多代保留只读读取合成检查点，不执行删除；自动演练步骤见[保留契约](docs/CHECKPOINT_RETENTION.md#powershell-合成自动演练)。
 
+#### P2 离线分类候选评估测试
+
+定向回归覆盖规则与标注集契约、固定报告字节、独立金标替换、只读文件边界、候选篡改与进程退出码。使用目标解释器从根目录运行。另用已离线安装的 wheel 跑 PowerShell 原样演练，核对两类回执和排他保存。 [分类评估演练](docs/INTAKE_CATEGORY_EVAL.md#powershell-合成演练)
+
+~~~powershell
+$env:RLA_TEST_USE_SRC = '1'
+& '.tools\cpython-3.14.10\python.exe' -I -B -m unittest discover -s tests -p 'test_intake_category_eval*.py' -v
+~~~
+
 ### P3 离线页文本与译文测试
 
 离线 wheel 入口运行 `tests/test_paper_text.py`。验收在新临时目录中使用固定页数、页文本和译文的合成夹具，检查计划批准、摘要和选段定位、全文范围覆盖、缺页或截断、额度和超时、产物重建和排他写入。独立核对 PDF 和手写文件的前后摘要。 [操作与输入契约](docs/PAPER_TEXT.md) · [P3 验收条件](docs/IMPLEMENTATION_PLAN.md#p3-按需翻译与结构提取)

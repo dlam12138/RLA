@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev22` 增加 P2 `intake category-eval report|verify`。用独立合成标注集评估离线分类规则，输出候选、误差、整数基点指标和门禁结果。核验重建报告并逐字节比较候选，报告与回执固定要求人工复核。 [命令契约](docs/INTAKE_CATEGORY_EVAL.md) · [ADR-0020](docs/adr/0020-offline-intake-category-evaluation.md)
 - `0.0.0.dev21` 为 P3 PDF 补验脚本新增 `--auto-layout` 与受限 `--page-range`。独立标准库几何模块判定可核验的单栏/双栏页，输出仍遵循 `rla-paper-pages-v1`，stderr 增加版面分类、区域、几何指标与按交付前缀核验的摘要；旧默认和显式 `--layout` 保持兼容。PDF/OCR 第三方库仍留在独立工具 venv。 [P3 用法](docs/PAPER_TEXT.md) · [ADR-0019](docs/adr/0019-offline-auto-paper-layout.md)
 - `0.0.0.dev20` 增加 P1 `workbench drive-once`，为显式批准的单篇合成审计启动固定 `synthetic-stdio-v1` worker。桥接器校验输入、快照和计划绑定，监督租约与受限进程；服务独立重建产物并排他写入，人工四字段 `/result` 保持兼容，SQLite 六表结构不变。Obsidian 插件增加自动任务入口和可复制的绑定命令。 [工作台用法](docs/WORKBENCH.md) · [API](API.md#drive-once-固定-worker) · [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md)
 - `0.0.0.dev19` 增加只读 `recovery-readiness report|verify`，按顺序观察显式选定的 P1 工作台、P2 导入库和检查点，并可纳入触发账本、多代保留计划及工作流观测。报告核验可验证的跨组件身份关系，使用独立组件观察语义，不声称共享原子恢复点；命令不恢复、清理、继续队列或写入。同步提供本机路径准入、严格 JSON 证据边界和合成 PowerShell 演练。 [手册](docs/RECOVERY_READINESS.md) · [API](API.md#p5-跨存储恢复就绪检查) · [ADR-0017](docs/adr/0017-offline-recovery-readiness.md)
