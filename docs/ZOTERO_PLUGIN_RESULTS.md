@@ -12,9 +12,11 @@
 python -m rla plugin-result pdf2zh --root ROOT --original paper.pdf --reply translated.json --mono paper-mono.pdf --dual paper-dual.pdf
 ~~~
 
-选用回执时，使用 v4.1.8 服务的最终成功结果，其中包含 `status: "success"`、`fileList`、`filePaths` 和 `outputDir`。适配器核对选中译件的文件名是否出现在 `fileList`，按命令选择的本机文件检查 PDF 文件头，复算原件、译件和回执的字节数及 SHA-256。回执中的输出目录和路径只作为输入数据读取。没有回执时，可以省略 `--reply` 取得包括原件和译件指纹的报告。 [v4.1.8 成功回执源码](https://github.com/guaguastandup/zotero-pdf2zh/blob/v4.1.8/server/server.py#L263-L276)
+选用回执时，使用 v4.1.8 服务的最终成功结果，其中包含 `status: "success"`、`fileList`、`filePaths` 和 `outputDir`。适配器核对选中译件的文件名是否出现在 `fileList`，按命令选择的本机文件检查 PDF 文件头，复算原件、译件和回执的字节数及 SHA-256。回执中的输出目录和路径只作为输入数据读取。没有回执时，可以省略 `--reply` 取得包括原件和译件指纹的报告。 [v4.1.8 成功回执源码](https://github.com/guaguastandup/zotero-pdf2zh/blob/5dd2eaf019f71266764c269bbd2104b559ae95cf/server/server.py#L291-L301)
 
 报告的 `schema` 为 `rla-plugin-result-pdf2zh-v1`。`manifest_match` 在匹配时为 `all_selected_names_present`，省略回执时为 `not_applicable`。`original`、`translations` 和适用的 `reply` 各带文件名、大小与 SHA-256。原译关系由调用者声明，实际译文、覆盖和页段对齐仍待核实。供 P3 使用的逐段译文需要显式对应原 PDF 的选段和计划摘要。 [P3 回传契约](PAPER_TEXT.md#预览批准与核验)
+
+2026-11-27 的本机预检通过 `Get-Command` 查询 `ollama` 和 `pdf2zh_next`，均未找到对应命令。`Get-NetTCPConnection` 未观察到 11434 或 8890 端口监听。实际翻译和 Zotero 挂接未运行。本地试验仍需固定引擎、版面资源和模型版本。在线试验需要明确授权选定文本的外发范围及适用额度。 [本机预检记录](../.tools/b-local-plugin-checks-20261127-7325ef9ba427/pdf2zh-local-preflight.json) · [v4.1.8 本地引擎配置](https://github.com/guaguastandup/zotero-pdf2zh/blob/v4.1.8/server/config/config.toml.example#L142-L156)
 
 ## Jasminum 元数据
 

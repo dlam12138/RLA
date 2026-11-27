@@ -4,7 +4,7 @@
 
 本轮交付 `0.0.0.dev11` 的 `plugin-result`。历史规格将 Jasminum（茉莉花）登记为标准 Zotero 字段的结果读取对象，所登记的翻译插件是 Translate for Zotero。`zotero-pdf2zh` 在本轮加入 P3 外部翻译结果路径。 [历史规格](../../Research-Library-Automation-Integrated/Research-Library-Automation/docs/PLUGIN_INTEGRATION_SPEC.md) · [操作指南](../ZOTERO_PLUGIN_RESULTS.md)
 
-2026-11-25 核对 zotero-pdf2zh v4.1.8 的成功回执、Jasminum v1.1.45 的元数据保存路径与 Zotero 10 的 Local API 对象版本。译件报告记录选定文件与回执匹配情况。条目快照按同实例、同个人库、同条目键及版本核对。 [译件回执源码](https://github.com/guaguastandup/zotero-pdf2zh/blob/v4.1.8/server/server.py#L263-L276) · [元数据保存源码](https://github.com/l0o0/jasminum/blob/v1.1.45/src/modules/metadata/apply.ts) · [对象版本](https://www.zotero.org/support/dev/web_api/v3/local_api#object_versions)
+2026-11-25 核对 zotero-pdf2zh v4.1.8 的成功回执、Jasminum v1.1.45 的元数据保存路径与 Zotero 10 的 Local API 对象版本。译件报告记录选定文件与回执匹配情况。条目快照按同实例、同个人库、同条目键及版本核对。 [译件回执源码](https://github.com/guaguastandup/zotero-pdf2zh/blob/5dd2eaf019f71266764c269bbd2104b559ae95cf/server/server.py#L291-L301) · [元数据保存源码](https://github.com/l0o0/jasminum/blob/v1.1.45/src/modules/metadata/apply.ts) · [对象版本](https://www.zotero.org/support/dev/web_api/v3/local_api#object_versions)
 
 ## 本机验证
 
