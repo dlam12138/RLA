@@ -1,0 +1,17 @@
+# P3 PDF2zh 本机单页翻译验收
+
+2026-11-27，在 Windows x64 隔离 Zotero 10.0.8 及 zotero-pdf2zh 4.1.8 中，将一页 CC0 公开样本从英文译为简体中文。引擎为 PDFMathTranslate Next 2.10.2 和 BabelDOC 0.7.1，CPU 后端为 llama.cpp b12753 和 Qwen2.5-1.5B-Instruct Q4_K_M。工作使用专用程序副本、配置和数据目录，禁用同步。模型和翻译服务的 IPv4 监听分别为 `127.0.0.1:25280` 和 `127.0.0.1:25281`。 [固定工件](../../.tools/pdf2zh-cpu-preflight-20261127/verified-artifacts.json) · [样本来源](https://github.com/tinytoolkit-org/pdf-sample-files/blob/4fd733c47ead5446b06372ab910cb78d1c7da55e/out/sample-1-page.pdf) · [运行前核对](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/preflight-before-copy-restart.json)
+
+插件的桌面控件无法稳定通过进程绑定的 UI Automation 操作。最终使用专用程序副本的启动脚本，选定唯一源附件，调用原版插件菜单绑定的 `Zotero.pdf2zh.hooks.onDialogEvents("translatePDF")`。测试早期两次全局快捷键没有先确认目标窗口在前台，随后截图显示了其他应用，实际影响未核实。后续停止全局按键和屏幕截图。 [操作记录](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/zotero-ui-foreground-safety.json) · [启动脚本](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/harness/pdf2zh_runner.js)
+
+## 实际结果
+
+任务 `9019928b-a445-4a2b-8a53-0478c1ff2e77` 在服务历史中为 `finished=true`、`status=success`、`engine=pdf2zh_next`、`service=openailiked`，仅请求单语输出。最初的验收脚本因期待历史条目含 `modelName` 而在服务成功后停止。该字段在实读历史中为空，模型配置单独取证。这时隔离 Zotero 存储已包含原 PDF 和单语译件。 [首轮验收断言](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/pdf2zh-autoconfig-error-attempt-04.json) · [服务回执](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/reply.json) · [摘要对账](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/sha-check.json)
+
+仅做只读复核，未重新翻译。修正复核脚本对 Zotero 对象返回类型的判断后，隔离库回读共三条记录。父条目 `SVNJ38SE` 为期刊文章，只有原件 `KBFFI6N3` 和译件 `UF4I3REK` 两份子附件。运行配置确认本地模型及回环地址，服务历史的任务配置记录 `ocr=true`，本次未判定引擎是否实际对页面执行 OCR。 [只读对账](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/pdf2zh-readonly-audit-attempt-03.json) · [历史字段诊断](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/pdf2zh-harness-assertion-diagnosis.json)
+
+隔离库中的原件为 3,312 B，SHA-256 为 `ada1603d4396b84ac0d85ca940b0149df13fd4a6beb46f2f2f62c4c8a6bc69b2`，与固定输入一致。单语译件为 211,240 B，SHA-256 为 `dbc3801c8286bef53183175290c44a449c74ab85c3bba6d923e7b8a0313620c3`，与服务生成件一致。用安装版 dev22 执行 `plugin-result pdf2zh`。首次使用相对根目录返回 `usage_error`，改用同一证据目录的绝对路径后退出 0，得到 `complete` 和 `manifest_match=all_selected_names_present`。 [RLA 命令及退出记录](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/rla-verify-command.json) · [RLA 回执](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/rla-verify.stdout.json)
+
+主会话使用 PDFium 实读并渲染输出。标题、页码、六段正文与 CC0 页脚均可见，正文顺序保持，样本的无需 OCR 说明有对应译文。核对发现 `page rotated sideways` 被译作“翻转过来的页”，原文的 `paragraphs` 在第五段被弱化成“一行”，CC0 描述也出现了不自然的“无源许可”。这项质量核对覆盖本次一页样本。 [译文渲染](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/mono-page-1.png) · [提取文本](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/mono-page-1.txt)
+
+对账后核对本轮 Zotero、PDF2zh 服务和模型进程均退出，四个测试端口均无监听。插件和工具保存在测试专用目录。实际资料库、扫描页、多页论文、双语附件和 P3 页段回传留待各自验收。 [独立检查](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/evidence/pdf2zh-independent-hash-and-text-check.json) · [关闭复核](../../.tools/pdf2zh-public-e2e-20261127/run-20261127T065811Z-ab27389d/primary-audit-9019928b/cleanup-primary.json)

@@ -16,7 +16,9 @@ python -m rla plugin-result pdf2zh --root ROOT --original paper.pdf --reply tran
 
 报告的 `schema` 为 `rla-plugin-result-pdf2zh-v1`。`manifest_match` 在匹配时为 `all_selected_names_present`，省略回执时为 `not_applicable`。`original`、`translations` 和适用的 `reply` 各带文件名、大小与 SHA-256。原译关系由调用者声明，实际译文、覆盖和页段对齐仍待核实。供 P3 使用的逐段译文需要显式对应原 PDF 的选段和计划摘要。 [P3 回传契约](PAPER_TEXT.md#预览批准与核验)
 
-2026-11-27 的本机预检通过 `Get-Command` 查询 `ollama` 和 `pdf2zh_next`，均未找到对应命令。`Get-NetTCPConnection` 未观察到 11434 或 8890 端口监听。实际翻译和 Zotero 挂接未运行。本地试验仍需固定引擎、版面资源和模型版本。在线试验需要明确授权选定文本的外发范围及适用额度。 [本机预检记录](../.tools/b-local-plugin-checks-20261127-7325ef9ba427/pdf2zh-local-preflight.json) · [v4.1.8 本地引擎配置](https://github.com/guaguastandup/zotero-pdf2zh/blob/v4.1.8/server/config/config.toml.example#L142-L156)
+2026-11-27，固定并校验 zotero-pdf2zh 4.1.8、PDFMathTranslate Next 2.10.2、BabelDOC 0.7.1 及随附版面资源。CPU 后端使用 llama.cpp b12753 和 Qwen2.5-1.5B-Instruct Q4_K_M。在独立回环预检中，模型成功将说明文本译为中文，进程退出后监听已关闭。在线试验需要明确授权选定文本的外发范围及适用额度。 [工件指纹](../.tools/pdf2zh-cpu-preflight-20261127/verified-artifacts.json) · [本机模型预检](../.tools/pdf2zh-cpu-preflight-20261127/model-probe.json)
+
+同日，隔离 Zotero 10.0.8 通过插件翻译入口将一页 CC0 样本从英文译为简体中文。只读复核确认同一书目下恰有原 PDF 和一份单语译件。原 PDF 摘要匹配固定输入，译件与服务生成件 SHA-256 一致，安装版 dev22 的回执检查退出 0。已渲染并核对译件的一页、六段正文及页边信息，另记录译文措辞偏差。 [单页验收](audits/2026-11-27-p3-pdf2zh-public.md)
 
 ## Jasminum 元数据
 
