@@ -404,6 +404,12 @@ function domNodesByTag(node, tag, out = []) {
   return out;
 }
 
+function domNodesByClass(node, className, out = []) {
+  if (node.classes.includes(className)) out.push(node);
+  for (const child of node.children) domNodesByClass(child, className, out);
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* Manifest and static safety                                          */
 /* ------------------------------------------------------------------ */
@@ -2759,7 +2765,8 @@ test('offline Geist font bytes, OFL notice, and 4px spacing grid are intact', ()
   assert.match(css, /\.rla-wb-view \.is-hidden/);
   assert.match(css, /\.rla-wb-modal-shell \.is-hidden/);
   assert.doesNotMatch(css, /^\.is-hidden\s*\{/m);
-  assert.doesNotMatch(css, /box-shadow|(?:linear|radial)-gradient|border-left|border-style:\s*dashed/i);
+  assert.match(css, /box-shadow:\s*none;/);
+  assert.doesNotMatch(css, /box-shadow\s*:\s*(?!\s*none\b)[^;]+;|(?:linear|radial)-gradient|border-left|border-style:\s*dashed/i);
   for (const selector of ['.rla-wb-stat', '.rla-wb-category', '.rla-wb-event', '.rla-wb-result-form']) {
     const block = css.match(new RegExp(`${selector.replace('.', '\\.')}\\s*\\{([^}]+)\\}`));
     assert.ok(block, selector);
@@ -2769,6 +2776,18 @@ test('offline Geist font bytes, OFL notice, and 4px spacing grid are intact', ()
   assert.ok(iconBox);
   assert.match(iconBox[1], /width:\s*24px/);
   assert.match(iconBox[1], /height:\s*24px/);
+});
+
+test('dark host surfaces and controls receive explicit light styles', () => {
+  const css = fs.readFileSync(path.join(PLUGIN_DIR, 'styles.css'), 'utf8');
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view/);
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view \.rla-wb-main[\s\S]*?background: #FFFFFF;[\s\S]*?background-color: #FFFFFF;/);
+  assert.match(css, /\.theme-dark \.modal\.rla-wb-modal-shell[\s\S]*?border: 1px solid #D2D2D7;[\s\S]*?border-radius: 32px;[\s\S]*?box-shadow: none;[\s\S]*?padding: 24px;/);
+  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-button\.rla-wb-nav-button/);
+  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-category-button/);
+  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-menu-item/);
+  assert.match(css, /\.workspace-leaf-content \.rla-wb-view input\.rla-wb-input\[type\]/);
+  assert.match(css, /\.rla-wb-menu-layer\s*\{[\s\S]*?position: absolute;[\s\S]*?top: 0;[\s\S]*?right: 0;[\s\S]*?bottom: 0;[\s\S]*?left: 0;/);
 });
 
 test('Reicon outline SVGs use native strokes and the required transparent container', () => {
@@ -2871,6 +2890,38 @@ test('menu reducer applies the 120ms open and 220ms close deadlines', () => {
   assert.equal(state.open, true);
 });
 
+test('menu reducer cancels a delayed parent after the pointer leaves before 120ms', () => {
+  let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories' }, 0);
+  const scheduledOpenGeneration = state.generation;
+  assert.equal(state.openDueAt, 120);
+
+  state = T.reduceMenu(state, {
+    type: 'LEAVE_PARENT',
+    parent: 'categories',
+    point: { x: 24, y: 28 },
+  }, 25);
+  assert.equal(state.pendingParent, null);
+  assert.equal(state.openDueAt, null);
+
+  state = T.reduceMenu(state, {
+    type: 'LEAVE_MENU',
+    point: { x: 10, y: 20 },
+  }, 30);
+  const leaveGeneration = state.generation;
+  state = T.reduceMenu(state, {
+    type: 'OPEN_DUE',
+    generation: leaveGeneration,
+  }, 120);
+  assert.equal(state.activeParent, null);
+  assert.equal(state.pendingParent, null);
+  assert.equal(state.open, true);
+  assert.notEqual(state.generation, scheduledOpenGeneration);
+
+  state = T.reduceMenu(state, { type: 'CLOSE_DUE', generation: leaveGeneration }, 250);
+  assert.equal(state.open, false);
+});
+
 test('menu reducer rejects stale timer generations after a parent change', () => {
   let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
   state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories' }, 0);
@@ -2905,6 +2956,28 @@ test('menu placement flips left and right and clamps to the viewport', () => {
   assert.ok(root.top + panel.height <= viewport.height - 8);
 });
 
+test('menu placement stacks when a narrow leaf cannot fit both panels and clamps short panels', () => {
+  const panel = { left: 0, top: 0, right: 224, bottom: 120, width: 224, height: 120 };
+  const stacked = T.menuPanelPlacement(
+    { left: 190, top: 32, right: 414, bottom: 96 },
+    panel,
+    { width: 432, height: 240 },
+    'submenu',
+  );
+  assert.equal(stacked.stacked, true);
+  assert.equal(stacked.side, 'below');
+  assert.equal(stacked.left, 8);
+
+  const shortPanel = T.menuPanelPlacement(
+    { left: 300, top: 200, right: 524, bottom: 230 },
+    { ...panel, height: 520, bottom: 520 },
+    { width: 900, height: 240 },
+    'submenu',
+  );
+  assert.equal(shortPanel.stacked, false);
+  assert.equal(shortPanel.top, 8);
+});
+
 test('safe triangle includes edges, supports both sides, and rejects degeneracy', () => {
   const rect = { left: 100, top: 0, right: 220, bottom: 100 };
   const apex = { x: 20, y: 50 };
@@ -2916,6 +2989,14 @@ test('safe triangle includes edges, supports both sides, and rejects degeneracy'
   assert.equal(T.isPointInSafeTriangle({ x: 100, y: 50 }, { x: 100, y: 50 }, rect, 'right'), false);
   assert.equal(T.isPointInSafeTriangle({ x: 120, y: 10 }, apex, { left: 100, top: 10, right: 200, bottom: 10 }, 'right'), false);
   assert.equal(T.isPointInSafeTriangle({ x: 60, y: 50 }, apex, rect, 'above'), false);
+});
+
+test('safe triangle protects vertical travel into a stacked submenu', () => {
+  const child = { left: 40, top: 100, right: 200, bottom: 220 };
+  const apex = { x: 100, y: 40 };
+  assert.equal(T.isPointInSafeTriangle({ x: 104, y: 80 }, apex, child, 'below'), true);
+  assert.equal(T.isPointInSafeTriangle({ x: 12, y: 80 }, apex, child, 'below'), false);
+  assert.equal(T.isPointInSafeTriangle({ x: 104, y: 240 }, apex, child, 'below'), false);
 });
 
 test('safe triangle delays diagonal sibling switching, then switches on exit or pause', () => {
@@ -3046,6 +3127,158 @@ test('menu keyboard navigation, ARIA state, redraw scroll, and cleanup work toge
   assert.equal(finalTrigger.listeners.click.length, 0);
 });
 
+test('menu keyboard focus accepts HTMLCollection-like children without array methods', async () => {
+  const snapshot = makeSnapshot({
+    categories: [{ name: '分类一', paperIds: ['p1'] }],
+  });
+  const plugin = makePlugin({ data: { envelope: makeEnvelope({ snapshot }), tasks: [], taskWarnings: [] } });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render();
+  const trigger = domNodesByTag(view.contentEl, 'button')
+    .find((button) => button.classes.includes('rla-wb-menu-toggle'));
+  trigger.click();
+
+  const parent = view.menuParentButtons.get('categories');
+  const panel = view.menuPanels.get('categories');
+  const items = panel.children;
+  const collection = Object.create(null);
+  Object.defineProperty(collection, 'length', { value: items.length, enumerable: true });
+  items.forEach((item, index) => { collection[index] = item; });
+  Object.defineProperty(collection, Symbol.iterator, {
+    value: function* iterateCollection() {
+      for (let index = 0; index < items.length; index += 1) yield items[index];
+    },
+  });
+  assert.equal(Array.isArray(collection), false);
+  assert.equal(collection.find, undefined);
+
+  for (const key of ['ArrowRight', 'Enter', ' ']) {
+    items.forEach((item) => { item.focused = false; });
+    panel.children = collection;
+    const event = parent.dispatch('keydown', { key });
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(view.menuState.activeParent, 'categories');
+    assert.equal(items[0].focused, true);
+    panel.children = items;
+  }
+
+  await view.onClose();
+});
+
+test('menu positioning converts nonzero layer offsets and separates submenu horizontally', () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: { innerWidth: 1440, innerHeight: 900 },
+  });
+  try {
+    const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+    const layer = fakeDomElement();
+    layer.rect = { left: 344, top: 78, right: 1320, bottom: 880, width: 976, height: 802 };
+    const trigger = fakeDomElement('button');
+    trigger.rect = { left: 595.5, top: 100, right: 675.5, bottom: 140, width: 80, height: 40 };
+    const root = fakeDomElement();
+    root.rect = { left: 595.5, top: 148, right: 819.5, bottom: 348, width: 224, height: 200 };
+    const child = fakeDomElement();
+    child.rect = { left: 0, top: 0, right: 180, bottom: 120, width: 180, height: 120 };
+    const parent = fakeDomElement('button');
+    parent.rect = { left: 611.5, top: 188, right: 803.5, bottom: 228, width: 192, height: 40 };
+
+    view.menuState = { open: true, activeParent: 'categories' };
+    view.menuTrigger = trigger;
+    view.menuLayer = layer;
+    view.menuPanels = new Map([
+      ['primary', root],
+      ['categories', child],
+    ]);
+    view.menuParentButtons = new Map([['categories', parent]]);
+    view.menuSides = Object.create(null);
+    view.positionMenuPanels();
+
+    const rootLeft = layer.rect.left + Number.parseFloat(root.style.left);
+    const rootTop = layer.rect.top + Number.parseFloat(root.style.top);
+    assert.equal(rootLeft, trigger.rect.left);
+    assert.equal(rootTop, trigger.rect.bottom + 8);
+    assert.equal(view.menuSides.categories, 'right');
+    const childLeft = layer.rect.left + Number.parseFloat(child.style.left);
+    const childRight = childLeft + child.rect.width;
+    const rootRight = rootLeft + root.rect.width;
+    assert.ok(childLeft >= rootRight || childRight <= rootLeft);
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+  }
+});
+
+test('menu positioning stacks at a 432px leaf and bounds tall panels to a short leaf', () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: { innerWidth: 1440, innerHeight: 900 },
+  });
+  try {
+    const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+    const layer = fakeDomElement();
+    layer.rect = { left: 400, top: 120, right: 832, bottom: 360, width: 432, height: 240 };
+    const trigger = fakeDomElement('button');
+    trigger.rect = { left: 590, top: 130, right: 670, bottom: 170, width: 80, height: 40 };
+    const root = fakeDomElement();
+    root.rect = { left: 590, top: 178, right: 814, bottom: 318, width: 224, height: 140 };
+    const child = fakeDomElement();
+    child.rect = { left: 0, top: 0, right: 224, bottom: 520, width: 224, height: 520 };
+    const parent = fakeDomElement('button');
+    parent.rect = { left: 600, top: 206, right: 790, bottom: 246, width: 190, height: 40 };
+
+    view.menuState = { open: true, activeParent: 'categories' };
+    view.menuTrigger = trigger;
+    view.menuLayer = layer;
+    view.menuPanels = new Map([['primary', root], ['categories', child]]);
+    view.menuParentButtons = new Map([['categories', parent]]);
+    view.menuSides = Object.create(null);
+    view.menuStackParent = null;
+    view.positionMenuPanels();
+
+    assert.equal(layer.classList.contains('is-stacked'), true);
+    assert.equal(view.menuSides.categories, 'below');
+    assert.match(layer.style.paddingTop, /^\d+px$/);
+    assert.equal(root.style.left, '');
+    assert.equal(child.style.left, '');
+    assert.equal(root.style.maxHeight, '');
+    assert.equal(child.style.maxHeight, '');
+
+    const css = fs.readFileSync(path.join(PLUGIN_DIR, 'styles.css'), 'utf8');
+    assert.match(css, /\.rla-wb-menu-layer\.is-stacked\s*\{[^}]*overflow-y:\s*auto/s);
+    assert.match(css, /\.rla-wb-menu-layer\.is-stacked \.rla-wb-menu-panel\s*\{[^}]*overflow:\s*visible/s);
+
+    layer.rect = { left: 400, top: 120, right: 1300, bottom: 360, width: 900, height: 240 };
+    view.positionMenuPanels();
+    assert.equal(layer.classList.contains('is-stacked'), false);
+    assert.equal(view.menuSides.categories, 'right');
+    assert.equal(child.style.maxHeight, '224px');
+    const rootRight = Number.parseFloat(root.style.left) + root.rect.width;
+    assert.ok(Number.parseFloat(child.style.left) >= rootRight + 8);
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+  }
+});
+
+test('narrow-leaf styles query the outer view and keep dashboard text wrap-ready', () => {
+  const css = fs.readFileSync(path.join(PLUGIN_DIR, 'styles.css'), 'utf8');
+  const outerQuery = css.match(/@container rla-view \(max-width: 760px\)\s*\{([^}]*)\}/);
+  assert.ok(outerQuery);
+  assert.match(outerQuery[1], /\.rla-wb-main\s*\{/);
+
+  const contentQuery = css.match(/@container rla-content \(max-width: 760px\)\s*\{([^}]*)\}/);
+  assert.ok(contentQuery);
+  assert.doesNotMatch(contentQuery[1], /\.rla-wb-main\s*\{/);
+  assert.match(css, /@container rla-content \(max-width: 480px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@container rla-content \(max-width: 340px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.rla-wb-stat-label,\s*\.rla-wb-stat-hint\s*\{\s*overflow-wrap:\s*anywhere;/);
+});
+
 test('secondary controls wait for intent while offline recovery stays visible', async () => {
   const onlinePlugin = makePlugin();
   const onlineView = new pluginModule.RlaWorkbenchView({}, onlinePlugin);
@@ -3075,6 +3308,88 @@ test('secondary controls wait for intent while offline recovery stays visible', 
   assert.ok(retry);
   assert.equal(retry.classList.contains('rla-wb-intent-action'), false);
   await offlineView.onClose();
+});
+
+test('paper task count, type, and status remain visible outside intent actions', async () => {
+  const paper = makePaper({ title: '独立保留的页首标题', year: '2025', type: 'journalArticle' });
+  const snapshot = makeSnapshot({ papers: [paper], counts: { papers: 1, notes: 1, attachments: 1 } });
+  const task = makeTask({ kind: 'paper_audit', paperId: 'p1', status: 'needs_review' });
+  const plugin = makePlugin({
+    data: { envelope: makeEnvelope({ snapshot }), tasks: [task], taskWarnings: [] },
+  });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+
+  view.render();
+  const tableSummary = domNodesByClass(view.contentEl, 'rla-wb-task-summary')
+    .find((node) => node.text.startsWith('1 项'));
+  assert.ok(tableSummary);
+  assert.equal(tableSummary.text, '1 项 · 待人工核验');
+  const tableAction = domNodesByTag(view.contentEl, 'button').find((button) => button.text === '查看');
+  assert.ok(tableAction);
+  assert.equal(tableAction.classList.contains('rla-wb-intent-action'), true);
+  assert.equal(domTextNodes(view.contentEl).includes('服务计数 1'), false);
+
+  view.routes = [{ name: 'paper', paperId: 'p1' }];
+  view.render();
+  const heading = domNodesByTag(view.contentEl, 'h2').find((node) => node.text === paper.title);
+  assert.ok(heading);
+  assert.equal(domTextNodes(view.contentEl).filter((value) => value === paper.title).length, 1);
+  const pageHeading = heading.parent;
+  const headingChips = pageHeading.children.find((node) => node.classes.includes('rla-wb-chips'));
+  assert.ok(headingChips);
+  assert.equal(domTextNodes(headingChips).includes('2025'), false);
+  assert.equal(domTextNodes(headingChips).includes('journalArticle'), false);
+  const bibliography = domNodesByTag(view.contentEl, 'h3').find((node) => node.text === '书目信息');
+  assert.ok(bibliography);
+  const bibliographyBody = bibliography.parent.parent.children.find((node) => node.classes.includes('rla-wb-card-body'));
+  assert.ok(bibliographyBody);
+  assert.equal(domNodesByClass(bibliographyBody, 'rla-wb-kv-label').some((node) => node.text === '标题'), false);
+  const detailSummary = domNodesByClass(view.contentEl, 'rla-wb-task-summary')
+    .find((node) => node.text.startsWith('论文审计'));
+  assert.ok(detailSummary);
+  assert.equal(detailSummary.text, `${T.kindLabel(task.kind)} · ${T.taskStatusLabel(task.status)}`);
+  assert.equal(detailSummary.classList.contains('rla-wb-intent-action'), false);
+  const detailAction = domNodesByTag(view.contentEl, 'button').find((button) => button.text === '查看');
+  assert.ok(detailAction);
+  assert.equal(detailAction.classList.contains('rla-wb-intent-action'), true);
+  await view.onClose();
+});
+
+test('task-center primary action shares its heading row and matching service counts stay quiet', async () => {
+  const plugin = makePlugin();
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.routes = [{ name: 'tasks' }];
+  view.render();
+
+  const headingRow = domNodesByClass(view.contentEl, 'rla-wb-task-center-heading')[0];
+  assert.ok(headingRow);
+  assert.equal(headingRow.children.some((node) => node.tag === 'h2' && node.text === '任务中心'), true);
+  const primary = headingRow.children.find((node) => node.tag === 'button' && node.text === '新建生成发布任务');
+  assert.ok(primary);
+  assert.equal(primary.classList.contains('rla-wb-intent-action'), false);
+  assert.equal(domNodesByTag(view.contentEl, 'h3').some((node) => node.text === '新建任务'), false);
+
+  view.routes = [{ name: 'dashboard' }];
+  view.render();
+  assert.equal(domTextNodes(view.contentEl).includes('服务计数 1'), false);
+  plugin.data.envelope.snapshot.counts.papers = 2;
+  view.render();
+  assert.equal(domTextNodes(view.contentEl).includes('服务计数 2'), true);
+  await view.onClose();
+});
+
+test('successful connection is represented by the connected status without a duplicate banner', async () => {
+  const plugin = makePlugin();
+  plugin.connect = async () => {
+    plugin.state = 'online';
+  };
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.draftToken = TOKEN;
+  await view.handleConnect();
+  assert.equal(view.notice, null);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-badge').some((node) => node.text === '已连接'), true);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-banner').some((node) => node.classes.includes('is-success')), false);
+  await view.onClose();
 });
 
 test('intent-only hover, focus, and scroll events never call business actions', () => {

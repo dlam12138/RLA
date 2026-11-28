@@ -95,7 +95,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [架构](ARCHITECTURE.md)：合成核对数据流、实现边界和拟议产品架构
 - [实施计划](docs/IMPLEMENTATION_PLAN.md) 记录 P0–P5 的阶段交付、依赖和验收条件。
 - [P0 验收记录](docs/P0_PLAN.md) 保存首验范围、实测结果和原始证据索引。
-- [P1 隔离工作台](docs/WORKBENCH.md) 提供合成 Vault、启动方法及任务和发布流程。
+- [P1 隔离工作台](docs/WORKBENCH.md) 提供合成 Vault 的启动方法、文献与菜单操作以及任务审批流程。
 - [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md) 记录 P1 固定 worker 桥接、租约与结果写入边界。
 - [首验合成核对契约](docs/CONTRACT.md)：已审定的合成清单、核对摘要和 Markdown 报告 v1
 - [命令行接口](API.md)：调用、退出码和文件边界

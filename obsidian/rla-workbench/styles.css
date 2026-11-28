@@ -137,6 +137,7 @@
 }
 
 .rla-wb-view {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -161,7 +162,7 @@
   position: relative;
   z-index: 2;
   flex: 0 0 auto;
-  padding: 16px 24px 12px;
+  padding: 20px 32px 16px;
   background: #FFFFFF;
 }
 
@@ -246,13 +247,13 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 24px 24px 48px;
+  padding: 28px 32px 56px;
   scrollbar-gutter: stable;
   container: rla-content / inline-size;
 }
 
 .rla-wb-main > * + * {
-  margin-top: 36px;
+  margin-top: 40px;
 }
 
 .rla-wb-page-heading {
@@ -356,7 +357,7 @@
   align-items: center;
   gap: 4px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: #F5F5F7;
   color: #6A6A6A;
   padding: 4px 8px;
@@ -440,9 +441,14 @@
 .rla-wb-stat-value {
   margin-top: 4px;
   color: #181818;
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
   line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.rla-wb-stat-label,
+.rla-wb-stat-hint {
   overflow-wrap: anywhere;
 }
 
@@ -751,6 +757,19 @@
   padding: 8px 0;
 }
 
+.rla-wb-task-summary {
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.rla-wb-task-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-left: auto;
+}
+
 .rla-wb-event {
   min-width: 0;
 }
@@ -920,7 +939,11 @@
 }
 
 .rla-wb-menu-layer {
-  position: fixed;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 1000;
   color-scheme: light;
   color: #181818;
@@ -928,7 +951,7 @@
 }
 
 .rla-wb-menu-panel {
-  position: fixed;
+  position: absolute;
   z-index: 1001;
   min-width: 224px;
   max-width: 360px;
@@ -939,7 +962,30 @@
   background: #FFFFFF;
   color: #181818;
   padding: 8px;
+  box-shadow: none;
   pointer-events: auto;
+}
+
+.rla-wb-menu-layer.is-stacked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.rla-wb-menu-layer.is-stacked .rla-wb-menu-panel {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 360px;
+  max-height: none;
+  overflow: visible;
 }
 
 .rla-wb-menu-item {
@@ -975,6 +1021,13 @@
   overflow-wrap: anywhere;
 }
 
+@container rla-view (max-width: 760px) {
+  .rla-wb-main {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+}
+
 @container rla-view (max-width: 680px) {
   .rla-wb-header {
     padding: 16px;
@@ -1005,21 +1058,26 @@
     gap: 4px;
   }
 
-  .rla-wb-main {
-    padding-right: 16px;
-    padding-left: 16px;
-  }
 }
 
 @container rla-content (max-width: 480px) {
-  .rla-wb-summary-grid,
   .rla-wb-retained-grid,
   .rla-wb-category-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .rla-wb-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .rla-wb-table {
     min-width: 640px;
+  }
+}
+
+@container rla-content (max-width: 340px) {
+  .rla-wb-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1037,4 +1095,383 @@
     transition: none !important;
     animation: none !important;
   }
+}
+
+.workspace-leaf-content .view-content.rla-wb-view,
+.view-content.rla-wb-view,
+.rla-wb-view {
+  position: relative;
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+}
+
+.workspace-leaf-content .view-content.rla-wb-view .rla-wb-header,
+.rla-wb-view .rla-wb-header {
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+}
+
+.workspace-leaf-content .view-content.rla-wb-view .rla-wb-main,
+.rla-wb-view .rla-wb-main {
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+}
+
+.theme-dark .modal.rla-wb-modal-shell,
+.modal.rla-wb-modal-shell {
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+  border: 1px solid #D2D2D7;
+  border-radius: 32px;
+  box-shadow: none;
+  padding: 24px;
+}
+
+.theme-dark .modal.rla-wb-modal-shell .modal-title,
+.modal.rla-wb-modal-shell .modal-title,
+.theme-dark .modal.rla-wb-modal-shell .modal-content,
+.modal.rla-wb-modal-shell .modal-content {
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+  box-shadow: none;
+}
+
+.theme-dark .modal.rla-wb-modal-shell .modal-title,
+.modal.rla-wb-modal-shell .modal-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.theme-dark .modal.rla-wb-modal-shell .modal-content,
+.modal.rla-wb-modal-shell .modal-content {
+  padding: 0;
+}
+
+.theme-dark .modal.rla-wb-modal-shell .modal-close-button,
+.modal.rla-wb-modal-shell .modal-close-button {
+  color: #6A6A6A;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.theme-dark .modal.rla-wb-modal-shell .modal-close-button:hover,
+.modal.rla-wb-modal-shell .modal-close-button:hover {
+  color: #181818;
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button,
+.rla-wb-view button.rla-wb-button,
+.modal.rla-wb-modal-shell button.rla-wb-button {
+  appearance: none;
+  background-image: none;
+  box-shadow: none;
+  font-family: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", var(--font-interface, system-ui), sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-nav-button,
+.rla-wb-view button.rla-wb-nav-button,
+.modal.rla-wb-modal-shell button.rla-wb-nav-button,
+.workspace-leaf-content .rla-wb-view button.rla-wb-category-button,
+.rla-wb-view button.rla-wb-category-button,
+.modal.rla-wb-modal-shell button.rla-wb-category-button,
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item,
+.rla-wb-view button.rla-wb-menu-item,
+.modal.rla-wb-modal-shell button.rla-wb-menu-item,
+.workspace-leaf-content .rla-wb-view button.rla-wb-link,
+.rla-wb-view button.rla-wb-link,
+.modal.rla-wb-modal-shell button.rla-wb-link {
+  appearance: none;
+  background-image: none;
+  box-shadow: none;
+  font-family: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", var(--font-interface, system-ui), sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button,
+.rla-wb-view button.rla-wb-button,
+.modal.rla-wb-modal-shell button.rla-wb-button {
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+  border: 1px solid #D2D2D7;
+  border-radius: 12px;
+  padding: 8px 12px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:hover:not(:disabled),
+.rla-wb-view button.rla-wb-button:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:active:not(:disabled),
+.rla-wb-view button.rla-wb-button:active:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button:active:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:focus-visible,
+.rla-wb-view button.rla-wb-button:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-button:focus-visible {
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:hover:not(:disabled),
+.rla-wb-view button.rla-wb-button:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:active:not(:disabled),
+.rla-wb-view button.rla-wb-button:active:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button:active:not(:disabled) {
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+  color: #181818;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:focus-visible,
+.rla-wb-view button.rla-wb-button:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-button:focus-visible {
+  outline: 2px solid #0071E3;
+  outline-offset: 2px;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button:disabled,
+.rla-wb-view button.rla-wb-button:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-button:disabled {
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-primary,
+.rla-wb-view button.rla-wb-button.rla-wb-primary,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-primary {
+  color: #FFFFFF;
+  background: #0071E3;
+  background-color: #0071E3;
+  border-color: #0071E3;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-primary:hover:not(:disabled),
+.rla-wb-view button.rla-wb-button.rla-wb-primary:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-primary:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-primary:active:not(:disabled),
+.rla-wb-view button.rla-wb-button.rla-wb-primary:active:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-primary:active:not(:disabled) {
+  color: #FFFFFF;
+  background: #0071E3;
+  background-color: #0071E3;
+  border-color: #0071E3;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-secondary,
+.rla-wb-view button.rla-wb-button.rla-wb-secondary,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-secondary,
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-danger,
+.rla-wb-view button.rla-wb-button.rla-wb-danger,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-danger {
+  color: #181818;
+  background: transparent;
+  background-color: transparent;
+  border: 1px solid #D2D2D7;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-nav-button,
+.rla-wb-view button.rla-wb-button.rla-wb-nav-button,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-nav-button {
+  color: #6A6A6A;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-nav-button:hover:not(:disabled),
+.rla-wb-view button.rla-wb-button.rla-wb-nav-button:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-nav-button:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-nav-button[aria-expanded="true"],
+.rla-wb-view button.rla-wb-button.rla-wb-nav-button[aria-expanded="true"],
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-nav-button[aria-expanded="true"] {
+  color: #181818;
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+  border: 0;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-nav-button.is-active,
+.rla-wb-view button.rla-wb-button.rla-wb-nav-button.is-active,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-nav-button.is-active {
+  color: #0071E3;
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+  border: 0;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-category-button,
+.rla-wb-view button.rla-wb-category-button,
+.modal.rla-wb-modal-shell button.rla-wb-category-button {
+  color: #181818;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-category-button:hover:not(:disabled),
+.rla-wb-view button.rla-wb-category-button:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-category-button:hover:not(:disabled) {
+  color: #181818;
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item,
+.rla-wb-view button.rla-wb-menu-item,
+.modal.rla-wb-modal-shell button.rla-wb-menu-item {
+  color: #181818;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item:hover:not(:disabled),
+.rla-wb-view button.rla-wb-menu-item:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-menu-item:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item[aria-expanded="true"],
+.rla-wb-view button.rla-wb-menu-item[aria-expanded="true"],
+.modal.rla-wb-modal-shell button.rla-wb-menu-item[aria-expanded="true"] {
+  color: #181818;
+  background: #F5F5F7;
+  background-color: #F5F5F7;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-nav-button:focus-visible,
+.rla-wb-view button.rla-wb-nav-button:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-nav-button:focus-visible,
+.workspace-leaf-content .rla-wb-view button.rla-wb-category-button:focus-visible,
+.rla-wb-view button.rla-wb-category-button:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-category-button:focus-visible,
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item:focus-visible,
+.rla-wb-view button.rla-wb-menu-item:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-menu-item:focus-visible,
+.workspace-leaf-content .rla-wb-view button.rla-wb-link:focus-visible,
+.rla-wb-view button.rla-wb-link:focus-visible,
+.modal.rla-wb-modal-shell button.rla-wb-link:focus-visible {
+  outline: 2px solid #0071E3;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-nav-button:disabled,
+.rla-wb-view button.rla-wb-nav-button:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-nav-button:disabled,
+.workspace-leaf-content .rla-wb-view button.rla-wb-category-button:disabled,
+.rla-wb-view button.rla-wb-category-button:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-category-button:disabled,
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item:disabled,
+.rla-wb-view button.rla-wb-menu-item:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-menu-item:disabled,
+.workspace-leaf-content .rla-wb-view button.rla-wb-link:disabled,
+.rla-wb-view button.rla-wb-link:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-link:disabled {
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-menu-item:disabled,
+.rla-wb-view button.rla-wb-menu-item:disabled,
+.modal.rla-wb-modal-shell button.rla-wb-menu-item:disabled {
+  color: #6A6A6A;
+  cursor: default;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-link,
+.rla-wb-view button.rla-wb-link,
+.modal.rla-wb-modal-shell button.rla-wb-link,
+.workspace-leaf-content .rla-wb-view a.rla-wb-link,
+.rla-wb-view a.rla-wb-link,
+.modal.rla-wb-modal-shell a.rla-wb-link {
+  color: #0071E3;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-link:hover:not(:disabled),
+.rla-wb-view button.rla-wb-link:hover:not(:disabled),
+.modal.rla-wb-modal-shell button.rla-wb-link:hover:not(:disabled),
+.workspace-leaf-content .rla-wb-view a.rla-wb-link:hover,
+.rla-wb-view a.rla-wb-link:hover,
+.modal.rla-wb-modal-shell a.rla-wb-link:hover {
+  color: #0071E3;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view input.rla-wb-input[type],
+.rla-wb-view input.rla-wb-input[type],
+.modal.rla-wb-modal-shell input.rla-wb-input[type],
+.workspace-leaf-content .rla-wb-view input.rla-wb-input,
+.rla-wb-view input.rla-wb-input,
+.modal.rla-wb-modal-shell input.rla-wb-input {
+  appearance: none;
+  height: auto;
+  min-height: 44px;
+  color: #181818;
+  background: #FFFFFF;
+  background-color: #FFFFFF;
+  border: 1px solid #D2D2D7;
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: none;
+  font-family: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", var(--font-interface, system-ui), sans-serif;
+  font-size: 14px;
+}
+
+.workspace-leaf-content .rla-wb-view input.rla-wb-input:focus-visible,
+.rla-wb-view input.rla-wb-input:focus-visible,
+.modal.rla-wb-modal-shell input.rla-wb-input:focus-visible {
+  outline: 2px solid #0071E3;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.workspace-leaf-content .rla-wb-view input.rla-wb-input::placeholder,
+.rla-wb-view input.rla-wb-input::placeholder,
+.modal.rla-wb-modal-shell input.rla-wb-input::placeholder {
+  color: #6A6A6A;
+  opacity: 1;
+}
+
+.workspace-leaf-content .rla-wb-view button.rla-wb-button.rla-wb-banner-dismiss,
+.rla-wb-view button.rla-wb-button.rla-wb-banner-dismiss,
+.modal.rla-wb-modal-shell button.rla-wb-button.rla-wb-banner-dismiss {
+  color: #6A6A6A;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
 }

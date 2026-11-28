@@ -47,9 +47,14 @@
 - 记录 P0-INTEGRATION 的接口、字段归属、访问边界和验收条件。首个候选采用单份 Zotero CSL JSON 导出和 Vault 外的报告。 [ADR-0005](docs/adr/0005-offline-integration-intake.md)
 - 新增合成 CSL JSON 导出的内部核对原型、手写夹具和根测试。报告以原字节摘要与记录序号定位观察结果，显示重复线索和未知项，并使用排他文件输出。 [原型契约](docs/CSL_INTAKE.md)
 
+### 改进
+
+- 整理 Obsidian 工作台的文献、任务和审批界面，插件内嵌 Geist 字体与 Reicon 图标。分类和任务菜单支持鼠标延时展开、安全三角与键盘操作，并按叶片可用空间排布。 [工作台用法](docs/WORKBENCH.md#浏览确认阅读与刷新)
+
 ### 修复
 
 - dev20 的回环 HTTP 入口在返回不支持的媒体类型前，先读取已通过长度上限的请求体，避免未读请求字节导致客户端看不到固定 `415` 响应。
+- 修复工作台人工回传表单在输入有效摘要后无法打开确认窗口，以及 Obsidian 深色宿主中工作台局部样式和窄叶片菜单的布局问题。 [界面验收](docs/audits/2026-11-28-p1-workbench-ui.md)
 - `0.0.0.dev10` 的 `research-review` 识别数值和单位之间的细空格等 Unicode 空格，同一行内按原样核对数值和单位。新报告使用绑定版本 v2，升级后须用新案卷摘要裁定。 [报告重建](docs/RESEARCH_REVIEW.md#报告与重建) · [公开论文补验](docs/audits/2026-11-25-p4-public-paper.md)
 
 ### 状态

@@ -160,16 +160,24 @@ function pointInRect(point, rect) {
 }
 
 function isPointInSafeTriangle(point, apex, childRect, side) {
-  if (!point || !apex || !childRect || !['left', 'right'].includes(side)) return false;
+  if (!point || !apex || !childRect || !['left', 'right', 'above', 'below'].includes(side)) return false;
   const coordinates = [
     point.x, point.y, apex.x, apex.y,
     childRect.left, childRect.right, childRect.top, childRect.bottom,
   ];
   if (!coordinates.every(Number.isFinite) || childRect.right < childRect.left
       || childRect.bottom < childRect.top) return false;
-  const edgeX = side === 'right' ? childRect.left : childRect.right;
-  const upper = { x: edgeX, y: childRect.top };
-  const lower = { x: edgeX, y: childRect.bottom };
+  let upper;
+  let lower;
+  if (side === 'right' || side === 'left') {
+    const edgeX = side === 'right' ? childRect.left : childRect.right;
+    upper = { x: edgeX, y: childRect.top };
+    lower = { x: edgeX, y: childRect.bottom };
+  } else {
+    const edgeY = side === 'below' ? childRect.top : childRect.bottom;
+    upper = { x: childRect.left, y: edgeY };
+    lower = { x: childRect.right, y: edgeY };
+  }
   const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
   const area = cross(apex, upper, lower);
   if (Math.abs(area) < 1e-7) return false;
@@ -267,7 +275,15 @@ function reduceMenu(state, event, nowMs) {
     return next;
   }
   if (action === 'LEAVE_PARENT') {
-    if (current.activeParent !== event.parent) return current;
+    if (current.activeParent !== event.parent) {
+      if (current.pendingParent !== event.parent) return current;
+      next.pointer = point || current.pointer;
+      next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+      next.pendingParent = null;
+      next.openDueAt = null;
+      generation();
+      return next;
+    }
     const apex = event.apex || point || current.pointer;
     next.pointer = point || current.pointer;
     next.lastPointerAt = point ? nowMs : current.lastPointerAt;
@@ -388,21 +404,34 @@ function reduceMenu(state, event, nowMs) {
 }
 
 function menuPanelPlacement(anchorRect, panelRect, viewport, mode = 'root') {
-  const width = Math.max(0, panelRect.width || panelRect.right - panelRect.left || 0);
-  const height = Math.max(0, panelRect.height || panelRect.bottom - panelRect.top || 0);
   const viewportWidth = Math.max(0, viewport.width || 0);
   const viewportHeight = Math.max(0, viewport.height || 0);
   const edge = MENU_SAFE_EDGE;
+  const rawWidth = Math.max(0, panelRect.width || panelRect.right - panelRect.left || 0);
+  const rawHeight = Math.max(0, panelRect.height || panelRect.bottom - panelRect.top || 0);
+  const width = Math.min(rawWidth, Math.max(0, viewportWidth - edge * 2));
+  const height = Math.min(rawHeight, Math.max(0, viewportHeight - edge * 2));
   const maxLeft = Math.max(edge, viewportWidth - width - edge);
+  const maxTop = Math.max(edge, viewportHeight - height - edge);
   let left;
   let top;
   let side = 'right';
+  let stacked = false;
   if (mode === 'submenu') {
-    const rightSpace = viewportWidth - anchorRect.right;
-    const leftSpace = anchorRect.left;
-    side = rightSpace >= width + edge || rightSpace >= leftSpace ? 'right' : 'left';
-    left = side === 'right' ? anchorRect.right + edge : anchorRect.left - width - edge;
-    top = anchorRect.top;
+    const rightSpace = viewportWidth - anchorRect.right - edge;
+    const leftSpace = anchorRect.left - edge;
+    const fitsRight = rightSpace >= width + edge;
+    const fitsLeft = leftSpace >= width + edge;
+    if (!fitsRight && !fitsLeft) {
+      side = 'below';
+      stacked = true;
+      left = edge;
+      top = anchorRect.bottom + edge;
+    } else {
+      side = fitsRight && (!fitsLeft || rightSpace >= leftSpace) ? 'right' : 'left';
+      left = side === 'right' ? anchorRect.right + edge : anchorRect.left - width - edge;
+      top = anchorRect.top;
+    }
   } else {
     left = anchorRect.left;
     top = anchorRect.bottom + edge;
@@ -412,8 +441,9 @@ function menuPanelPlacement(anchorRect, panelRect, viewport, mode = 'root') {
   }
   return {
     left: Math.min(maxLeft, Math.max(edge, left)),
-    top: Math.min(Math.max(edge, viewportHeight - height - edge), Math.max(edge, top)),
+    top: Math.min(maxTop, Math.max(edge, top)),
     side,
+    stacked,
   };
 }
 
@@ -2415,6 +2445,8 @@ class RlaWorkbenchView extends ItemView {
     this.menuTrigger = null;
     this.menuLayer = null;
     this.menuSides = Object.create(null);
+    this.menuStackParent = null;
+    this.menuResizeObserver = null;
     this.intentListeners = [];
     this.intentTimers = new Set();
     this.intentPointerRegions = new Set();
@@ -2624,7 +2656,7 @@ class RlaWorkbenchView extends ItemView {
     menuButton.setAttribute('aria-haspopup', 'menu');
     menuButton.setAttribute('aria-expanded', 'false');
     menuButton.setAttribute('aria-controls', 'rla-wb-menu-primary');
-    this.mountMenu(header, menuButton);
+    this.mountMenu(this.contentEl, menuButton);
 
     const actions = header.createDiv({ cls: 'rla-wb-actions rla-wb-intent-region' });
     const refreshLabel = plugin.state === 'online' ? '刷新数据' : '重试连接';
@@ -2665,9 +2697,9 @@ class RlaWorkbenchView extends ItemView {
     this.menuListeners.push({ element, type, listener });
   }
 
-  mountMenu(header, trigger) {
+  mountMenu(root, trigger) {
     this.menuTrigger = trigger;
-    this.menuLayer = header.createDiv({ cls: 'rla-wb-menu-layer is-hidden' });
+    this.menuLayer = root.createDiv({ cls: 'rla-wb-menu-layer is-hidden' });
     const primary = this.menuLayer.createDiv({
       cls: 'rla-wb-menu-panel rla-wb-menu-primary is-hidden',
     });
@@ -2832,6 +2864,10 @@ class RlaWorkbenchView extends ItemView {
     if (typeof window !== 'undefined' && window.addEventListener) {
       this.listenMenu(window, 'resize', () => this.positionMenuPanels());
     }
+    if (typeof ResizeObserver === 'function') {
+      this.menuResizeObserver = new ResizeObserver(() => this.positionMenuPanels());
+      this.menuResizeObserver.observe(this.menuLayer);
+    }
     this.syncMenu();
   }
 
@@ -2982,7 +3018,7 @@ class RlaWorkbenchView extends ItemView {
     this.dispatchMenu({ type: 'ENTER_PARENT', parent: parentId, immediate: true });
     if (moveFocus) {
       const panel = this.menuPanels.get(parentId);
-      const first = panel && panel.children.find((item) => !item.disabled);
+      const first = panel && Array.from(panel.children || []).find((item) => !item.disabled);
       if (first && typeof first.focus === 'function') first.focus();
     }
   }
@@ -3001,8 +3037,11 @@ class RlaWorkbenchView extends ItemView {
   }
 
   dispatchMenu(event) {
-    this.menuState = reduceMenu(this.menuState, event, Date.now());
-    this.syncMenu();
+    const previous = this.menuState;
+    const next = reduceMenu(previous, event, Date.now());
+    if (next === previous) return;
+    this.menuState = next;
+    this.syncMenu(previous);
   }
 
   clearMenuExitTimer() {
@@ -3012,7 +3051,7 @@ class RlaWorkbenchView extends ItemView {
     }
   }
 
-  syncMenu() {
+  syncMenu(previousState = null) {
     if (!this.menuLayer || !this.menuPanels.size) return;
     this.menuLayer.classList.toggle('is-hidden', !this.menuState.open);
     this.menuTrigger.setAttribute('aria-expanded', this.menuState.open ? 'true' : 'false');
@@ -3028,7 +3067,11 @@ class RlaWorkbenchView extends ItemView {
       panel.classList.toggle('is-hidden', !visible);
       panel.setAttribute('aria-hidden', visible ? 'false' : 'true');
     }
-    if (this.menuState.open) this.positionMenuPanels();
+    if (this.menuState.open && (!previousState
+        || !previousState.open
+        || previousState.activeParent !== this.menuState.activeParent)) {
+      this.positionMenuPanels();
+    }
     this.scheduleMenuTimer();
   }
 
@@ -3061,25 +3104,118 @@ class RlaWorkbenchView extends ItemView {
     const viewport = { width: window.innerWidth || 1024, height: window.innerHeight || 768 };
     const root = this.menuPanels.get('primary');
     if (!root || !root.getBoundingClientRect) return;
-    const rootPlacement = menuPanelPlacement(
-      this.menuTrigger.getBoundingClientRect(),
+    const layerRect = this.menuLayer && this.menuLayer.getBoundingClientRect
+      ? this.menuLayer.getBoundingClientRect()
+      : null;
+    const layerWidth = layerRect && Number.isFinite(layerRect.width) && layerRect.width > 0
+      ? layerRect.width
+      : layerRect && Number.isFinite(layerRect.right - layerRect.left) && layerRect.right > layerRect.left
+        ? layerRect.right - layerRect.left
+        : 0;
+    const layerHeight = layerRect && Number.isFinite(layerRect.height) && layerRect.height > 0
+      ? layerRect.height
+      : layerRect && Number.isFinite(layerRect.bottom - layerRect.top) && layerRect.bottom > layerRect.top
+        ? layerRect.bottom - layerRect.top
+        : 0;
+    const hasLayerBounds = layerRect
+      && Number.isFinite(layerRect.left)
+      && Number.isFinite(layerRect.top)
+      && layerWidth > 0
+      && layerHeight > 0;
+    const layerBounds = hasLayerBounds
+      ? { left: layerRect.left, top: layerRect.top, width: layerWidth, height: layerHeight }
+      : { left: 0, top: 0, width: viewport.width, height: viewport.height };
+    const localRect = (rect) => ({
+      left: rect.left - layerBounds.left,
+      top: rect.top - layerBounds.top,
+      right: rect.right - layerBounds.left,
+      bottom: rect.bottom - layerBounds.top,
+      width: rect.width || rect.right - rect.left,
+      height: rect.height || rect.bottom - rect.top,
+    });
+    const bounds = { width: layerBounds.width, height: layerBounds.height };
+    const availableWidth = Math.max(0, layerBounds.width - MENU_SAFE_EDGE * 2);
+    const availableHeight = Math.max(0, layerBounds.height - MENU_SAFE_EDGE * 2);
+    for (const panel of this.menuPanels.values()) {
+      panel.style.maxWidth = `${Math.min(availableWidth, 360)}px`;
+      panel.style.maxHeight = `${Math.min(availableHeight, 520)}px`;
+      if (availableWidth < 224) {
+        panel.style.minWidth = '0px';
+        panel.style.width = `${availableWidth}px`;
+      } else {
+        panel.style.minWidth = '';
+        panel.style.width = '';
+      }
+      panel.style.left = '';
+      panel.style.top = '';
+    }
+    this.menuLayer.classList.remove('is-stacked');
+    this.menuLayer.style.paddingTop = '';
+
+    const measuredRootPlacement = menuPanelPlacement(
+      localRect(this.menuTrigger.getBoundingClientRect()),
       root.getBoundingClientRect(),
-      viewport,
+      bounds,
       'root',
     );
-    root.style.left = `${rootPlacement.left}px`;
-    root.style.top = `${rootPlacement.top}px`;
+    root.style.left = `${measuredRootPlacement.left}px`;
+    root.style.top = `${measuredRootPlacement.top}px`;
+    if (this.menuState.activeParent === null && this.menuStackParent !== null) {
+      this.menuLayer.scrollTop = 0;
+      this.menuStackParent = null;
+    }
     for (const parentId of ['categories', 'actions']) {
       if (this.menuState.activeParent !== parentId) continue;
       const parent = this.menuParentButtons.get(parentId);
       const child = this.menuPanels.get(parentId);
       if (!parent || !child) continue;
+      const parentRect = localRect(parent.getBoundingClientRect());
+      const rootRect = localRect(root.getBoundingClientRect());
       const placement = menuPanelPlacement(
-        parent.getBoundingClientRect(),
+        {
+          ...parentRect,
+          left: rootRect.left,
+          right: rootRect.right,
+        },
         child.getBoundingClientRect(),
-        viewport,
+        bounds,
         'submenu',
       );
+      if (placement.stacked) {
+        const previousStackParent = this.menuStackParent;
+        this.menuLayer.classList.add('is-stacked');
+        for (const panel of this.menuPanels.values()) {
+          panel.style.left = '';
+          panel.style.top = '';
+          panel.style.maxHeight = '';
+        }
+        const stackedRootPlacement = menuPanelPlacement(
+          localRect(this.menuTrigger.getBoundingClientRect()),
+          root.getBoundingClientRect(),
+          bounds,
+          'root',
+        );
+        this.menuLayer.style.paddingTop = `${stackedRootPlacement.top}px`;
+        this.menuSides[parentId] = 'below';
+        if (previousStackParent !== parentId) this.menuLayer.scrollTop = 0;
+        this.menuStackParent = parentId;
+
+        const currentLayerRect = this.menuLayer.getBoundingClientRect();
+        const currentChildRect = child.getBoundingClientRect();
+        const visibleTop = currentLayerRect.top + MENU_SAFE_EDGE;
+        const visibleBottom = currentLayerRect.bottom - MENU_SAFE_EDGE;
+        const currentScroll = Number.isFinite(this.menuLayer.scrollTop) ? this.menuLayer.scrollTop : 0;
+        let nextScroll = currentScroll;
+        if (currentChildRect.top < visibleTop) {
+          nextScroll -= visibleTop - currentChildRect.top;
+        } else if (currentChildRect.top > visibleBottom - 40) {
+          nextScroll += currentChildRect.top - (visibleBottom - 40);
+        }
+        if (nextScroll !== currentScroll) this.menuLayer.scrollTop = Math.max(0, nextScroll);
+        return;
+      }
+      if (this.menuStackParent !== null) this.menuLayer.scrollTop = 0;
+      this.menuStackParent = null;
       child.style.left = `${placement.left}px`;
       child.style.top = `${placement.top}px`;
       this.menuSides[parentId] = placement.side;
@@ -3096,6 +3232,10 @@ class RlaWorkbenchView extends ItemView {
     for (const { element, type, listener } of listeners) {
       element.removeEventListener(type, listener);
     }
+    if (this.menuResizeObserver) {
+      this.menuResizeObserver.disconnect();
+      this.menuResizeObserver = null;
+    }
     this.menuListeners = [];
     this.menuState = initialMenuState();
     this.menuParentButtons = new Map();
@@ -3103,6 +3243,7 @@ class RlaWorkbenchView extends ItemView {
     this.menuTrigger = null;
     this.menuLayer = null;
     this.menuSides = Object.create(null);
+    this.menuStackParent = null;
   }
 
   listenIntent(element, type, listener, options) {
@@ -3267,7 +3408,6 @@ class RlaWorkbenchView extends ItemView {
       const actions = banner.createDiv({ cls: 'rla-wb-banner-actions' });
       createButton(actions, '重试连接', () => this.runAction(async () => {
         await plugin.readAll(false);
-        return '连接已恢复。';
       }), {
         disabled: plugin.busy > 0,
         title: plugin.busy > 0 ? '正在处理上一个请求。' : '重新校验 Vault 标记并读取快照与任务。',
@@ -3534,7 +3674,6 @@ class RlaWorkbenchView extends ItemView {
       this.draftToken = '';
       if (this.plugin.session) this.draftPort = String(this.plugin.session.port);
       this.routes = [{ name: 'dashboard' }];
-      this.notice = { kind: 'success', text: '已连接工作区。令牌仅保存在本次会话内存中。' };
     } catch (error) {
       this.notice = { kind: 'error', text: errorText(error) };
     }
@@ -3630,7 +3769,9 @@ class RlaWorkbenchView extends ItemView {
       stats,
       '唯一论文',
       papers.length,
-      snapshot.counts.papers === null ? null : `服务计数 ${snapshot.counts.papers}`,
+      typeof snapshot.counts.papers !== 'number' || snapshot.counts.papers === papers.length
+        ? null
+        : `服务计数 ${snapshot.counts.papers}`,
       'neutral',
     );
     createStat(
@@ -3847,12 +3988,14 @@ class RlaWorkbenchView extends ItemView {
 
       const taskCell = row.createEl('td');
       const paperTasks = this.plugin.tasksForPaper(paper.id);
+      const latest = paperTasks[0] || null;
+      const summary = taskCell.createDiv({ cls: 'rla-wb-task-summary' });
+      summary.setText(`${paperTasks.length} 项 · ${latest ? taskStatusLabel(latest.status) : '无任务'}`);
       if (paperTasks.length === 0) {
-        taskCell.createSpan({ cls: 'rla-wb-muted', text: '无' });
+        summary.classList.add('rla-wb-muted');
       } else {
-        const latest = paperTasks[0];
-        const actionRegion = createIntentRegion(taskCell);
-        createButton(actionRegion, `${paperTasks.length} 项 · ${taskStatusLabel(latest.status)}`, () => {
+        const actionRegion = createIntentRegion(taskCell, 'rla-wb-task-actions');
+        createButton(actionRegion, '查看', () => {
           this.routes.push({ name: 'paper', paperId: paper.id });
           this.notice = null;
           this.render();
@@ -4029,8 +4172,6 @@ class RlaWorkbenchView extends ItemView {
     const headingRow = parent.createDiv({ cls: 'rla-wb-page-heading' });
     const heading = headingRow.createEl('h2', { text: paper.title || '（未提供标题）' });
     const chips = headingRow.createDiv({ cls: 'rla-wb-chips' });
-    if (paper.year) createBadge(chips, paper.year, 'neutral');
-    if (paper.type) createBadge(chips, paper.type, 'neutral');
     const currentReading = envelope.reading[paper.id] || null;
     createBadge(chips, readingLabel(currentReading), readingTone(currentReading));
     if (paper.partial) createBadge(chips, '部分结果', 'warning');
@@ -4047,7 +4188,6 @@ class RlaWorkbenchView extends ItemView {
   renderBibliography(parent, paper) {
     const section = createSection(parent, '书目信息');
     const body = section.body;
-    createKvRow(body, '标题', paper.title);
     createKvRow(body, '作者', paper.authors);
     createKvRow(body, '年份', paper.year);
     createKvRow(body, '类型', paper.type);
@@ -4140,18 +4280,21 @@ class RlaWorkbenchView extends ItemView {
     } else {
       const list = body.createDiv({ cls: 'rla-wb-task-list' });
       for (const task of tasks) {
-        const row = list.createDiv({ cls: 'rla-wb-task-row rla-wb-intent-region' });
-        const button = row.createEl('button', { cls: 'rla-wb-link' });
-        button.type = 'button';
-        button.setText(`${kindLabel(task.kind)} · ${taskStatusLabel(task.status)}`);
-        button.classList.add('rla-wb-intent-action');
-        button.addEventListener('click', () => {
+        const row = list.createDiv({ cls: 'rla-wb-task-row' });
+        const summary = row.createDiv({ cls: 'rla-wb-task-summary' });
+        summary.setText(`${kindLabel(task.kind)} · ${taskStatusLabel(task.status)}`);
+        const attempt = row.createEl('code', { cls: 'rla-wb-code' });
+        attempt.setText(task.attemptId ? shortId(task.attemptId) : '未提供尝试');
+        const actionRegion = createIntentRegion(row, 'rla-wb-task-actions');
+        createButton(actionRegion, '查看', () => {
           this.routes.push({ name: 'task', taskId: task.id });
           this.notice = null;
           this.render();
+        }, {
+          cls: 'rla-wb-link',
+          title: '查看任务详情',
+          intent: true,
         });
-        const attempt = row.createEl('code', { cls: 'rla-wb-code' });
-        attempt.setText(task.attemptId ? shortId(task.attemptId) : '未提供尝试');
       }
     }
   }
@@ -4261,7 +4404,15 @@ class RlaWorkbenchView extends ItemView {
     }
     const envelope = data.envelope;
     const tasks = data.tasks;
-    const heading = parent.createEl('h2', { text: '任务中心' });
+    const headingRow = parent.createDiv({ cls: 'rla-wb-page-heading rla-wb-task-center-heading' });
+    headingRow.createEl('h2', { text: '任务中心' });
+    const createControls = computeCreateControls(this.actionContext(), null);
+    createButton(headingRow, '新建生成发布任务', () => this.openCreateTask('publish', null), {
+      disabled: !createControls.publish.enabled,
+      title: createControls.publish.reason,
+      cls: 'rla-wb-primary',
+      icon: 'Add',
+    });
 
     if (envelope.activeBatch) {
       const banner = parent.createDiv({ cls: 'rla-wb-banner is-info' });
@@ -4277,15 +4428,6 @@ class RlaWorkbenchView extends ItemView {
     createStat(stats, '待核验', counts.needsReview, `执行中 ${counts.running}`, counts.needsReview ? 'warning' : 'neutral');
     createStat(stats, '失败', counts.failed, `部分 ${counts.partial}`, counts.failed ? 'error' : 'neutral');
     createStat(stats, '已成功', counts.succeeded, `已取消 ${counts.cancelled}`, counts.succeeded ? 'success' : 'neutral');
-
-    const createSectionCard = createSection(parent, '新建任务', { action: true });
-    const createControls = computeCreateControls(this.actionContext(), null);
-    createButton(createSectionCard.actionEl, '新建生成发布任务', () => this.openCreateTask('publish', null), {
-      disabled: !createControls.publish.enabled,
-      title: createControls.publish.reason,
-      cls: 'rla-wb-primary',
-      icon: 'Add',
-    });
 
     const listCard = createSection(parent, `任务列表（${tasks.length}）`, { action: true });
     const refreshRegion = createIntentRegion(listCard.actionEl);
