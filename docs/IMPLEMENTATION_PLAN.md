@@ -60,7 +60,7 @@
 
 2026-11-27，dev22 增加 `intake category-eval report|verify`，用显式规则表和独立合成标注集评估分类候选，并逐字节核验保存的报告。结果固定要求人工复核。Windows x64 离线构建与全量根套件通过，1,074 项通过、15 项符号链接用例跳过。真实资料的规则效果和标注质量仍按目标样本验收。 [分类评估契约](INTAKE_CATEGORY_EVAL.md) · [本机验收记录](audits/2026-11-27-p2-category-eval.md)
 
-早期插件规格已纳入 Jasminum（茉莉花）的标准 Zotero 字段读取。对应的离线入口从所选条目的前后快照报告差异，并可输出一条 CSL 记录用于生成 P2 候选。2026-11-27 在 Windows 隔离 Zotero 10.0.8 中完成公开样本的附件恢复、Jasminum 1.1.48 启用及目标绑定核对。首次实际抓取返回 `fail`，随后只读对账确认专用库仍只有原顶层附件，版本与 PDF 摘要匹配。定向复验通过全部 16 项写前检查，本机观察器因未能读取搜索请求体而在出站前拒绝请求。父条目投影和 P2 候选交接待验。 [结果接入](ZOTERO_PLUGIN_RESULTS.md#jasminum-元数据) · [公开样本验收](audits/2026-11-27-p2-jasminum-public.md)
+早期插件规格已纳入 Jasminum（茉莉花）的标准 Zotero 字段读取。对应的离线入口从所选条目的前后快照报告差异，并可输出一条 CSL 记录用于生成 P2 候选。2026-11-27 在 Windows 隔离 Zotero 10.0.8 中完成公开样本的附件恢复、Jasminum 1.1.48 启用及目标绑定核对；实测确认原 AutoConfig 作用域缺失 `TextDecoder`，纯 ES5 严格 UTF-8 候选解码器在真实 Gecko 140.17.0 闭门探针中通过 1,329 字节固定表单及畸形负例核验。2026-11-28 在全新隔离夹具 v2 中通过 `seed`、16/16 写前检查、纯 ES5 解码与 HTTP 策略校验并经白名单隧道向 `www.ncpssd.cn/searchHandler/search` 发出 1,337 字节搜索请求，服务端返回 HTTP `403`（独立匿名客户端同日复现 OpenResty `403 Forbidden`，未绕过拦截）。原附件 `XF26SQKJ` 在应用内回执保持顶层版本 `1` 且 PDF 摘要一致，任务失败后的完整 Local API 回读未完成；在线抓取当前状态为 `Blocked`，本次任务未观察到父条目，CSL 投影和 P2 候选交接仍为 `Not run`。 [结果接入](ZOTERO_PLUGIN_RESULTS.md#jasminum-元数据) · [公开样本验收](audits/2026-11-27-p2-jasminum-public.md)
 
 真实 Zotero 接入依具体版本、独立 profile、文库和样本逐操作验证安全命名、批准、版本与租约、备份恢复及写后对账。采用插件或桥接时，检查权限、唯一附件写入者和旁路拒绝，再更新兼容记录。 [目标验收条件](P0_PLAN.md#剩余依赖与验收条件) · [业务流和数据边界](../ARCHITECTURE.md#业务流与数据流)
 
