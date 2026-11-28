@@ -12,6 +12,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -42,7 +43,7 @@ class FakePlugin {
 class FakeItemView {
   constructor(leaf) {
     this.leaf = leaf;
-    this.contentEl = { classList: { add() {}, toggle() {} } };
+    this.contentEl = fakeDomElement('div');
   }
 }
 
@@ -50,11 +51,12 @@ class FakeModal {
   constructor(app) {
     this.app = app;
     this.titleEl = { setText() {} };
+    this.modalEl = fakeDomElement('div');
     this.contentEl = {
       empty() {},
-      classList: { add() {} },
-      createEl() {},
-      createDiv() {},
+      classList: fakeDomElement('div').classList,
+      createEl(tag, options) { return fakeDomElement(tag, options); },
+      createDiv(options) { return fakeDomElement('div', options); },
     };
   }
 }
@@ -279,38 +281,115 @@ async function withServer(handler, fn) {
 // A tiny element tree sufficient for the view helpers used by these tests.
 // It models text, classes, listeners, disabled buttons, and child traversal;
 // it is not a browser DOM.
-function fakeDomElement(tag = 'div') {
-  return {
+function fakeDomElement(tag = 'div', options = {}) {
+  const classes = typeof options.cls === 'string' ? options.cls.split(/\s+/).filter(Boolean) : [];
+  const attrs = Object.assign({}, options.attr || {});
+  const node = {
     tag,
+    tagName: String(tag).toUpperCase(),
     children: [],
-    classes: [],
-    text: '',
+    classes,
+    attrs,
+    dataset: {},
+    style: {},
+    rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+    text: typeof options.text === 'string' ? options.text : '',
     title: '',
     disabled: false,
+    tabIndex: 0,
     listeners: {},
-    classList: { add() {}, toggle() {} },
+    value: '',
+    parent: null,
+    focused: false,
+    classList: {
+      add(...names) {
+        for (const name of names) if (!classes.includes(name)) classes.push(name);
+      },
+      remove(...names) {
+        for (const name of names) {
+          let index = classes.indexOf(name);
+          while (index >= 0) {
+            classes.splice(index, 1);
+            index = classes.indexOf(name);
+          }
+        }
+      },
+      contains(name) { return classes.includes(name); },
+      toggle(name, force) {
+        const shouldAdd = force === undefined ? !classes.includes(name) : !!force;
+        if (shouldAdd && !classes.includes(name)) classes.push(name);
+        else if (!shouldAdd) this.remove(name);
+        return shouldAdd;
+      },
+    },
     empty() {
       this.children = [];
     },
     createEl(childTag, options = {}) {
-      const child = fakeDomElement(childTag);
-      if (options && typeof options.cls === 'string') child.classes = options.cls.split(/\s+/);
-      if (options && typeof options.text === 'string') child.text = options.text;
+      const child = fakeDomElement(childTag, options);
+      child.parent = this;
       this.children.push(child);
       return child;
     },
     createDiv(options = {}) {
       return this.createEl('div', options);
     },
+    createSpan(options = {}) {
+      return this.createEl('span', options);
+    },
+    createSvg(childTag, options = {}) {
+      return this.createEl(childTag, options);
+    },
     setText(value) {
       this.text = String(value);
+      this.children = [];
     },
-    setAttribute() {},
+    setAttribute(name, value) {
+      this.attrs[name] = String(value);
+    },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
+    },
+    removeAttribute(name) {
+      delete this.attrs[name];
+    },
     addEventListener(type, listener) {
       if (!this.listeners[type]) this.listeners[type] = [];
       this.listeners[type].push(listener);
     },
+    removeEventListener(type, listener) {
+      if (!this.listeners[type]) return;
+      this.listeners[type] = this.listeners[type].filter((item) => item !== listener);
+    },
+    dispatch(type, event = {}) {
+      const payload = {
+        key: '',
+        clientX: 0,
+        clientY: 0,
+        relatedTarget: null,
+        preventDefault() { this.defaultPrevented = true; },
+        ...event,
+      };
+      for (const listener of [...(this.listeners[type] || [])]) listener(payload);
+      return payload;
+    },
+    click() { this.dispatch('click'); },
+    focus() { this.focused = true; },
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some((child) => child.contains(target));
+    },
+    getBoundingClientRect() {
+      return { ...this.rect };
+    },
   };
+  Object.defineProperty(node, 'className', {
+    get() { return classes.join(' '); },
+    set(value) {
+      classes.splice(0, classes.length, ...String(value).split(/\s+/).filter(Boolean));
+    },
+  });
+  return node;
 }
 
 function domTextNodes(node, out = []) {
@@ -2646,4 +2725,379 @@ test('the confirmation modal notifies its owner after closing', () => {
   const modal = new pluginModule.RlaConfirmModal({}, { onClosed: () => { closed += 1; } });
   modal.onClose();
   assert.equal(closed, 1);
+});
+
+/* ------------------------------------------------------------------ */
+/* Offline visual assets and interaction state                         */
+
+test('offline Geist font bytes, OFL notice, and 4px spacing grid are intact', () => {
+  const cssPath = path.join(PLUGIN_DIR, 'styles.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  const fontMatch = css.match(/src:\s*url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)\s*format\('woff2'\)/);
+  assert.ok(fontMatch, 'the Geist font must be embedded as a data URL');
+  assert.equal((css.match(/@font-face\b/g) || []).length, 1);
+  const font = Buffer.from(fontMatch[1], 'base64');
+  assert.equal(font.length, 69488);
+  assert.equal(
+    crypto.createHash('sha256').update(font).digest('hex'),
+    '3626eba547294501c8a4d662c7d9ea3b49734409a4c5a1ccf12fa86429b1687e',
+  );
+  assert.match(css, /Copyright \(c\) 2023 Vercel, in collaboration with basement\.studio/);
+  assert.match(css, /SIL OPEN FONT LICENSE Version 1\.1/);
+  assert.match(css, /Reserved Font Name/);
+  assert.doesNotMatch(css, /https?:\/\//);
+
+  const spacingRules = [...css.matchAll(/^\s*(margin(?:-[\w-]+)?|padding(?:-[\w-]+)?|gap|row-gap|column-gap)\s*:\s*([^;]+);/gm)];
+  assert.ok(spacingRules.length > 40);
+  for (const [, property, value] of spacingRules) {
+    for (const token of value.matchAll(/(-?\d+(?:\.\d+)?)px/g)) {
+      const pixels = Number(token[1]);
+      assert.equal(pixels % 4, 0, `${property}: ${value}`);
+    }
+  }
+  assert.doesNotMatch(css, /font-size:\s*(?:[0-9]|1[0-3])px/);
+  assert.match(css, /\.rla-wb-view \.is-hidden/);
+  assert.match(css, /\.rla-wb-modal-shell \.is-hidden/);
+  assert.doesNotMatch(css, /^\.is-hidden\s*\{/m);
+  assert.doesNotMatch(css, /box-shadow|(?:linear|radial)-gradient|border-left|border-style:\s*dashed/i);
+  for (const selector of ['.rla-wb-stat', '.rla-wb-category', '.rla-wb-event', '.rla-wb-result-form']) {
+    const block = css.match(new RegExp(`${selector.replace('.', '\\.')}\\s*\\{([^}]+)\\}`));
+    assert.ok(block, selector);
+    assert.doesNotMatch(block[1], /background|border-radius|box-shadow/i, selector);
+  }
+  const iconBox = css.match(/\.rla-wb-icon-box\s*\{([^}]+)\}/);
+  assert.ok(iconBox);
+  assert.match(iconBox[1], /width:\s*24px/);
+  assert.match(iconBox[1], /height:\s*24px/);
+});
+
+test('Reicon outline SVGs use native strokes and the required transparent container', () => {
+  const source = fs.readFileSync(MAIN_PATH, 'utf8');
+  assert.match(source, /Copyright \(c\) 2025 REICON/);
+  assert.match(source, /MIT License/);
+  assert.match(source, /vector-effect/);
+  assert.match(source, /createSvg\('svg'/);
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
+  assert.doesNotMatch(source, /https?:\/\//);
+
+  const host = fakeDomElement();
+  const box = T.createIcon(host, 'Book6');
+  assert.ok(box.classList.contains('rla-wb-icon-box'));
+  const svg = box.children[0];
+  assert.equal(svg.tag, 'svg');
+  assert.equal(svg.getAttribute('width'), '18');
+  assert.equal(svg.getAttribute('height'), '18');
+  assert.equal(svg.getAttribute('viewBox'), '0 0 24 24');
+  assert.equal(svg.getAttribute('fill'), 'none');
+  assert.ok(svg.children.length > 0);
+  for (const shape of svg.children) {
+    assert.equal(shape.getAttribute('stroke'), 'currentColor');
+    assert.equal(shape.getAttribute('stroke-width'), '1.5');
+    assert.equal(shape.getAttribute('stroke-linecap'), 'round');
+    assert.equal(shape.getAttribute('stroke-linejoin'), 'round');
+    assert.equal(shape.getAttribute('vector-effect'), 'non-scaling-stroke');
+    const hasGeometry = shape.getAttribute('d') || shape.getAttribute('points')
+      || (shape.tag === 'line'
+        && ['x1', 'y1', 'x2', 'y2'].every((attribute) => shape.getAttribute(attribute) !== null))
+      || (shape.tag === 'circle'
+        && ['cx', 'cy', 'r'].every((attribute) => shape.getAttribute(attribute) !== null));
+    assert.ok(hasGeometry, `${shape.tag} must include its native geometry`);
+  }
+  assert.equal(T.REICON_OUTLINE_PATHS.Refresh3.length > 0, true);
+  assert.equal(T.REICON_OUTLINE_PATHS.Folder4.length > 0, true);
+  for (const [name, shapes] of Object.entries(T.REICON_OUTLINE_PATHS)) {
+    assert.ok(shapes.length > 0, name);
+    for (const shape of shapes) {
+      assert.equal(shape.attrs.stroke, 'currentColor', name);
+      assert.doesNotMatch(shape.attrs.fill || '', /^(?!none$).+/i, name);
+      assert.ok(
+        shape.attrs.d || shape.attrs.points
+          || (shape.tag === 'line' && shape.attrs.x1 && shape.attrs.y1 && shape.attrs.x2 && shape.attrs.y2)
+          || (shape.tag === 'circle' && shape.attrs.cx && shape.attrs.cy && shape.attrs.r),
+        `${name} ${shape.tag} must carry native geometry`,
+      );
+    }
+  }
+  assert.equal(T.REICON_OUTLINE_PATHS.EyeOpen.length, 6);
+  assert.equal(T.REICON_OUTLINE_PATHS.Xmark.length, 2);
+});
+
+test('createButton binds once and honors a live disabled value after SHA input', () => {
+  const host = fakeDomElement();
+  let opened = null;
+  const task = {
+    id: 'task-1',
+    attemptId: 'attempt-1',
+    handoff: {
+      taskId: 'task-1',
+      attemptId: 'attempt-1',
+      inputSha256: SHA_A,
+      artifactPath: 'results/task-1/attempt-1/paper-audit.json',
+    },
+  };
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.resultDrafts = new Map();
+  view.openConfirm = (options) => { opened = options; };
+  const form = fakeDomElement();
+  view.renderResultForm(form, task, { result: { enabled: true, reason: '' } }, { ok: true });
+  const input = domNodesByTag(form, 'input')[0];
+  const submit = domNodesByTag(form, 'button').find((button) => button.text === '提交产物摘要');
+  assert.ok(input);
+  assert.ok(submit);
+  assert.equal(submit.disabled, true);
+  input.value = SHA_B;
+  input.dispatch('input');
+  assert.equal(submit.disabled, false);
+  submit.click();
+  assert.equal(opened.title, '提交产物摘要');
+  assert.match(opened.message, /独立核验产物/);
+});
+
+test('menu reducer applies the 120ms open and 220ms close deadlines', () => {
+  let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories' }, 0);
+  const openGeneration = state.generation;
+  assert.equal(state.openDueAt, 120);
+  assert.equal(T.reduceMenu(state, { type: 'OPEN_DUE', generation: openGeneration }, 119).activeParent, null);
+  state = T.reduceMenu(state, { type: 'OPEN_DUE', generation: openGeneration }, 120);
+  assert.equal(state.activeParent, 'categories');
+
+  state = T.reduceMenu(state, { type: 'LEAVE_PARENT', parent: 'categories' }, 0);
+  const closeGeneration = state.generation;
+  assert.equal(state.closeDueAt, 220);
+  assert.equal(T.reduceMenu(state, { type: 'CLOSE_DUE', generation: closeGeneration }, 219).activeParent, 'categories');
+  state = T.reduceMenu(state, { type: 'CLOSE_DUE', generation: closeGeneration }, 220);
+  assert.equal(state.activeParent, null);
+  assert.equal(state.open, true);
+});
+
+test('menu reducer rejects stale timer generations after a parent change', () => {
+  let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories' }, 0);
+  const staleGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'actions' }, 10);
+  const currentGeneration = state.generation;
+  assert.notEqual(currentGeneration, staleGeneration);
+  const stale = T.reduceMenu(state, { type: 'OPEN_DUE', generation: staleGeneration }, 120);
+  assert.equal(stale.activeParent, null);
+  state = T.reduceMenu(state, { type: 'OPEN_DUE', generation: currentGeneration }, 130);
+  assert.equal(state.activeParent, 'actions');
+});
+
+test('menu placement flips left and right and clamps to the viewport', () => {
+  const viewport = { width: 400, height: 300 };
+  const panel = { left: 0, top: 0, right: 180, bottom: 100, width: 180, height: 100 };
+  const right = T.menuPanelPlacement(
+    { left: 20, top: 40, right: 48, bottom: 76 }, panel, viewport, 'submenu',
+  );
+  assert.equal(right.side, 'right');
+  assert.equal(right.left, 56);
+  const left = T.menuPanelPlacement(
+    { left: 340, top: 270, right: 380, bottom: 296 }, panel, viewport, 'submenu',
+  );
+  assert.equal(left.side, 'left');
+  assert.equal(left.left, 152);
+  assert.equal(left.top, 192);
+  const root = T.menuPanelPlacement(
+    { left: 360, top: 268, right: 392, bottom: 296 }, panel, viewport, 'root',
+  );
+  assert.ok(root.left + panel.width <= viewport.width - 8);
+  assert.ok(root.top + panel.height <= viewport.height - 8);
+});
+
+test('safe triangle includes edges, supports both sides, and rejects degeneracy', () => {
+  const rect = { left: 100, top: 0, right: 220, bottom: 100 };
+  const apex = { x: 20, y: 50 };
+  assert.equal(T.isPointInSafeTriangle({ x: 60, y: 50 }, apex, rect, 'right'), true);
+  assert.equal(T.isPointInSafeTriangle({ x: 100, y: 0 }, apex, rect, 'right'), true);
+  assert.equal(T.isPointInSafeTriangle({ x: 100, y: 100 }, apex, rect, 'right'), true);
+  assert.equal(T.isPointInSafeTriangle({ x: 60, y: 5 }, apex, rect, 'right'), false);
+  assert.equal(T.isPointInSafeTriangle({ x: 250, y: 50 }, { x: 300, y: 50 }, rect, 'left'), true);
+  assert.equal(T.isPointInSafeTriangle({ x: 100, y: 50 }, { x: 100, y: 50 }, rect, 'right'), false);
+  assert.equal(T.isPointInSafeTriangle({ x: 120, y: 10 }, apex, { left: 100, top: 10, right: 200, bottom: 10 }, 'right'), false);
+  assert.equal(T.isPointInSafeTriangle({ x: 60, y: 50 }, apex, rect, 'above'), false);
+});
+
+test('safe triangle delays diagonal sibling switching, then switches on exit or pause', () => {
+  const triangle = {
+    apex: { x: 20, y: 50 },
+    childRect: { left: 100, top: 0, right: 220, bottom: 100 },
+    side: 'right',
+  };
+  let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories', immediate: true }, 0);
+  state = T.reduceMenu(state, { type: 'LEAVE_PARENT', parent: 'categories', ...triangle }, 0);
+  state = T.reduceMenu(state, {
+    type: 'ENTER_PARENT', parent: 'actions', point: { x: 60, y: 50 },
+  }, 10);
+  const firstOpenGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'POINTER_MOVE', point: { x: 62, y: 48 } }, 100);
+  state = T.reduceMenu(state, { type: 'OPEN_DUE', generation: firstOpenGeneration }, 130);
+  assert.equal(state.activeParent, 'categories');
+  assert.equal(state.openDueAt, 220);
+  const pauseGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'OPEN_DUE', generation: pauseGeneration }, 220);
+  assert.equal(state.activeParent, 'actions');
+
+  state = T.reduceMenu(state, { type: 'LEAVE_PARENT', parent: 'actions', ...triangle }, 300);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories', point: { x: 60, y: 50 } }, 310);
+  state = T.reduceMenu(state, { type: 'POINTER_MOVE', point: { x: 60, y: 5 } }, 350);
+  const exitGeneration = state.generation;
+  assert.equal(state.openDueAt, 470);
+  assert.equal(T.reduceMenu(state, { type: 'OPEN_DUE', generation: exitGeneration }, 469).activeParent, 'actions');
+  state = T.reduceMenu(state, { type: 'OPEN_DUE', generation: exitGeneration }, 470);
+  assert.equal(state.activeParent, 'categories');
+});
+
+test('reverse movement and entering the submenu cancel pending closes and switches', () => {
+  const triangle = {
+    apex: { x: 20, y: 50 },
+    childRect: { left: 100, top: 0, right: 220, bottom: 100 },
+    side: 'right',
+  };
+  let state = T.reduceMenu(T.initialMenuState(), { type: 'OPEN' }, 0);
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories', immediate: true }, 0);
+  state = T.reduceMenu(state, { type: 'LEAVE_PARENT', parent: 'categories', ...triangle }, 10);
+  const closeGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'actions', point: { x: 60, y: 50 } }, 20);
+  const switchGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'ENTER_PARENT', parent: 'categories', point: { x: 50, y: 50 } }, 30);
+  assert.equal(state.pendingParent, null);
+  assert.equal(T.reduceMenu(state, { type: 'OPEN_DUE', generation: switchGeneration }, 140).activeParent, 'categories');
+
+  state = T.reduceMenu(state, { type: 'LEAVE_PARENT', parent: 'categories', ...triangle }, 150);
+  const latestCloseGeneration = state.generation;
+  state = T.reduceMenu(state, { type: 'ENTER_CHILD', parent: 'categories' }, 180);
+  assert.equal(state.closeDueAt, null);
+  assert.equal(T.reduceMenu(state, { type: 'CLOSE_DUE', generation: latestCloseGeneration }, 370).activeParent, 'categories');
+  assert.notEqual(closeGeneration, latestCloseGeneration);
+});
+
+test('menu keyboard navigation, ARIA state, redraw scroll, and cleanup work together', async () => {
+  const snapshot = makeSnapshot({
+    categories: [
+      { name: '分类一', paperIds: ['p1'] },
+      { name: '分类二', paperIds: ['p1', 'p2'] },
+    ],
+  });
+  const plugin = makePlugin({ data: { envelope: makeEnvelope({ snapshot }), tasks: [], taskWarnings: [] } });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render();
+  const oldMain = view.mainEl;
+  oldMain.scrollTop = 143;
+  const oldTrigger = domNodesByTag(view.contentEl, 'button')
+    .find((button) => button.classes.includes('rla-wb-menu-toggle'));
+  assert.ok(oldTrigger);
+  assert.equal(oldTrigger.getAttribute('aria-haspopup'), 'menu');
+  oldTrigger.click();
+  const primary = view.menuPanels.get('primary');
+  assert.equal(primary.getAttribute('role'), 'menu');
+  assert.equal(primary.children[0].tabIndex, -1);
+  assert.equal(view.menuState.open, true);
+  const categoryParent = view.menuParentButtons.get('categories');
+  const actionsParent = view.menuParentButtons.get('actions');
+  assert.equal(categoryParent.getAttribute('aria-haspopup'), 'menu');
+  primary.children[0].dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(actionsParent.focused, true);
+  actionsParent.dispatch('keydown', { key: 'Home' });
+  assert.equal(categoryParent.focused, true);
+  categoryParent.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(categoryParent.getAttribute('aria-expanded'), 'true');
+  const categoryPanel = view.menuPanels.get('categories');
+  assert.equal(categoryPanel.classList.contains('is-hidden'), false);
+  assert.equal(categoryPanel.children.length, 2);
+  categoryPanel.children[1].dispatch('keydown', { key: 'End' });
+  assert.equal(categoryPanel.children[1].focused, true);
+  categoryPanel.children[1].dispatch('keydown', { key: 'Escape' });
+  assert.equal(view.menuState.activeParent, null);
+  assert.equal(categoryParent.focused, true);
+  categoryParent.dispatch('keydown', { key: 'Escape' });
+  assert.equal(view.menuState.open, false);
+  assert.equal(oldTrigger.focused, true);
+
+  oldTrigger.click();
+  categoryParent.dispatch('keydown', { key: 'Enter' });
+  assert.equal(view.menuState.activeParent, 'categories');
+  categoryPanel.children[0].dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(view.menuState.activeParent, null);
+  assert.equal(categoryParent.focused, true);
+  categoryParent.dispatch('keydown', { key: ' ' });
+  assert.equal(view.menuState.activeParent, 'categories');
+  const tabEvent = categoryParent.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tabEvent.defaultPrevented, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(view.menuState.open, false);
+
+  view.render();
+  assert.equal(view.mainEl.scrollTop, 143);
+  assert.equal(oldTrigger.listeners.click.length, 0);
+  const nextMain = view.mainEl;
+  nextMain.scrollTop = 91;
+  view.routes = [{ name: 'tasks' }];
+  view.render();
+  assert.equal(view.mainEl.scrollTop, 0);
+  const finalTrigger = domNodesByTag(view.contentEl, 'button')
+    .find((button) => button.classes.includes('rla-wb-menu-toggle'));
+  finalTrigger.click();
+  view.menuParentButtons.get('actions').dispatch('keydown', { key: 'Tab' });
+  assert.notEqual(view.menuExitTimer, null);
+  await view.onClose();
+  assert.equal(view.menuExitTimer, null);
+  assert.equal(finalTrigger.listeners.click.length, 0);
+});
+
+test('secondary controls wait for intent while offline recovery stays visible', async () => {
+  const onlinePlugin = makePlugin();
+  const onlineView = new pluginModule.RlaWorkbenchView({}, onlinePlugin);
+  onlineView.routes = [{ name: 'paper', paperId: 'p1' }];
+  onlineView.render();
+  const onlineButtons = domNodesByTag(onlineView.contentEl, 'button');
+  for (const label of ['刷新数据', '刷新来源', '断开', '新建人工审计任务', '新建自动审计任务']) {
+    const button = onlineButtons.find((item) => item.text === label);
+    assert.ok(button, label);
+    assert.ok(button.classList.contains('rla-wb-intent-action'), label);
+  }
+  onlineView.routes = [{ name: 'tasks' }];
+  onlineView.render();
+  const taskCenterButtons = domNodesByTag(onlineView.contentEl, 'button');
+  for (const label of ['文献', '任务中心', '菜单', '新建生成发布任务', '查看']) {
+    const button = taskCenterButtons.find((item) => item.text === label);
+    assert.ok(button, label);
+    assert.equal(button.classList.contains('rla-wb-intent-action'), false, label);
+  }
+  await onlineView.onClose();
+
+  const offlinePlugin = makePlugin({ state: 'offline' });
+  const offlineView = new pluginModule.RlaWorkbenchView({}, offlinePlugin);
+  offlineView.render();
+  const retry = domNodesByTag(offlineView.contentEl, 'button')
+    .find((button) => button.text === '重试连接');
+  assert.ok(retry);
+  assert.equal(retry.classList.contains('rla-wb-intent-action'), false);
+  await offlineView.onClose();
+});
+
+test('intent-only hover, focus, and scroll events never call business actions', () => {
+  const plugin = makePlugin();
+  let requests = 0;
+  plugin.readAll = () => { requests += 1; };
+  plugin.refreshTasks = () => { requests += 1; };
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  const main = fakeDomElement();
+  main.rect = { left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200 };
+  const region = T.createIntentRegion(main);
+  region.rect = { left: 0, top: 80, right: 300, bottom: 120, width: 300, height: 40 };
+  T.createButton(region, '刷新数据', () => plugin.readAll(), { intent: true });
+  assert.equal(region.classList.contains('is-intent-active'), false);
+  view.setupIntentObservers(main);
+  region.dispatch('pointerenter');
+  region.dispatch('focusin');
+  region.dispatch('pointerdown');
+  region.dispatch('pointerup');
+  main.dispatch('scroll');
+  assert.equal(region.classList.contains('is-intent-active'), true);
+  assert.equal(requests, 0);
+  view.cleanupIntentObservers();
+  assert.equal(region.classList.contains('is-intent-active'), false);
+  assert.equal(requests, 0);
 });

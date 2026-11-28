@@ -1,6 +1,35 @@
 'use strict';
 
 /*
+ * Reicon 1.2.5 outline paths
+ * Copyright (c) 2025 REICON
+ *
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ *
+ * Outline names used below: Book6, Task, More, Copy3, Refresh3, Category,
+ * Folder4, EyeOpen, Add, Play3, Filter3, SearchNormal, ChevronLeft,
+ * ChevronRight, ChevronDown, Link8, Paperclip6, Warning, Xmark and Check3.
+ */
+
+/*
  * RLA Workbench — desktop-only Obsidian plugin.
  *
  * This file is a directly loadable CommonJS plugin. It talks only to a
@@ -85,6 +114,308 @@ const MAX_MARKER_BYTES = 64 * 1024;
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_VAULT_PATH_LENGTH = 1024;
 const POLL_INTERVAL_MS = 60000;
+const MENU_OPEN_DELAY_MS = 120;
+const MENU_CLOSE_DELAY_MS = 220;
+const MENU_SAFE_EDGE = 8;
+
+const REICON_OUTLINE_PATHS = Object.freeze({"Book6":[{"tag":"path","attrs":{"d":"M3.5 18V7C3.5 3 4.5 2 8.5 2H15.5C19.5 2 20.5 3 20.5 7V17C20.5 17.14 20.5 17.28 20.49 17.42","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M6.35 15H20.5V18.5C20.5 20.43 18.93 22 17 22H7C5.07 22 3.5 20.43 3.5 18.5V17.85C3.5 16.28 4.78 15 6.35 15Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M8 7H16","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M8 10.5H13","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Task":[{"tag":"path","attrs":{"d":"M11 19.5H21","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M11 12.5H21","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M11 5.5H21","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M3 5.5L4 6.5L7 3.5","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M3 12.5L4 13.5L7 10.5","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M3 19.5L4 20.5L7 17.5","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"More":[{"tag":"path","attrs":{"d":"M5 10C3.9 10 3 10.9 3 12C3 13.1 3.9 14 5 14C6.1 14 7 13.1 7 12C7 10.9 6.1 10 5 10Z","stroke":"currentColor","stroke-linejoin":"round","stroke-linecap":"round","stroke-width":"1.5"}},{"tag":"path","attrs":{"d":"M19 10C17.9 10 17 10.9 17 12C17 13.1 17.9 14 19 14C20.1 14 21 13.1 21 12C21 10.9 20.1 10 19 10Z","stroke":"currentColor","stroke-linejoin":"round","stroke-linecap":"round","stroke-width":"1.5"}},{"tag":"path","attrs":{"d":"M12 10C10.9 10 10 10.9 10 12C10 13.1 10.9 14 12 14C13.1 14 14 13.1 14 12C14 10.9 13.1 10 12 10Z","stroke":"currentColor","stroke-linejoin":"round","stroke-linecap":"round","stroke-width":"1.5"}}],"Copy3":[{"tag":"path","attrs":{"d":"M16 12.9V17.1C16 20.6 14.6 22 11.1 22H6.9C3.4 22 2 20.6 2 17.1V12.9C2 9.4 3.4 8 6.9 8H11.1C14.6 8 16 9.4 16 12.9Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M22 6.9V11.1C22 14.6 20.6 16 17.1 16H16V12.9C16 9.4 14.6 8 11.1 8H8V6.9C8 3.4 9.4 2 12.9 2H17.1C20.6 2 22 3.4 22 6.9Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Refresh3":[{"tag":"path","attrs":{"d":"M14.55 21.67C18.84 20.54 22 16.64 22 12C22 6.48 17.56 2 12 2C5.33 2 2 7.56 2 7.56M2 7.56V3M2 7.56H4.01H6.44","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M2 12C2 17.52 6.48 22 12 22","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round","stroke-dasharray":"3 3"}}],"Category":[{"tag":"path","attrs":{"d":"M5 10H7C9 10 10 9 10 7V5C10 3 9 2 7 2H5C3 2 2 3 2 5V7C2 9 3 10 5 10Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M17 10H19C21 10 22 9 22 7V5C22 3 21 2 19 2H17C15 2 14 3 14 5V7C14 9 15 10 17 10Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M17 22H19C21 22 22 21 22 19V17C22 15 21 14 19 14H17C15 14 14 15 14 17V19C14 21 15 22 17 22Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M5 22H7C9 22 10 21 10 19V17C10 15 9 14 7 14H5C3 14 2 15 2 17V19C2 21 3 22 5 22Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}}],"Folder4":[{"tag":"path","attrs":{"d":"M22 11V17C22 21 21 22 17 22H7C3 22 2 21 2 17V7C2 3 3 2 7 2H8.5C10 2 10.33 2.44 10.9 3.2L12.4 5.2C12.78 5.7 13 6 14 6H17C21 6 22 7 22 11Z","stroke":"currentColor","stroke-linejoin":"round","stroke-linecap":"round","stroke-width":"1.5","stroke-miterlimit":"10"}}],"EyeOpen":[{"tag":"path","attrs":{"d":"M 2.4787 10.6666 c 2.42 -2.468 5.792 -4 9.5213 -4 s 7.1013 1.5307 9.5213 4","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"circle","attrs":{"cx":"12","cy":"14","r":"3.6667","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"line","attrs":{"x1":"5.3613","y1":"8.4373","x2":"3.6667","y2":"5.6667","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"line","attrs":{"x1":"9.7333","y1":"6.8586","x2":"9.0973","y2":"3.692","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"line","attrs":{"x1":"18.6386","y1":"8.4373","x2":"20.3333","y2":"5.6667","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"line","attrs":{"x1":"14.2666","y1":"6.8586","x2":"14.9026","y2":"3.692","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}}],"Add":[{"tag":"path","attrs":{"d":"M6 12H18","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M12 18V6","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Play3":[{"tag":"path","attrs":{"d":"M4 11.9999V8.43989C4 4.01989 7.13 2.2099 10.96 4.4199L14.05 6.1999L17.14 7.9799C20.97 10.1899 20.97 13.8099 17.14 16.0199L14.05 17.7999L10.96 19.5799C7.13 21.7899 4 19.9799 4 15.5599V11.9999Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}}],"Filter3":[{"tag":"path","attrs":{"d":"M5.40002 2.09998H18.6C19.7 2.09998 20.6 2.99998 20.6 4.09998V6.29998C20.6 7.09998 20.1 8.09998 19.6 8.59998L15.3 12.4C14.7 12.9 14.3 13.9 14.3 14.7V19C14.3 19.6 13.9 20.4 13.4 20.7L12 21.6C10.7 22.4 8.90002 21.5 8.90002 19.9V14.6C8.90002 13.9 8.50002 13 8.10002 12.5L4.30002 8.49998C3.80002 7.99998 3.40002 7.09998 3.40002 6.49998V4.19998C3.40002 2.99998 4.30002 2.09998 5.40002 2.09998Z","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M10.93 2.09998L6 9.99998","stroke":"currentColor","stroke-width":"1.5","stroke-miterlimit":"10","stroke-linecap":"round","stroke-linejoin":"round"}}],"SearchNormal":[{"tag":"path","attrs":{"d":"M11 20C15.9706 20 20 15.9706 20 11C20 6.02944 15.9706 2 11 2C6.02944 2 2 6.02944 2 11C2 15.9706 6.02944 20 11 20Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M18.9299 20.6898C19.4599 22.2898 20.6699 22.4498 21.5999 21.0498C22.4499 19.7698 21.8899 18.7198 20.3499 18.7198C19.2099 18.7098 18.5699 19.5998 18.9299 20.6898Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"ChevronLeft":[{"tag":"polyline","attrs":{"points":"15.3333 20.3333 7 12 15.3333 3.6667","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}}],"ChevronRight":[{"tag":"polyline","attrs":{"points":"8.6666 3.6667 17 12 8.6666 20.3333","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}}],"ChevronDown":[{"tag":"polyline","attrs":{"points":"20.3333 8.6666 12 17 3.6667 8.6666","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}}],"Link8":[{"tag":"path","attrs":{"d":"M3.27 12C2.48 11.05 2 9.83 2 8.5C2 5.48 4.47 3 7.5 3H12.5C15.52 3 18 5.48 18 8.5C18 11.52 15.53 14 12.5 14H10","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M20.73 12C21.52 12.95 22 14.17 22 15.5C22 18.52 19.53 21 16.5 21H11.5C8.48 21 6 18.52 6 15.5C6 12.48 8.47 10 11.5 10H14","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Paperclip6":[{"tag":"path","attrs":{"d":"M11.9707 12V15.5C11.9707 17.43 13.5407 19 15.4707 19C17.4007 19 18.9707 17.43 18.9707 15.5V10C18.9707 6.13 15.8407 3 11.9707 3C8.1007 3 4.9707 6.13 4.9707 10V16C4.9707 19.31 7.6607 22 10.9707 22","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Warning":[{"tag":"path","attrs":{"d":"M12 7.75V13","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M21.08 8.58003V15.42C21.08 16.54 20.48 17.58 19.51 18.15L13.57 21.58C12.6 22.14 11.4 22.14 10.42 21.58L4.47998 18.15C3.50998 17.59 2.90997 16.55 2.90997 15.42V8.58003C2.90997 7.46003 3.50998 6.41999 4.47998 5.84999L10.42 2.42C11.39 1.86 12.59 1.86 13.57 2.42L19.51 5.84999C20.48 6.41999 21.08 7.45003 21.08 8.58003Z","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M12 16.2V16.2999","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}],"Xmark":[{"tag":"line","attrs":{"x1":"18.6666","y1":"5.3333","x2":"5.3333","y2":"18.6666","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}},{"tag":"line","attrs":{"x1":"5.3333","y1":"5.3333","x2":"18.6666","y2":"18.6666","fill":"none","stroke":"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":"1.5"}}],"Check3":[{"tag":"path","attrs":{"d":"M11.02 19.5H7.5C6.88 19.5 6.33 19.48 5.84 19.41C3.21 19.12 2.5 17.88 2.5 14.5V9.5C2.5 6.12 3.21 4.88 5.84 4.59C6.33 4.52 6.88 4.5 7.5 4.5H10.96","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M15.02 4.5H16.5C17.12 4.5 17.67 4.52 18.16 4.59C20.79 4.88 21.5 6.12 21.5 9.5V14.5C21.5 17.88 20.79 19.12 18.16 19.41C17.67 19.48 17.12 19.5 16.5 19.5H15.02","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M15 2V22","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}},{"tag":"path","attrs":{"d":"M8 8.5V15.5","stroke":"currentColor","stroke-width":"1.5","stroke-linecap":"round","stroke-linejoin":"round"}}]});
+
+function createIcon(parent, name) {
+  const paths = REICON_OUTLINE_PATHS[name];
+  if (!paths) return null;
+  const box = parent.createDiv({ cls: 'rla-wb-icon-box' });
+  box.setAttribute('aria-hidden', 'true');
+  const svg = box.createSvg('svg', {
+    attr: {
+      width: '18',
+      height: '18',
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+  });
+  for (const path of paths) {
+    svg.createSvg(path.tag, {
+      attr: {
+        ...path.attrs,
+        stroke: 'currentColor',
+        'stroke-width': '1.5',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        'vector-effect': 'non-scaling-stroke',
+      },
+    });
+  }
+  return box;
+}
+
+function pointInRect(point, rect) {
+  return !!point && !!rect
+    && Number.isFinite(point.x) && Number.isFinite(point.y)
+    && Number.isFinite(rect.left) && Number.isFinite(rect.right)
+    && Number.isFinite(rect.top) && Number.isFinite(rect.bottom)
+    && point.x >= rect.left && point.x <= rect.right
+    && point.y >= rect.top && point.y <= rect.bottom;
+}
+
+function isPointInSafeTriangle(point, apex, childRect, side) {
+  if (!point || !apex || !childRect || !['left', 'right'].includes(side)) return false;
+  const coordinates = [
+    point.x, point.y, apex.x, apex.y,
+    childRect.left, childRect.right, childRect.top, childRect.bottom,
+  ];
+  if (!coordinates.every(Number.isFinite) || childRect.right < childRect.left
+      || childRect.bottom < childRect.top) return false;
+  const edgeX = side === 'right' ? childRect.left : childRect.right;
+  const upper = { x: edgeX, y: childRect.top };
+  const lower = { x: edgeX, y: childRect.bottom };
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const area = cross(apex, upper, lower);
+  if (Math.abs(area) < 1e-7) return false;
+  const first = cross(apex, upper, point);
+  const second = cross(upper, lower, point);
+  const third = cross(lower, apex, point);
+  const epsilon = 1e-7;
+  return (first >= -epsilon && second >= -epsilon && third >= -epsilon)
+    || (first <= epsilon && second <= epsilon && third <= epsilon);
+}
+
+function initialMenuState() {
+  return {
+    open: false,
+    activeParent: null,
+    pendingParent: null,
+    openDueAt: null,
+    closeDueAt: null,
+    closeMenuWhenDue: false,
+    safeTriangle: null,
+    pointer: null,
+    lastPointerAt: null,
+    generation: 0,
+  };
+}
+
+function reduceMenu(state, event, nowMs) {
+  const current = { ...initialMenuState(), ...(state || {}) };
+  const action = event && String(event.type || '').toUpperCase();
+  const next = { ...current };
+  const generation = () => { next.generation += 1; };
+  const point = event && event.point;
+
+  if (action === 'OPEN') {
+    next.open = true;
+    next.activeParent = null;
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = null;
+    generation();
+    return next;
+  }
+  if (action === 'CLOSE') {
+    next.open = false;
+    next.activeParent = null;
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = null;
+    generation();
+    return next;
+  }
+  if (!current.open) return current;
+
+  if (action === 'TOGGLE_PARENT') {
+    if (current.activeParent === event.parent) {
+      next.activeParent = null;
+      next.pendingParent = null;
+      next.openDueAt = null;
+      next.closeDueAt = null;
+      next.closeMenuWhenDue = false;
+      next.safeTriangle = null;
+      generation();
+      return next;
+    }
+    return reduceMenu(current, { ...event, type: 'ENTER_PARENT', immediate: true }, nowMs);
+  }
+  if (action === 'ENTER_PARENT') {
+    if (!event.parent) return current;
+    next.pointer = point || current.pointer;
+    next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    if (event.immediate) {
+      next.activeParent = event.parent;
+      next.pendingParent = null;
+      next.openDueAt = null;
+      next.safeTriangle = null;
+      generation();
+      return next;
+    }
+    if (current.activeParent === event.parent) {
+      next.pendingParent = null;
+      next.openDueAt = null;
+      next.safeTriangle = null;
+      generation();
+      return next;
+    }
+    next.pendingParent = event.parent;
+    next.openDueAt = nowMs + MENU_OPEN_DELAY_MS;
+    generation();
+    return next;
+  }
+  if (action === 'LEAVE_PARENT') {
+    if (current.activeParent !== event.parent) return current;
+    const apex = event.apex || point || current.pointer;
+    next.pointer = point || current.pointer;
+    next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = nowMs + MENU_CLOSE_DELAY_MS;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = event.childRect && apex
+      ? { apex, childRect: event.childRect, side: event.side }
+      : null;
+    generation();
+    return next;
+  }
+  if (action === 'LEAVE_MENU') {
+    next.pointer = point || current.pointer;
+    next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+    next.closeDueAt = nowMs + MENU_CLOSE_DELAY_MS;
+    next.closeMenuWhenDue = true;
+    const apex = event.apex || point || current.pointer;
+    if (event.childRect && apex && current.activeParent) {
+      next.safeTriangle = { apex, childRect: event.childRect, side: event.side };
+    }
+    generation();
+    return next;
+  }
+  if (action === 'ENTER_MENU') {
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    generation();
+    return next;
+  }
+  if (action === 'ENTER_CHILD') {
+    if (event.parent !== current.activeParent) return current;
+    next.pointer = point || current.pointer;
+    next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = null;
+    generation();
+    return next;
+  }
+  if (action === 'POINTER_MOVE') {
+    next.pointer = point || current.pointer;
+    next.lastPointerAt = point ? nowMs : current.lastPointerAt;
+    if (current.safeTriangle && point) {
+      const safe = isPointInSafeTriangle(
+        point,
+        current.safeTriangle.apex,
+        current.safeTriangle.childRect,
+        current.safeTriangle.side,
+      );
+      if (!safe) {
+        next.safeTriangle = null;
+        if (current.pendingParent) {
+          next.openDueAt = nowMs + MENU_OPEN_DELAY_MS;
+          generation();
+        }
+      }
+    }
+    return next;
+  }
+  if (action === 'OPEN_DUE') {
+    if (event.generation !== current.generation || !current.pendingParent
+        || current.openDueAt === null || nowMs < current.openDueAt) return current;
+    if (current.safeTriangle && current.pointer
+        && isPointInSafeTriangle(
+          current.pointer,
+          current.safeTriangle.apex,
+          current.safeTriangle.childRect,
+          current.safeTriangle.side,
+        ) && current.lastPointerAt !== null
+        && nowMs - current.lastPointerAt < MENU_OPEN_DELAY_MS) {
+      next.openDueAt = current.lastPointerAt + MENU_OPEN_DELAY_MS;
+      generation();
+      return next;
+    }
+    next.activeParent = current.pendingParent;
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = null;
+    generation();
+    return next;
+  }
+  if (action === 'CLOSE_DUE') {
+    if (event.generation !== current.generation || current.closeDueAt === null
+        || nowMs < current.closeDueAt) return current;
+    if (current.safeTriangle && current.pointer
+        && isPointInSafeTriangle(
+          current.pointer,
+          current.safeTriangle.apex,
+          current.safeTriangle.childRect,
+          current.safeTriangle.side,
+        ) && current.lastPointerAt !== null
+        && nowMs - current.lastPointerAt < MENU_CLOSE_DELAY_MS) {
+      next.closeDueAt = current.lastPointerAt + MENU_CLOSE_DELAY_MS;
+      generation();
+      return next;
+    }
+    if (current.closeMenuWhenDue) {
+      next.open = false;
+      next.activeParent = null;
+    } else {
+      next.activeParent = null;
+    }
+    next.pendingParent = null;
+    next.openDueAt = null;
+    next.closeDueAt = null;
+    next.closeMenuWhenDue = false;
+    next.safeTriangle = null;
+    generation();
+    return next;
+  }
+  return current;
+}
+
+function menuPanelPlacement(anchorRect, panelRect, viewport, mode = 'root') {
+  const width = Math.max(0, panelRect.width || panelRect.right - panelRect.left || 0);
+  const height = Math.max(0, panelRect.height || panelRect.bottom - panelRect.top || 0);
+  const viewportWidth = Math.max(0, viewport.width || 0);
+  const viewportHeight = Math.max(0, viewport.height || 0);
+  const edge = MENU_SAFE_EDGE;
+  const maxLeft = Math.max(edge, viewportWidth - width - edge);
+  let left;
+  let top;
+  let side = 'right';
+  if (mode === 'submenu') {
+    const rightSpace = viewportWidth - anchorRect.right;
+    const leftSpace = anchorRect.left;
+    side = rightSpace >= width + edge || rightSpace >= leftSpace ? 'right' : 'left';
+    left = side === 'right' ? anchorRect.right + edge : anchorRect.left - width - edge;
+    top = anchorRect.top;
+  } else {
+    left = anchorRect.left;
+    top = anchorRect.bottom + edge;
+    if (top + height > viewportHeight - edge && anchorRect.top - height - edge >= edge) {
+      top = anchorRect.top - height - edge;
+    }
+  }
+  return {
+    left: Math.min(maxLeft, Math.max(edge, left)),
+    top: Math.min(Math.max(edge, viewportHeight - height - edge), Math.max(edge, top)),
+    side,
+  };
+}
 
 class WorkbenchError extends Error {
   constructor(code, message, extra) {
@@ -1665,8 +1996,11 @@ function createBadge(parent, text, tone, title) {
 }
 
 function createButton(parent, text, onClick, options = {}) {
+  const classes = ['rla-wb-button', options.cls || ''];
+  if (options.intent) classes.push('rla-wb-intent-action');
+  if (options.critical) classes.push('rla-wb-critical');
   const button = parent.createEl('button', {
-    cls: `rla-wb-button${options.cls ? ` ${options.cls}` : ''}`,
+    cls: classes.filter(Boolean).join(' '),
   });
   button.type = 'button';
   button.setText(text);
@@ -1675,8 +2009,10 @@ function createButton(parent, text, onClick, options = {}) {
     button.title = options.title;
     button.setAttribute('aria-label', options.title);
   }
-  if (onClick && !options.disabled) {
+  if (options.icon) createIcon(button, options.icon);
+  if (onClick) {
     button.addEventListener('click', () => {
+      if (button.disabled) return;
       try {
         const result = onClick();
         if (result && typeof result.catch === 'function') {
@@ -1734,14 +2070,24 @@ function renderConflictRecord(parent, conflict) {
 }
 
 function createSection(parent, title, options = {}) {
-  const section = parent.createDiv({ cls: `rla-wb-card${options.cls ? ` ${options.cls}` : ''}` });
+  const section = parent.createEl('section', {
+    cls: `rla-wb-card rla-wb-section${options.cls ? ` ${options.cls}` : ''}`,
+  });
   const header = section.createDiv({ cls: 'rla-wb-card-header' });
   const titleEl = header.createEl('h3', { cls: 'rla-wb-card-title' });
   titleEl.setText(title);
   let actionEl = null;
-  if (options.action) actionEl = header.createDiv({ cls: 'rla-wb-card-action' });
+  if (options.action) {
+    actionEl = header.createDiv({ cls: 'rla-wb-card-action rla-wb-intent-region' });
+  }
   const body = section.createDiv({ cls: 'rla-wb-card-body' });
   return { section, header, body, actionEl };
+}
+
+function createIntentRegion(parent, classes = '') {
+  return parent.createDiv({
+    cls: `rla-wb-intent-region${classes ? ` ${classes}` : ''}`,
+  });
 }
 
 function createTable(parent, headers) {
@@ -1973,6 +2319,9 @@ class RlaConfirmModal extends Modal {
 
   onOpen() {
     this.titleEl.setText(this.options.title || '确认操作');
+    if (this.modalEl && this.modalEl.classList) {
+      this.modalEl.classList.add('rla-wb-modal-shell');
+    }
     this.contentEl.classList.add('rla-wb-modal');
 
     const message = this.contentEl.createEl('p', { cls: 'rla-wb-modal-message' });
@@ -2055,6 +2404,24 @@ class RlaWorkbenchView extends ItemView {
     this.pendingRender = false;
     this.focusOutHandler = null;
     this.closed = false;
+    this.mainEl = null;
+    this.renderedRouteKey = null;
+    this.menuState = initialMenuState();
+    this.menuTimer = null;
+    this.menuExitTimer = null;
+    this.menuListeners = [];
+    this.menuParentButtons = new Map();
+    this.menuPanels = new Map();
+    this.menuTrigger = null;
+    this.menuLayer = null;
+    this.menuSides = Object.create(null);
+    this.intentListeners = [];
+    this.intentTimers = new Set();
+    this.intentPointerRegions = new Set();
+    this.intentFocusedRegions = new Set();
+    this.intentScrollRegions = new Set();
+    this.intentRegionTimers = new Map();
+    this.intentScrollTimer = null;
   }
 
   getViewType() {
@@ -2094,11 +2461,14 @@ class RlaWorkbenchView extends ItemView {
 
   async onClose() {
     this.closed = true;
+    this.cleanupMenu();
+    this.cleanupIntentObservers();
     if (this.focusOutHandler) {
       this.contentEl.removeEventListener('focusout', this.focusOutHandler);
       this.focusOutHandler = null;
     }
     this.contentEl.empty();
+    this.mainEl = null;
   }
 
   currentRoute() {
@@ -2124,7 +2494,14 @@ class RlaWorkbenchView extends ItemView {
 
   render() {
     if (this.closed || !this.contentEl) return;
-    const scrollTop = this.contentEl.scrollTop || 0;
+    this.cleanupMenu();
+    this.cleanupIntentObservers();
+    const route = this.currentRoute();
+    const routeKey = `${route.name}:${route.paperId || route.taskId || route.index || ''}`;
+    const scrollTop = this.renderedRouteKey === routeKey && this.mainEl
+      ? this.mainEl.scrollTop || 0
+      : 0;
+    this.mainEl = null;
     this.contentEl.empty();
     this.contentEl.classList.toggle('rla-wb-offline', this.plugin.state !== 'online');
 
@@ -2132,9 +2509,12 @@ class RlaWorkbenchView extends ItemView {
       // Without a session the connect form comes first, but both it and the
       // read-only pending receipts must remain reachable by scrolling.
       const main = this.contentEl.createDiv({ cls: 'rla-wb-main' });
+      this.mainEl = main;
       this.renderConnect(main);
       this.renderPendingReceipts(main, { interactive: false });
-      this.contentEl.scrollTop = scrollTop;
+      main.scrollTop = scrollTop;
+      this.renderedRouteKey = routeKey;
+      this.setupIntentObservers(main);
       return;
     }
 
@@ -2143,6 +2523,7 @@ class RlaWorkbenchView extends ItemView {
     this.renderNotice(this.contentEl);
 
     const main = this.contentEl.createDiv({ cls: 'rla-wb-main' });
+    this.mainEl = main;
     // This entry is independent of every task status and route, so a lost
     // approval, run, retry, cancel, create, or reading response stays visible
     // even when the latest task already reads approved/running/succeeded. It
@@ -2150,14 +2531,15 @@ class RlaWorkbenchView extends ItemView {
     // flex-shrink the card and clip its buttons.
     this.renderPendingReceipts(main, { interactive: true });
 
-    const route = this.currentRoute();
     if (route.name === 'category') this.renderCategory(main, route);
     else if (route.name === 'paper') this.renderPaper(main, route);
     else if (route.name === 'tasks') this.renderTasks(main);
     else if (route.name === 'task') this.renderTask(main, route);
     else this.renderDashboard(main);
 
-    this.contentEl.scrollTop = scrollTop;
+    main.scrollTop = scrollTop;
+    this.renderedRouteKey = routeKey;
+    this.setupIntentObservers(main);
   }
 
   renderNotice(parent) {
@@ -2221,6 +2603,7 @@ class RlaWorkbenchView extends ItemView {
       cls: `rla-wb-nav-button${literatureActive ? ' is-active' : ''}`,
       disabled: plugin.busy > 0,
       title: plugin.busy > 0 ? '正在处理上一个请求。' : '',
+      icon: 'Book6',
     });
     createButton(nav, '任务中心', () => {
       this.routes = [{ name: 'tasks' }];
@@ -2230,9 +2613,20 @@ class RlaWorkbenchView extends ItemView {
       cls: `rla-wb-nav-button${tasksActive ? ' is-active' : ''}`,
       disabled: plugin.busy > 0,
       title: plugin.busy > 0 ? '正在处理上一个请求。' : '',
+      icon: 'Task',
     });
+    const menuButton = createButton(nav, '菜单', null, {
+      cls: 'rla-wb-nav-button rla-wb-menu-toggle',
+      icon: 'More',
+      title: '打开分类、刷新和任务操作菜单。',
+    });
+    this.listenMenu(menuButton, 'click', () => this.toggleMenu());
+    menuButton.setAttribute('aria-haspopup', 'menu');
+    menuButton.setAttribute('aria-expanded', 'false');
+    menuButton.setAttribute('aria-controls', 'rla-wb-menu-primary');
+    this.mountMenu(header, menuButton);
 
-    const actions = header.createDiv({ cls: 'rla-wb-actions' });
+    const actions = header.createDiv({ cls: 'rla-wb-actions rla-wb-intent-region' });
     const refreshLabel = plugin.state === 'online' ? '刷新数据' : '重试连接';
     createButton(actions, refreshLabel, () => this.runAction(async () => {
       await plugin.readAll(false);
@@ -2240,6 +2634,8 @@ class RlaWorkbenchView extends ItemView {
     }), {
       disabled: plugin.busy > 0,
       title: plugin.busy > 0 ? '正在处理上一个请求。' : '重新读取快照和任务，不刷新来源。',
+      intent: plugin.state === 'online',
+      icon: 'Refresh3',
     });
     createButton(actions, '刷新来源', () => this.runAction(async () => {
       await plugin.readAll(true);
@@ -2252,12 +2648,590 @@ class RlaWorkbenchView extends ItemView {
         : plugin.state !== 'online'
           ? '连接断开时不能刷新来源，请先重试连接。'
           : '检查来源并保留最近一次成功快照。',
+      intent: true,
+      icon: 'Refresh3',
     });
     createButton(actions, '断开', () => this.handleDisconnect(), {
       cls: 'rla-wb-secondary',
       disabled: plugin.busy > 0,
       title: plugin.busy > 0 ? '请等待当前请求结束再断开。' : '清除内存中的令牌并断开连接。',
+      intent: true,
+      icon: 'Xmark',
     });
+  }
+
+  listenMenu(element, type, listener) {
+    element.addEventListener(type, listener);
+    this.menuListeners.push({ element, type, listener });
+  }
+
+  mountMenu(header, trigger) {
+    this.menuTrigger = trigger;
+    this.menuLayer = header.createDiv({ cls: 'rla-wb-menu-layer is-hidden' });
+    const primary = this.menuLayer.createDiv({
+      cls: 'rla-wb-menu-panel rla-wb-menu-primary is-hidden',
+    });
+    primary.id = 'rla-wb-menu-primary';
+    primary.setAttribute('role', 'menu');
+    primary.setAttribute('aria-label', '工作台菜单');
+
+    const categories = this.menuLayer.createDiv({
+      cls: 'rla-wb-menu-panel rla-wb-menu-submenu is-hidden',
+    });
+    categories.id = 'rla-wb-menu-categories';
+    categories.setAttribute('role', 'menu');
+    categories.setAttribute('aria-label', '分类');
+
+    const actions = this.menuLayer.createDiv({
+      cls: 'rla-wb-menu-panel rla-wb-menu-submenu is-hidden',
+    });
+    actions.id = 'rla-wb-menu-actions';
+    actions.setAttribute('role', 'menu');
+    actions.setAttribute('aria-label', '操作与任务');
+
+    this.menuPanels = new Map([
+      ['primary', primary],
+      ['categories', categories],
+      ['actions', actions],
+    ]);
+
+    const categorySpecs = [];
+    const snapshot = this.plugin.data && this.plugin.data.envelope
+      ? this.plugin.data.envelope.snapshot
+      : null;
+    const categoryList = snapshot && Array.isArray(snapshot.categories)
+      ? snapshot.categories
+      : [];
+    if (categoryList.length === 0) {
+      categorySpecs.push({ label: '暂无分类', icon: 'Category', disabled: true });
+    } else {
+      categoryList.forEach((category, index) => {
+        categorySpecs.push({
+          label: `${category.name || '未命名分类'} · ${new Set(category.paperIds).size} 篇`,
+          icon: 'Folder4',
+          action: () => {
+            this.closeMenu();
+            this.routes = [{ name: 'dashboard' }, { name: 'category', index }];
+            this.notice = null;
+            this.render();
+          },
+        });
+      });
+    }
+
+    const context = this.actionContext();
+    const createControls = computeCreateControls(context, null);
+    const actionSpecs = [
+      {
+        label: '刷新数据',
+        icon: 'Refresh3',
+        disabled: !context.online || context.busy,
+        action: () => {
+          this.closeMenu();
+          return this.runAction(async () => {
+            await this.plugin.readAll(false);
+            return this.plugin.state === 'online' ? '快照与任务已刷新。' : '';
+          });
+        },
+      },
+      {
+        label: '刷新来源',
+        icon: 'Refresh3',
+        disabled: !context.online || context.busy,
+        action: () => {
+          this.closeMenu();
+          return this.runAction(async () => {
+            await this.plugin.readAll(true);
+            const status = this.plugin.data ? this.plugin.data.envelope.sourceStatus : 'unknown';
+            return status === 'fresh'
+              ? '来源已刷新。'
+              : `刷新请求已返回，来源状态：${sourceStatusLabel(status)}。`;
+          });
+        },
+      },
+      {
+        label: '新建生成发布任务',
+        icon: 'Add',
+        disabled: !createControls.publish.enabled,
+        title: createControls.publish.reason,
+        action: () => {
+          this.closeMenu();
+          this.openCreateTask('publish', null);
+        },
+      },
+    ];
+    const currentRoute = this.currentRoute();
+    if (currentRoute.name === 'paper' && currentRoute.paperId) {
+      const paper = this.findPaper(currentRoute.paperId);
+      const paperControls = computeCreateControls(context, currentRoute.paperId);
+      const paperName = paper ? (paper.title || paper.id) : shortId(currentRoute.paperId);
+      actionSpecs.push(
+        {
+          label: `新建人工审计 · ${paperName}`,
+          icon: 'EyeOpen',
+          disabled: !paperControls.paperAudit.enabled,
+          title: paperControls.paperAudit.reason,
+          action: () => {
+            this.closeMenu();
+            this.openCreateTask('paper_audit', currentRoute.paperId);
+          },
+        },
+        {
+          label: `新建自动审计 · ${paperName}`,
+          icon: 'Play3',
+          disabled: !paperControls.paperAudit.enabled,
+          title: paperControls.paperAudit.reason,
+          action: () => {
+            this.closeMenu();
+            this.openCreateTask('paper_audit', currentRoute.paperId, 'synthetic-stdio-v1');
+          },
+        },
+      );
+    }
+
+    const primaryItems = this.createMenuItems(primary, [
+      { label: '分类', icon: 'Category', parentId: 'categories' },
+      { label: '操作与任务', icon: 'Task', parentId: 'actions' },
+    ], { level: 'root' });
+    const [categoryParent, actionsParent] = primaryItems;
+    this.menuParentButtons = new Map([
+      ['categories', categoryParent],
+      ['actions', actionsParent],
+    ]);
+
+    this.createMenuItems(categories, categorySpecs, {
+      level: 'child',
+      parentId: 'categories',
+    });
+    this.createMenuItems(actions, actionSpecs, {
+      level: 'child',
+      parentId: 'actions',
+    });
+    this.bindMenuPanel(primary, 'primary');
+    this.bindMenuPanel(categories, 'categories');
+    this.bindMenuPanel(actions, 'actions');
+
+    this.listenMenu(this.menuLayer, 'pointerenter', () => {
+      this.dispatchMenu({ type: 'ENTER_MENU' });
+    });
+    this.listenMenu(this.menuLayer, 'pointerleave', (event) => {
+      const active = this.menuState.activeParent;
+      const childPanel = active ? this.menuPanels.get(active) : null;
+      const point = { x: event.clientX, y: event.clientY };
+      this.dispatchMenu({
+        type: 'LEAVE_MENU',
+        point,
+        apex: point,
+        childRect: childPanel ? childPanel.getBoundingClientRect() : null,
+        side: this.menuSides[active] || 'right',
+      });
+    });
+    this.listenMenu(this.menuLayer, 'pointermove', (event) => {
+      this.dispatchMenu({ type: 'POINTER_MOVE', point: { x: event.clientX, y: event.clientY } });
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      this.listenMenu(window, 'resize', () => this.positionMenuPanels());
+    }
+    this.syncMenu();
+  }
+
+  createMenuItem(panel, spec, context = null) {
+    const button = panel.createEl('button', { cls: 'rla-wb-menu-item' });
+    button.type = 'button';
+    button.tabIndex = -1;
+    button.disabled = !!spec.disabled;
+    button.setAttribute('role', 'menuitem');
+    if (spec.title) button.setAttribute('aria-label', `${spec.label}. ${spec.title}`);
+    if (spec.parentId) {
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-controls', `rla-wb-menu-${spec.parentId}`);
+    }
+    if (spec.icon) createIcon(button, spec.icon);
+    button.createSpan({ cls: 'rla-wb-menu-item-label', text: spec.label });
+    if (spec.parentId) createIcon(button, 'ChevronRight');
+    if (spec.action) {
+      this.listenMenu(button, 'click', () => {
+        if (button.disabled) return;
+        spec.action();
+      });
+    }
+    if (spec.parentId) {
+      this.listenMenu(button, 'click', () => {
+        if (button.disabled) return;
+        this.dispatchMenu({ type: 'TOGGLE_PARENT', parent: spec.parentId });
+      });
+      this.listenMenu(button, 'pointerenter', (event) => {
+        const child = this.menuPanels.get(spec.parentId);
+        this.dispatchMenu({
+          type: 'ENTER_PARENT',
+          parent: spec.parentId,
+          point: { x: event.clientX, y: event.clientY },
+          childRect: child ? child.getBoundingClientRect() : null,
+          side: this.menuSides[spec.parentId] || 'right',
+        });
+      });
+      this.listenMenu(button, 'pointerleave', (event) => {
+        const child = this.menuPanels.get(spec.parentId);
+        const point = { x: event.clientX, y: event.clientY };
+        this.dispatchMenu({
+          type: 'LEAVE_PARENT',
+          parent: spec.parentId,
+          point,
+          apex: point,
+          childRect: child ? child.getBoundingClientRect() : null,
+          side: this.menuSides[spec.parentId] || 'right',
+        });
+      });
+    }
+    if (context) {
+      const { items, index, level, parentId } = context;
+      this.listenMenu(button, 'keydown', (event) => {
+        this.handleMenuKeydown(event, { items, index, level, parentId, button });
+      });
+    }
+    return button;
+  }
+
+  createMenuItems(panel, specs, level) {
+    const items = [];
+    for (const spec of specs) items.push(this.createMenuItem(panel, spec));
+    items.forEach((button, index) => {
+      this.listenMenu(button, 'keydown', (event) => {
+        this.handleMenuKeydown(event, { ...level, items, index, button });
+      });
+    });
+    return items;
+  }
+
+  bindMenuPanel(panel, name) {
+    if (name === 'primary') return;
+    this.listenMenu(panel, 'pointerenter', (event) => {
+      this.dispatchMenu({
+        type: 'ENTER_CHILD',
+        parent: name,
+        point: { x: event.clientX, y: event.clientY },
+      });
+    });
+  }
+
+  handleMenuKeydown(event, context) {
+    const enabledItems = context.items.filter((item) => !item.disabled);
+    const currentIndex = enabledItems.indexOf(context.button);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (enabledItems.length === 0) return;
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex = (currentIndex + direction + enabledItems.length) % enabledItems.length;
+      enabledItems[nextIndex].focus();
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      const target = event.key === 'Home' ? enabledItems[0] : enabledItems[enabledItems.length - 1];
+      if (target) target.focus();
+      return;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && context.button.getAttribute('aria-haspopup') === 'menu') {
+      event.preventDefault();
+      this.activateMenuParent(context.button === this.menuParentButtons.get('categories')
+        ? 'categories'
+        : 'actions', true);
+      return;
+    }
+    if (event.key === 'ArrowRight' && context.button.getAttribute('aria-haspopup') === 'menu') {
+      event.preventDefault();
+      const parentId = context.button === this.menuParentButtons.get('categories')
+        ? 'categories'
+        : 'actions';
+      this.activateMenuParent(parentId, true);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+      event.preventDefault();
+      if (context.level === 'child') {
+        const parent = this.menuParentButtons.get(context.parentId);
+        this.dispatchMenu({ type: 'TOGGLE_PARENT', parent: context.parentId });
+        if (parent) parent.focus();
+      } else {
+        this.closeMenu(true);
+      }
+      return;
+    }
+    if (event.key === 'Tab') {
+      this.clearMenuExitTimer();
+      this.menuExitTimer = setTimeout(() => {
+        this.menuExitTimer = null;
+        this.closeMenu();
+      }, 0);
+    }
+  }
+
+  toggleMenu() {
+    this.clearMenuExitTimer();
+    if (this.menuState.open) {
+      this.closeMenu();
+      return;
+    }
+    this.dispatchMenu({ type: 'OPEN' });
+    const first = this.menuPanels.get('primary').children[0];
+    if (first && typeof first.focus === 'function') first.focus();
+  }
+
+  activateMenuParent(parentId, moveFocus = false) {
+    this.dispatchMenu({ type: 'ENTER_PARENT', parent: parentId, immediate: true });
+    if (moveFocus) {
+      const panel = this.menuPanels.get(parentId);
+      const first = panel && panel.children.find((item) => !item.disabled);
+      if (first && typeof first.focus === 'function') first.focus();
+    }
+  }
+
+  closeMenu(returnFocus = false) {
+    this.clearMenuExitTimer();
+    if (this.menuTimer !== null) {
+      clearTimeout(this.menuTimer);
+      this.menuTimer = null;
+    }
+    this.menuState = reduceMenu(this.menuState, { type: 'CLOSE' }, Date.now());
+    this.syncMenu();
+    if (returnFocus && this.menuTrigger && typeof this.menuTrigger.focus === 'function') {
+      this.menuTrigger.focus();
+    }
+  }
+
+  dispatchMenu(event) {
+    this.menuState = reduceMenu(this.menuState, event, Date.now());
+    this.syncMenu();
+  }
+
+  clearMenuExitTimer() {
+    if (this.menuExitTimer !== null) {
+      clearTimeout(this.menuExitTimer);
+      this.menuExitTimer = null;
+    }
+  }
+
+  syncMenu() {
+    if (!this.menuLayer || !this.menuPanels.size) return;
+    this.menuLayer.classList.toggle('is-hidden', !this.menuState.open);
+    this.menuTrigger.setAttribute('aria-expanded', this.menuState.open ? 'true' : 'false');
+    for (const [parentId, button] of this.menuParentButtons) {
+      button.setAttribute('aria-expanded', this.menuState.activeParent === parentId ? 'true' : 'false');
+    }
+    const root = this.menuPanels.get('primary');
+    root.classList.toggle('is-hidden', !this.menuState.open);
+    root.setAttribute('aria-hidden', this.menuState.open ? 'false' : 'true');
+    for (const parentId of ['categories', 'actions']) {
+      const panel = this.menuPanels.get(parentId);
+      const visible = this.menuState.open && this.menuState.activeParent === parentId;
+      panel.classList.toggle('is-hidden', !visible);
+      panel.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    }
+    if (this.menuState.open) this.positionMenuPanels();
+    this.scheduleMenuTimer();
+  }
+
+  scheduleMenuTimer() {
+    if (this.menuTimer !== null) {
+      clearTimeout(this.menuTimer);
+      this.menuTimer = null;
+    }
+    const state = this.menuState;
+    let type = null;
+    let dueAt = null;
+    if (state.openDueAt !== null) {
+      type = 'OPEN_DUE';
+      dueAt = state.openDueAt;
+    }
+    if (state.closeDueAt !== null && (dueAt === null || state.closeDueAt < dueAt)) {
+      type = 'CLOSE_DUE';
+      dueAt = state.closeDueAt;
+    }
+    if (type === null) return;
+    const generation = state.generation;
+    this.menuTimer = setTimeout(() => {
+      this.menuTimer = null;
+      this.dispatchMenu({ type, generation });
+    }, Math.max(0, dueAt - Date.now()));
+  }
+
+  positionMenuPanels() {
+    if (!this.menuState.open || !this.menuTrigger || typeof window === 'undefined') return;
+    const viewport = { width: window.innerWidth || 1024, height: window.innerHeight || 768 };
+    const root = this.menuPanels.get('primary');
+    if (!root || !root.getBoundingClientRect) return;
+    const rootPlacement = menuPanelPlacement(
+      this.menuTrigger.getBoundingClientRect(),
+      root.getBoundingClientRect(),
+      viewport,
+      'root',
+    );
+    root.style.left = `${rootPlacement.left}px`;
+    root.style.top = `${rootPlacement.top}px`;
+    for (const parentId of ['categories', 'actions']) {
+      if (this.menuState.activeParent !== parentId) continue;
+      const parent = this.menuParentButtons.get(parentId);
+      const child = this.menuPanels.get(parentId);
+      if (!parent || !child) continue;
+      const placement = menuPanelPlacement(
+        parent.getBoundingClientRect(),
+        child.getBoundingClientRect(),
+        viewport,
+        'submenu',
+      );
+      child.style.left = `${placement.left}px`;
+      child.style.top = `${placement.top}px`;
+      this.menuSides[parentId] = placement.side;
+    }
+  }
+
+  cleanupMenu() {
+    this.clearMenuExitTimer();
+    if (this.menuTimer !== null) {
+      clearTimeout(this.menuTimer);
+      this.menuTimer = null;
+    }
+    const listeners = Array.isArray(this.menuListeners) ? this.menuListeners : [];
+    for (const { element, type, listener } of listeners) {
+      element.removeEventListener(type, listener);
+    }
+    this.menuListeners = [];
+    this.menuState = initialMenuState();
+    this.menuParentButtons = new Map();
+    this.menuPanels = new Map();
+    this.menuTrigger = null;
+    this.menuLayer = null;
+    this.menuSides = Object.create(null);
+  }
+
+  listenIntent(element, type, listener, options) {
+    element.addEventListener(type, listener, options);
+    this.intentListeners.push({ element, type, listener });
+  }
+
+  setIntentRegionClass(region) {
+    const active = this.intentPointerRegions.has(region)
+      || this.intentFocusedRegions.has(region)
+      || this.intentScrollRegions.has(region);
+    region.classList.toggle('is-intent-active', active);
+  }
+
+  scheduleIntentClear(region, delay = 720) {
+    const previous = this.intentRegionTimers.get(region);
+    if (previous !== undefined) {
+      clearTimeout(previous);
+      this.intentTimers.delete(previous);
+    }
+    const timer = setTimeout(() => {
+      this.intentTimers.delete(timer);
+      this.intentRegionTimers.delete(region);
+      this.setIntentRegionClass(region);
+    }, delay);
+    this.intentTimers.add(timer);
+    this.intentRegionTimers.set(region, timer);
+  }
+
+  setupIntentObservers(main) {
+    if (!main || !main.addEventListener) return;
+    if (!Array.isArray(this.intentListeners)) this.intentListeners = [];
+    if (!(this.intentTimers instanceof Set)) this.intentTimers = new Set();
+    if (!(this.intentPointerRegions instanceof Set)) this.intentPointerRegions = new Set();
+    if (!(this.intentFocusedRegions instanceof Set)) this.intentFocusedRegions = new Set();
+    if (!(this.intentScrollRegions instanceof Set)) this.intentScrollRegions = new Set();
+    if (!(this.intentRegionTimers instanceof Map)) this.intentRegionTimers = new Map();
+    const regions = [];
+    const visit = (node) => {
+      if (!node) return;
+      if (node.classList && node.classList.contains('rla-wb-intent-region')) regions.push(node);
+      for (const child of node.children || []) visit(child);
+    };
+    visit(main);
+    const scrollHandler = () => {
+      const mainRect = main.getBoundingClientRect();
+      const center = mainRect.top + (mainRect.bottom - mainRect.top) / 2;
+      const height = Math.max(0, mainRect.bottom - mainRect.top);
+      const threshold = Math.max(128, Math.min(240, height * 0.3));
+      for (const region of regions) {
+        const rect = region.getBoundingClientRect();
+        const regionCenter = rect.top + (rect.bottom - rect.top) / 2;
+        if (Math.abs(regionCenter - center) <= threshold) this.intentScrollRegions.add(region);
+        else this.intentScrollRegions.delete(region);
+        this.setIntentRegionClass(region);
+      }
+      if (this.intentScrollTimer !== null) clearTimeout(this.intentScrollTimer);
+      this.intentScrollTimer = setTimeout(() => {
+        this.intentScrollTimer = null;
+        for (const region of this.intentScrollRegions) this.intentScrollRegions.delete(region);
+        for (const region of regions) this.setIntentRegionClass(region);
+      }, 720);
+    };
+    this.listenIntent(main, 'scroll', scrollHandler, { passive: true });
+    for (const region of regions) {
+      this.listenIntent(region, 'pointerenter', () => {
+        this.intentPointerRegions.add(region);
+        this.setIntentRegionClass(region);
+      });
+      this.listenIntent(region, 'pointerleave', () => {
+        this.intentPointerRegions.delete(region);
+        this.setIntentRegionClass(region);
+      });
+      this.listenIntent(region, 'pointerdown', () => {
+        this.intentPointerRegions.add(region);
+        this.setIntentRegionClass(region);
+        this.scheduleIntentClear(region, 900);
+      });
+      this.listenIntent(region, 'pointerup', () => {
+        this.intentPointerRegions.delete(region);
+        this.scheduleIntentClear(region, 360);
+      });
+      this.listenIntent(region, 'focusin', () => {
+        this.intentFocusedRegions.add(region);
+        this.setIntentRegionClass(region);
+      });
+      this.listenIntent(region, 'focusout', (event) => {
+        const nextTarget = event.relatedTarget;
+        if (nextTarget && region.contains && region.contains(nextTarget)) return;
+        this.intentFocusedRegions.delete(region);
+        this.setIntentRegionClass(region);
+      });
+      this.listenIntent(region, 'input', () => {
+        this.intentFocusedRegions.add(region);
+        this.setIntentRegionClass(region);
+        this.scheduleIntentClear(region, 900);
+      });
+      this.listenIntent(region, 'keydown', () => {
+        this.intentFocusedRegions.add(region);
+        this.setIntentRegionClass(region);
+      });
+    }
+  }
+
+  cleanupIntentObservers() {
+    const listeners = Array.isArray(this.intentListeners) ? this.intentListeners : [];
+    for (const { element, type, listener } of listeners) {
+      element.removeEventListener(type, listener);
+    }
+    this.intentListeners = [];
+    const timers = this.intentTimers instanceof Set ? this.intentTimers : new Set();
+    for (const timer of timers) clearTimeout(timer);
+    this.intentTimers = new Set();
+    if (this.intentRegionTimers instanceof Map) this.intentRegionTimers.clear();
+    if (this.intentScrollTimer !== null) {
+      clearTimeout(this.intentScrollTimer);
+      this.intentScrollTimer = null;
+    }
+    const regions = new Set([
+      ...(this.intentPointerRegions instanceof Set ? this.intentPointerRegions : []),
+      ...(this.intentFocusedRegions instanceof Set ? this.intentFocusedRegions : []),
+      ...(this.intentScrollRegions instanceof Set ? this.intentScrollRegions : []),
+    ]);
+    for (const region of regions) {
+      region.classList.remove('is-intent-active');
+    }
+    this.intentPointerRegions = new Set();
+    this.intentFocusedRegions = new Set();
+    this.intentScrollRegions = new Set();
   }
 
   renderBanners(root) {
@@ -2343,7 +3317,7 @@ class RlaWorkbenchView extends ItemView {
     }
 
     if (this.plugin.state === 'online') {
-      const actions = banner.createDiv({ cls: 'rla-wb-banner-actions' });
+      const actions = createIntentRegion(banner, 'rla-wb-banner-actions');
       createButton(actions, '刷新来源', () => this.runAction(async () => {
         await this.plugin.readAll(true);
         const latest = this.plugin.data ? this.plugin.data.envelope.sourceStatus : 'unknown';
@@ -2351,6 +3325,8 @@ class RlaWorkbenchView extends ItemView {
       }), {
         disabled: this.plugin.busy > 0,
         title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '重新检查来源。',
+        intent: true,
+        icon: 'Refresh3',
       });
     }
   }
@@ -2422,12 +3398,16 @@ class RlaWorkbenchView extends ItemView {
         cls: 'rla-wb-secondary',
         disabled: !enabled,
         title: disabledReason || '只读取最新快照与任务，不重发原请求。',
+        critical: true,
+        icon: 'SearchNormal',
       });
       createButton(actions, '使用原键重放', () => this.openPendingReplay(record), {
         cls: 'rla-wb-danger',
         disabled: !enabled,
         title: disabledReason
           || '以相同方法、路径、请求体和原幂等键再次发送；服务已处理时只返回记录的回执。',
+        critical: true,
+        icon: 'Refresh3',
       });
     }
   }
@@ -2437,11 +3417,9 @@ class RlaWorkbenchView extends ItemView {
 
     const wrap = root.createDiv({ cls: 'rla-wb-connect' });
     const heading = wrap.createEl('h2', { cls: 'rla-wb-connect-title', text: 'RLA Workbench' });
-    const intro = wrap.createEl('p', { cls: 'rla-wb-muted' });
-    intro.setText('连接本机隔离工作台。连接信息只保存在本次 Obsidian 会话的内存中。');
-
-    const card = wrap.createDiv({ cls: 'rla-wb-card' });
-    const body = card.createDiv({ cls: 'rla-wb-card-body rla-wb-connect-body' });
+    const card = createSection(wrap, '连接工作区');
+    const body = card.body;
+    body.classList.add('rla-wb-connect-body');
 
     const portLabel = body.createEl('label', { cls: 'rla-wb-field-label', text: '服务端口' });
     const portInput = body.createEl('input', { cls: 'rla-wb-input' });
@@ -2486,7 +3464,7 @@ class RlaWorkbenchView extends ItemView {
       title: this.plugin.busy > 0 ? '正在连接。' : '校验 Vault 标记并连接 127.0.0.1 上的服务。',
     });
 
-    const security = card.createDiv({ cls: 'rla-wb-card-body rla-wb-security' });
+    const security = card.section.createDiv({ cls: 'rla-wb-security' });
     const securityTitle = security.createEl('h3', { cls: 'rla-wb-card-title', text: '安全边界' });
     const list = security.createEl('ul', { cls: 'rla-wb-security-list' });
     for (const text of [
@@ -2513,10 +3491,8 @@ class RlaWorkbenchView extends ItemView {
     const envelope = data ? data.envelope : null;
     if (!envelope) return;
     const snapshot = envelope.snapshot;
-    const card = parent.createDiv({ cls: 'rla-wb-card rla-wb-retained' });
-    const header = card.createDiv({ cls: 'rla-wb-card-header' });
-    const title = header.createEl('h3', { cls: 'rla-wb-card-title', text: '上次成功快照（内存保留，只读）' });
-    const body = card.createDiv({ cls: 'rla-wb-card-body' });
+    const card = createSection(parent, '上次成功快照（内存保留，只读）', { cls: 'rla-wb-retained' });
+    const body = card.body;
     createKvRow(body, '工作区', shortId(envelope.workspaceId));
     createKvRow(body, '最后成功时间', this.plugin.lastSuccessAt ? formatTimestamp(this.plugin.lastSuccessAt) : '未提供');
     createKvRow(body, '来源状态', sourceStatusLabel(envelope.sourceStatus));
@@ -2524,8 +3500,8 @@ class RlaWorkbenchView extends ItemView {
 
     if (snapshot) {
       const stats = body.createDiv({ cls: 'rla-wb-summary-grid rla-wb-retained-grid' });
-      createStat(stats, '论文', snapshot.papers.length, '快照内唯一记录');
-      createStat(stats, '分类', snapshot.categories ? snapshot.categories.length : '未知', '成员可重叠');
+      createStat(stats, '论文', snapshot.papers.length, null);
+      createStat(stats, '分类', snapshot.categories ? snapshot.categories.length : '未知', null);
       const notes = summarizeNotes(snapshot.papers);
       const attachments = summarizeAttachments(snapshot.papers);
       createStat(stats, '可读手写笔记', notes.available, `缺失 ${notes.missing} · 不可用 ${notes.unavailable} · 未提供 ${notes.unprovided}`);
@@ -2654,14 +3630,14 @@ class RlaWorkbenchView extends ItemView {
       stats,
       '唯一论文',
       papers.length,
-      snapshot.counts.papers === null ? '服务未提供计数' : `服务计数 ${snapshot.counts.papers}`,
+      snapshot.counts.papers === null ? null : `服务计数 ${snapshot.counts.papers}`,
       'neutral',
     );
     createStat(
       stats,
       '分类',
       snapshot.categories ? snapshot.categories.length : '未知',
-      snapshot.categories ? '成员可重叠' : '服务未提供分类',
+      null,
       'neutral',
     );
     const noteHintParts = [];
@@ -2673,7 +3649,7 @@ class RlaWorkbenchView extends ItemView {
       stats,
       '可读手写笔记',
       notes.available,
-      noteHintParts.length ? noteHintParts.join(' · ') : '快照内逐项统计',
+      noteHintParts.length ? noteHintParts.join(' · ') : null,
       notes.missing ? 'error' : notes.unavailable || notes.unknown ? 'warning' : notes.available ? 'success' : 'neutral',
     );
     const attachmentHintParts = [];
@@ -2688,7 +3664,7 @@ class RlaWorkbenchView extends ItemView {
       attachments.available,
       attachmentHintParts.length
         ? attachmentHintParts.join(' · ')
-        : `覆盖 ${attachments.papersWithAvailable} 篇论文`,
+        : null,
       attachments.missing
         ? 'error'
         : attachments.unavailable || attachments.unknown
@@ -2708,7 +3684,7 @@ class RlaWorkbenchView extends ItemView {
       stats,
       '部分结果',
       partialCount,
-      partialCount ? '这些论文被服务标记为部分' : '无部分标记',
+      null,
       partialCount ? 'warning' : 'neutral',
     );
     createStat(
@@ -2737,8 +3713,6 @@ class RlaWorkbenchView extends ItemView {
       renderEmpty(section.body, '快照未包含分类。');
       return;
     }
-    const note = section.body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('分类成员可重叠；打开分类只筛选该分类直接引用的论文。');
     const grid = section.body.createDiv({ cls: 'rla-wb-category-grid' });
     const knownIds = new Set(snapshot.papers.map((paper) => paper.id));
     categories.forEach((category, index) => {
@@ -2836,7 +3810,7 @@ class RlaWorkbenchView extends ItemView {
         const authors = sub.createDiv({ cls: 'rla-wb-row-authors' });
         authors.setText(boundedText(paper.authors, 180));
       }
-      if (paper.partial) createBadge(sub, '部分', 'warning', '服务将此论文标记为部分结果');
+      if (paper.partial) createBadge(sub, '部分', 'warning');
 
       const yearCell = row.createEl('td');
       yearCell.setText(paper.year || '未知');
@@ -2877,13 +3851,15 @@ class RlaWorkbenchView extends ItemView {
         taskCell.createSpan({ cls: 'rla-wb-muted', text: '无' });
       } else {
         const latest = paperTasks[0];
-        createButton(taskCell, `${paperTasks.length} 项 · ${taskStatusLabel(latest.status)}`, () => {
+        const actionRegion = createIntentRegion(taskCell);
+        createButton(actionRegion, `${paperTasks.length} 项 · ${taskStatusLabel(latest.status)}`, () => {
           this.routes.push({ name: 'paper', paperId: paper.id });
           this.notice = null;
           this.render();
         }, {
           cls: 'rla-wb-link',
           title: '查看该论文的任务状态',
+          intent: true,
         });
       }
 
@@ -2919,7 +3895,7 @@ class RlaWorkbenchView extends ItemView {
     const envelope = data.envelope;
     if (envelope.activeBatch) {
       const batch = section.body.createDiv({ cls: 'rla-wb-note' });
-      batch.setText(`活动批次：${envelope.activeBatch}（可作为下一批发布任务的基线）`);
+      batch.setText(`活动批次：${envelope.activeBatch}`);
     }
     if (tasks.length === 0) {
       renderEmpty(section.body, '尚无任务。');
@@ -2979,7 +3955,7 @@ class RlaWorkbenchView extends ItemView {
     const strong = banner.createEl('strong');
     strong.setText('服务报告冲突');
     const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
-    detail.setText(`${conflicts.length} 项只读对账冲突；差异摘录会保留首尾与首末变更行。`);
+    detail.setText(`${conflicts.length} 项只读对账冲突。`);
     const list = banner.createEl('ul', { cls: 'rla-wb-conflict-list' });
     for (const conflict of conflicts.slice(0, 50)) {
       const li = list.createEl('li');
@@ -3003,7 +3979,7 @@ class RlaWorkbenchView extends ItemView {
     const category = categories[index];
     const heading = parent.createEl('h2', { text: category.name || '未命名分类' });
     const meta = parent.createDiv({ cls: 'rla-wb-muted' });
-    meta.setText(`${new Set(category.paperIds).size} 个唯一论文引用 · 分类成员可重叠`);
+    meta.setText(`${new Set(category.paperIds).size} 篇`);
     if (!category.name) {
       const warning = parent.createDiv({ cls: 'rla-wb-banner is-warning' });
       warning.createDiv({ cls: 'rla-wb-banner-detail', text: '服务未提供分类名称。' });
@@ -3023,7 +3999,7 @@ class RlaWorkbenchView extends ItemView {
     if (missing > 0) {
       const warning = parent.createDiv({ cls: 'rla-wb-banner is-warning' });
       const detail = warning.createDiv({ cls: 'rla-wb-banner-detail' });
-      detail.setText(`${missing} 个分类引用不在当前快照中；界面不会为这些引用生成论文。`);
+      detail.setText(`${missing} 个分类引用不在当前快照中。`);
     }
     if (papers.length === 0) {
       const section = createSection(parent, '分类文献');
@@ -3058,12 +4034,6 @@ class RlaWorkbenchView extends ItemView {
     const currentReading = envelope.reading[paper.id] || null;
     createBadge(chips, readingLabel(currentReading), readingTone(currentReading));
     if (paper.partial) createBadge(chips, '部分结果', 'warning');
-
-    if (paper.partial) {
-      const banner = parent.createDiv({ cls: 'rla-wb-banner is-warning' });
-      const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
-      detail.setText('服务将此论文标记为部分结果；缺失或未知项不会被补全，请逐项核对。');
-    }
 
     const grid = parent.createDiv({ cls: 'rla-wb-paper-grid' });
     this.renderBibliography(grid, paper);
@@ -3134,8 +4104,6 @@ class RlaWorkbenchView extends ItemView {
     const current = body.createDiv({ cls: 'rla-wb-inline' });
     current.createSpan({ cls: 'rla-wb-muted', text: '当前状态：' });
     createBadge(current, readingLabel(currentReading), readingTone(currentReading));
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('阅读确认只记录你的状态，不会打开或修改任何文件。打开文件不会自动改变状态。');
 
     const controls = computeReadingControls(paper.id, currentReading, this.actionContext());
     const actions = body.createDiv({ cls: 'rla-wb-button-row' });
@@ -3158,11 +4126,13 @@ class RlaWorkbenchView extends ItemView {
     createButton(section.actionEl, '新建人工审计任务', () => this.openCreateTask('paper_audit', paper.id), {
       cls: 'rla-wb-secondary',
       disabled: !createControls.paperAudit.enabled,
-      title: createControls.paperAudit.reason || '创建一个需要人工或 ACP 交接的论文审计任务。',
+      title: createControls.paperAudit.reason,
+      intent: true,
     });
     createButton(section.actionEl, '新建自动审计任务', () => this.openCreateTask('paper_audit', paper.id, 'synthetic-stdio-v1'), {
       disabled: !createControls.paperAudit.enabled,
-      title: createControls.paperAudit.reason || '创建一个由固定 synthetic-stdio-v1 worker 执行的合成论文审计任务。',
+      title: createControls.paperAudit.reason,
+      intent: true,
     });
     const tasks = this.plugin.tasksForPaper(paper.id);
     if (tasks.length === 0) {
@@ -3170,10 +4140,11 @@ class RlaWorkbenchView extends ItemView {
     } else {
       const list = body.createDiv({ cls: 'rla-wb-task-list' });
       for (const task of tasks) {
-        const row = list.createDiv({ cls: 'rla-wb-task-row' });
+        const row = list.createDiv({ cls: 'rla-wb-task-row rla-wb-intent-region' });
         const button = row.createEl('button', { cls: 'rla-wb-link' });
         button.type = 'button';
         button.setText(`${kindLabel(task.kind)} · ${taskStatusLabel(task.status)}`);
+        button.classList.add('rla-wb-intent-action');
         button.addEventListener('click', () => {
           this.routes.push({ name: 'task', taskId: task.id });
           this.notice = null;
@@ -3183,8 +4154,6 @@ class RlaWorkbenchView extends ItemView {
         attempt.setText(task.attemptId ? shortId(task.attemptId) : '未提供尝试');
       }
     }
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('新建任务只排队并准备计划；批准与执行在任务详情中分开进行。');
   }
 
   renderPaperNote(parent, paper) {
@@ -3192,8 +4161,7 @@ class RlaWorkbenchView extends ItemView {
     const body = section.body;
     const note = paper.note;
     if (!note) {
-      const empty = body.createDiv({ cls: 'rla-wb-note' });
-      empty.setText('快照未提供这篇论文的手写笔记；这不表示文件缺失。');
+      renderEmpty(body, '快照未提供手写笔记。');
       return;
     }
     const summary = noteStatusSummary(note);
@@ -3211,20 +4179,19 @@ class RlaWorkbenchView extends ItemView {
       }
       const located = this.plugin.locateVaultFile(note.path);
       if (located.ok) {
-        const verified = body.createDiv({ cls: 'rla-wb-success-text' });
-        verified.setText('已通过当前 Vault 索引定位。');
-        const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+        const actions = createIntentRegion(body, 'rla-wb-button-row');
         createButton(actions, '在当前 Vault 打开', () => this.handleOpenFile(note.path), {
           disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
           title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '只打开已索引的当前 Vault 文件。',
+          intent: true,
+          icon: 'EyeOpen',
         });
       } else {
         const warning = body.createDiv({ cls: 'rla-wb-warning-text' });
         warning.setText(`无法打开：${located.reason}`);
       }
     } else {
-      const noteEl = body.createDiv({ cls: 'rla-wb-note' });
-      noteEl.setText('状态由服务提供；插件没有打开或修改此文件。');
+      createKvRow(body, '状态来源', '服务快照');
     }
   }
 
@@ -3240,8 +4207,6 @@ class RlaWorkbenchView extends ItemView {
       renderEmpty(body, '该论文没有附件记录。');
       return;
     }
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('仅状态为“可用”且路径位于所有权限定目录的已索引文件提供打开按钮；其他状态不会被当作可用。');
     const { tbody } = createTable(body, ['角色', '状态', '路径', '大小', 'SHA-256', '操作']);
     for (const attachment of attachments) {
       const row = tbody.createEl('tr');
@@ -3257,7 +4222,7 @@ class RlaWorkbenchView extends ItemView {
       const shaCell = row.createEl('td');
       const shaCode = shaCell.createEl('code', { cls: 'rla-wb-code' });
       shaCode.setText(attachment.sha256 || '未提供');
-      const actionCell = row.createEl('td');
+      const actionCell = createIntentRegion(row.createEl('td'));
       if (attachment.status === 'available') {
         if (!attachment.path) {
           actionCell.createSpan({ cls: 'rla-wb-warning-text', text: '无路径' });
@@ -3267,6 +4232,8 @@ class RlaWorkbenchView extends ItemView {
             createButton(actionCell, '打开', () => this.handleOpenFile(attachment.path), {
               disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
               title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '只打开已索引的当前 Vault 文件。',
+              intent: true,
+              icon: 'EyeOpen',
             });
           } else {
             actionCell.createSpan({ cls: 'rla-wb-warning-text', text: `不可打开：${boundedText(located.reason, 160)}` });
@@ -3295,15 +4262,11 @@ class RlaWorkbenchView extends ItemView {
     const envelope = data.envelope;
     const tasks = data.tasks;
     const heading = parent.createEl('h2', { text: '任务中心' });
-    const meta = parent.createDiv({ cls: 'rla-wb-muted' });
-    meta.setText('用户批准与 Agent 执行分开记录；创建任务不会执行写入。');
 
     if (envelope.activeBatch) {
       const banner = parent.createDiv({ cls: 'rla-wb-banner is-info' });
       const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
-      detail.setText(
-        `活动批次：${envelope.activeBatch}。新发布任务会以该批次为基线冻结计划，预览将列出逐文件变更、冲突与恢复位置。`,
-      );
+      detail.setText(`活动批次：${envelope.activeBatch}`);
     }
     this.renderConflicts(parent, envelope.conflicts);
     renderWarnings(parent, '任务提示', data.taskWarnings);
@@ -3319,19 +4282,22 @@ class RlaWorkbenchView extends ItemView {
     const createControls = computeCreateControls(this.actionContext(), null);
     createButton(createSectionCard.actionEl, '新建生成发布任务', () => this.openCreateTask('publish', null), {
       disabled: !createControls.publish.enabled,
-      title: createControls.publish.reason || '创建任务后先预览冻结计划，再分别批准和执行。',
+      title: createControls.publish.reason,
+      cls: 'rla-wb-primary',
+      icon: 'Add',
     });
-    const createNote = createSectionCard.body.createDiv({ cls: 'rla-wb-note' });
-    createNote.setText('创建任务只排队并准备计划，不执行写入。论文审计任务请从论文页面创建。');
 
     const listCard = createSection(parent, `任务列表（${tasks.length}）`, { action: true });
-    createButton(listCard.actionEl, '刷新任务', () => this.runAction(async () => {
+    const refreshRegion = createIntentRegion(listCard.actionEl);
+    createButton(refreshRegion, '刷新任务', () => this.runAction(async () => {
       await this.plugin.refreshTasks();
       return '任务列表已刷新。';
     }), {
       cls: 'rla-wb-secondary',
       disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
       title: this.plugin.state !== 'online' ? '连接断开时不能刷新任务。' : '只重新读取任务列表。',
+      intent: true,
+      icon: 'Refresh3',
     });
 
     if (tasks.length === 0) {
@@ -3377,7 +4343,7 @@ class RlaWorkbenchView extends ItemView {
         this.routes.push({ name: 'task', taskId: task.id });
         this.notice = null;
         this.render();
-      }, { cls: 'rla-wb-link' });
+      }, { cls: 'rla-wb-link', critical: true, icon: 'EyeOpen' });
     }
   }
 
@@ -3447,8 +4413,6 @@ class RlaWorkbenchView extends ItemView {
       const pre = body.createEl('pre', { cls: 'rla-wb-pre' });
       pre.setText(formatJson(task.approval));
     }
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('批准只表示你确认了冻结计划；执行是另一个动作，成功或失败以 Agent 执行记录为准。');
   }
 
   renderExecution(parent, task) {
@@ -3465,8 +4429,6 @@ class RlaWorkbenchView extends ItemView {
     );
     createKvRow(body, '事件数', task.events === null ? '未提供' : String(task.events.length));
     createKvRow(body, '效果数', task.effects === null ? '未提供' : String(task.effects.length));
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('执行状态和效果由服务记录；界面不会把批准当成执行成功。');
   }
 
   renderPlanCard(parent, task, preview) {
@@ -3490,9 +4452,6 @@ class RlaWorkbenchView extends ItemView {
       );
       createKvRow(body, '预览计划摘要', preview.planSha, { code: true });
       createKvRow(body, '预览来源版本', preview.sourceVersion || '未提供');
-    } else {
-      const note = body.createDiv({ cls: 'rla-wb-note' });
-      note.setText('尚未在当前连接中预览。批准和执行要求先获取并核对计划预览。');
     }
 
     if (task.plan === null || task.plan === undefined) {
@@ -3562,13 +4521,15 @@ class RlaWorkbenchView extends ItemView {
   renderTaskActions(parent, task, controls) {
     const section = createSection(parent, '任务操作');
     const body = section.body;
-    const row = body.createDiv({ cls: 'rla-wb-button-row' });
+    const row = createIntentRegion(body, 'rla-wb-button-row');
     createButton(row, '获取/刷新预览', () => this.runAction(async () => {
       await this.plugin.previewTask(task.id);
       return '已获取计划预览，请核对计划摘要后再批准。';
     }), {
       disabled: !controls.preview.enabled,
       title: controls.preview.reason || '读取当前冻结计划并记录预览摘要。',
+      critical: true,
+      icon: 'EyeOpen',
     });
     createButton(row, '批准计划', () => this.openApprove(task), {
       cls: 'rla-wb-primary',
@@ -3583,15 +4544,17 @@ class RlaWorkbenchView extends ItemView {
       cls: 'rla-wb-secondary',
       disabled: !controls.retry.enabled,
       title: controls.retry.reason || '为失败、部分完成、待人工核验、已取消或等待人工的任务请求新的尝试。',
+      intent: true,
+      icon: 'Refresh3',
     });
     createButton(row, '取消任务', () => this.openCancel(task), {
       cls: 'rla-wb-danger',
       disabled: !controls.cancel.enabled,
       title: controls.cancel.reason || '请求取消并查看服务回执效果；不会删除或回滚文件。',
+      intent: true,
+      icon: 'Xmark',
     });
     renderControlReasons(body, controls, ['preview', 'approve', 'run', 'retry', 'cancel']);
-    const note = body.createDiv({ cls: 'rla-wb-note' });
-    note.setText('批准绑定当前预览计划摘要；来源不是最新状态时，批准和执行会被阻止。');
   }
 
   renderHandoffCard(parent, task, controls) {
@@ -3601,8 +4564,6 @@ class RlaWorkbenchView extends ItemView {
     const automatic = task.plan && task.plan.executor === 'synthetic-stdio-v1';
 
     if (!handoff) {
-      const note = body.createDiv({ cls: 'rla-wb-note' });
-      note.setText('尚未获取交接信息。服务准备好预留产物位置后，可获取交接载荷并人工处理。');
       const actions = body.createDiv({ cls: 'rla-wb-button-row' });
       createButton(actions, '获取交接信息', () => this.runAction(async () => {
         const received = await this.plugin.handoffTask(task.id);
@@ -3637,13 +4598,15 @@ class RlaWorkbenchView extends ItemView {
       const pre = instructions.createEl('pre', { cls: 'rla-wb-pre' });
       pre.setText(command || '请连接同一工作区后重新读取任务。');
       if (command) {
-        const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+        const actions = createIntentRegion(body, 'rla-wb-button-row');
         createButton(actions, '复制命令', () => this.runAction(async () => {
           await this.copyText(command);
           return 'drive-once 命令已复制。';
         }), {
           cls: 'rla-wb-secondary',
           title: '复制只引用当前批准任务绑定的本机命令；令牌仍从服务环境读取。',
+          intent: true,
+          icon: 'Copy3',
         });
       }
     } else if (handoff.instructions) {
@@ -3651,20 +4614,22 @@ class RlaWorkbenchView extends ItemView {
       instructions.createEl('h4').setText('人工处理说明');
       const pre = instructions.createEl('pre', { cls: 'rla-wb-pre' });
       pre.setText(handoff.instructions);
-      const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+      const actions = createIntentRegion(body, 'rla-wb-button-row');
       createButton(actions, '复制说明', () => this.runAction(async () => {
         await this.copyText(handoff.instructions);
         return '交接说明已复制到剪贴板。';
       }), {
         cls: 'rla-wb-secondary',
         title: '复制服务提供的交接说明。',
+        intent: true,
+        icon: 'Copy3',
       });
     }
     if (handoff.input !== null && handoff.input !== undefined) {
       renderJsonDetails(body, '交接输入', handoff.input);
     }
 
-    const refreshRow = body.createDiv({ cls: 'rla-wb-button-row' });
+    const refreshRow = createIntentRegion(body, 'rla-wb-button-row');
     createButton(refreshRow, '刷新交接信息', () => this.runAction(async () => {
       const received = await this.plugin.handoffTask(task.id);
       return received ? '已刷新交接信息。' : '服务未返回交接信息。';
@@ -3672,6 +4637,8 @@ class RlaWorkbenchView extends ItemView {
       cls: 'rla-wb-secondary',
       disabled: !controls.handoff.enabled,
       title: controls.handoff.reason || '重新读取当前尝试的交接载荷。',
+      intent: true,
+      icon: 'Refresh3',
     });
     renderControlReasons(body, controls, ['handoff']);
 
@@ -3951,7 +4918,6 @@ class RlaWorkbenchView extends ItemView {
           : '基线：尚无活动批次（首批发布）',
       );
     }
-    details.push('创建后仍需预览、批准，再单独执行。');
     this.openConfirm({
       title: '新建任务',
       message: '服务将创建任务并准备冻结计划；创建不会执行任何写入。之后需要预览、批准和执行。',
@@ -3978,7 +4944,6 @@ class RlaWorkbenchView extends ItemView {
     const label = readingLabel(status);
     this.openConfirm({
       title: `确认${label}`,
-      message: '这是你的阅读确认，由 RLA 记录。它不会打开或修改文件，也不代表 Agent 任务状态。',
       confirmText: `记录为${label}`,
       details: `论文：${paper.title || paper.id}\n标识：${paper.id}\n状态：${label}`,
       onConfirm: async () => {
@@ -5125,6 +6090,17 @@ module.exports.__test = {
   planSummaryText,
   taskStatusLabel,
   kindLabel,
+  createIcon,
+  createButton,
+  createSection,
+  createIntentRegion,
+  isPointInSafeTriangle,
+  initialMenuState,
+  reduceMenu,
+  menuPanelPlacement,
+  MENU_OPEN_DELAY_MS,
+  MENU_CLOSE_DELAY_MS,
+  REICON_OUTLINE_PATHS,
   roleLabel,
   attachmentStatusLabel,
   readingLabel,
