@@ -97,6 +97,7 @@ const {
 
 const SHA_A = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
+const SHA_C = 'c'.repeat(64);
 const TOKEN = 'test-token-abcdef';
 
 /* ------------------------------------------------------------------ */
@@ -435,7 +436,7 @@ test('plugin source stays on the loopback-bound, read-only boundary', () => {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
   assert.doesNotMatch(source, /localStorage|sessionStorage/);
   assert.doesNotMatch(source, /saveData|loadData/);
-  assert.doesNotMatch(source, /https?:\/\//);
+  assert.doesNotMatch(source, /https?:\/\/(?!doi\.org\/)/);
   assert.doesNotMatch(source, /child_process|\beval\(/);
   assert.doesNotMatch(source, /adapter\.(write|append|create|modify|remove|rename|trash)/);
   assert.doesNotMatch(source, /vault\.(create|createFolder|modify|delete|rename|trash)/);
@@ -662,6 +663,7 @@ test('handoff binding requires task, attempt, input, and artifact agreement', ()
 
 test('plan helpers expose server-shaped before/after, batching, and conflicts', () => {
   const plan = {
+    target: 'Generated/batch-2',
     batch_id: 'batch-2',
     previous_batch: 'batch-1',
     source_version: SHA_A,
@@ -698,7 +700,12 @@ test('plan helpers expose server-shaped before/after, batching, and conflicts', 
   assert.equal(T.planSourceVersionValue(plan), SHA_A);
   assert.equal(T.planSourceVersionValue({ snapshot_version: SHA_A }), SHA_A);
   assert.deepEqual(T.planConflicts(null), []);
-  assert.match(T.planSummaryText(plan), /冲突：1 项/);
+  const summary = T.planSummaryText(plan);
+  assert.match(summary, /目标：Generated\/batch-2/);
+  assert.match(summary, /批次：batch-2/);
+  assert.match(summary, /文件数：1 项/);
+  assert.match(summary, /冲突：1 项/);
+  assert.doesNotMatch(summary, /digest_mismatch|before_sha256|Generated\/batch-2\/a\.md/);
   const sections = T.planSections(plan);
   assert.equal(sections.some((section) => section.label === '批次'), true);
   assert.equal(
@@ -706,6 +713,419 @@ test('plan helpers expose server-shaped before/after, batching, and conflicts', 
     false,
     'conflicts are rendered by the dedicated conflict table, not the generic dump',
   );
+});
+
+test('approval summaries follow actual publish and paper-audit plan shapes', () => {
+  const publish = {
+    kind: 'rla_workbench_publish_plan',
+    batch_id: 'batch-2',
+    source_version: SHA_A,
+    previous_batch: 'batch-1',
+    previous_plan_sha256: SHA_A,
+    changes: Array.from({ length: 28 }, (_, index) => {
+      const path = `Generated/batch-2/file-${index + 1}.md`;
+      return {
+        path,
+        before_path: null,
+        before_sha256: null,
+        after_sha256: SHA_B,
+        before: null,
+        after: 'generated content',
+        diff: `--- /dev/null\n+++ ${path}\n@@ -0,0 +1 @@\n+generated content`,
+      };
+    }),
+    conflicts: [],
+    recovery: {
+      target_dir: 'Generated/batch-2',
+      backup_dir: 'backups/batch-2',
+      restore_dir: 'restores/batch-2',
+      baseline: [],
+    },
+  };
+  const publishSummary = T.planSummaryText(publish);
+  assert.match(publishSummary, /目标目录：Generated\/batch-2/);
+  assert.match(publishSummary, /批次：batch-2/);
+  assert.match(publishSummary, /文件数：28 项/);
+  assert.match(publishSummary, /冲突：0 项/);
+  assert.doesNotMatch(publishSummary, /目标：未提供/);
+
+  const manualAudit = {
+    kind: 'paper_audit',
+    task_id: 'task-paper-1',
+    attempt_id: 'attempt-1',
+    paper_id: 'p01',
+    snapshot_version: SHA_A,
+    input_sha256: SHA_B,
+    artifact_path: 'results/task-paper-1/attempt-1/paper-audit.json',
+    artifact_kind: 'rla-paper-audit-v1',
+  };
+  const manualSummary = T.planSummaryText(manualAudit);
+  assert.match(manualSummary, /论文：p01/);
+  assert.match(manualSummary, /预留产物路径：results\/task-paper-1\/attempt-1\/paper-audit\.json/);
+  assert.match(manualSummary, /结果模式：人工回传/);
+  assert.doesNotMatch(manualSummary, /批次：|文件数：|冲突：|目标目录：/);
+
+  const automaticSummary = T.planSummaryText({
+    ...manualAudit,
+    executor: 'synthetic-stdio-v1',
+    result_policy: 'create-exclusive-v1',
+    artifact_sha256: SHA_A,
+  });
+  assert.match(automaticSummary, /论文：p01/);
+  assert.match(automaticSummary, /synthetic-stdio-v1/);
+  assert.doesNotMatch(automaticSummary, /批次：|文件数：|冲突：|目标目录：/);
+
+  const unknownExecutor = T.planSummaryText({ ...manualAudit, executor: 'custom-worker' });
+  assert.match(unknownExecutor, /执行模式：未识别/);
+  assert.doesNotMatch(unknownExecutor, /custom-worker|synthetic-stdio-v1/);
+});
+
+test('full plan data label scopes hiding to sensitive field names and preserves body text', () => {
+  const root = fakeDomElement();
+  const details = T.renderPlanJsonDetails(root, {
+    api_token: 'test-secret-value',
+    body: 'original file body text',
+  });
+  const summary = domNodesByTag(details, 'summary')[0];
+  const pre = domNodesByTag(details, 'pre')[0];
+  assert.equal(summary.text, '查看原始计划数据（按字段名隐藏敏感值，正文按服务返回显示）');
+  const parsed = JSON.parse(pre.text);
+  assert.equal(parsed.api_token, '[已隐藏]');
+  assert.equal(parsed.body, 'original file body text');
+  assert.doesNotMatch(pre.text, /test-secret-value/);
+});
+
+test('empty file diff is content-same only when both bodies verify against the same SHA-256', () => {
+  const content = 'unchanged generated text\n';
+  const digest = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+  const unchanged = T.extractPlanFiles({ changes: [{
+    path: 'Generated/batch-2/same.md',
+    before_path: 'Generated/batch-1/same.md',
+    before_sha256: digest,
+    after_sha256: digest,
+    before: content,
+    after: content,
+    diff: '',
+  }] })[0];
+  assert.equal(T.planDiffConfidence(unchanged).unchanged, true);
+
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  const card = view.renderPlanFileCard(fakeDomElement(), unchanged, 0, null);
+  assert.ok(domTextNodes(card).includes('内容相同'));
+  assert.equal(domNodesByClass(card, 'rla-wb-diff-count').length, 0);
+
+  const missingEvidence = T.extractPlanFiles({ changes: [{
+    path: 'Generated/batch-2/unknown.md',
+    before_path: 'Generated/batch-1/unknown.md',
+    before_sha256: SHA_A,
+    after_sha256: SHA_A,
+    before: 'body does not match its declared digest',
+    after: null,
+    diff: '',
+  }] })[0];
+  const confidence = T.planDiffConfidence(missingEvidence);
+  assert.equal(confidence.ok, false);
+  assert.match(confidence.reason, /证据不足/);
+  const unknownCard = view.renderPlanFileCard(fakeDomElement(), missingEvidence, 0, null);
+  assert.ok(domTextNodes(unknownCard).some((text) => text.includes('证据不足')));
+  assert.equal(domTextNodes(unknownCard).includes('内容相同'), false);
+});
+
+test('raw frozen plan JSON stays complete above 20 KiB and hides credential fields', () => {
+  const before = 'before-line\n'.repeat(1800);
+  const after = 'after-line\n'.repeat(1800);
+  const normalized = T.normalizeTask({
+    id: 'task-large-plan',
+    status: 'awaiting_approval',
+    plan: {
+      batch_id: 'batch-large',
+      changes: [{
+        path: 'Generated/batch-large/long.md',
+        before,
+        after,
+        diff: `--- a/long.md\n+++ b/long.md\n${after}`,
+      }],
+      api_token: 'do-not-display-this-value',
+    },
+  });
+
+  const result = T.formatPlanJson(normalized.plan);
+  assert.equal(result.complete, true);
+  assert.ok(result.bytes > 20 * 1024);
+  assert.equal(Buffer.byteLength(result.text, 'utf8'), result.bytes);
+  const parsed = JSON.parse(result.text);
+  assert.equal(parsed.changes[0].before, before);
+  assert.equal(parsed.changes[0].after, after);
+  assert.equal(parsed.api_token, '[已隐藏]');
+  assert.doesNotMatch(result.text, /do-not-display-this-value/);
+});
+
+test('diff header prefixes are colored as file headers only outside hunks', () => {
+  const diff = [
+    '--- a/example.md',
+    '+++ b/example.md',
+    '@@ -1 +1 @@',
+    '--- heading',
+    '+++ heading',
+    '--- c/next.md',
+    '+++ d/next.md',
+  ].join('\n');
+  const parsed = T.parseUnifiedDiff(diff);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.additions, 1);
+  assert.equal(parsed.deletions, 1);
+
+  const root = fakeDomElement();
+  T.renderUnifiedDiffLines(root, diff);
+  const rendered = domNodesByClass(root, 'rla-wb-diff-line');
+  assert.equal(rendered.find((line) => line.text === '--- heading').classList.contains('is-removed'), true);
+  assert.equal(rendered.find((line) => line.text === '+++ heading').classList.contains('is-added'), true);
+  assert.equal(rendered.find((line) => line.text === '--- c/next.md').classList.contains('is-header'), true);
+  assert.equal(rendered.find((line) => line.text === '+++ d/next.md').classList.contains('is-header'), true);
+});
+
+test('mixed historical change arrays retain entries with valid paths', () => {
+  const files = T.extractPlanFiles({
+    changes: [
+      { path: 'Generated/valid-a.md', before_sha256: SHA_A },
+      { action: 'metadata-only' },
+      null,
+      { target: 'Generated/valid-b.md', after_sha256: SHA_B },
+    ],
+  });
+  assert.deepEqual(files.map((file) => file.path), [
+    'Generated/valid-a.md',
+    'Generated/valid-b.md',
+  ]);
+});
+
+test('approval confirmation stays concise, includes the full plan hash, and records approval only', async () => {
+  const plugin = makePlugin();
+  const files = Array.from({ length: 28 }, (_, index) => ({
+    path: `Generated/batch-2/file-${index + 1}.md`,
+    before_sha256: SHA_A,
+    after_sha256: SHA_B,
+    diff: `--- old ${index}\n+++ new ${index}`,
+  }));
+  const task = makeTask({
+    plan: {
+      target: 'Generated/batch-2',
+      batch_id: 'batch-2',
+      changes: files,
+      conflicts: [{ path: 'Generated/batch-2/conflict.md', kind: 'digest_mismatch' }],
+    },
+  });
+  plugin.previews.set(task.id, { planSha: task.planSha256, sourceVersion: SHA_A });
+  const calls = [];
+  plugin.approveTask = async (...args) => { calls.push(['approve', ...args]); };
+  plugin.runTask = async (...args) => { calls.push(['run', ...args]); };
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = plugin;
+  view.notice = null;
+  view.render = () => {};
+  let confirmation;
+  view.openConfirm = (options) => { confirmation = options; };
+
+  view.openApprove(task);
+  assert.equal(calls.length, 0);
+  assert.match(confirmation.details, new RegExp(`计划 SHA-256：${SHA_B}`));
+  assert.match(confirmation.details, /目标：Generated\/batch-2/);
+  assert.match(confirmation.details, /批次：batch-2/);
+  assert.match(confirmation.details, /文件数：28 项/);
+  assert.match(confirmation.details, /冲突：1 项/);
+  assert.doesNotMatch(confirmation.details, /"path"|--- old|\+\+\+ new/);
+
+  await confirmation.onConfirm();
+  assert.deepEqual(calls, [['approve', task.id, task.planSha256]]);
+});
+
+test('publish approval and execution confirmations keep the full digest and separate callbacks', async () => {
+  const plugin = makePlugin();
+  const task = makeTask({
+    plan: {
+      kind: 'rla_workbench_publish_plan',
+      batch_id: 'batch-2',
+      source_version: SHA_A,
+      changes: [{ path: 'Generated/batch-2/a.md', after_sha256: SHA_B }],
+      conflicts: [],
+      recovery: { target_dir: 'Generated/batch-2' },
+    },
+  });
+  plugin.previews.set(task.id, { planSha: task.planSha256, sourceVersion: SHA_A });
+  const calls = [];
+  plugin.approveTask = async (...args) => { calls.push(['approve', ...args]); };
+  plugin.runTask = async (...args) => { calls.push(['run', ...args]); };
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = plugin;
+  view.notice = null;
+  view.render = () => {};
+  let confirmation;
+  view.openConfirm = (options) => { confirmation = options; };
+
+  view.openApprove(task);
+  assert.equal(calls.length, 0);
+  assert.match(confirmation.details, new RegExp(`计划 SHA-256：${task.planSha256}`));
+  assert.match(confirmation.details, /目标目录：Generated\/batch-2/);
+  await confirmation.onConfirm();
+  assert.deepEqual(calls, [['approve', task.id, task.planSha256]]);
+
+  view.openRun({ ...task, status: 'approved' });
+  assert.equal(calls.length, 1);
+  assert.match(confirmation.details, new RegExp(`计划 SHA-256：${task.planSha256}`));
+  assert.match(confirmation.details, /目标目录：Generated\/batch-2/);
+  await confirmation.onConfirm();
+  assert.deepEqual(calls, [
+    ['approve', task.id, task.planSha256],
+    ['run', task.id, task.planSha256],
+  ]);
+});
+
+test('matching plan preview shows one summary group while approval status stays warning', () => {
+  const plugin = makePlugin();
+  const task = makeTask({ plan: {
+    target: 'Generated/batch-2',
+    batch_id: 'batch-2',
+    source_version: SHA_A,
+    changes: [{ path: 'Generated/batch-2/a.md', before_sha256: SHA_A, after_sha256: SHA_B }],
+    conflicts: [],
+  } });
+  plugin.data.tasks = [task];
+  plugin.previews.set(task.id, { planSha: task.planSha256, sourceVersion: SHA_A });
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = plugin;
+  const root = fakeDomElement();
+
+  view.renderTask(root, { taskId: task.id });
+
+  const planCard = domNodesByClass(root, 'rla-wb-plan-card')[0];
+  const banner = domNodesByClass(planCard, 'rla-wb-preview-banner')[0];
+  assert.ok(banner);
+  assert.equal(banner.classList.contains('is-success'), true);
+  assert.match(domTextNodes(banner).join(' '), /匹配/);
+  assert.equal(domNodesByClass(planCard, 'rla-wb-plan-preview-comparison').length, 0);
+  const versionGroup = domNodesByClass(planCard, 'rla-wb-plan-version-group')[0];
+  assert.ok(versionGroup);
+  assert.equal(domNodesByClass(versionGroup, 'rla-wb-hash-chip').length, 2);
+  assert.equal(
+    domNodesByClass(planCard, 'rla-wb-plan-section')
+      .some((block) => domNodesByTag(block, 'h4').some((heading) => heading.text === '来源版本')),
+    false,
+  );
+  const waiting = domNodesByClass(root, 'rla-wb-badge').find((badge) => badge.text === '等待批准');
+  assert.ok(waiting);
+  assert.equal(waiting.classList.contains('is-warning'), true);
+  assert.equal(root.children.at(-1).classList.contains('rla-wb-task-actions-card'), true);
+});
+
+test('preview success is shown by the plan card without a duplicate notice banner', async () => {
+  const plugin = makePlugin();
+  let previews = 0;
+  plugin.previewTask = async () => { previews += 1; };
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = plugin;
+  view.notice = null;
+  let pending;
+  view.runAction = (fn) => {
+    pending = Promise.resolve().then(fn).then((message) => {
+      if (message) view.notice = { kind: 'success', text: message };
+    });
+    return pending;
+  };
+  const controls = Object.fromEntries(['preview', 'approve', 'run', 'retry', 'cancel'].map((key) => [key, {
+    enabled: true,
+    reason: '',
+  }]));
+  const root = fakeDomElement();
+  view.renderTaskActions(root, makeTask(), controls);
+  const preview = domNodesByTag(root, 'button').find((button) => button.text === '获取/刷新预览');
+  preview.click();
+  await pending;
+  assert.equal(previews, 1);
+  assert.equal(view.notice, null);
+
+  const noticeRoot = fakeDomElement();
+  view.notice = { kind: 'success', text: 'Other success feedback.' };
+  view.renderNotice(noticeRoot);
+  const wrapper = domNodesByClass(noticeRoot, 'rla-wb-notice-wrap')[0];
+  assert.ok(wrapper);
+  assert.equal(domNodesByClass(wrapper, 'rla-wb-banner').length, 1);
+});
+
+test('header keeps connection details private and dashboard shows readable reading and missing counts', async () => {
+  const paper = makePaper({
+    attachments: [
+      { role: 'original', path: 'Assets/available.pdf', status: 'available', sha256: SHA_A, bytes: 1024 },
+      { role: 'supplement', path: 'Assets/missing.pdf', status: 'missing', sha256: null, bytes: null },
+    ],
+  });
+  const plugin = makePlugin();
+  plugin.data.envelope.snapshot = makeSnapshot({ papers: [paper] });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render();
+
+  const connection = domNodesByClass(view.contentEl, 'rla-wb-connection-details')[0];
+  assert.ok(connection);
+  assert.equal(domTextNodes(connection).some((value) => value.includes(TOKEN)), false);
+  assert.ok(domTextNodes(connection).includes('会话令牌保留于内存'));
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-stat').length, 7);
+  const stats = domNodesByClass(view.contentEl, 'rla-wb-stat');
+  const readStat = stats.find((stat) => domNodesByClass(stat, 'rla-wb-stat-label')[0].text === '已确认阅读');
+  const progress = domNodesByClass(readStat, 'rla-wb-stat-progress')[0];
+  assert.equal(progress.attrs['aria-valuenow'], '0');
+  assert.equal(progress.attrs['aria-valuemax'], '1');
+  const attachmentStat = stats.find((stat) => domNodesByClass(stat, 'rla-wb-stat-label')[0].text === '可用附件');
+  assert.match(domNodesByClass(attachmentStat, 'rla-wb-stat-hint')[0].text, /缺失 1/);
+  await view.onClose();
+});
+
+test('hash chip shows the short code and local success or failure feedback', () => {
+  const successRoot = fakeDomElement();
+  const copied = [];
+  const chip = T.createHashChip(successRoot, SHA_A, (value) => copied.push(value));
+  assert.equal(chip.text, 'aaaaaaaa…aaaa');
+  assert.equal(chip.attrs['data-full'], SHA_A);
+  assert.equal(chip.title, SHA_A);
+  chip.click();
+  assert.deepEqual(copied, [SHA_A]);
+  assert.equal(successRoot.children[1].text, '已复制');
+  assert.equal(successRoot.children[1].classList.contains('is-success'), true);
+
+  const failureRoot = fakeDomElement();
+  const failureChip = T.createHashChip(failureRoot, SHA_B, () => { throw new Error('isolated failure'); });
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    failureChip.click();
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(failureRoot.children[1].text, '复制失败');
+  assert.equal(failureRoot.children[1].classList.contains('is-error'), true);
+});
+
+test('empty workbench state uses an inline SVG and task timeline keeps warning state visible', () => {
+  const emptyView = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  emptyView.plugin = makePlugin({ data: null });
+  const emptyRoot = fakeDomElement();
+  emptyView.renderDashboard(emptyRoot);
+  assert.equal(domNodesByClass(emptyRoot, 'rla-wb-empty').length, 1);
+  assert.equal(domNodesByTag(emptyRoot, 'svg').length, 1);
+
+  const task = makeTask({ events: [{ type: 'created', at: '2026-11-29T00:00:00Z' }] });
+  const plugin = makePlugin();
+  plugin.data.tasks = [task];
+  const taskView = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  taskView.plugin = plugin;
+  taskView.routes = [];
+  const tasksRoot = fakeDomElement();
+  taskView.renderTasks(tasksRoot);
+  const item = domNodesByClass(tasksRoot, 'rla-wb-timeline-item')[0];
+  assert.ok(item);
+  assert.equal(item.dataset.tone, 'warning');
+  assert.equal(domNodesByClass(item, 'rla-wb-badge').some((badge) => badge.classList.contains('is-warning')), true);
+  const time = domNodesByTag(item, 'time')[0];
+  assert.equal(time.attrs.datetime, '2026-11-29T00:00:00Z');
+  assert.ok(time.text.length > 0);
 });
 
 test('publish creation treats an active batch as the normal next baseline', () => {
@@ -1135,9 +1555,9 @@ function apiSnapshotBody(workspaceId = 'workspace-1') {
   };
 }
 
-function rootLayoutAdapter() {
+function rootLayoutAdapter(workspaceId = 'workspace-1') {
   return fakeMarkerAdapter({
-    'RLA-Workbench.json': markerText('workspace-1'),
+    'RLA-Workbench.json': markerText(workspaceId),
     'Generated/keep': '',
     'Handwritten/keep': '',
     'Assets/keep': '',
@@ -2534,6 +2954,29 @@ test('drift conflicts keep the real API shape and the appended edit', () => {
   assert.ok(excerpt.text.includes('+External P1 fixture edit.'));
 });
 
+test('diff excerpts expose long-line and line-count truncation with full returned text', () => {
+  const longLineDiff = `@@ -0,0 +1 @@\n+${'x'.repeat(1200)}`;
+  const longLineExcerpt = T.diffExcerpt(longLineDiff);
+  assert.equal(longLineExcerpt.truncated, true);
+  assert.ok(longLineExcerpt.text.includes('已截断'));
+
+  const shortLineDiff = Array.from({ length: 80 }, (_, index) => ` context-${index}`).join('\n');
+  assert.ok(shortLineDiff.length < 4000);
+  const excerpt = T.diffExcerpt(shortLineDiff);
+  assert.equal(excerpt.truncated, true);
+  assert.equal(excerpt.totalLines, 80);
+
+  const root = fakeDomElement();
+  T.renderConflictDiff(root, shortLineDiff);
+  const details = domNodesByTag(root, 'details')[0];
+  const summary = domNodesByTag(details, 'summary')[0];
+  assert.equal(summary.text, '查看全部服务返回文本（服务端上限 262,144 字符）');
+  details.open = true;
+  details.dispatch('toggle');
+  const returnedText = domNodesByTag(details, 'pre')[0];
+  assert.equal(returnedText.text, shortLineDiff);
+});
+
 test('rendered drift conflicts expose structured fields and the visible diff', () => {
   const { RlaWorkbenchView } = pluginModule;
   const diffLines = ['--- a/Dashboard.md', '+++ b/Dashboard.md', '@@ -1 +1,2 @@', ' unchanged'];
@@ -2560,15 +3003,196 @@ test('rendered drift conflicts expose structured fields and the visible diff', (
   )));
   assert.ok(texts.some((text) => text.includes('期望 SHA-256')));
   assert.ok(texts.some((text) => text.includes('实际 SHA-256')));
-  assert.ok(texts.some((text) => text === SHA_A));
-  assert.ok(texts.some((text) => text === SHA_B));
+  const hashes = domNodesByClass(root, 'rla-wb-hash-chip').map((chip) => chip.attrs['data-full']);
+  assert.ok(hashes.includes(SHA_A));
+  assert.ok(hashes.includes(SHA_B));
   assert.ok(texts.some((text) => text.includes('legacy conflict text')));
 
   const pres = domNodesByTag(root, 'pre');
   assert.ok(pres.some((pre) => pre.text.includes('+External P1 fixture edit.')));
   const summaries = domNodesByTag(root, 'summary');
   assert.equal(summaries.length, 1);
-  assert.equal(summaries[0].text, '查看完整差异');
+  assert.equal(summaries[0].text, '查看全部服务返回文本（服务端上限 262,144 字符）');
+});
+
+test('snapshot normalization and snapshot/plan views retain and page all 101 conflicts', () => {
+  const longDiff = `+${'x'.repeat(21000)}-TAIL-CONFLICT-EVIDENCE`;
+  const rawConflicts = Array.from({ length: 101 }, (_, index) => ({
+    path: `Generated/conflict-${index + 1}.md`,
+    area: 'generated',
+    kind: 'modified',
+    expected_sha256: SHA_A,
+    observed_sha256: SHA_B,
+    diff: index === 100 ? longDiff : '',
+  }));
+  const snapshotBody = apiSnapshotBody();
+  snapshotBody.conflicts = rawConflicts;
+  const normalized = T.normalizeSnapshotPayload(snapshotBody, 'workspace-1');
+  assert.equal(normalized.conflicts.length, 101);
+  assert.equal(normalized.conflicts[100].path, 'Generated/conflict-101.md');
+  assert.equal(normalized.conflicts[100].diff, longDiff);
+
+  const snapshotView = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  snapshotView.copyText = () => {};
+  const snapshotRoot = fakeDomElement();
+  snapshotView.renderConflicts(snapshotRoot, normalized.conflicts);
+  const bannerText = domTextNodes(snapshotRoot).join(' ');
+  assert.match(bannerText, /101 项只读对账冲突/);
+  const list = domNodesByClass(snapshotRoot, 'rla-wb-conflict-list')[0];
+  assert.equal(list.children.length, 50);
+  const snapshotMore = domNodesByClass(snapshotRoot, 'rla-wb-snapshot-conflict-pagination-button')[0];
+  assert.ok(snapshotMore);
+  snapshotMore.click();
+  snapshotMore.click();
+  assert.equal(list.children.length, 101);
+  assert.match(domTextNodes(list.children[100]).join(' '), /Generated\/conflict-101\.md/);
+  const conflictDiffDetails = domNodesByTag(list.children[100], 'details')[0];
+  assert.ok(conflictDiffDetails);
+  conflictDiffDetails.open = true;
+  conflictDiffDetails.dispatch('toggle');
+  assert.equal(domNodesByTag(conflictDiffDetails, 'pre')[0].text, longDiff);
+
+  const plan = {
+    kind: 'rla_workbench_publish_plan',
+    batch_id: 'batch-2',
+    changes: [],
+    conflicts: rawConflicts,
+    recovery: { target_dir: 'Generated/batch-2' },
+  };
+  assert.equal(T.planConflicts(plan).length, 101);
+  assert.match(T.planSummaryText(plan), /冲突：101 项/);
+  const gated = T.computeTaskControls(makeTask({ status: 'approved', plan }), {
+    online: true,
+    busy: false,
+    screenFresh: true,
+    preview: { planSha: SHA_B, sourceVersion: SHA_A },
+  });
+  assert.equal(gated.run.enabled, false);
+  assert.match(gated.run.reason, /冲突/);
+
+  const planView = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  planView.plugin = makePlugin();
+  planView.copyText = () => {};
+  const planRoot = fakeDomElement();
+  planView.renderPlanCard(planRoot, makeTask({ plan }), null);
+  const tbody = domNodesByTag(planRoot, 'tbody')[0];
+  assert.equal(tbody.children.length, 50);
+  const planMore = domNodesByClass(planRoot, 'rla-wb-plan-conflict-pagination-button')[0];
+  assert.ok(planMore);
+  planMore.click();
+  planMore.click();
+  assert.equal(tbody.children.length, 101);
+  assert.match(domTextNodes(tbody.children[100]).join(' '), /Generated\/conflict-101\.md/);
+});
+
+test('background polling preserves snapshot conflict review only for matching route, workspace, and evidence', async () => {
+  const firstDiff = `+tail-evidence-${'x'.repeat(21000)}`;
+  const revisedDiff = `+revised-tail-evidence-${'y'.repeat(21000)}`;
+  const makeConflicts = (tailPath, tailDiff) => Array.from({ length: 101 }, (_, index) => ({
+    path: index === 100 ? tailPath : `Generated/conflict-${index + 1}.md`,
+    area: 'generated',
+    kind: 'modified',
+    expected_sha256: SHA_A,
+    observed_sha256: SHA_B,
+    diff: index === 100 ? tailDiff : '',
+  }));
+  let conflicts = makeConflicts('Generated/conflict-101.md', firstDiff);
+  let currentSnapshot = apiSnapshotBody();
+  currentSnapshot.conflicts = conflicts;
+  currentSnapshot.snapshot.version = SHA_A;
+
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  plugin.session.workspaceId = 'workspace-1';
+  plugin.getJson = async (requestPath) => {
+    if (requestPath === '/v1/snapshot') return currentSnapshot;
+    if (requestPath === '/v1/tasks') return { tasks: [] };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  const leaf = {};
+  const view = new pluginModule.RlaWorkbenchView(leaf, plugin);
+  plugin.app.workspace.getLeavesOfType = () => [{ view }];
+  view.render();
+
+  const list = () => domNodesByClass(view.contentEl, 'rla-wb-conflict-list')[0];
+  const loadAllConflicts = () => {
+    const more = domNodesByClass(view.contentEl, 'rla-wb-snapshot-conflict-pagination-button')[0];
+    assert.ok(more);
+    while (!more.disabled) more.click();
+  };
+  const openTailDiff = (expectedDiff) => {
+    const tail = list().children[100];
+    assert.ok(tail);
+    const details = domNodesByTag(tail, 'details')[0];
+    assert.ok(details);
+    details.open = true;
+    details.dispatch('toggle');
+    assert.equal(domNodesByTag(details, 'pre')[0].text, expectedDiff);
+    return details;
+  };
+
+  await plugin.poll();
+  assert.equal(plugin.data.envelope.conflicts.length, 101, `${plugin.state}: ${plugin.lastError || 'poll did not refresh conflicts'}`);
+  assert.equal(list().children.length, 50);
+  loadAllConflicts();
+  const expandedTail = openTailDiff(firstDiff);
+  assert.equal(expandedTail.open, true);
+  assert.deepEqual(Object.keys(view.snapshotConflictProgress).sort(), [
+    'displayedConflicts', 'identity', 'openConflictDiffs',
+  ]);
+  assert.deepEqual(Object.keys(view.snapshotConflictProgress.identity).sort(), [
+    'evidenceSha256', 'leaf', 'routeKey', 'workspaceId',
+  ]);
+
+  currentSnapshot = apiSnapshotBody();
+  currentSnapshot.snapshot.version = SHA_C;
+  currentSnapshot.conflicts = conflicts;
+  await plugin.poll();
+  assert.equal(plugin.data.envelope.snapshot.version, SHA_C, 'poll renders the newest snapshot');
+  assert.equal(list().children.length, 101);
+  const preservedTail = list().children[100];
+  const preservedDetails = domNodesByTag(preservedTail, 'details')[0];
+  assert.equal(preservedDetails.open, true);
+  assert.equal(domNodesByTag(preservedDetails, 'pre')[0].text, firstDiff);
+
+  conflicts = makeConflicts('Generated/conflict-101-revised.md', revisedDiff);
+  currentSnapshot = apiSnapshotBody();
+  currentSnapshot.snapshot.version = SHA_B;
+  currentSnapshot.conflicts = conflicts;
+  await plugin.poll();
+  assert.equal(list().children.length, 50, 'changed evidence resets the page on the same route');
+  assert.equal(view.snapshotConflictProgress.displayedConflicts, 50);
+  loadAllConflicts();
+  assert.match(domTextNodes(list().children[100]).join(' '), /conflict-101-revised\.md/);
+  const revisedTailDetails = domNodesByTag(list().children[100], 'details')[0];
+  assert.equal(!!revisedTailDetails.open, false);
+  revisedTailDetails.open = true;
+  revisedTailDetails.dispatch('toggle');
+  assert.equal(domNodesByTag(revisedTailDetails, 'pre')[0].text, revisedDiff);
+
+  view.routes = [{ name: 'tasks' }];
+  await plugin.poll();
+  assert.equal(view.snapshotConflictProgress.identity.routeKey, 'tasks');
+  assert.equal(list().children.length, 50, 'switching the visible route resets snapshot review progress');
+  loadAllConflicts();
+  const taskCenterTail = list().children[100];
+  const taskCenterDetails = domNodesByTag(taskCenterTail, 'details')[0];
+  taskCenterDetails.open = true;
+  taskCenterDetails.dispatch('toggle');
+  assert.equal(domNodesByTag(taskCenterDetails, 'pre')[0].text, revisedDiff);
+
+  await plugin.poll();
+  assert.equal(list().children.length, 101, 'the task center also preserves pages across background broadcasts');
+  assert.equal(domNodesByTag(list().children[100], 'details')[0].open, true);
+
+  plugin.session.workspaceId = 'workspace-2';
+  plugin.app.vault.adapter = rootLayoutAdapter('workspace-2');
+  currentSnapshot = apiSnapshotBody('workspace-2');
+  currentSnapshot.conflicts = conflicts;
+  await plugin.poll();
+  assert.equal(plugin.data.envelope.workspaceId, 'workspace-2');
+  assert.equal(view.snapshotConflictProgress.identity.workspaceId, 'workspace-2');
+  assert.equal(list().children.length, 50, 'changing workspaces resets snapshot review progress');
 });
 
 test('task-detail diff rendering keeps short diffs fully visible', () => {
@@ -2579,6 +3203,210 @@ test('task-detail diff rendering keeps short diffs fully visible', () => {
   assert.equal(pres.length, 1);
   assert.ok(pres[0].text.includes('+external'));
   assert.equal(domNodesByTag(root, 'summary').length, 0);
+});
+
+test('file diff expansion reads the full returned text above the former 8000-character limit', () => {
+  const filePath = 'Generated/batch-2/large.md';
+  const diff = [
+    '--- /dev/null',
+    `+++ ${filePath}`,
+    '@@ -0,0 +1 @@',
+    `+${'x'.repeat(10000)}`,
+  ].join('\n');
+  assert.ok(diff.length > 8000);
+  const task = makeTask({
+    plan: {
+      kind: 'rla_workbench_publish_plan',
+      batch_id: 'batch-2',
+      changes: [{
+        path: filePath,
+        before_path: null,
+        after_sha256: SHA_A,
+        diff,
+      }],
+      conflicts: [],
+      recovery: { target_dir: 'Generated/batch-2' },
+    },
+  });
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = makePlugin();
+  const root = fakeDomElement();
+
+  view.renderPlanCard(root, task, null);
+  const details = domNodesByClass(root, 'rla-wb-file-diff-details')[0];
+  assert.ok(details);
+  assert.equal(domNodesByClass(root, 'rla-wb-diff-line').length, 0, 'collapsed file diffs do not eagerly create line nodes');
+  details.open = true;
+  details.dispatch('toggle');
+
+  const full = domNodesByClass(details, 'rla-wb-full-diff')[0];
+  assert.ok(full);
+  full.open = true;
+  full.dispatch('toggle');
+  const fullText = domNodesByTag(full, 'pre')[0];
+  assert.equal(fullText.text, diff);
+  assert.equal(fullText.text.length, diff.length);
+});
+
+test('all plan files remain accessible in pages above 200 while 28-file plans stay unpaged', () => {
+  const makePlanTask = (count) => makeTask({
+    plan: {
+      kind: 'rla_workbench_publish_plan',
+      batch_id: 'batch-2',
+      changes: Array.from({ length: count }, (_, index) => ({
+        path: `Generated/batch-2/file-${index + 1}.md`,
+        before_sha256: SHA_A,
+        after_sha256: SHA_B,
+      })),
+      conflicts: [],
+      recovery: { target_dir: 'Generated/batch-2' },
+    },
+  });
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = makePlugin();
+
+  const largeRoot = fakeDomElement();
+  const largeTask = makePlanTask(205);
+  assert.equal(T.extractPlanFiles(largeTask.plan).length, 205);
+  view.renderPlanCard(largeRoot, largeTask, null);
+  assert.equal(domNodesByClass(largeRoot, 'rla-wb-diff-card').length, 50);
+  const more = domNodesByClass(largeRoot, 'rla-wb-file-pagination-button')[0];
+  assert.ok(more);
+  while (!more.disabled) more.click();
+  assert.equal(domNodesByClass(largeRoot, 'rla-wb-diff-card').length, 205);
+  assert.match(more.text, /已显示全部 205 项/);
+  assert.ok(domTextNodes(largeRoot).includes('Generated/batch-2/file-205.md'));
+
+  const standardRoot = fakeDomElement();
+  view.renderPlanCard(standardRoot, makePlanTask(28), null);
+  assert.equal(domNodesByClass(standardRoot, 'rla-wb-diff-card').length, 28);
+  assert.equal(domNodesByClass(standardRoot, 'rla-wb-file-pagination-button').length, 0);
+});
+
+test('poll redraw preserves same-plan file pages and expansions, then resets for a new plan', async () => {
+  const longDiff = [
+    '--- /dev/null',
+    '+++ Generated/batch-2/file-1.md',
+    '@@ -0,0 +1,80 @@',
+    ...Array.from({ length: 80 }, (_, index) => `+line-${index} ${'x'.repeat(80)}`),
+  ].join('\n');
+  const buildTask = (planSha256, status = 'awaiting_approval', attemptId = 'attempt-1') => makeTask({
+    status,
+    attemptId,
+    planSha256,
+    plan: {
+      kind: 'rla_workbench_publish_plan',
+      batch_id: planSha256 === SHA_C ? 'batch-3' : 'batch-2',
+      changes: Array.from({ length: 75 }, (_, index) => {
+        const path = `Generated/batch-2/file-${index + 1}.md`;
+        return {
+          path,
+          before_path: null,
+          after_sha256: SHA_A,
+          diff: index === 0 ? longDiff : null,
+        };
+      }),
+      conflicts: [],
+      evidence: { source: 'synthetic fixture' },
+      recovery: {
+        target_dir: 'Generated/batch-2',
+        rollback: { instruction: 'restore the preserved synthetic batch' },
+      },
+    },
+  });
+
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  plugin.session.workspaceId = 'workspace-1';
+  let currentTask = buildTask(SHA_B);
+  plugin.data.tasks = [currentTask];
+  plugin.getJson = async (path) => {
+    if (path === '/v1/snapshot') return apiSnapshotBody();
+    if (path === '/v1/tasks') return { tasks: [rawTaskResponse(currentTask)] };
+    throw new Error(`Unexpected path ${path}`);
+  };
+
+  const leaf = {};
+  const view = new pluginModule.RlaWorkbenchView(leaf, plugin);
+  const leaves = [{ view }];
+  plugin.app.workspace.getLeavesOfType = () => leaves;
+  view.routes = [{ name: 'task', taskId: currentTask.id }];
+  view.render();
+
+  const more = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
+  assert.ok(more);
+  more.click();
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 75);
+  const firstDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
+  firstDiff.open = true;
+  firstDiff.dispatch('toggle');
+  const fullDiff = domNodesByClass(firstDiff, 'rla-wb-full-diff')[0];
+  assert.ok(fullDiff);
+  fullDiff.open = true;
+  fullDiff.dispatch('toggle');
+  const rawPlan = domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0];
+  rawPlan.open = true;
+  const recoveryDetails = domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'recovery-rollback');
+  const evidenceDetails = domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'section:证据');
+  assert.ok(recoveryDetails);
+  assert.ok(evidenceDetails);
+  recoveryDetails.open = true;
+  evidenceDetails.open = true;
+
+  currentTask = buildTask(SHA_B, 'approved');
+  await plugin.poll();
+  assert.equal(plugin.taskById('task-1').status, 'approved');
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 75);
+  const restoredDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
+  assert.equal(restoredDiff.open, true);
+  const restoredFull = domNodesByClass(restoredDiff, 'rla-wb-full-diff')[0];
+  assert.equal(restoredFull.open, true);
+  assert.equal(domNodesByTag(restoredFull, 'pre')[0].text, longDiff);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, true);
+  assert.equal(domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'recovery-rollback').open, true);
+  assert.equal(domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'section:证据').open, true);
+  assert.ok(domTextNodes(view.contentEl).includes('已批准（未执行）'));
+
+  currentTask = buildTask(SHA_C, 'awaiting_approval');
+  await plugin.poll();
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 50);
+  const resetDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
+  assert.equal(!!resetDiff.open, false);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-full-diff').length, 0);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, false);
+  assert.equal(domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'recovery-rollback').open, false);
+  assert.equal(domNodesByTag(view.contentEl, 'details')
+    .find((details) => details.attrs['data-review-plan-detail'] === 'section:证据').open, false);
+
+  const planChangedMore = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
+  planChangedMore.click();
+  const expandedAfterPlanChange = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
+  expandedAfterPlanChange.open = true;
+  expandedAfterPlanChange.dispatch('toggle');
+  domNodesByClass(expandedAfterPlanChange, 'rla-wb-full-diff')[0].open = true;
+  domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open = true;
+
+  plugin.session.workspaceId = 'workspace-2';
+  plugin.data.envelope.workspaceId = 'workspace-2';
+  currentTask = buildTask(SHA_C, 'approved');
+  plugin.data.tasks = [currentTask];
+  plugin.broadcast();
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 50);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, false);
+
+  const workspaceMore = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
+  workspaceMore.click();
+  domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open = true;
+  currentTask = buildTask(SHA_C, 'approved', 'attempt-2');
+  plugin.data.tasks = [currentTask];
+  plugin.broadcast();
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 50);
+  assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, false);
 });
 
 test('task responses accept the frozen handoff envelope around task_body', () => {
@@ -2761,32 +3589,37 @@ test('offline Geist font bytes, OFL notice, and 4px spacing grid are intact', ()
       assert.equal(pixels % 4, 0, `${property}: ${value}`);
     }
   }
-  assert.doesNotMatch(css, /font-size:\s*(?:[0-9]|1[0-3])px/);
+  for (const size of [12, 13, 14, 16, 20, 28]) {
+    assert.match(css, new RegExp(`font-size:\\s*${size}px`), `${size}px type scale`);
+  }
   assert.match(css, /\.rla-wb-view \.is-hidden/);
   assert.match(css, /\.rla-wb-modal-shell \.is-hidden/);
   assert.doesNotMatch(css, /^\.is-hidden\s*\{/m);
-  assert.match(css, /box-shadow:\s*none;/);
-  assert.doesNotMatch(css, /box-shadow\s*:\s*(?!\s*none\b)[^;]+;|(?:linear|radial)-gradient|border-left|border-style:\s*dashed/i);
-  for (const selector of ['.rla-wb-stat', '.rla-wb-category', '.rla-wb-event', '.rla-wb-result-form']) {
-    const block = css.match(new RegExp(`${selector.replace('.', '\\.')}\\s*\\{([^}]+)\\}`));
-    assert.ok(block, selector);
-    assert.doesNotMatch(block[1], /background|border-radius|box-shadow/i, selector);
-  }
+  assert.match(css, /box-shadow:\s*none(?:\s*!important)?;/);
+  assert.doesNotMatch(css, /(?:linear|radial)-gradient|border-style:\s*dashed/i);
+  assert.match(css, /\.rla-wb-category-button\s*\{[^}]*border-left: 4px solid/s);
+  assert.match(css, /\.rla-wb-stat-progress\s*\{/);
   const iconBox = css.match(/\.rla-wb-icon-box\s*\{([^}]+)\}/);
   assert.ok(iconBox);
   assert.match(iconBox[1], /width:\s*24px/);
   assert.match(iconBox[1], /height:\s*24px/);
 });
 
-test('dark host surfaces and controls receive explicit light styles', () => {
+test('host theme tokens and scoped button overrides keep the interface readable', () => {
   const css = fs.readFileSync(path.join(PLUGIN_DIR, 'styles.css'), 'utf8');
   assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view/);
-  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view \.rla-wb-main[\s\S]*?background: #FFFFFF;[\s\S]*?background-color: #FFFFFF;/);
-  assert.match(css, /\.theme-dark \.modal\.rla-wb-modal-shell[\s\S]*?border: 1px solid #D2D2D7;[\s\S]*?border-radius: 32px;[\s\S]*?box-shadow: none;[\s\S]*?padding: 24px;/);
-  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-button\.rla-wb-nav-button/);
-  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-category-button/);
-  assert.match(css, /\.workspace-leaf-content \.rla-wb-view button\.rla-wb-menu-item/);
-  assert.match(css, /\.workspace-leaf-content \.rla-wb-view input\.rla-wb-input\[type\]/);
+  assert.match(css, /--rla-bg:\s*var\(--background-primary/);
+  assert.match(css, /--rla-muted:\s*var\(--text-normal/);
+  assert.match(css, /color-mix\(in srgb/);
+  assert.doesNotMatch(css, /--color-[\w-]+-rgb/);
+  assert.doesNotMatch(css, /\.theme-dark\s/);
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view \.rla-wb-title-cell button\.rla-wb-title-button[\s\S]*?white-space: normal !important/);
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view \.rla-wb-nav button\.rla-wb-nav-button[\s\S]*?background: transparent !important[\s\S]*?box-shadow: none !important/);
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view \.rla-wb-category button\.rla-wb-category-button[\s\S]*?border-left: 4px solid/);
+  assert.match(css, /@container rla-view \(max-width: 480px\)/);
+  assert.doesNotMatch(css, /@container rla-content \(max-width: (?:480|340)px\)/);
+  assert.match(css, /\.rla-wb-task-actions-card\s*\{[^}]*position: static/s);
+  assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /\.rla-wb-menu-layer\s*\{[\s\S]*?position: absolute;[\s\S]*?top: 0;[\s\S]*?right: 0;[\s\S]*?bottom: 0;[\s\S]*?left: 0;/);
 });
 
@@ -2797,7 +3630,8 @@ test('Reicon outline SVGs use native strokes and the required transparent contai
   assert.match(source, /vector-effect/);
   assert.match(source, /createSvg\('svg'/);
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
-  assert.doesNotMatch(source, /https?:\/\//);
+  assert.doesNotMatch(source, /https?:\/\/(?!doi\.org\/)/);
+  assert.match(source, /https:\/\/doi\.org\//);
 
   const host = fakeDomElement();
   const box = T.createIcon(host, 'Book6');
@@ -3267,16 +4101,29 @@ test('menu positioning stacks at a 432px leaf and bounds tall panels to a short 
 
 test('narrow-leaf styles query the outer view and keep dashboard text wrap-ready', () => {
   const css = fs.readFileSync(path.join(PLUGIN_DIR, 'styles.css'), 'utf8');
-  const outerQuery = css.match(/@container rla-view \(max-width: 760px\)\s*\{([^}]*)\}/);
+  const outerQuery = css.match(/@container rla-view \(max-width: 760px\)([\s\S]*?)@container rla-content/);
   assert.ok(outerQuery);
-  assert.match(outerQuery[1], /\.rla-wb-main\s*\{/);
+  assert.match(outerQuery[0], /\.rla-wb-main\s*\{/);
 
   const contentQuery = css.match(/@container rla-content \(max-width: 760px\)\s*\{([^}]*)\}/);
   assert.ok(contentQuery);
   assert.doesNotMatch(contentQuery[1], /\.rla-wb-main\s*\{/);
-  assert.match(css, /@container rla-content \(max-width: 480px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /@container rla-content \(max-width: 340px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
-  assert.match(css, /\.rla-wb-stat-label,\s*\.rla-wb-stat-hint\s*\{\s*overflow-wrap:\s*anywhere;/);
+  assert.match(css, /@container rla-view \(max-width: 480px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@container rla-view \(max-width: 340px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /@container rla-view \(max-width: 480px\)[\s\S]*?\.rla-wb-table-wrap\s*\{\s*overflow: visible;/);
+  assert.match(css, /\.rla-wb-table tbody td:first-child\s*\{[^}]*grid-column: 1 \/ -1;/s);
+  assert.match(css, /\.rla-wb-table tbody td:first-child::before\s*\{[^}]*display: none;/s);
+  assert.match(css, /\.rla-wb-table tbody td\s*\{[^}]*width: auto;[^}]*max-width: 100%;/s);
+  assert.match(css, /\.rla-wb-table tbody td > \.rla-wb-badge\s*\{\s*justify-self: start;/);
+  assert.match(css, /\.rla-wb-title-cell \.rla-wb-title-button\s*\{[^}]*width: 100%;[^}]*white-space: normal;/s);
+  assert.match(css, /\.rla-wb-paper-table th:nth-child\(1\)\s*\{\s*width: 32%;/);
+  assert.doesNotMatch(css, /\.rla-wb-paper-table td:nth-child\(\d\)\s*\{[^}]*width:/s);
+  assert.match(css, /\.rla-wb-reading-control\s*\{[^}]*justify-content: flex-end;/s);
+  assert.match(css, /\.rla-wb-reading-control\s*\{[^}]*justify-content: flex-start;/s);
+  assert.match(css, /\.workspace-leaf-content \.view-content\.rla-wb-view,\s*\.view-content\.rla-wb-view\s*\{[^}]*overflow: hidden !important;[^}]*padding: 0 !important;/s);
+  assert.match(css, /\.rla-wb-notice-wrap\s*\{\s*min-width: 0;\s*padding: 12px 20px 0;/);
+  assert.match(css, /\.rla-wb-notice-wrap\s*\{\s*padding-right: 16px;\s*padding-left: 16px;/);
+  assert.match(css, /\.rla-wb-meta,[\s\S]*?\.rla-wb-stat-label,[\s\S]*?\.rla-wb-stat-hint,[\s\S]*?\.rla-wb-diff-before-path\s*\{[^}]*overflow-wrap:\s*anywhere;/);
 });
 
 test('secondary controls wait for intent while offline recovery stays visible', async () => {
@@ -3310,8 +4157,13 @@ test('secondary controls wait for intent while offline recovery stays visible', 
   await offlineView.onClose();
 });
 
-test('paper task count, type, and status remain visible outside intent actions', async () => {
-  const paper = makePaper({ title: '独立保留的页首标题', year: '2025', type: 'journalArticle' });
+test('paper head, DOI, reading control, and files stay distinct and visible', async () => {
+  const paper = makePaper({
+    title: '独立保留的页首标题',
+    year: '2025',
+    type: 'journalArticle',
+    doi: '10.1234/example',
+  });
   const snapshot = makeSnapshot({ papers: [paper], counts: { papers: 1, notes: 1, attachments: 1 } });
   const task = makeTask({ kind: 'paper_audit', paperId: 'p1', status: 'needs_review' });
   const plugin = makePlugin({
@@ -3334,16 +4186,34 @@ test('paper task count, type, and status remain visible outside intent actions',
   const heading = domNodesByTag(view.contentEl, 'h2').find((node) => node.text === paper.title);
   assert.ok(heading);
   assert.equal(domTextNodes(view.contentEl).filter((value) => value === paper.title).length, 1);
-  const pageHeading = heading.parent;
-  const headingChips = pageHeading.children.find((node) => node.classes.includes('rla-wb-chips'));
-  assert.ok(headingChips);
-  assert.equal(domTextNodes(headingChips).includes('2025'), false);
-  assert.equal(domTextNodes(headingChips).includes('journalArticle'), false);
+  assert.equal(heading.parent.classList.contains('rla-wb-paper-heading'), true);
+  const paperHead = domNodesByClass(view.contentEl, 'rla-wb-paper-head-card')[0];
+  assert.ok(paperHead);
+  assert.ok(domTextNodes(paperHead).includes('2025'));
+  assert.ok(domTextNodes(paperHead).some((value) => value.includes('RLA 合成作者')));
+  const doiLink = domNodesByClass(view.contentEl, 'rla-wb-paper-doi')[0];
+  assert.ok(doiLink);
+  assert.equal(doiLink.attrs.href, 'https://doi.org/10.1234/example');
+  assert.equal(doiLink.attrs.rel, 'noopener noreferrer');
+  const segments = domNodesByClass(view.contentEl, 'rla-wb-reading-segments')[0];
+  assert.ok(segments);
+  assert.equal(domTextNodes(segments).filter((value) => value === '未确认').length, 1);
+  assert.equal(domNodesByClass(paperHead, 'rla-wb-badge').some((badge) => badge.text === '未确认'), false);
+
+  const paperSections = domNodesByTag(view.contentEl, 'h3').map((node) => node.text);
+  assert.ok(paperSections.indexOf('附件') < paperSections.indexOf('手写笔记'));
+  assert.ok(paperSections.indexOf('手写笔记') < paperSections.indexOf('Agent 任务'));
+  assert.ok(paperSections.indexOf('Agent 任务') < paperSections.indexOf('书目信息'));
+  const fileRows = domNodesByClass(view.contentEl, 'rla-wb-file-row');
+  assert.equal(fileRows.length, 2);
+  assert.ok(domTextNodes(fileRows[0]).includes('Assets/p1.pdf'));
+  assert.ok(domTextNodes(fileRows[1]).includes('Handwritten/p1.md'));
   const bibliography = domNodesByTag(view.contentEl, 'h3').find((node) => node.text === '书目信息');
   assert.ok(bibliography);
   const bibliographyBody = bibliography.parent.parent.children.find((node) => node.classes.includes('rla-wb-card-body'));
   assert.ok(bibliographyBody);
   assert.equal(domNodesByClass(bibliographyBody, 'rla-wb-kv-label').some((node) => node.text === '标题'), false);
+  assert.equal(domNodesByClass(bibliographyBody, 'rla-wb-kv-label').some((node) => ['作者', '年份', 'DOI', '分类'].includes(node.text)), false);
   const detailSummary = domNodesByClass(view.contentEl, 'rla-wb-task-summary')
     .find((node) => node.text.startsWith('论文审计'));
   assert.ok(detailSummary);

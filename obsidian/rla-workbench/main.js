@@ -100,7 +100,7 @@ const PENDING_ACTION_LABELS = Object.freeze({
 });
 const DIFF_EXCERPT_MAX_LINES = 60;
 const DIFF_EXCERPT_MAX_CHARS = 4000;
-const DIFF_FULL_MAX_CHARS = 8000;
+const PLAN_FILES_PAGE_SIZE = 50;
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -543,6 +543,21 @@ function formatTimestamp(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function formatRelativeTime(value, now = Date.now()) {
+  if (typeof value !== 'string' || !value) return '时间未提供';
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return boundedText(value, 80);
+  const elapsedSeconds = Math.max(0, Math.floor((now - timestamp) / 1000));
+  if (elapsedSeconds < 60) return '刚刚';
+  const minutes = Math.floor(elapsedSeconds / 60);
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 14) return `${days} 天前`;
+  return formatTimestamp(value).slice(0, 10);
+}
+
 function formatByteCount(value) {
   if (!Number.isInteger(value) || value < 0) return '未知';
   if (value < 1024) return `${value} B`;
@@ -577,6 +592,58 @@ function sanitizeJson(value, depth = 0, seen = new WeakSet()) {
   return out;
 }
 
+function sanitizePlanJson(value) {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : String(value);
+  if (typeof value !== 'object') return String(value);
+
+  const seen = new WeakMap();
+  const root = Array.isArray(value) ? [] : Object.create(null);
+  seen.set(value, root);
+  const pending = [{ source: value, target: root }];
+  const assign = (source, key, target) => {
+    if (source === null || typeof source === 'boolean' || typeof source === 'string') {
+      target[key] = source;
+      return;
+    }
+    if (typeof source === 'number') {
+      target[key] = Number.isFinite(source) ? source : String(source);
+      return;
+    }
+    if (typeof source !== 'object') {
+      target[key] = String(source);
+      return;
+    }
+    if (seen.has(source)) {
+      target[key] = '[循环引用]';
+      return;
+    }
+    const child = Array.isArray(source) ? [] : Object.create(null);
+    seen.set(source, child);
+    target[key] = child;
+    pending.push({ source, target: child });
+  };
+
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (Array.isArray(current.source)) {
+      for (let index = 0; index < current.source.length; index += 1) {
+        assign(current.source[index], index, current.target);
+      }
+      continue;
+    }
+    for (const key of Object.keys(current.source)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      if (/token|password|secret|authorization|credential|api[_-]?key/i.test(key)) {
+        current.target[key] = '[已隐藏]';
+      } else {
+        assign(current.source[key], key, current.target);
+      }
+    }
+  }
+  return root;
+}
+
 function formatJson(value) {
   if (value === undefined) return '未提供';
   try {
@@ -585,6 +652,33 @@ function formatJson(value) {
     return boundedText(text, 20000);
   } catch (error) {
     return boundedText(String(value), 2000);
+  }
+}
+
+function formatPlanJson(value) {
+  try {
+    const sanitized = sanitizePlanJson(value);
+    let text = JSON.stringify(sanitized, null, 2);
+    if (text === undefined) text = 'null';
+    let bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > MAX_RESPONSE_BYTES) {
+      text = JSON.stringify(sanitized);
+      bytes = Buffer.byteLength(text, 'utf8');
+    }
+    if (bytes > MAX_RESPONSE_BYTES) {
+      return {
+        complete: false,
+        bytes,
+        text: '计划数据超过现有本机响应查看上限；为避免展示不完整 JSON，未显示截断内容。',
+      };
+    }
+    return { complete: true, bytes, text };
+  } catch (error) {
+    return {
+      complete: false,
+      bytes: 0,
+      text: '无法将计划数据序列化为完整 JSON。',
+    };
   }
 }
 
@@ -1361,6 +1455,9 @@ function conflictRecord(item) {
       text: boundedText(formatJson(item), 2000),
     };
   }
+  const diff = hasOwn(item, 'diff') && typeof item.diff === 'string'
+    ? item.diff
+    : boundedText(firstStringValue(item, ['detail', 'message']), 20000);
   return {
     structured: true,
     path: firstStringValue(item, ['path', 'target', 'file']),
@@ -1368,14 +1465,32 @@ function conflictRecord(item) {
     kind: firstStringValue(item, ['kind', 'type', 'reason']) || '未提供',
     expected: firstStringValue(item, ['expected_sha256', 'expected', 'before_sha256']),
     observed: firstStringValue(item, ['observed_sha256', 'observed', 'actual_sha256']),
-    diff: boundedText(firstStringValue(item, ['diff', 'detail', 'message']), 20000),
+    diff,
     text: '',
   };
 }
 
 function normalizeConflicts(raw) {
   if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 100).map(conflictRecord);
+  return raw.map(conflictRecord);
+}
+
+function snapshotConflictEvidenceSha256(conflicts) {
+  const digest = crypto.createHash('sha256');
+  for (const conflict of conflicts) {
+    digest.update(JSON.stringify([
+      conflict && conflict.structured,
+      conflict && conflict.path,
+      conflict && conflict.area,
+      conflict && conflict.kind,
+      conflict && conflict.expected,
+      conflict && conflict.observed,
+      conflict && conflict.diff,
+      conflict && conflict.text,
+    ]));
+    digest.update('\n');
+  }
+  return digest.digest('hex');
 }
 
 function isDiffHeaderLine(line) {
@@ -1422,7 +1537,9 @@ function diffExcerpt(diff, options = {}) {
     if (previous >= 0 && index > previous + 1) {
       rendered.push(`…（省略 ${index - previous - 1} 行）…`);
     }
-    rendered.push(boundedText(lines[index], 1000));
+    const renderedLine = boundedText(lines[index], 1000);
+    if (lines[index].length > 1000) truncated = true;
+    rendered.push(renderedLine);
     previous = index;
   }
   let excerpt = rendered.join('\n');
@@ -1538,7 +1655,7 @@ function normalizeTask(raw) {
     attemptId: asString(raw.attempt_id),
     inputSha256: asString(raw.input_sha256),
     planSha256: asString(raw.plan_sha256),
-    plan: raw.plan == null ? null : sanitizeJson(raw.plan),
+    plan: raw.plan == null ? null : sanitizePlanJson(raw.plan),
     approval: raw.approval == null ? null : sanitizeJson(raw.approval),
     events: normalizeEvents(raw.events),
     effects,
@@ -1701,7 +1818,7 @@ function planSections(plan) {
     const found = pickFirstAlias(plan, definition.aliases);
     if (!found) continue;
     used.add(found.key);
-    sections.push({ label: definition.label, value: formatTextValue(found.value) });
+    sections.push({ label: definition.label, value: formatTextValue(found.value), rawValue: found.value });
   }
   const rest = Object.create(null);
   for (const key of Object.keys(plan)) {
@@ -1710,7 +1827,7 @@ function planSections(plan) {
     rest[key] = plan[key];
   }
   if (Object.keys(rest).length > 0) {
-    sections.push({ label: '其他计划字段', value: formatJson(rest) });
+    sections.push({ label: '其他计划字段', value: formatJson(rest), rawValue: rest });
   }
   return sections;
 }
@@ -1726,21 +1843,143 @@ function extractPlanFiles(plan) {
   if (!isPlainObject(plan)) return [];
   let files = plan.files;
   if (!Array.isArray(files) && Array.isArray(plan.changes)) {
-    const candidate = plan.changes;
-    if (candidate.every((item) => isPlainObject(item) && (item.path || item.name || item.target))) {
+    const candidate = plan.changes.filter((item) => isPlainObject(item) && (item.path || item.name || item.target));
+    if (candidate.length > 0) {
       files = candidate;
     }
   }
   if (!Array.isArray(files)) return [];
   return files
-    .slice(0, 200)
     .filter((item) => isPlainObject(item))
     .map((item, index) => ({
       path: firstStringValue(item, ['path', 'name', 'target', 'file']) || `（第 ${index + 1} 项）`,
       action: firstStringValue(item, ['action', 'change', 'kind', 'type', 'status']),
-      before: firstStringValue(item, ['before_sha256', 'existing_sha256', 'baseline_sha256', 'old_sha256', 'before']),
-      after: firstStringValue(item, ['after_sha256', 'new_sha256', 'proposed_sha256', 'sha256', 'after']),
+      before: firstStringValue(item, ['before_sha256', 'existing_sha256', 'baseline_sha256', 'old_sha256']),
+      after: firstStringValue(item, ['after_sha256', 'new_sha256', 'proposed_sha256', 'sha256']),
+      beforePathPresent: hasOwn(item, 'before_path'),
+      beforePath: typeof item.before_path === 'string' && item.before_path ? item.before_path : null,
+      beforeContent: typeof item.before === 'string' ? item.before : null,
+      afterContent: typeof item.after === 'string' ? item.after : null,
+      diff: typeof item.diff === 'string' ? item.diff : null,
     }));
+}
+
+function parseUnifiedDiff(diff) {
+  if (typeof diff !== 'string' || !diff.trim()) return { ok: false, reason: '未提供文本差异。' };
+  const lines = diff.split(/\r?\n/);
+  let fromPath = null;
+  let toPath = null;
+  let sawHunk = false;
+  let additions = 0;
+  let deletions = 0;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+  let inHunk = false;
+  const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/;
+
+  for (const line of lines) {
+    const hunk = hunkHeader.exec(line);
+    if (hunk) {
+      if (inHunk && (oldRemaining !== 0 || newRemaining !== 0)) {
+        return { ok: false, reason: '差异 hunk 长度与内容不一致。' };
+      }
+      sawHunk = true;
+      inHunk = true;
+      oldRemaining = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      newRemaining = hunk[4] === undefined ? 1 : Number(hunk[4]);
+      continue;
+    }
+
+    if (!inHunk) {
+      if (line.startsWith('--- ')) {
+        fromPath = line.slice(4).replace(/\t.*$/, '');
+        continue;
+      }
+      if (line.startsWith('+++ ')) {
+        toPath = line.slice(4).replace(/\t.*$/, '');
+        continue;
+      }
+      if (!line || line.startsWith('diff --git ') || line.startsWith('index ')
+          || line.startsWith('new file mode ') || line.startsWith('deleted file mode ')) continue;
+      return { ok: false, reason: '差异包含无法识别的 hunk 前内容。' };
+    }
+
+    if (line.startsWith('\\ No newline at end of file')) continue;
+    if (line.startsWith(' ')) {
+      oldRemaining -= 1;
+      newRemaining -= 1;
+    } else if (line.startsWith('+')) {
+      newRemaining -= 1;
+      additions += 1;
+    } else if (line.startsWith('-')) {
+      oldRemaining -= 1;
+      deletions += 1;
+    } else {
+      return { ok: false, reason: '差异 hunk 中包含无效行。' };
+    }
+    if (oldRemaining < 0 || newRemaining < 0) {
+      return { ok: false, reason: '差异 hunk 实际行数超过声明长度。' };
+    }
+    if (oldRemaining === 0 && newRemaining === 0) inHunk = false;
+  }
+
+  if (!sawHunk) return { ok: false, reason: '差异未包含可核验的 unified diff hunk。' };
+  if (inHunk || oldRemaining !== 0 || newRemaining !== 0) {
+    return { ok: false, reason: '差异 hunk 不完整。' };
+  }
+  return { ok: true, additions, deletions, fromPath, toPath };
+}
+
+function planDiffConfidence(file) {
+  if (file && file.diff === '') {
+    const validPath = file.beforePathPresent && typeof file.beforePath === 'string' && !!file.beforePath;
+    const beforeDigestMatches = typeof file.beforeContent === 'string'
+      && isSha256(file.before)
+      && crypto.createHash('sha256').update(file.beforeContent, 'utf8').digest('hex') === file.before.toLowerCase();
+    const afterDigestMatches = typeof file.afterContent === 'string'
+      && isSha256(file.after)
+      && crypto.createHash('sha256').update(file.afterContent, 'utf8').digest('hex') === file.after.toLowerCase();
+    if (validPath && beforeDigestMatches && afterDigestMatches && shaEqual(file.before, file.after)) {
+      return {
+        ok: true,
+        unchanged: true,
+        reason: '',
+        diff: { additions: 0, deletions: 0 },
+      };
+    }
+    return {
+      ok: false,
+      unchanged: false,
+      reason: '服务返回空差异，但前后路径、摘要或内容证据不足，无法确认内容相同。',
+      diff: null,
+    };
+  }
+
+  const parsed = parseUnifiedDiff(file.diff);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason, diff: parsed };
+
+  if (file.beforePathPresent && file.beforePath === null) {
+    if (parsed.fromPath === '/dev/null' && parsed.toPath === file.path) {
+      return { ok: true, reason: '', diff: parsed, isNewFile: true };
+    }
+    return { ok: false, reason: '新建文件缺少与目标路径匹配的 /dev/null 差异头。', diff: parsed };
+  }
+
+  if (file.beforePath) {
+    const oldEvidenceMatches = typeof file.beforeContent === 'string'
+      && isSha256(file.before)
+      && crypto.createHash('sha256').update(file.beforeContent, 'utf8').digest('hex') === file.before.toLowerCase();
+    if (!oldEvidenceMatches) {
+      return {
+        ok: false,
+        reason: '旧文件内容或摘要缺失/不匹配；服务可能以空文本生成差异，无法可靠计算行数。',
+        diff: parsed,
+      };
+    }
+    return { ok: true, reason: '', diff: parsed, isNewFile: false };
+  }
+
+  return { ok: false, reason: '计划未提供可核验的变更前路径。', diff: parsed };
 }
 
 function planSourceVersionValue(plan) {
@@ -1765,27 +2004,76 @@ function planSourceVersion(plan, envelope) {
 function planConflicts(plan) {
   if (!isPlainObject(plan) || !Array.isArray(plan.conflicts)) return [];
   return plan.conflicts
-    .slice(0, 100)
     .filter((item) => isPlainObject(item))
     .map(conflictRecord);
 }
 
-function planSummaryText(plan, limit = 4) {
-  const lines = [];
-  const conflicts = planConflicts(plan);
-  if (conflicts.length > 0) {
-    lines.push(`冲突：${conflicts.length} 项（服务不会执行该计划）`);
+function planSummaryText(plan) {
+  if (plan === null || plan === undefined) return '计划内容未提供。';
+  if (isPlainObject(plan) && plan.kind === 'paper_audit') {
+    const paperId = typeof plan.paper_id === 'string' && plan.paper_id
+      ? plan.paper_id
+      : '未提供';
+    const artifactPath = typeof plan.artifact_path === 'string' && plan.artifact_path
+      ? plan.artifact_path
+      : '未提供';
+    const lines = [
+      `论文：${paperId}`,
+      `预留产物路径：${artifactPath}`,
+    ];
+    if (!hasOwn(plan, 'executor')) {
+      lines.push('结果模式：人工回传');
+    } else if (plan.executor === 'synthetic-stdio-v1') {
+      lines.push('执行模式：固定 synthetic-stdio-v1');
+    } else {
+      lines.push('执行模式：未识别');
+    }
+    return lines.join('\n');
+  }
+  if (isPlainObject(plan) && plan.kind === 'rla_workbench_publish_plan') {
+    const recovery = isPlainObject(plan.recovery) ? plan.recovery : {};
+    const targetDir = typeof recovery.target_dir === 'string' && recovery.target_dir
+      ? recovery.target_dir
+      : '未提供';
+    const lines = [
+      `目标目录：${targetDir}`,
+      `批次：${typeof plan.batch_id === 'string' && plan.batch_id ? plan.batch_id : '未提供'}`,
+      `文件数：${Array.isArray(plan.changes) ? `${plan.changes.length} 项` : '未提供'}`,
+      `冲突：${Array.isArray(plan.conflicts) ? `${plan.conflicts.length} 项` : '未提供'}`,
+    ];
+    return lines.join('\n');
   }
   const sections = planSections(plan);
-  if (sections.length === 0) {
-    if (lines.length > 0) return lines.join('\n');
-    return '计划内容未提供。';
-  }
-  lines.push(
-    ...sections
-      .slice(0, limit)
-      .map((section) => `${section.label}：${truncateText(section.value.replace(/\s+/g, ' '), 400)}`),
+  const summaryValue = (section) => truncateText(
+    section.value.replace(/\s+/g, ' ').trim(),
+    240,
   );
+  const target = sections.find((section) => section.label === '目标')
+    || sections.find((section) => section.label === '摘要')
+    || (!isPlainObject(plan) ? sections[0] : null);
+  const batch = sections.find((section) => section.label === '批次');
+  const lines = [];
+  if (target) lines.push(`目标：${summaryValue(target)}`);
+  else lines.push('目标：未提供');
+  if (batch) lines.push(`批次：${summaryValue(batch)}`);
+
+  const declaredFiles = isPlainObject(plan)
+    ? (Array.isArray(plan.files) ? plan.files : Array.isArray(plan.changes) ? plan.changes : null)
+    : null;
+  if (declaredFiles) {
+    const recognizedCount = extractPlanFiles(plan).length;
+    lines.push(`文件数：${declaredFiles.length} 项`);
+    if (recognizedCount !== declaredFiles.length) {
+      lines.push(`可识别路径：${recognizedCount} 项`);
+    }
+  } else {
+    lines.push('文件数：未提供');
+  }
+  if (isPlainObject(plan) && Array.isArray(plan.conflicts)) {
+    lines.push(`冲突：${plan.conflicts.length} 项`);
+  } else {
+    lines.push('冲突：未提供');
+  }
   return lines.join('\n');
 }
 
@@ -1844,9 +2132,10 @@ function statusLabel(map, value, fallback = '未知') {
 
 function taskStatusTone(status) {
   if (status === 'succeeded') return 'success';
-  if (status === 'failed' || status === 'cancelled') return 'error';
-  if (status === 'partial' || status === 'needs_review') return 'warning';
-  if (status === 'awaiting_approval' || status === 'approved' || status === 'running' || status === 'waiting_for_acp' || status === 'queued' || status === 'cancel_requested') {
+  if (status === 'failed') return 'error';
+  if (status === 'cancelled') return 'neutral';
+  if (status === 'partial' || status === 'needs_review' || status === 'awaiting_approval') return 'warning';
+  if (status === 'approved' || status === 'running' || status === 'waiting_for_acp' || status === 'queued' || status === 'cancel_requested') {
     return 'info';
   }
   return 'neutral';
@@ -1854,7 +2143,7 @@ function taskStatusTone(status) {
 
 function attachmentTone(status) {
   if (status === 'available') return 'success';
-  if (status === 'missing') return 'error';
+  if (status === 'missing') return 'warning';
   if (status === 'unavailable') return 'warning';
   if (status === 'not_expected') return 'neutral';
   return 'neutral';
@@ -1866,9 +2155,8 @@ function noteTone(note) {
 }
 
 function readingTone(status) {
-  if (status === 'deep_read') return 'success';
-  if (status === 'read') return 'info';
-  return 'neutral';
+  if (status === 'deep_read' || status === 'read') return 'success';
+  return status ? 'neutral' : 'warning';
 }
 
 function sourceTone(status) {
@@ -2019,10 +2307,55 @@ function sourceStatusLabel(status) {
 /* ------------------------------------------------------------------ */
 
 function createBadge(parent, text, tone, title) {
-  const badge = parent.createEl('span', { cls: `rla-wb-badge${tone ? ` is-${tone}` : ''}` });
+  const badge = parent.createEl('span', {
+    cls: `rla-wb-badge rla-wb-status-pill${tone ? ` is-${tone}` : ''}`,
+  });
   badge.setText(text);
   if (title) badge.title = title;
   return badge;
+}
+
+function createHashChip(parent, value, onCopy) {
+  if (!isSha256(value)) {
+    return parent.createSpan({ cls: 'rla-wb-hash-value', text: value || '未提供' });
+  }
+  const chip = parent.createEl('button', { cls: 'rla-wb-hash-chip' });
+  chip.type = 'button';
+  const label = `${value.slice(0, 8)}…${value.slice(-4)}`;
+  chip.setText(label);
+  chip.title = value;
+  chip.setAttribute('aria-label', `复制 SHA-256 ${label}`);
+  chip.setAttribute('data-full', value);
+  chip.disabled = typeof onCopy !== 'function';
+  if (onCopy) {
+    const feedback = parent.createSpan({ cls: 'rla-wb-copy-feedback', attr: { 'aria-live': 'polite' } });
+    const announce = (success) => {
+      feedback.className = `rla-wb-copy-feedback ${success ? 'is-success' : 'is-error'}`;
+      feedback.setText(success ? '已复制' : '复制失败');
+    };
+    chip.addEventListener('click', () => {
+      try {
+        const result = onCopy(value);
+        if (result && typeof result.catch === 'function') {
+          result.then(() => announce(true)).catch((error) => {
+            announce(false);
+            console.error('RLA Workbench hash copy failed.', error && error.code ? error.code : 'unexpected');
+          });
+        } else {
+          announce(true);
+        }
+      } catch (error) {
+        announce(false);
+        console.error('RLA Workbench hash copy failed.', error && error.code ? error.code : 'unexpected');
+      }
+    });
+  }
+  return chip;
+}
+
+function setCellLabel(cell, label) {
+  cell.dataset.label = label;
+  return cell;
 }
 
 function createButton(parent, text, onClick, options = {}) {
@@ -2073,29 +2406,214 @@ function createKvRow(parent, label, value, options = {}) {
   return valueEl;
 }
 
-function renderConflictDiff(parent, diff) {
+function createHashKvRow(parent, label, value, onCopy) {
+  const row = parent.createDiv({ cls: 'rla-wb-kv-row' });
+  row.createDiv({ cls: 'rla-wb-kv-label', text: label });
+  createHashChip(row.createDiv({ cls: 'rla-wb-kv-value' }), value, onCopy);
+  return row;
+}
+
+function renderConflictDiff(parent, diff, options = {}) {
   const excerpt = diffExcerpt(diff);
   const pre = parent.createEl('pre', { cls: 'rla-wb-pre rla-wb-conflict-diff' });
   pre.setText(excerpt.text || '服务未提供文本差异。');
   if (excerpt.truncated) {
-    const details = parent.createEl('details', { cls: 'rla-wb-details' });
-    details.createEl('summary', { text: '查看完整差异' });
-    const full = details.createEl('pre', { cls: 'rla-wb-pre' });
-    full.setText(boundedText(diff, DIFF_FULL_MAX_CHARS));
+    renderReturnedDiffDetails(
+      parent,
+      '查看全部服务返回文本（服务端上限 262,144 字符）',
+      diff,
+      'rla-wb-details',
+      {
+        reviewAttribute: options.reviewAttribute
+          || (options.reviewIndex === undefined ? null : 'data-review-plan-conflict-index'),
+        reviewIndex: options.reviewIndex,
+        open: !!options.open,
+      },
+    );
   }
   return excerpt;
 }
 
-function renderConflictRecord(parent, conflict) {
+function renderReturnedDiffDetails(parent, summaryText, diff, cls = 'rla-wb-details rla-wb-full-diff', options = {}) {
+  const details = parent.createEl('details', { cls });
+  if (options.reviewAttribute && Number.isInteger(options.reviewIndex)) {
+    details.setAttribute(options.reviewAttribute, String(options.reviewIndex));
+  }
+  details.createEl('summary', { text: summaryText });
+  let rendered = false;
+  const renderContents = () => {
+    if (rendered) return;
+    rendered = true;
+    details.createEl('pre', { cls: 'rla-wb-pre', text: diff });
+  };
+  details.addEventListener('toggle', () => {
+    if (details.open) renderContents();
+  });
+  if (options.open) {
+    details.open = true;
+    renderContents();
+  }
+  return details;
+}
+
+function renderLazyDiffDetails(parent, summaryText, diff, fullSummaryText, options = {}) {
+  const details = parent.createEl('details', { cls: 'rla-wb-details rla-wb-file-diff-details' });
+  if (Number.isInteger(options.reviewIndex)) {
+    details.setAttribute('data-review-file-diff-index', String(options.reviewIndex));
+  }
+  details.createEl('summary', { text: summaryText });
+  let rendered = false;
+  const renderContents = () => {
+    if (rendered) return;
+    rendered = true;
+    const excerpt = diffExcerpt(diff);
+    renderUnifiedDiffLines(details, excerpt.text);
+    if (excerpt.truncated) {
+      renderReturnedDiffDetails(
+        details,
+        fullSummaryText,
+        diff,
+        'rla-wb-details rla-wb-full-diff',
+        {
+          reviewAttribute: 'data-review-full-file-diff-index',
+          reviewIndex: options.reviewIndex,
+          open: !!options.fullOpen,
+        },
+      );
+    }
+  };
+  details.addEventListener('toggle', () => {
+    if (details.open) renderContents();
+  });
+  if (options.open) {
+    details.open = true;
+    renderContents();
+  }
+  return details;
+}
+
+function visitElements(root, visitor) {
+  if (!root) return;
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    visitor(current);
+    const children = current && current.children;
+    if (!children) continue;
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      pending.push(children[index]);
+    }
+  }
+}
+
+function findElementsByClass(root, className) {
+  const found = [];
+  visitElements(root, (element) => {
+    if (element.classList && element.classList.contains(className)) found.push(element);
+  });
+  return found;
+}
+
+function renderPagedItems(parent, items, renderItem, options = {}) {
+  const pageSize = Number.isInteger(options.pageSize) && options.pageSize > 0
+    ? options.pageSize
+    : PLAN_FILES_PAGE_SIZE;
+  const requestedCount = Number.isInteger(options.initialCount) && options.initialCount > 0
+    ? options.initialCount
+    : pageSize;
+  let displayed = 0;
+  const appendThrough = (limit) => {
+    const end = Math.min(Math.max(limit, displayed), items.length);
+    while (displayed < end) {
+      renderItem(items[displayed], displayed);
+      displayed += 1;
+    }
+    if (typeof options.onDisplayed === 'function') options.onDisplayed(displayed);
+  };
+  appendThrough(requestedCount);
+
+  let moreButton = null;
+  if (displayed < items.length) {
+    const pagination = (options.paginationParent || parent).createDiv({
+      cls: `rla-wb-pagination${options.paginationClass ? ` ${options.paginationClass}` : ''}`,
+    });
+    const updateButton = () => {
+      if (displayed >= items.length) {
+        moreButton.disabled = true;
+        moreButton.setText(`已显示全部 ${items.length} 项`);
+        return;
+      }
+      const nextCount = Math.min(pageSize, items.length - displayed);
+      moreButton.setText(`显示接下来的 ${nextCount} 项（${displayed} / ${items.length}）`);
+    };
+    moreButton = createButton(pagination, '', () => {
+      appendThrough(displayed + pageSize);
+      updateButton();
+    }, {
+      cls: `rla-wb-secondary${options.buttonClass ? ` ${options.buttonClass}` : ''}`,
+    });
+    updateButton();
+  }
+  return { get displayed() { return displayed; }, moreButton };
+}
+
+function renderUnifiedDiffLines(parent, text) {
+  const lines = parent.createDiv({ cls: 'rla-wb-diff-lines' });
+  let inHunk = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+  const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line) continue;
+    const hunk = hunkHeader.exec(line);
+    if (hunk) {
+      inHunk = true;
+      oldRemaining = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      newRemaining = hunk[4] === undefined ? 1 : Number(hunk[4]);
+      lines.createDiv({ cls: 'rla-wb-diff-line is-hunk', text: line });
+      if (oldRemaining === 0 && newRemaining === 0) inHunk = false;
+      continue;
+    }
+
+    let tone = 'is-context';
+    if (inHunk) {
+      if (line.startsWith('\\ No newline at end of file')) {
+        tone = 'is-header';
+      } else if (line.startsWith('+')) {
+        tone = 'is-added';
+        newRemaining -= 1;
+      } else if (line.startsWith('-')) {
+        tone = 'is-removed';
+        oldRemaining -= 1;
+      } else if (line.startsWith(' ')) {
+        oldRemaining -= 1;
+        newRemaining -= 1;
+      } else {
+        tone = 'is-header';
+      }
+      if (oldRemaining <= 0 && newRemaining <= 0) inHunk = false;
+    } else if (line.startsWith('+++ ') || line.startsWith('--- ')) {
+      tone = 'is-header';
+    }
+    lines.createDiv({ cls: `rla-wb-diff-line ${tone}`, text: line });
+  }
+  return lines;
+}
+
+function renderConflictRecord(parent, conflict, onCopy, options = {}) {
   if (!conflict || conflict.structured === false) {
     parent.setText(conflict && conflict.text ? boundedText(conflict.text, 2000) : '未提供冲突详情。');
     return;
   }
   const title = parent.createDiv({ cls: 'rla-wb-conflict-title' });
   title.setText(`${conflict.area} · ${conflict.path || '路径未提供'} · ${conflict.kind}`);
-  createKvRow(parent, '期望 SHA-256', conflict.expected || null, { code: true });
-  createKvRow(parent, '实际 SHA-256', conflict.observed || null, { code: true });
-  if (conflict.diff) renderConflictDiff(parent, conflict.diff);
+  createHashKvRow(parent, '期望 SHA-256', conflict.expected || null, onCopy);
+  createHashKvRow(parent, '实际 SHA-256', conflict.observed || null, onCopy);
+  if (conflict.diff) renderConflictDiff(parent, conflict.diff, {
+    reviewAttribute: options.reviewAttribute,
+    reviewIndex: options.reviewIndex,
+    open: !!options.open,
+  });
   else parent.createDiv({ cls: 'rla-wb-muted', text: '服务未提供文本差异。' });
 }
 
@@ -2133,17 +2651,57 @@ function createTable(parent, headers) {
   return { wrap, table, tbody };
 }
 
-function createStat(parent, label, value, hint, tone) {
+function createStat(parent, label, value, hint, tone, options = {}) {
   const card = parent.createDiv({ cls: `rla-wb-stat${tone ? ` is-${tone}` : ''}` });
   card.createDiv({ cls: 'rla-wb-stat-label', text: label });
   const valueEl = card.createDiv({ cls: 'rla-wb-stat-value' });
   valueEl.setText(String(value));
-  if (hint) card.createDiv({ cls: 'rla-wb-stat-hint', text: hint });
+  if (hint) {
+    card.createDiv({
+      cls: `rla-wb-stat-hint${options.hintTone ? ` is-${options.hintTone}` : ''}`,
+      text: hint,
+    });
+  }
+  if (options.progress && Number.isFinite(options.progress.max) && options.progress.max > 0) {
+    const current = Math.max(0, Math.min(options.progress.current, options.progress.max));
+    const progress = card.createDiv({ cls: 'rla-wb-stat-progress' });
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-valuemin', '0');
+    progress.setAttribute('aria-valuemax', String(options.progress.max));
+    progress.setAttribute('aria-valuenow', String(current));
+    progress.createDiv({ cls: 'rla-wb-stat-progress-value' }).style.width = `${(current / options.progress.max) * 100}%`;
+  }
 }
 
 function renderEmpty(parent, text) {
   const empty = parent.createDiv({ cls: 'rla-wb-empty' });
-  empty.setText(text);
+  const svg = empty.createSvg('svg', {
+    attr: {
+      width: '64',
+      height: '48',
+      viewBox: '0 0 64 48',
+      fill: 'none',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+  });
+  svg.createSvg('path', {
+    attr: {
+      d: 'M8 13.5A5.5 5.5 0 0 1 13.5 8h12l5 5h20A5.5 5.5 0 0 1 56 18.5v17a5.5 5.5 0 0 1-5.5 5.5h-37A5.5 5.5 0 0 1 8 35.5v-22Z',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linejoin': 'round',
+    },
+  });
+  svg.createSvg('path', {
+    attr: {
+      d: 'M17 25h30M22 31h20',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+    },
+  });
+  empty.createDiv({ cls: 'rla-wb-empty-text', text });
 }
 
 function renderWarnings(parent, title, warnings) {
@@ -2159,12 +2717,32 @@ function renderWarnings(parent, title, warnings) {
   }
 }
 
-function renderJsonDetails(parent, summaryText, value) {
+function renderJsonDetails(parent, summaryText, value, options = {}) {
   const details = parent.createEl('details', { cls: 'rla-wb-details' });
+  if (typeof options.reviewKey === 'string' && options.reviewKey) {
+    details.setAttribute('data-review-plan-detail', options.reviewKey);
+    details.open = !!options.open;
+  }
   const summary = details.createEl('summary');
   summary.setText(summaryText);
   const pre = details.createEl('pre', { cls: 'rla-wb-pre' });
   pre.setText(formatJson(value));
+}
+
+function renderPlanJsonDetails(parent, value, options = {}) {
+  const result = formatPlanJson(value);
+  const details = parent.createEl('details', { cls: 'rla-wb-details rla-wb-plan-raw-data' });
+  details.setAttribute('data-complete', String(result.complete));
+  details.setAttribute('data-bytes', String(result.bytes));
+  details.setAttribute('data-review-plan-raw', 'true');
+  details.open = !!options.open;
+  details.createEl('summary', {
+    text: result.complete
+      ? '查看原始计划数据（按字段名隐藏敏感值，正文按服务返回显示）'
+      : '计划数据未完整显示',
+  });
+  details.createEl('pre', { cls: 'rla-wb-pre', text: result.text });
+  return details;
 }
 
 function renderControlReasons(parent, controls, keys) {
@@ -2436,6 +3014,10 @@ class RlaWorkbenchView extends ItemView {
     this.closed = false;
     this.mainEl = null;
     this.renderedRouteKey = null;
+    this.reviewProgress = null;
+    this.renderedReviewIdentity = null;
+    this.snapshotConflictProgress = null;
+    this.renderedSnapshotConflictIdentity = null;
     this.menuState = initialMenuState();
     this.menuTimer = null;
     this.menuExitTimer = null;
@@ -2492,6 +3074,7 @@ class RlaWorkbenchView extends ItemView {
   }
 
   async onClose() {
+    this.captureReviewProgress();
     this.closed = true;
     this.cleanupMenu();
     this.cleanupIntentObservers();
@@ -2501,6 +3084,7 @@ class RlaWorkbenchView extends ItemView {
     }
     this.contentEl.empty();
     this.mainEl = null;
+    this.renderedReviewIdentity = null;
   }
 
   currentRoute() {
@@ -2512,6 +3096,160 @@ class RlaWorkbenchView extends ItemView {
     const active = document.activeElement;
     if (!active || !this.contentEl.contains(active)) return false;
     return active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT';
+  }
+
+  sameReviewIdentity(left, right) {
+    return !!left && !!right
+      && left.leaf === right.leaf
+      && left.workspaceId === right.workspaceId
+      && left.taskId === right.taskId
+      && left.attemptId === right.attemptId
+      && left.planSha256 === right.planSha256;
+  }
+
+  sameSnapshotConflictIdentity(left, right) {
+    return !!left && !!right
+      && left.leaf === right.leaf
+      && left.workspaceId === right.workspaceId
+      && left.routeKey === right.routeKey
+      && left.evidenceSha256 === right.evidenceSha256;
+  }
+
+  prepareSnapshotConflictProgress(route) {
+    this.renderedSnapshotConflictIdentity = null;
+    const session = this.plugin.session;
+    const envelope = this.plugin.data && this.plugin.data.envelope;
+    const conflicts = envelope && Array.isArray(envelope.conflicts) ? envelope.conflicts : [];
+    if (!session || !['dashboard', 'tasks'].includes(route && route.name) || conflicts.length === 0) {
+      this.snapshotConflictProgress = null;
+      return null;
+    }
+    const identity = {
+      leaf: this.leaf || null,
+      workspaceId: session.workspaceId,
+      routeKey: route.name,
+      evidenceSha256: snapshotConflictEvidenceSha256(conflicts),
+    };
+    if (!this.snapshotConflictProgress
+        || !this.sameSnapshotConflictIdentity(this.snapshotConflictProgress.identity, identity)) {
+      this.snapshotConflictProgress = {
+        identity,
+        displayedConflicts: PLAN_FILES_PAGE_SIZE,
+        openConflictDiffs: [],
+      };
+    }
+    this.renderedSnapshotConflictIdentity = identity;
+    return this.snapshotConflictProgress;
+  }
+
+  prepareReviewProgress(route) {
+    this.renderedReviewIdentity = null;
+    const session = this.plugin.session;
+    if (!session) {
+      this.reviewProgress = null;
+      return null;
+    }
+    if (this.reviewProgress
+        && this.reviewProgress.identity.workspaceId !== session.workspaceId) {
+      this.reviewProgress = null;
+    }
+    if (!route || route.name !== 'task') return null;
+    const task = this.plugin.taskById(route.taskId);
+    if (!task || !isSha256(task.planSha256)) {
+      this.reviewProgress = null;
+      return null;
+    }
+    const identity = {
+      leaf: this.leaf || null,
+      workspaceId: session.workspaceId,
+      taskId: task.id,
+      attemptId: task.attemptId || null,
+      planSha256: task.planSha256,
+    };
+    if (!this.reviewProgress || !this.sameReviewIdentity(this.reviewProgress.identity, identity)) {
+      this.reviewProgress = {
+        identity,
+        displayedFiles: PLAN_FILES_PAGE_SIZE,
+        displayedConflicts: PLAN_FILES_PAGE_SIZE,
+        openFileDiffs: [],
+        openFileFullDiffs: [],
+        openPlanConflictDiffs: [],
+        openPlanDetails: [],
+        rawPlanOpen: false,
+      };
+    }
+    this.renderedReviewIdentity = identity;
+    return this.reviewProgress;
+  }
+
+  captureReviewProgress() {
+    this.captureSnapshotConflictProgress();
+    if (!this.renderedReviewIdentity || !this.reviewProgress
+        || !this.sameReviewIdentity(this.renderedReviewIdentity, this.reviewProgress.identity)
+        || !this.mainEl) return;
+    const planCard = findElementsByClass(this.mainEl, 'rla-wb-plan-card')[0];
+    if (!planCard) return;
+
+    const fileCards = findElementsByClass(planCard, 'rla-wb-diff-card');
+    this.reviewProgress.displayedFiles = fileCards.length;
+    const openFileDiffs = [];
+    const openFileFullDiffs = [];
+    const openPlanConflictDiffs = [];
+    const openPlanDetails = [];
+    let rawPlanOpen = false;
+    visitElements(planCard, (element) => {
+      const getReviewIndex = (attribute) => {
+        if (!element || typeof element.getAttribute !== 'function') return null;
+        const value = element.getAttribute(attribute);
+        if (value === null) return null;
+        const index = Number(value);
+        return Number.isInteger(index) && index >= 0 ? index : null;
+      };
+      const fileDiffIndex = getReviewIndex('data-review-file-diff-index');
+      if (fileDiffIndex !== null && element.open) openFileDiffs.push(fileDiffIndex);
+      const fullDiffIndex = getReviewIndex('data-review-full-file-diff-index');
+      if (fullDiffIndex !== null && element.open) openFileFullDiffs.push(fullDiffIndex);
+      const conflictDiffIndex = getReviewIndex('data-review-plan-conflict-index');
+      if (conflictDiffIndex !== null && element.open) openPlanConflictDiffs.push(conflictDiffIndex);
+      if (element.getAttribute && element.open) {
+        const planDetailKey = element.getAttribute('data-review-plan-detail');
+        if (typeof planDetailKey === 'string' && planDetailKey) openPlanDetails.push(planDetailKey);
+      }
+      if (element.getAttribute && element.getAttribute('data-review-plan-raw') === 'true') {
+        rawPlanOpen = !!element.open;
+      }
+      if (element.getAttribute && element.getAttribute('data-review-plan-conflicts') === 'true') {
+        this.reviewProgress.displayedConflicts = element.children ? element.children.length : 0;
+      }
+    });
+    this.reviewProgress.openFileDiffs = openFileDiffs;
+    this.reviewProgress.openFileFullDiffs = openFileFullDiffs;
+    this.reviewProgress.openPlanConflictDiffs = openPlanConflictDiffs;
+    this.reviewProgress.openPlanDetails = openPlanDetails;
+    this.reviewProgress.rawPlanOpen = rawPlanOpen;
+  }
+
+  captureSnapshotConflictProgress() {
+    if (!this.renderedSnapshotConflictIdentity || !this.snapshotConflictProgress
+        || !this.sameSnapshotConflictIdentity(
+          this.renderedSnapshotConflictIdentity,
+          this.snapshotConflictProgress.identity,
+        )
+        || !this.mainEl) return;
+    let displayedConflicts = null;
+    const openConflictDiffs = [];
+    visitElements(this.mainEl, (element) => {
+      if (!element || typeof element.getAttribute !== 'function') return;
+      if (element.getAttribute('data-review-snapshot-conflicts') === 'true') {
+        displayedConflicts = element.children ? element.children.length : 0;
+      }
+      const value = element.getAttribute('data-review-snapshot-conflict-index');
+      if (value === null || !element.open) return;
+      const index = Number(value);
+      if (Number.isInteger(index) && index >= 0) openConflictDiffs.push(index);
+    });
+    if (displayedConflicts !== null) this.snapshotConflictProgress.displayedConflicts = displayedConflicts;
+    this.snapshotConflictProgress.openConflictDiffs = openConflictDiffs;
   }
 
   requestRender(defer) {
@@ -2526,9 +3264,12 @@ class RlaWorkbenchView extends ItemView {
 
   render() {
     if (this.closed || !this.contentEl) return;
+    this.captureReviewProgress();
     this.cleanupMenu();
     this.cleanupIntentObservers();
     const route = this.currentRoute();
+    const snapshotConflictProgress = this.prepareSnapshotConflictProgress(route);
+    const reviewProgress = this.prepareReviewProgress(route);
     const routeKey = `${route.name}:${route.paperId || route.taskId || route.index || ''}`;
     const scrollTop = this.renderedRouteKey === routeKey && this.mainEl
       ? this.mainEl.scrollTop || 0
@@ -2565,9 +3306,9 @@ class RlaWorkbenchView extends ItemView {
 
     if (route.name === 'category') this.renderCategory(main, route);
     else if (route.name === 'paper') this.renderPaper(main, route);
-    else if (route.name === 'tasks') this.renderTasks(main);
-    else if (route.name === 'task') this.renderTask(main, route);
-    else this.renderDashboard(main);
+    else if (route.name === 'tasks') this.renderTasks(main, snapshotConflictProgress);
+    else if (route.name === 'task') this.renderTask(main, route, reviewProgress);
+    else this.renderDashboard(main, snapshotConflictProgress);
 
     main.scrollTop = scrollTop;
     this.renderedRouteKey = routeKey;
@@ -2579,7 +3320,8 @@ class RlaWorkbenchView extends ItemView {
     const kind = ['error', 'success', 'warning', 'info'].includes(this.notice.kind)
       ? this.notice.kind
       : 'info';
-    const banner = parent.createDiv({ cls: `rla-wb-banner is-${kind}` });
+    const notice = parent.createDiv({ cls: 'rla-wb-notice-wrap' });
+    const banner = notice.createDiv({ cls: `rla-wb-banner is-${kind}` });
     const text = banner.createDiv({ cls: 'rla-wb-banner-text' });
     text.setText(this.notice.text || '');
     createButton(banner, '关闭', () => {
@@ -2598,12 +3340,21 @@ class RlaWorkbenchView extends ItemView {
     const titles = top.createDiv({ cls: 'rla-wb-header-titles' });
     titles.createEl('h2', { cls: 'rla-wb-title', text: 'RLA 文献工作台' });
 
-    const meta = titles.createDiv({ cls: 'rla-wb-meta' });
-    meta.setText(
-      `工作区 ${shortId(session.workspaceId)} · 服务 ${HOST}:${session.port} · 标记 ${session.markerPath || '未提供'}`,
+    const connectionDetails = top.createEl('details', { cls: 'rla-wb-connection-details' });
+    connectionDetails.createEl('summary', { text: '连接信息' });
+    const connectionBody = connectionDetails.createDiv({ cls: 'rla-wb-connection-body' });
+    createKvRow(connectionBody, '工作区 ID', session.workspaceId || '未提供', { code: true });
+    createKvRow(connectionBody, '回环服务', `${HOST}:${session.port}`);
+    createKvRow(connectionBody, '标记文件', session.markerPath || '未提供', { code: true });
+    createKvRow(
+      connectionBody,
+      '最近成功读取',
+      this.plugin.lastSuccessAt ? formatTimestamp(this.plugin.lastSuccessAt) : '未提供',
     );
+    createKvRow(connectionBody, '认证状态', session.authFailed ? '需要重新连接' : '会话令牌保留于内存');
 
     const chips = top.createDiv({ cls: 'rla-wb-chips' });
+    chips.classList.add('rla-wb-header-statuses');
     const stateLabel = plugin.state === 'online'
       ? '已连接'
       : plugin.state === 'connecting'
@@ -2614,13 +3365,14 @@ class RlaWorkbenchView extends ItemView {
       stateLabel,
       plugin.state === 'online' ? 'success' : plugin.state === 'connecting' ? 'info' : 'error',
     );
-    if (plugin.busy > 0) createBadge(chips, '处理中', 'info');
-    if (envelope) {
-      createBadge(chips, `来源 ${sourceStatusLabel(envelope.sourceStatus)}`, sourceTone(envelope.sourceStatus));
-      if (envelope.activeBatch) createBadge(chips, '活动批次', 'info');
-      if (envelope.snapshot) {
-        createBadge(chips, `快照 ${shortSha(envelope.snapshot.version)}`, 'neutral');
-      }
+    const sourceStatus = envelope ? envelope.sourceStatus : 'unknown';
+    createBadge(chips, `来源 ${sourceStatusLabel(sourceStatus)}`, sourceTone(sourceStatus));
+    if (envelope && envelope.snapshot) {
+      const snapshotPill = chips.createSpan({ cls: 'rla-wb-badge rla-wb-status-pill is-neutral rla-wb-snapshot-pill' });
+      snapshotPill.createSpan({ cls: 'rla-wb-snapshot-label', text: '快照' });
+      createHashChip(snapshotPill, envelope.snapshot.version, (value) => this.copyText(value));
+    } else {
+      createBadge(chips, '快照 未提供', 'neutral');
     }
 
     const nav = header.createDiv({ cls: 'rla-wb-nav' });
@@ -3727,7 +4479,7 @@ class RlaWorkbenchView extends ItemView {
     return snapshot.papers.find((paper) => paper.id === paperId) || null;
   }
 
-  renderDashboard(parent) {
+  renderDashboard(parent, snapshotConflictProgress = null) {
     const data = this.plugin.data;
     if (!data) {
       const section = createSection(parent, '文献总览');
@@ -3753,7 +4505,7 @@ class RlaWorkbenchView extends ItemView {
         const errorEl = section.body.createDiv({ cls: 'rla-wb-error-text' });
         errorEl.setText(envelope.error);
       }
-      this.renderTasksOverview(parent, data);
+      this.renderTasksOverview(parent, data, snapshotConflictProgress);
       renderWarnings(parent, '刷新与任务提示', envelope.warnings.concat(data.taskWarnings));
       return;
     }
@@ -3807,12 +4559,13 @@ class RlaWorkbenchView extends ItemView {
         ? attachmentHintParts.join(' · ')
         : null,
       attachments.missing
-        ? 'error'
+        ? 'warning'
         : attachments.unavailable || attachments.unknown
           ? 'warning'
           : attachments.available
             ? 'success'
             : 'neutral',
+      { hintTone: attachments.missing ? 'warning' : null },
     );
     createStat(
       stats,
@@ -3820,6 +4573,7 @@ class RlaWorkbenchView extends ItemView {
       reading.confirmed,
       `已读 ${reading.read} · 精读 ${reading.deepRead} · 未确认 ${reading.unconfirmed}`,
       reading.confirmed ? 'success' : 'neutral',
+      { progress: { current: reading.confirmed, max: papers.length } },
     );
     createStat(
       stats,
@@ -3834,13 +4588,14 @@ class RlaWorkbenchView extends ItemView {
       taskCounts.total,
       `待批准 ${taskCounts.awaitingApproval} · 待核验 ${taskCounts.needsReview} · 失败 ${taskCounts.failed}`,
       taskCounts.failed ? 'error' : taskCounts.needsReview || taskCounts.awaitingApproval ? 'warning' : 'neutral',
+      { hintTone: taskCounts.awaitingApproval ? 'warning' : null },
     );
 
     renderWarnings(parent, '刷新与任务提示', envelope.warnings.concat(data.taskWarnings));
 
     this.renderCategories(parent, snapshot);
     this.renderPapersSection(parent, papers);
-    this.renderTasksOverview(parent, data);
+    this.renderTasksOverview(parent, data, snapshotConflictProgress);
   }
 
   renderCategories(parent, snapshot) {
@@ -3858,6 +4613,7 @@ class RlaWorkbenchView extends ItemView {
     const knownIds = new Set(snapshot.papers.map((paper) => paper.id));
     categories.forEach((category, index) => {
       const card = grid.createDiv({ cls: 'rla-wb-category' });
+      card.dataset.tone = ['blue', 'violet', 'green'][index % 3];
       const button = card.createEl('button', { cls: 'rla-wb-category-button' });
       button.type = 'button';
       const nameEl = button.createEl('span', { cls: 'rla-wb-category-name' });
@@ -3910,9 +4666,8 @@ class RlaWorkbenchView extends ItemView {
       });
     }
 
-    const { tbody } = createTable(container, [
+    const { table, tbody } = createTable(container, [
       '论文',
-      '年份',
       '分类',
       '阅读',
       '手写笔记',
@@ -3920,6 +4675,7 @@ class RlaWorkbenchView extends ItemView {
       '部分',
       'Agent 任务',
     ]);
+    table.classList.add('rla-wb-paper-table');
 
     const rows = [];
     for (const paper of papers) {
@@ -3935,8 +4691,8 @@ class RlaWorkbenchView extends ItemView {
       ];
       row.dataset.search = searchParts.join(' ').toLowerCase();
 
-      const titleCell = row.createEl('td', { cls: 'rla-wb-title-cell' });
-      const titleButton = titleCell.createEl('button', { cls: 'rla-wb-link' });
+      const titleCell = setCellLabel(row.createEl('td', { cls: 'rla-wb-title-cell' }), '论文');
+      const titleButton = titleCell.createEl('button', { cls: 'rla-wb-link rla-wb-title-button' });
       titleButton.type = 'button';
       titleButton.setText(paper.title || '（未提供标题）');
       titleButton.addEventListener('click', () => {
@@ -3945,18 +4701,22 @@ class RlaWorkbenchView extends ItemView {
         this.render();
       });
       const sub = titleCell.createDiv({ cls: 'rla-wb-row-sub' });
-      const idCode = sub.createEl('code', { cls: 'rla-wb-code' });
-      idCode.setText(paper.id);
+      const inlineMeta = [];
       if (paper.authors) {
-        const authors = sub.createDiv({ cls: 'rla-wb-row-authors' });
-        authors.setText(boundedText(paper.authors, 180));
+        inlineMeta.push({ text: boundedText(paper.authors, 180), cls: 'rla-wb-row-authors' });
       }
+      if (paper.year) inlineMeta.push({ text: String(paper.year), cls: 'rla-wb-row-year' });
+      inlineMeta.push({ text: paper.id, cls: 'rla-wb-row-id', code: true });
+      inlineMeta.forEach((part, index) => {
+        if (index > 0) sub.createSpan({ cls: 'rla-wb-row-separator', text: '·' });
+        const metaPart = sub.createEl(part.code ? 'code' : 'span', {
+          cls: `${part.code ? 'rla-wb-code ' : ''}${part.cls}`,
+        });
+        metaPart.setText(part.text);
+      });
       if (paper.partial) createBadge(sub, '部分', 'warning');
 
-      const yearCell = row.createEl('td');
-      yearCell.setText(paper.year || '未知');
-
-      const categoriesCell = row.createEl('td', { cls: 'rla-wb-categories-cell' });
+      const categoriesCell = setCellLabel(row.createEl('td', { cls: 'rla-wb-categories-cell' }), '分类');
       if (paper.categories === null) {
         const muted = categoriesCell.createSpan({ cls: 'rla-wb-muted', text: '未提供' });
       } else if (paper.categories.length === 0) {
@@ -3970,23 +4730,23 @@ class RlaWorkbenchView extends ItemView {
         }
       }
 
-      const readingCell = row.createEl('td');
+      const readingCell = setCellLabel(row.createEl('td'), '阅读');
       const readingStatus = this.plugin.data ? this.plugin.data.envelope.reading[paper.id] : null;
       createBadge(readingCell, readingLabel(readingStatus), readingTone(readingStatus));
 
-      const noteCell = row.createEl('td');
+      const noteCell = setCellLabel(row.createEl('td'), '手写笔记');
       const noteSummary = noteStatusSummary(paper.note);
       createBadge(noteCell, noteSummary.text, noteSummary.tone);
 
-      const attachmentCell = row.createEl('td');
+      const attachmentCell = setCellLabel(row.createEl('td'), '附件');
       const attachmentSummary = attachmentStatusSummary(paper.attachments);
       createBadge(attachmentCell, attachmentSummary.text, attachmentSummary.tone);
 
-      const partialCell = row.createEl('td');
+      const partialCell = setCellLabel(row.createEl('td'), '部分');
       if (paper.partial) createBadge(partialCell, '是', 'warning');
       else partialCell.createSpan({ cls: 'rla-wb-muted', text: '—' });
 
-      const taskCell = row.createEl('td');
+      const taskCell = setCellLabel(row.createEl('td'), 'Agent 任务');
       const paperTasks = this.plugin.tasksForPaper(paper.id);
       const latest = paperTasks[0] || null;
       const summary = taskCell.createDiv({ cls: 'rla-wb-task-summary' });
@@ -4010,10 +4770,10 @@ class RlaWorkbenchView extends ItemView {
     }
 
     const noDataRow = tbody.createEl('tr');
-    const noDataCell = noDataRow.createEl('td', { attr: { colspan: '8' } });
+    const noDataCell = noDataRow.createEl('td', { attr: { colspan: '7' } });
     renderEmpty(noDataCell, options.emptyText || '没有可显示的论文。');
     const noMatchRow = tbody.createEl('tr', { cls: 'is-hidden' });
-    const noMatchCell = noMatchRow.createEl('td', { attr: { colspan: '8' } });
+    const noMatchCell = noMatchRow.createEl('td', { attr: { colspan: '7' } });
     renderEmpty(noMatchCell, '没有匹配当前筛选的论文。');
 
     const applyFilter = () => {
@@ -4031,7 +4791,7 @@ class RlaWorkbenchView extends ItemView {
     applyFilter();
   }
 
-  renderTasksOverview(parent, data) {
+  renderTasksOverview(parent, data, snapshotConflictProgress = null) {
     const section = createSection(parent, '任务概览', { action: true });
     const tasks = data.tasks;
     const counts = countTasks(tasks);
@@ -4088,11 +4848,11 @@ class RlaWorkbenchView extends ItemView {
       title: '查看全部任务',
     });
     if (envelope.conflicts.length > 0) {
-      this.renderConflicts(section.body, envelope.conflicts);
+      this.renderConflicts(section.body, envelope.conflicts, snapshotConflictProgress);
     }
   }
 
-  renderConflicts(parent, conflicts) {
+  renderConflicts(parent, conflicts, reviewProgress = null) {
     if (!conflicts || conflicts.length === 0) return;
     const banner = parent.createDiv({ cls: 'rla-wb-banner is-warning' });
     const strong = banner.createEl('strong');
@@ -4100,10 +4860,23 @@ class RlaWorkbenchView extends ItemView {
     const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
     detail.setText(`${conflicts.length} 项只读对账冲突。`);
     const list = banner.createEl('ul', { cls: 'rla-wb-conflict-list' });
-    for (const conflict of conflicts.slice(0, 50)) {
+    list.setAttribute('data-review-snapshot-conflicts', 'true');
+    renderPagedItems(list, conflicts, (conflict, index) => {
       const li = list.createEl('li');
-      renderConflictRecord(li, conflict);
-    }
+      renderConflictRecord(li, conflict, (value) => this.copyText(value), {
+        reviewIndex: index,
+        reviewAttribute: 'data-review-snapshot-conflict-index',
+        open: !!(reviewProgress && reviewProgress.openConflictDiffs.includes(index)),
+      });
+    }, {
+      initialCount: reviewProgress ? reviewProgress.displayedConflicts : PLAN_FILES_PAGE_SIZE,
+      paginationParent: banner,
+      paginationClass: 'rla-wb-snapshot-conflict-pagination',
+      buttonClass: 'rla-wb-snapshot-conflict-pagination-button',
+      onDisplayed: (count) => {
+        if (reviewProgress) reviewProgress.displayedConflicts = count;
+      },
+    });
   }
 
   renderCategory(parent, route) {
@@ -4169,48 +4942,58 @@ class RlaWorkbenchView extends ItemView {
     }
 
     const envelope = this.plugin.data.envelope;
-    const headingRow = parent.createDiv({ cls: 'rla-wb-page-heading' });
-    const heading = headingRow.createEl('h2', { text: paper.title || '（未提供标题）' });
-    const chips = headingRow.createDiv({ cls: 'rla-wb-chips' });
     const currentReading = envelope.reading[paper.id] || null;
-    createBadge(chips, readingLabel(currentReading), readingTone(currentReading));
-    if (paper.partial) createBadge(chips, '部分结果', 'warning');
+    const paperHead = parent.createDiv({ cls: 'rla-wb-paper-head-card' });
+    const headingRow = paperHead.createDiv({ cls: 'rla-wb-page-heading rla-wb-paper-heading' });
+    const heading = headingRow.createEl('h2', { text: paper.title || '（未提供标题）' });
+    if (paper.partial) {
+      const chips = headingRow.createDiv({ cls: 'rla-wb-chips' });
+      createBadge(chips, '部分结果', 'warning');
+    }
+
+    const paperMeta = paperHead.createDiv({ cls: 'rla-wb-paper-meta' });
+    if (paper.authors) paperMeta.createSpan({ text: boundedText(paper.authors, 500) });
+    if (paper.year) paperMeta.createSpan({ text: String(paper.year) });
+    if (paper.doi) {
+      const doiLink = paperMeta.createEl('a', {
+        cls: 'rla-wb-paper-doi',
+        text: `DOI ${paper.doi}`,
+      });
+      const doiPath = encodeURIComponent(String(paper.doi)).replace(/%2F/gi, '/');
+      doiLink.setAttribute('href', `https://doi.org/${doiPath}`);
+      doiLink.setAttribute('target', '_blank');
+      doiLink.setAttribute('rel', 'noopener noreferrer');
+    }
+    if (paper.categories && paper.categories.length > 0) {
+      const categoryPills = paperMeta.createDiv({ cls: 'rla-wb-paper-categories' });
+      for (const category of paper.categories) createBadge(categoryPills, category, 'neutral');
+    }
+    this.renderPaperReading(paperHead, paper, currentReading);
 
     const grid = parent.createDiv({ cls: 'rla-wb-paper-grid' });
-    this.renderBibliography(grid, paper);
-    this.renderPaperProvenance(grid, paper, snapshot);
-    this.renderPaperReading(grid, paper, currentReading);
-    this.renderPaperTasks(grid, paper);
-    this.renderPaperNote(grid, paper);
     this.renderPaperAttachments(grid, paper);
+    this.renderPaperNote(grid, paper);
+    this.renderPaperTasks(grid, paper);
+    this.renderPaperProvenance(grid, paper, snapshot);
+    this.renderBibliography(grid, paper);
   }
 
   renderBibliography(parent, paper) {
     const section = createSection(parent, '书目信息');
     const body = section.body;
-    createKvRow(body, '作者', paper.authors);
-    createKvRow(body, '年份', paper.year);
     createKvRow(body, '类型', paper.type);
-    createKvRow(body, 'DOI', paper.doi);
     createKvRow(body, 'Citation key', paper.citationKey);
     createKvRow(body, '论文标识', paper.id, { code: true });
-    const categoryRow = body.createDiv({ cls: 'rla-wb-kv-row' });
-    categoryRow.createDiv({ cls: 'rla-wb-kv-label', text: '分类' });
-    const categoryValue = categoryRow.createDiv({ cls: 'rla-wb-kv-value' });
-    if (paper.categories === null) categoryValue.setText('未提供');
-    else if (paper.categories.length === 0) categoryValue.setText('无');
-    else {
-      for (const category of paper.categories) createBadge(categoryValue, category, 'neutral');
-    }
   }
 
   renderPaperProvenance(parent, paper, snapshot) {
-    const section = createSection(parent, '来源与出处');
-    const body = section.body;
+    const details = parent.createEl('details', { cls: 'rla-wb-card rla-wb-provenance' });
+    details.createEl('summary', { text: '来源与出处' });
+    const body = details.createDiv({ cls: 'rla-wb-card-body' });
     createKvRow(body, '来源标签', snapshot.source.label);
-    createKvRow(body, '导出 SHA-256', snapshot.source.sha256, { code: true });
-    createKvRow(body, '清单 SHA-256', snapshot.source.manifestSha256, { code: true });
-    createKvRow(body, '快照版本', snapshot.version, { code: true });
+    createHashKvRow(body, '导出 SHA-256', snapshot.source.sha256, (value) => this.copyText(value));
+    createHashKvRow(body, '清单 SHA-256', snapshot.source.manifestSha256, (value) => this.copyText(value));
+    createHashKvRow(body, '快照版本', snapshot.version, (value) => this.copyText(value));
 
     const provenance = paper.provenance;
     if (provenance === null) {
@@ -4222,7 +5005,7 @@ class RlaWorkbenchView extends ItemView {
       const known = new Set();
       if (hasOwn(provenance, 'export_sha256')) {
         known.add('export_sha256');
-        createKvRow(body, '记录导出 SHA-256', formatTextValue(provenance.export_sha256), { code: true });
+        createHashKvRow(body, '记录导出 SHA-256', provenance.export_sha256, (value) => this.copyText(value));
       }
       if (hasOwn(provenance, 'index')) {
         known.add('index');
@@ -4239,24 +5022,26 @@ class RlaWorkbenchView extends ItemView {
   }
 
   renderPaperReading(parent, paper, currentReading) {
-    const section = createSection(parent, '阅读确认');
-    const body = section.body;
-    const current = body.createDiv({ cls: 'rla-wb-inline' });
-    current.createSpan({ cls: 'rla-wb-muted', text: '当前状态：' });
-    createBadge(current, readingLabel(currentReading), readingTone(currentReading));
-
+    const control = parent.createDiv({ cls: 'rla-wb-reading-control' });
     const controls = computeReadingControls(paper.id, currentReading, this.actionContext());
-    const actions = body.createDiv({ cls: 'rla-wb-button-row' });
-    createButton(actions, '标记已读', () => this.openReading(paper, 'read'), {
-      disabled: !controls.read.enabled,
-      title: controls.read.reason || '记录为已读。',
-    });
-    createButton(actions, '标记精读', () => this.openReading(paper, 'deep_read'), {
-      disabled: !controls.deepRead.enabled,
-      title: controls.deepRead.reason || '记录为精读。',
-      cls: 'rla-wb-secondary',
-    });
-    renderControlReasons(body, controls, ['read', 'deepRead']);
+    const segments = control.createDiv({ cls: 'rla-wb-reading-segments', attr: { role: 'group', 'aria-label': '阅读确认状态' } });
+    const choices = [
+      { value: null, label: '未确认', enabled: false, reason: '阅读确认只向前记录，不能从此界面清除。' },
+      { value: 'read', label: '已读', enabled: controls.read.enabled, reason: controls.read.reason },
+      { value: 'deep_read', label: '精读', enabled: controls.deepRead.enabled, reason: controls.deepRead.reason },
+    ];
+    for (const choice of choices) {
+      const button = segments.createEl('button', {
+        cls: `rla-wb-reading-segment${choice.value === currentReading ? ' is-active' : ''}`,
+      });
+      button.type = 'button';
+      button.setText(choice.label);
+      button.disabled = !choice.enabled;
+      button.setAttribute('aria-pressed', String(choice.value === currentReading));
+      if (choice.reason) button.title = choice.reason;
+      if (choice.value) button.addEventListener('click', () => this.openReading(paper, choice.value));
+    }
+    renderControlReasons(control, controls, ['read', 'deepRead']);
   }
 
   renderPaperTasks(parent, paper) {
@@ -4308,34 +5093,15 @@ class RlaWorkbenchView extends ItemView {
       return;
     }
     const summary = noteStatusSummary(note);
-    const inline = body.createDiv({ cls: 'rla-wb-inline' });
-    inline.createSpan({ cls: 'rla-wb-muted', text: '状态：' });
-    createBadge(inline, summary.text, summary.tone);
-    createKvRow(body, '路径', note.path, { code: true });
-    createKvRow(body, 'SHA-256', note.sha256, { code: true });
-
-    if (note.status === 'available') {
-      if (!note.path) {
-        const warning = body.createDiv({ cls: 'rla-wb-warning-text' });
-        warning.setText('服务标记为可用但未提供路径，无法打开。');
-        return;
-      }
-      const located = this.plugin.locateVaultFile(note.path);
-      if (located.ok) {
-        const actions = createIntentRegion(body, 'rla-wb-button-row');
-        createButton(actions, '在当前 Vault 打开', () => this.handleOpenFile(note.path), {
-          disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
-          title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '只打开已索引的当前 Vault 文件。',
-          intent: true,
-          icon: 'EyeOpen',
-        });
-      } else {
-        const warning = body.createDiv({ cls: 'rla-wb-warning-text' });
-        warning.setText(`无法打开：${located.reason}`);
-      }
-    } else {
-      createKvRow(body, '状态来源', '服务快照');
-    }
+    this.renderFileRow(body, {
+      title: '手写笔记',
+      icon: 'Book6',
+      path: note.path,
+      status: summary.text,
+      tone: summary.tone,
+      sha256: note.sha256,
+      available: note.status === 'available',
+    });
   }
 
   renderPaperAttachments(parent, paper) {
@@ -4350,42 +5116,63 @@ class RlaWorkbenchView extends ItemView {
       renderEmpty(body, '该论文没有附件记录。');
       return;
     }
-    const { tbody } = createTable(body, ['角色', '状态', '路径', '大小', 'SHA-256', '操作']);
+    const list = body.createDiv({ cls: 'rla-wb-file-list' });
     for (const attachment of attachments) {
-      const row = tbody.createEl('tr');
-      const roleCell = row.createEl('td');
-      roleCell.setText(roleLabel(attachment.role));
-      const statusCell = row.createEl('td');
-      createBadge(statusCell, attachmentStatusLabel(attachment.status), attachmentTone(attachment.status));
-      const pathCell = row.createEl('td');
-      const pathCode = pathCell.createEl('code', { cls: 'rla-wb-code' });
-      pathCode.setText(attachment.path || '未提供');
-      const sizeCell = row.createEl('td');
-      sizeCell.setText(formatByteCount(attachment.bytes));
-      const shaCell = row.createEl('td');
-      const shaCode = shaCell.createEl('code', { cls: 'rla-wb-code' });
-      shaCode.setText(attachment.sha256 || '未提供');
-      const actionCell = createIntentRegion(row.createEl('td'));
-      if (attachment.status === 'available') {
-        if (!attachment.path) {
-          actionCell.createSpan({ cls: 'rla-wb-warning-text', text: '无路径' });
-        } else {
-          const located = this.plugin.locateVaultFile(attachment.path);
-          if (located.ok) {
-            createButton(actionCell, '打开', () => this.handleOpenFile(attachment.path), {
-              disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
-              title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '只打开已索引的当前 Vault 文件。',
-              intent: true,
-              icon: 'EyeOpen',
-            });
-          } else {
-            actionCell.createSpan({ cls: 'rla-wb-warning-text', text: `不可打开：${boundedText(located.reason, 160)}` });
-          }
-        }
-      } else {
-        actionCell.createSpan({ cls: 'rla-wb-muted', text: '—' });
-      }
+      this.renderFileRow(list, {
+        title: roleLabel(attachment.role),
+        icon: attachment.role === 'original' ? 'Book6' : 'Paperclip6',
+        path: attachment.path,
+        status: attachmentStatusLabel(attachment.status),
+        tone: attachmentTone(attachment.status),
+        sha256: attachment.sha256,
+        bytes: attachment.bytes,
+        available: attachment.status === 'available',
+      });
     }
+  }
+
+  renderFileRow(parent, file) {
+    const row = parent.createDiv({ cls: 'rla-wb-file-row' });
+    createIcon(row, file.icon || 'Paperclip6');
+    const main = row.createDiv({ cls: 'rla-wb-file-main' });
+    const head = main.createDiv({ cls: 'rla-wb-file-head' });
+    head.createDiv({ cls: 'rla-wb-file-title', text: file.title });
+    createBadge(head, file.status, file.tone);
+    main.createEl('code', {
+      cls: 'rla-wb-file-path rla-wb-code',
+      text: file.path || '路径未提供',
+    });
+    const meta = main.createDiv({ cls: 'rla-wb-file-meta' });
+    if (file.bytes !== undefined && file.bytes !== null) {
+      meta.createSpan({ text: formatByteCount(file.bytes) });
+    }
+    meta.createSpan({ cls: 'rla-wb-file-hash-label', text: 'SHA-256' });
+    createHashChip(meta, file.sha256, (value) => this.copyText(value));
+
+    const actions = createIntentRegion(row, 'rla-wb-file-actions');
+    if (!file.available) {
+      actions.createSpan({ cls: 'rla-wb-muted', text: '—' });
+      return row;
+    }
+    if (!file.path) {
+      actions.createSpan({ cls: 'rla-wb-warning-text', text: '无路径' });
+      return row;
+    }
+    const located = this.plugin.locateVaultFile(file.path);
+    if (!located.ok) {
+      actions.createSpan({
+        cls: 'rla-wb-warning-text',
+        text: `不可打开：${boundedText(located.reason, 160)}`,
+      });
+      return row;
+    }
+    createButton(actions, '打开', () => this.handleOpenFile(file.path), {
+      disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+      title: this.plugin.busy > 0 ? '正在处理上一个请求。' : '只打开已索引的当前 Vault 文件。',
+      intent: true,
+      icon: 'EyeOpen',
+    });
+    return row;
   }
 
   handleOpenFile(rawPath) {
@@ -4395,7 +5182,7 @@ class RlaWorkbenchView extends ItemView {
     });
   }
 
-  renderTasks(parent) {
+  renderTasks(parent, snapshotConflictProgress = null) {
     const data = this.plugin.data;
     if (!data) {
       const section = createSection(parent, '任务中心');
@@ -4419,7 +5206,7 @@ class RlaWorkbenchView extends ItemView {
       const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
       detail.setText(`活动批次：${envelope.activeBatch}`);
     }
-    this.renderConflicts(parent, envelope.conflicts);
+    this.renderConflicts(parent, envelope.conflicts, snapshotConflictProgress);
     renderWarnings(parent, '任务提示', data.taskWarnings);
 
     const counts = countTasks(tasks);
@@ -4451,37 +5238,39 @@ class RlaWorkbenchView extends ItemView {
     if (envelope.snapshot) {
       for (const paper of envelope.snapshot.papers) paperTitles.set(paper.id, paper.title || paper.id);
     }
-    const { tbody } = createTable(listCard.body, [
-      '状态',
-      '类型',
-      '论文',
-      '尝试',
-      '计划摘要',
-      '最近事件',
-      '错误',
-      '操作',
-    ]);
+    const timeline = listCard.body.createDiv({ cls: 'rla-wb-timeline' });
     for (const task of tasks) {
-      const row = tbody.createEl('tr');
-      const statusCell = row.createEl('td');
-      createBadge(statusCell, taskStatusLabel(task.status), taskStatusTone(task.status));
-      const kindCell = row.createEl('td');
-      kindCell.setText(kindLabel(task.kind));
-      const paperCell = row.createEl('td');
-      if (!task.paperId) paperCell.createSpan({ cls: 'rla-wb-muted', text: '—' });
-      else paperCell.setText(paperTitles.get(task.paperId) || `快照外标识 ${shortId(task.paperId)}`);
-      const attemptCell = row.createEl('td');
-      const attemptCode = attemptCell.createEl('code', { cls: 'rla-wb-code' });
-      attemptCode.setText(task.attemptId || '未提供');
-      const planCell = row.createEl('td');
-      const planCode = planCell.createEl('code', { cls: 'rla-wb-code' });
-      planCode.setText(task.planSha256 || '未提供');
-      const eventCell = row.createEl('td');
-      eventCell.setText(taskLatestEventAt(task) ? formatTimestamp(taskLatestEventAt(task)) : '未提供');
-      const errorCell = row.createEl('td', { cls: 'rla-wb-error-cell' });
-      errorCell.setText(task.error ? boundedText(task.error, 240) : '—');
-      const actionCell = row.createEl('td');
-      createButton(actionCell, '查看', () => {
+      const row = timeline.createDiv({ cls: 'rla-wb-timeline-item' });
+      row.dataset.tone = taskStatusTone(task.status);
+      row.createDiv({ cls: 'rla-wb-timeline-marker', attr: { 'aria-hidden': 'true' } });
+      const content = row.createDiv({ cls: 'rla-wb-timeline-content' });
+      const head = content.createDiv({ cls: 'rla-wb-timeline-head' });
+      head.createDiv({ cls: 'rla-wb-timeline-kind', text: kindLabel(task.kind) });
+      createBadge(head, taskStatusLabel(task.status), taskStatusTone(task.status));
+      const time = head.createEl('time', { cls: 'rla-wb-timeline-time' });
+      const eventAt = taskLatestEventAt(task);
+      time.setText(formatRelativeTime(eventAt));
+      if (eventAt) {
+        time.setAttribute('datetime', eventAt);
+        time.title = formatTimestamp(eventAt);
+      }
+
+      const meta = content.createDiv({ cls: 'rla-wb-timeline-meta' });
+      meta.createSpan({ text: task.paperId ? (paperTitles.get(task.paperId) || `快照外标识 ${shortId(task.paperId)}`) : '无特定论文' });
+      const attempt = meta.createSpan({ cls: 'rla-wb-timeline-attempt' });
+      attempt.createSpan({ text: '尝试 ' });
+      attempt.createEl('code', { cls: 'rla-wb-code', text: task.attemptId || '未提供' });
+      if (task.planSha256) {
+        const planHash = meta.createDiv({ cls: 'rla-wb-timeline-hash' });
+        planHash.createSpan({ text: '计划 ' });
+        createHashChip(planHash, task.planSha256, (value) => this.copyText(value));
+      }
+      if (task.error) {
+        content.createDiv({ cls: 'rla-wb-error-text rla-wb-timeline-error', text: boundedText(task.error, 240) });
+      }
+
+      const actions = createIntentRegion(row, 'rla-wb-timeline-actions');
+      createButton(actions, '查看', () => {
         this.routes.push({ name: 'task', taskId: task.id });
         this.notice = null;
         this.render();
@@ -4489,7 +5278,7 @@ class RlaWorkbenchView extends ItemView {
     }
   }
 
-  renderTask(parent, route) {
+  renderTask(parent, route, reviewProgress = null) {
     const backRow = parent.createDiv({ cls: 'rla-wb-back-row' });
     createButton(backRow, '← 返回任务中心', () => this.backRoute(), { cls: 'rla-wb-secondary' });
 
@@ -4533,11 +5322,11 @@ class RlaWorkbenchView extends ItemView {
     const grid = parent.createDiv({ cls: 'rla-wb-task-grid' });
     this.renderApproval(grid, task);
     this.renderExecution(grid, task);
-    this.renderPlanCard(parent, task, preview);
-    this.renderTaskActions(parent, task, controls);
+    this.renderPlanCard(parent, task, preview, reviewProgress);
     this.renderHandoffCard(parent, task, controls);
     this.renderEvents(parent, task);
     this.renderEffects(parent, task);
+    this.renderTaskActions(parent, task, controls);
   }
 
   renderApproval(parent, task) {
@@ -4552,8 +5341,7 @@ class RlaWorkbenchView extends ItemView {
         const warning = body.createDiv({ cls: 'rla-wb-warning-text' });
         warning.setText('批准记录的计划摘要与当前任务计划摘要不一致。');
       }
-      const pre = body.createEl('pre', { cls: 'rla-wb-pre' });
-      pre.setText(formatJson(task.approval));
+      renderJsonDetails(body, '查看批准记录', task.approval);
     }
   }
 
@@ -4562,8 +5350,8 @@ class RlaWorkbenchView extends ItemView {
     const body = section.body;
     createKvRow(body, '状态', taskStatusLabel(task.status));
     createKvRow(body, '尝试', task.attemptId, { code: true });
-    createKvRow(body, '输入 SHA-256', task.inputSha256, { code: true });
-    createKvRow(body, '计划 SHA-256', task.planSha256, { code: true });
+    createHashKvRow(body, '输入 SHA-256', task.inputSha256, (value) => this.copyText(value));
+    createHashKvRow(body, '计划 SHA-256', task.planSha256, (value) => this.copyText(value));
     createKvRow(
       body,
       '最近事件',
@@ -4573,27 +5361,97 @@ class RlaWorkbenchView extends ItemView {
     createKvRow(body, '效果数', task.effects === null ? '未提供' : String(task.effects.length));
   }
 
-  renderPlanCard(parent, task, preview) {
-    const section = createSection(parent, '冻结计划与预览');
+  renderPlanFileCard(parent, file, index, reviewProgress) {
+    const card = parent.createDiv({ cls: 'rla-wb-diff-card' });
+    card.createEl('code', { cls: 'rla-wb-diff-path rla-wb-code', text: file.path });
+    if (file.beforePath) {
+      const beforePath = card.createDiv({ cls: 'rla-wb-diff-before-path' });
+      beforePath.createSpan({ text: '变更前路径 ' });
+      beforePath.createEl('code', { cls: 'rla-wb-code', text: file.beforePath });
+    }
+    const hashes = card.createDiv({ cls: 'rla-wb-diff-hashes' });
+    const beforeHash = hashes.createDiv({ cls: 'rla-wb-diff-hash' });
+    beforeHash.createSpan({ text: '变更前' });
+    createHashChip(beforeHash, file.before, (value) => this.copyText(value));
+    const afterHash = hashes.createDiv({ cls: 'rla-wb-diff-hash' });
+    afterHash.createSpan({ text: '变更后' });
+    createHashChip(afterHash, file.after, (value) => this.copyText(value));
+
+    const confidence = planDiffConfidence(file);
+    if (confidence.ok) {
+      const count = confidence.diff;
+      if (confidence.unchanged) {
+        createBadge(card, '内容相同', 'success');
+      } else {
+        const countText = `+${count.additions} · −${count.deletions}`;
+        const countPill = createBadge(card, countText, 'info');
+        countPill.classList.add('rla-wb-diff-count');
+      }
+      if (file.diff && !confidence.unchanged) {
+        renderLazyDiffDetails(
+          card,
+          '查看差异',
+          file.diff,
+          `查看全部服务返回文本（+${count.additions} · −${count.deletions}）`,
+          {
+            reviewIndex: index,
+            open: !!(reviewProgress && reviewProgress.openFileDiffs.includes(index)),
+            fullOpen: !!(reviewProgress && reviewProgress.openFileFullDiffs.includes(index)),
+          },
+        );
+      }
+    } else if (file.diff) {
+      card.createDiv({ cls: 'rla-wb-warning-text rla-wb-diff-warning', text: confidence.reason });
+      renderLazyDiffDetails(
+        card,
+        '查看服务差异文本',
+        file.diff,
+        '查看全部服务返回文本',
+        {
+          reviewIndex: index,
+          open: !!(reviewProgress && reviewProgress.openFileDiffs.includes(index)),
+          fullOpen: !!(reviewProgress && reviewProgress.openFileFullDiffs.includes(index)),
+        },
+      );
+    } else {
+      card.createDiv({ cls: 'rla-wb-muted', text: confidence.reason });
+    }
+    return card;
+  }
+
+  renderPlanCard(parent, task, preview, reviewProgress = null) {
+    const section = createSection(parent, '冻结计划与预览', { cls: 'rla-wb-plan-card' });
     const body = section.body;
     const currentVersion = this.plugin.data && this.plugin.data.envelope.snapshot
       ? this.plugin.data.envelope.snapshot.version
       : null;
-    createKvRow(body, '计划来源版本', planSourceVersion(task.plan, this.plugin.data ? this.plugin.data.envelope : null));
-    createKvRow(body, '计划 SHA-256', task.planSha256, { code: true });
+    const sourceVersion = planSourceVersion(task.plan, this.plugin.data ? this.plugin.data.envelope : null);
+    const versionGroup = body.createDiv({ cls: 'rla-wb-plan-version-group' });
+    if (isSha256(sourceVersion)) {
+      createHashKvRow(versionGroup, '计划来源版本', sourceVersion, (value) => this.copyText(value));
+    } else {
+      createKvRow(versionGroup, '计划来源版本', sourceVersion);
+    }
+    createHashKvRow(versionGroup, '计划 SHA-256', task.planSha256, (value) => this.copyText(value));
 
     if (preview) {
-      const matches = task.planSha256 && shaEqual(preview.planSha, task.planSha256);
-      const versionMatches = preview.sourceVersion === currentVersion;
-      const inline = body.createDiv({ cls: 'rla-wb-inline' });
-      inline.createSpan({ cls: 'rla-wb-muted', text: '预览状态：' });
-      createBadge(
-        inline,
-        matches && versionMatches ? '与当前计划匹配' : '已失效，请重新预览',
-        matches && versionMatches ? 'success' : 'warning',
-      );
-      createKvRow(body, '预览计划摘要', preview.planSha, { code: true });
-      createKvRow(body, '预览来源版本', preview.sourceVersion || '未提供');
+      const planMatches = !!task.planSha256 && shaEqual(preview.planSha, task.planSha256);
+      const versionMatches = !!currentVersion && preview.sourceVersion === currentVersion;
+      const matches = planMatches && versionMatches;
+      const banner = body.createDiv({
+        cls: `rla-wb-banner ${matches ? 'is-success' : 'is-warning'} rla-wb-preview-banner`,
+      });
+      banner.createDiv({
+        cls: matches ? 'rla-wb-banner-text' : 'rla-wb-banner-detail',
+        text: matches
+          ? '预览与当前计划及来源版本匹配。'
+          : '预览与当前计划或来源版本不一致；请重新预览。',
+      });
+      if (!matches) {
+        const comparison = body.createDiv({ cls: 'rla-wb-plan-preview-comparison' });
+        createHashKvRow(comparison, '预览计划 SHA-256', preview.planSha, (value) => this.copyText(value));
+        createKvRow(comparison, '预览来源版本', preview.sourceVersion || '未提供');
+      }
     }
 
     if (task.plan === null || task.plan === undefined) {
@@ -4617,56 +5475,96 @@ class RlaWorkbenchView extends ItemView {
         '实际 SHA-256',
         '差异',
       ]);
-      for (const conflict of conflicts) {
+      tbody.setAttribute('data-review-plan-conflicts', 'true');
+      renderPagedItems(tbody, conflicts, (conflict, index) => {
         const row = tbody.createEl('tr');
-        row.createEl('td', { text: conflict.area });
-        row.createEl('td').createEl('code', { cls: 'rla-wb-code' }).setText(conflict.path || '未提供');
-        row.createEl('td', { text: conflict.kind });
-        row.createEl('td').createEl('code', { cls: 'rla-wb-code' }).setText(conflict.expected || '未提供');
-        row.createEl('td').createEl('code', { cls: 'rla-wb-code' }).setText(conflict.observed || '未提供');
-        const diffCell = row.createEl('td');
-        if (conflict.diff) renderConflictDiff(diffCell, conflict.diff);
+        setCellLabel(row.createEl('td', { text: conflict.area }), '区域');
+        setCellLabel(row.createEl('td'), '路径').createEl('code', { cls: 'rla-wb-code', text: conflict.path || '未提供' });
+        setCellLabel(row.createEl('td', { text: conflict.kind }), '类型');
+        createHashChip(setCellLabel(row.createEl('td'), '期望 SHA-256'), conflict.expected, (value) => this.copyText(value));
+        createHashChip(setCellLabel(row.createEl('td'), '实际 SHA-256'), conflict.observed, (value) => this.copyText(value));
+        const diffCell = setCellLabel(row.createEl('td'), '差异');
+        if (conflict.diff) renderConflictDiff(diffCell, conflict.diff, {
+          reviewIndex: index,
+          open: !!(reviewProgress && reviewProgress.openPlanConflictDiffs.includes(index)),
+        });
         else diffCell.setText('未提供');
-      }
+      }, {
+        paginationParent: body,
+        initialCount: reviewProgress ? reviewProgress.displayedConflicts : PLAN_FILES_PAGE_SIZE,
+        paginationClass: 'rla-wb-plan-conflict-pagination',
+        buttonClass: 'rla-wb-plan-conflict-pagination-button',
+        onDisplayed: (count) => {
+          if (reviewProgress) reviewProgress.displayedConflicts = count;
+        },
+      });
     }
 
     const sections = planSections(task.plan);
     for (const planSection of sections) {
+      if (planSection.label === '变更内容' || planSection.label === '来源版本') continue;
+      if (planSection.label === '恢复' && isPlainObject(task.plan.recovery)) {
+        const recovery = task.plan.recovery;
+        const recoveryBlock = body.createDiv({ cls: 'rla-wb-plan-section rla-wb-recovery-summary' });
+        recoveryBlock.createEl('h4', { text: '恢复位置' });
+        for (const [label, key] of [
+          ['目标目录', 'target_dir'],
+          ['备份目录', 'backup_dir'],
+          ['恢复目录', 'restore_dir'],
+        ]) {
+          if (typeof recovery[key] === 'string' && recovery[key]) {
+            createKvRow(recoveryBlock, label, recovery[key], { code: true });
+          }
+        }
+        if (hasOwn(recovery, 'rollback')) renderJsonDetails(recoveryBlock, '查看恢复说明', recovery.rollback, {
+          reviewKey: 'recovery-rollback',
+          open: !!(reviewProgress && reviewProgress.openPlanDetails.includes('recovery-rollback')),
+        });
+        continue;
+      }
       const block = body.createDiv({ cls: 'rla-wb-plan-section' });
       const heading = block.createEl('h4');
       heading.setText(planSection.label);
-      const pre = block.createEl('pre', { cls: 'rla-wb-pre' });
-      pre.setText(planSection.value);
+      if (planSection.rawValue && typeof planSection.rawValue === 'object') {
+        const details = block.createEl('details', { cls: 'rla-wb-details' });
+        const reviewKey = `section:${planSection.label}`;
+        details.setAttribute('data-review-plan-detail', reviewKey);
+        details.open = !!(reviewProgress && reviewProgress.openPlanDetails.includes(reviewKey));
+        details.createEl('summary', { text: `查看${planSection.label}` });
+        details.createEl('pre', { cls: 'rla-wb-pre', text: planSection.value });
+      } else {
+        block.createEl('pre', { cls: 'rla-wb-pre', text: planSection.value });
+      }
     }
 
     const files = extractPlanFiles(task.plan);
     if (files.length > 0) {
-      const filesHeading = body.createEl('h4');
-      filesHeading.setText('逐文件摘要');
-      const { tbody } = createTable(body, ['路径', '动作', '变更前 SHA-256', '变更后 SHA-256']);
-      for (const file of files) {
-        const row = tbody.createEl('tr');
-        const pathCell = row.createEl('td');
-        pathCell.createEl('code', { cls: 'rla-wb-code' }).setText(file.path);
-        const actionCell = row.createEl('td');
-        actionCell.setText(file.action || '未提供');
-        const beforeCell = row.createEl('td');
-        beforeCell.createEl('code', { cls: 'rla-wb-code' }).setText(file.before || '未提供');
-        const afterCell = row.createEl('td');
-        afterCell.createEl('code', { cls: 'rla-wb-code' }).setText(file.after || '未提供');
-      }
+      const filesSection = body.createDiv({ cls: 'rla-wb-diff-section' });
+      filesSection.createEl('h4', { text: '逐文件差异' });
+      renderPagedItems(filesSection, files, (file, index) => {
+        this.renderPlanFileCard(filesSection, file, index, reviewProgress);
+      }, {
+        initialCount: reviewProgress ? reviewProgress.displayedFiles : PLAN_FILES_PAGE_SIZE,
+        paginationClass: 'rla-wb-file-pagination',
+        buttonClass: 'rla-wb-file-pagination-button',
+        onDisplayed: (count) => {
+          if (reviewProgress) reviewProgress.displayedFiles = count;
+        },
+      });
     }
 
-    renderJsonDetails(body, '原始计划 JSON', task.plan);
+    renderPlanJsonDetails(body, task.plan, {
+      open: !!(reviewProgress && reviewProgress.rawPlanOpen),
+    });
   }
 
   renderTaskActions(parent, task, controls) {
-    const section = createSection(parent, '任务操作');
+    const section = createSection(parent, '任务操作', { cls: 'rla-wb-task-actions-card' });
     const body = section.body;
     const row = createIntentRegion(body, 'rla-wb-button-row');
     createButton(row, '获取/刷新预览', () => this.runAction(async () => {
       await this.plugin.previewTask(task.id);
-      return '已获取计划预览，请核对计划摘要后再批准。';
+      return '';
     }), {
       disabled: !controls.preview.enabled,
       title: controls.preview.reason || '读取当前冻结计划并记录预览摘要。',
@@ -4725,7 +5623,7 @@ class RlaWorkbenchView extends ItemView {
     }
     createKvRow(body, '交接任务', handoff.taskId, { code: true });
     createKvRow(body, '交接尝试', handoff.attemptId, { code: true });
-    createKvRow(body, '交接输入 SHA-256', handoff.inputSha256, { code: true });
+    createHashKvRow(body, '交接输入 SHA-256', handoff.inputSha256, (value) => this.copyText(value));
     createKvRow(body, '预留产物位置', handoff.artifactPath, { code: true });
     if (automatic && handoff.leaseExpiresAt) {
       createKvRow(body, '执行租约截止', handoff.leaseExpiresAt, { code: true });
@@ -4868,8 +5766,12 @@ class RlaWorkbenchView extends ItemView {
     for (const event of task.events.slice(0, 200)) {
       const item = list.createDiv({ cls: 'rla-wb-event' });
       const head = item.createDiv({ cls: 'rla-wb-event-head' });
-      const time = head.createEl('span', { cls: 'rla-wb-event-time' });
-      time.setText(event.at ? formatTimestamp(event.at) : '时间未提供');
+      const time = head.createEl('time', { cls: 'rla-wb-event-time' });
+      time.setText(formatRelativeTime(event.at));
+      if (event.at) {
+        time.setAttribute('datetime', event.at);
+        time.title = formatTimestamp(event.at);
+      }
       const type = head.createEl('span', { cls: 'rla-wb-event-type' });
       type.setText(event.type || '未知事件');
       if (event.details !== null && event.details !== undefined) {
@@ -6180,9 +7082,11 @@ module.exports.__test = {
   shortId,
   shortSha,
   formatTimestamp,
+  formatRelativeTime,
   formatByteCount,
   sanitizeJson,
   formatJson,
+  formatPlanJson,
   formatTextValue,
   validatePort,
   validateToken,
@@ -6226,15 +7130,21 @@ module.exports.__test = {
   computeReadingControls,
   planSections,
   extractPlanFiles,
+  parseUnifiedDiff,
+  planDiffConfidence,
   planSourceVersion,
   planSourceVersionValue,
   planConflicts,
   planSummaryText,
+  renderPlanJsonDetails,
   taskStatusLabel,
   kindLabel,
   createIcon,
   createButton,
+  createBadge,
+  createHashChip,
   createSection,
+  renderUnifiedDiffLines,
   createIntentRegion,
   isPointInSafeTriangle,
   initialMenuState,
@@ -6269,7 +7179,6 @@ module.exports.__test = {
   PENDING_ACTION_LABELS,
   DIFF_EXCERPT_MAX_LINES,
   DIFF_EXCERPT_MAX_CHARS,
-  DIFF_FULL_MAX_CHARS,
   VIEW_TYPE,
   HOST,
   DEFAULT_PORT,

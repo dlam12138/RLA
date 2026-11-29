@@ -48,6 +48,8 @@
 
 2026-11-28 对 Obsidian 工作台的文献浏览、任务中心和审批预览进行界面改版。窗口主题、叶片尺寸、菜单交互与测试记录见本轮验收。 [工作台界面验收](audits/2026-11-28-p1-workbench-ui.md)
 
+2026-11-29 将工作台改为跟随 Obsidian 主题，并调整文献总览、窄叶片卡片、Paper 文件行、任务时间线及逐文件计划预览。 [主题改版验收](audits/2026-11-29-p1-workbench-theme.md)
+
 2026-11-27 在专用本机目录实测 DeepSeek Harness `0.2.2-rc.1` 的 ACP stdio 握手与空会话创建、关闭。RLA 工作台接入、模型执行和科研只读复核仍依具体目标验收。 [DSH 控制面探针](AGENT_COMPATIBILITY.md#lody-与-dsh)
 
 ## P2 可恢复导入、清洗与分类候选
