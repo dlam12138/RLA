@@ -1556,6 +1556,10 @@ function diffExcerpt(diff, options = {}) {
   };
 }
 
+function isPublishBatchId(value) {
+  return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+}
+
 function normalizeSnapshotPayload(raw, expectedWorkspaceId) {
   if (!isPlainObject(raw)) {
     fail('invalid_response', '服务响应不是 JSON 对象。');
@@ -1582,6 +1586,22 @@ function normalizeSnapshotPayload(raw, expectedWorkspaceId) {
     warnings.push('服务响应未包含 snapshot 字段。');
   }
 
+  let activeBatchState = 'missing';
+  let activeBatch = null;
+  if (Object.prototype.hasOwnProperty.call(raw, 'active_batch')) {
+    if (raw.active_batch === null) {
+      activeBatchState = 'empty';
+    } else if (isPublishBatchId(raw.active_batch)) {
+      activeBatchState = 'present';
+      activeBatch = raw.active_batch;
+    } else {
+      activeBatchState = 'invalid';
+      warnings.push('服务响应的 active_batch 字段无效，活动批次待核对。');
+    }
+  } else {
+    warnings.push('服务响应未包含 active_batch，活动批次待核对。');
+  }
+
   return {
     workspaceId,
     sourceStatus,
@@ -1594,7 +1614,8 @@ function normalizeSnapshotPayload(raw, expectedWorkspaceId) {
         : formatJson(raw.error),
     snapshot,
     reading: normalizeReading(raw.reading, warnings),
-    activeBatch: asString(raw.active_batch),
+    activeBatch,
+    activeBatchState,
     conflicts: normalizeConflicts(raw.conflicts),
     warnings,
   };
@@ -1632,6 +1653,44 @@ function normalizeEvents(raw) {
   });
 }
 
+function verifiedDashboardReceipt(raw) {
+  if (!isPlainObject(raw) || raw.kind !== 'publish' || raw.status !== 'succeeded'
+      || typeof raw.attempt_id !== 'string' || raw.attempt_id.length === 0
+      || !isSha256(raw.plan_sha256) || !isPlainObject(raw.plan)
+      || raw.plan.kind !== 'rla_workbench_publish_plan') return null;
+  const batchId = raw.plan.batch_id;
+  if (typeof batchId !== 'string' || !/^[0-9a-f]{32}$/.test(batchId)) return null;
+  const path = `Generated/${batchId}/Dashboard.md`;
+  if (!Array.isArray(raw.plan.changes)) return null;
+  const dashboardChanges = raw.plan.changes.filter((change) => isPlainObject(change) && change.path === path);
+  if (dashboardChanges.length !== 1 || !isSha256(dashboardChanges[0].after_sha256)) return null;
+  if (!Array.isArray(raw.effects) || !raw.effects.every((effect) => typeof effect === 'string')
+      || !raw.effects.includes(`vault/${path}`) || !Array.isArray(raw.events)) return null;
+
+  const hasBoundSuccess = (event) => isPlainObject(event)
+    && event.type === 'succeeded'
+    && event.attempt_id === raw.attempt_id
+    && event.plan_sha256 === raw.plan_sha256
+    && event.error === null
+    && Number.isSafeInteger(event.effect_count)
+    && event.effect_count === raw.effects.length;
+  for (let index = 0; index + 1 < raw.events.length; index += 1) {
+    const event = raw.events[index];
+    const succeeded = raw.events[index + 1];
+    if (!isPlainObject(event) || !hasBoundSuccess(succeeded)) continue;
+    const regularPublish = event.type === 'publication_verified'
+      && event.attempt_id === raw.attempt_id
+      && event.plan_sha256 === raw.plan_sha256;
+    const recoveredPublish = event.type === 'reconciled'
+      && event.outcome === 'succeeded'
+      && event.attempt_id === raw.attempt_id;
+    if (regularPublish || recoveredPublish) {
+      return { path, sha256: dashboardChanges[0].after_sha256.toLowerCase() };
+    }
+  }
+  return null;
+}
+
 function normalizeTask(raw) {
   if (!isPlainObject(raw)) {
     fail('invalid_response', '任务记录不是 JSON 对象。');
@@ -1659,6 +1718,7 @@ function normalizeTask(raw) {
     approval: raw.approval == null ? null : sanitizeJson(raw.approval),
     events: normalizeEvents(raw.events),
     effects,
+    dashboardReceipt: verifiedDashboardReceipt(raw),
     handoff: normalizeHandoff(raw.handoff),
     error: raw.error == null
       ? null
@@ -1675,7 +1735,11 @@ function normalizeTasksPayload(raw) {
   const warnings = [];
   const tasks = [];
   const seen = new Set();
-  for (const item of raw.tasks.slice(0, 500)) {
+  const taskRecords = raw.tasks.length > 500 ? raw.tasks.slice(-500) : raw.tasks;
+  if (raw.tasks.length > 500) {
+    warnings.push(`服务返回 ${raw.tasks.length} 项任务，已保留最新 500 项。`);
+  }
+  for (const item of taskRecords) {
     let task;
     try {
       task = normalizeTask(item);
@@ -1691,6 +1755,24 @@ function normalizeTasksPayload(raw) {
     tasks.push(task);
   }
   return { tasks, warnings };
+}
+
+function retainSuccessfulPublicationTask(tasks, warnings, cachedTasks, check) {
+  if (!Array.isArray(tasks) || !check || !check.taskId) return { tasks, warnings };
+  const matchesCheck = (task) => task && task.id === check.taskId
+    && task.kind === 'publish'
+    && task.status === 'succeeded'
+    && (task.attemptId || null) === (check.attemptId || null);
+  const verified = matchesCheck(check.successfulTask)
+    ? check.successfulTask
+    : (Array.isArray(cachedTasks) ? cachedTasks.find(matchesCheck) : null);
+  if (!verified || tasks.some((task) => task && task.id === check.taskId)) return { tasks, warnings };
+  const retainedTasks = tasks.length >= 500 ? tasks.slice(-499) : tasks.slice();
+  retainedTasks.push(verified);
+  return {
+    tasks: retainedTasks,
+    warnings: warnings.concat(`任务列表未返回成功发布任务 ${check.taskId}；已保留其本机成功回执。`),
+  };
 }
 
 function handoffBinding(task) {
@@ -2514,6 +2596,11 @@ function findElementsByClass(root, className) {
   return found;
 }
 
+function markHashReviewControl(root, attribute, key) {
+  const button = findElementsByClass(root, 'rla-wb-hash-chip')[0];
+  if (button) button.setAttribute(attribute, key);
+}
+
 function renderPagedItems(parent, items, renderItem, options = {}) {
   const pageSize = Number.isInteger(options.pageSize) && options.pageSize > 0
     ? options.pageSize
@@ -2552,6 +2639,9 @@ function renderPagedItems(parent, items, renderItem, options = {}) {
     }, {
       cls: `rla-wb-secondary${options.buttonClass ? ` ${options.buttonClass}` : ''}`,
     });
+    if (options.reviewFocusKey) {
+      moreButton.setAttribute('data-review-plan-control', options.reviewFocusKey);
+    }
     updateButton();
   }
   return { get displayed() { return displayed; }, moreButton };
@@ -3016,6 +3106,8 @@ class RlaWorkbenchView extends ItemView {
     this.renderedRouteKey = null;
     this.reviewProgress = null;
     this.renderedReviewIdentity = null;
+    this.paperProgress = null;
+    this.renderedPaperIdentity = null;
     this.snapshotConflictProgress = null;
     this.renderedSnapshotConflictIdentity = null;
     this.menuState = initialMenuState();
@@ -3075,6 +3167,7 @@ class RlaWorkbenchView extends ItemView {
 
   async onClose() {
     this.captureReviewProgress();
+    this.capturePaperProgress();
     this.closed = true;
     this.cleanupMenu();
     this.cleanupIntentObservers();
@@ -3085,6 +3178,7 @@ class RlaWorkbenchView extends ItemView {
     this.contentEl.empty();
     this.mainEl = null;
     this.renderedReviewIdentity = null;
+    this.renderedPaperIdentity = null;
   }
 
   currentRoute() {
@@ -3105,6 +3199,164 @@ class RlaWorkbenchView extends ItemView {
       && left.taskId === right.taskId
       && left.attemptId === right.attemptId
       && left.planSha256 === right.planSha256;
+  }
+
+  samePaperIdentity(left, right) {
+    return !!left && !!right
+      && left.leaf === right.leaf
+      && left.workspaceId === right.workspaceId
+      && left.paperId === right.paperId;
+  }
+
+  preparePaperProgress(route) {
+    this.renderedPaperIdentity = null;
+    const session = this.plugin.session;
+    if (!session || !route || route.name !== 'paper' || !route.paperId) {
+      this.paperProgress = null;
+      return null;
+    }
+    const identity = {
+      leaf: this.leaf || null,
+      workspaceId: session.workspaceId,
+      paperId: route.paperId,
+    };
+    if (!this.paperProgress || !this.samePaperIdentity(this.paperProgress.identity, identity)) {
+      this.paperProgress = { identity, provenanceOpen: false };
+    }
+    this.renderedPaperIdentity = identity;
+    return this.paperProgress;
+  }
+
+  capturePaperProgress() {
+    if (!this.renderedPaperIdentity || !this.paperProgress
+        || !this.samePaperIdentity(this.renderedPaperIdentity, this.paperProgress.identity)
+        || !this.mainEl) return;
+    const details = findElementsByClass(this.mainEl, 'rla-wb-provenance')[0];
+    if (details) this.paperProgress.provenanceOpen = !!details.open;
+  }
+
+  currentDocumentActiveElement() {
+    const ownerDocument = this.contentEl && this.contentEl.ownerDocument;
+    if (ownerDocument && ownerDocument.activeElement !== undefined) return ownerDocument.activeElement;
+    if (typeof document !== 'undefined') return document.activeElement || null;
+    return null;
+  }
+
+  captureReviewFocus() {
+    const active = this.currentDocumentActiveElement();
+    if (!active || !this.contentEl || !this.contentEl.contains(active)) {
+      return null;
+    }
+    const tagName = String(active.tagName || '').toUpperCase();
+    if (tagName !== 'SUMMARY' && tagName !== 'BUTTON') return null;
+
+    let scope = null;
+    let attribute = null;
+    let value = null;
+    if (this.renderedPaperIdentity) {
+      scope = { kind: 'paper', identity: this.renderedPaperIdentity };
+      let current = active;
+      let withinProvenance = false;
+      while (current && current !== this.mainEl) {
+        if (current.classList && current.classList.contains('rla-wb-provenance')) {
+          withinProvenance = true;
+          break;
+        }
+        current = current.parentElement || current.parent;
+      }
+      if (!withinProvenance) return null;
+      if (tagName === 'SUMMARY') {
+        const details = active.parentElement || active.parent;
+        if (!details || String(details.tagName || '').toUpperCase() !== 'DETAILS'
+            || typeof details.getAttribute !== 'function') return null;
+        attribute = 'data-review-paper-detail';
+        value = details.getAttribute(attribute);
+      } else {
+        attribute = 'data-review-paper-control';
+        value = typeof active.getAttribute === 'function' ? active.getAttribute(attribute) : null;
+      }
+    } else if (this.renderedReviewIdentity) {
+      scope = { kind: 'task', identity: this.renderedReviewIdentity };
+      let current = active;
+      let withinPlan = false;
+      while (current && current !== this.mainEl) {
+        if (current.classList && current.classList.contains('rla-wb-plan-card')) {
+          withinPlan = true;
+          break;
+        }
+        current = current.parentElement || current.parent;
+      }
+      if (!withinPlan) return null;
+      if (tagName === 'SUMMARY') {
+        const details = active.parentElement || active.parent;
+        if (!details || String(details.tagName || '').toUpperCase() !== 'DETAILS'
+            || typeof details.getAttribute !== 'function') return null;
+        for (const candidate of [
+          'data-review-file-diff-index',
+          'data-review-full-file-diff-index',
+          'data-review-plan-conflict-index',
+          'data-review-plan-detail',
+          'data-review-plan-raw',
+        ]) {
+          const candidateValue = details.getAttribute(candidate);
+          if (candidateValue !== null) {
+            attribute = candidate;
+            value = candidateValue;
+            break;
+          }
+        }
+      } else {
+        attribute = 'data-review-plan-control';
+        value = typeof active.getAttribute === 'function' ? active.getAttribute(attribute) : null;
+      }
+    }
+    if (!scope || !attribute || value === null || value === '') return null;
+    return {
+      routeKey: this.renderedRouteKey,
+      source: active,
+      tagName,
+      scope,
+      attribute,
+      value,
+    };
+  }
+
+  restoreReviewFocus(saved, previousRouteKey, routeKey) {
+    if (!saved || saved.routeKey !== routeKey || previousRouteKey !== routeKey || !this.mainEl) return;
+    const session = this.plugin.session;
+    if (!session || session.workspaceId !== saved.scope.identity.workspaceId) return;
+    const identity = saved.scope.kind === 'paper'
+      ? this.renderedPaperIdentity
+      : this.renderedReviewIdentity;
+    const matches = saved.scope.kind === 'paper'
+      ? this.samePaperIdentity(saved.scope.identity, identity)
+      : this.sameReviewIdentity(saved.scope.identity, identity);
+    if (!matches) return;
+
+    const ownerDocument = this.contentEl && this.contentEl.ownerDocument;
+    const active = this.currentDocumentActiveElement();
+    const body = ownerDocument && ownerDocument.body;
+    const documentElement = ownerDocument && ownerDocument.documentElement;
+    if (active && active !== saved.source && active !== body && active !== documentElement) return;
+
+    let target = null;
+    visitElements(this.mainEl, (element) => {
+      if (target || !element || String(element.tagName || '').toUpperCase() !== saved.tagName) return;
+      if (saved.tagName === 'SUMMARY') {
+        const details = element.parentElement || element.parent;
+        if (details && typeof details.getAttribute === 'function'
+            && details.getAttribute(saved.attribute) === saved.value) target = element;
+      } else if (typeof element.getAttribute === 'function'
+          && element.getAttribute(saved.attribute) === saved.value) {
+        target = element;
+      }
+    });
+    if (!target || typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch (error) {
+      target.focus();
+    }
   }
 
   sameSnapshotConflictIdentity(left, right) {
@@ -3265,11 +3517,15 @@ class RlaWorkbenchView extends ItemView {
   render() {
     if (this.closed || !this.contentEl) return;
     this.captureReviewProgress();
+    this.capturePaperProgress();
+    const previousRouteKey = this.renderedRouteKey;
+    const savedReviewFocus = this.captureReviewFocus();
     this.cleanupMenu();
     this.cleanupIntentObservers();
     const route = this.currentRoute();
     const snapshotConflictProgress = this.prepareSnapshotConflictProgress(route);
     const reviewProgress = this.prepareReviewProgress(route);
+    const paperProgress = this.preparePaperProgress(route);
     const routeKey = `${route.name}:${route.paperId || route.taskId || route.index || ''}`;
     const scrollTop = this.renderedRouteKey === routeKey && this.mainEl
       ? this.mainEl.scrollTop || 0
@@ -3284,6 +3540,7 @@ class RlaWorkbenchView extends ItemView {
       const main = this.contentEl.createDiv({ cls: 'rla-wb-main' });
       this.mainEl = main;
       this.renderConnect(main);
+      this.renderPublicationCheckBanner(main, null);
       this.renderPendingReceipts(main, { interactive: false });
       main.scrollTop = scrollTop;
       this.renderedRouteKey = routeKey;
@@ -3305,7 +3562,7 @@ class RlaWorkbenchView extends ItemView {
     this.renderPendingReceipts(main, { interactive: true });
 
     if (route.name === 'category') this.renderCategory(main, route);
-    else if (route.name === 'paper') this.renderPaper(main, route);
+    else if (route.name === 'paper') this.renderPaper(main, route, paperProgress);
     else if (route.name === 'tasks') this.renderTasks(main, snapshotConflictProgress);
     else if (route.name === 'task') this.renderTask(main, route, reviewProgress);
     else this.renderDashboard(main, snapshotConflictProgress);
@@ -3313,6 +3570,7 @@ class RlaWorkbenchView extends ItemView {
     main.scrollTop = scrollTop;
     this.renderedRouteKey = routeKey;
     this.setupIntentObservers(main);
+    this.restoreReviewFocus(savedReviewFocus, previousRouteKey, routeKey);
   }
 
   renderNotice(parent) {
@@ -4171,6 +4429,8 @@ class RlaWorkbenchView extends ItemView {
       });
     }
 
+    this.renderPublicationCheckBanner(root, session);
+
     this.renderSourceBanner(root);
     if (plugin.contentLayoutAvailable === false) {
       const banner = root.createDiv({ cls: 'rla-wb-banner is-warning' });
@@ -4179,6 +4439,51 @@ class RlaWorkbenchView extends ItemView {
       const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
       detail.setText('未找到 Generated、Handwritten、Assets 三个目录，文件导航将不可用。');
     }
+  }
+
+  renderPublicationCheckBanner(root, session = this.plugin.session) {
+    const plugin = this.plugin;
+    const workspaceId = session
+      ? session.workspaceId
+      : plugin.lastObservedMarkerWorkspaceId;
+    if (!workspaceId || (plugin.lastObservedMarkerWorkspaceId
+        && plugin.lastObservedMarkerWorkspaceId !== workspaceId)) return;
+    const publicationCheck = plugin.getPublicationCheck(workspaceId);
+    if (!publicationCheck) return;
+
+    const banner = root.createDiv({ cls: 'rla-wb-banner is-warning' });
+    const heading = banner.createEl('strong');
+    heading.setText('活动批次待核对');
+    const detail = banner.createDiv({ cls: 'rla-wb-banner-detail' });
+    const expected = publicationCheck.batchId || '未能从成功任务核实';
+    detail.setText(`任务 ${publicationCheck.taskId}（尝试 ${publicationCheck.attemptId || '未提供'}）已成功，计划批次 ${expected} 尚未由只读快照核对。`);
+    if (publicationCheck.lastError) {
+      banner.createDiv({
+        cls: 'rla-wb-banner-detail',
+        text: '只读刷新失败；成功发布记录和任务状态仍已保留。',
+      });
+    }
+    if (!session) {
+      const reconnect = banner.createDiv({ cls: 'rla-wb-banner-detail' });
+      reconnect.setText('请使用上方连接表单重新连接同一工作区，再只读刷新活动批次。');
+      return;
+    }
+
+    const actions = banner.createDiv({ cls: 'rla-wb-banner-actions' });
+    createButton(actions, '只读刷新批次', () => this.runAction(async () => {
+      await plugin.readAll(false);
+      return plugin.getPublicationCheck(publicationCheck.workspaceId)
+        ? '已读取快照与任务；活动批次仍待核对。'
+        : '活动批次已核对。';
+    }), {
+      disabled: plugin.busy > 0 || plugin.state !== 'online',
+      title: plugin.busy > 0
+        ? '正在处理上一个请求。'
+        : plugin.state !== 'online'
+          ? '请先恢复同一工作区的连接。'
+          : '仅通过 GET 重新读取快照和任务，不刷新来源、不重发发布请求。',
+      cls: 'rla-wb-secondary',
+    });
   }
 
   renderSourceBanner(root) {
@@ -4470,6 +4775,7 @@ class RlaWorkbenchView extends ItemView {
       screenFresh: !!(envelope && envelope.sourceStatus === 'fresh'),
       hasSnapshot: !!(envelope && envelope.snapshot),
       activeBatch: envelope ? envelope.activeBatch : null,
+      activeBatchState: envelope ? envelope.activeBatchState || 'missing' : 'missing',
     };
   }
 
@@ -4777,7 +5083,7 @@ class RlaWorkbenchView extends ItemView {
     renderEmpty(noMatchCell, '没有匹配当前筛选的论文。');
 
     const applyFilter = () => {
-      const query = (this.search || '').trim().toLowerCase();
+      const query = options.search ? (this.search || '').trim().toLowerCase() : '';
       let visible = 0;
       for (const row of rows) {
         const matches = !query || row.dataset.search.includes(query);
@@ -4929,7 +5235,7 @@ class RlaWorkbenchView extends ItemView {
     });
   }
 
-  renderPaper(parent, route) {
+  renderPaper(parent, route, paperProgress = null) {
     const backRow = parent.createDiv({ cls: 'rla-wb-back-row' });
     createButton(backRow, '← 返回', () => this.backRoute(), { cls: 'rla-wb-secondary' });
 
@@ -4974,7 +5280,7 @@ class RlaWorkbenchView extends ItemView {
     this.renderPaperAttachments(grid, paper);
     this.renderPaperNote(grid, paper);
     this.renderPaperTasks(grid, paper);
-    this.renderPaperProvenance(grid, paper, snapshot);
+    this.renderPaperProvenance(grid, paper, snapshot, paperProgress);
     this.renderBibliography(grid, paper);
   }
 
@@ -4986,14 +5292,20 @@ class RlaWorkbenchView extends ItemView {
     createKvRow(body, '论文标识', paper.id, { code: true });
   }
 
-  renderPaperProvenance(parent, paper, snapshot) {
+  renderPaperProvenance(parent, paper, snapshot, paperProgress = null) {
     const details = parent.createEl('details', { cls: 'rla-wb-card rla-wb-provenance' });
+    details.setAttribute('data-review-paper-detail', 'provenance');
+    details.open = !!(paperProgress && paperProgress.provenanceOpen);
     details.createEl('summary', { text: '来源与出处' });
     const body = details.createDiv({ cls: 'rla-wb-card-body' });
+    const addPaperHashRow = (label, value, key) => {
+      const row = createHashKvRow(body, label, value, (hash) => this.copyText(hash));
+      markHashReviewControl(row, 'data-review-paper-control', key);
+    };
     createKvRow(body, '来源标签', snapshot.source.label);
-    createHashKvRow(body, '导出 SHA-256', snapshot.source.sha256, (value) => this.copyText(value));
-    createHashKvRow(body, '清单 SHA-256', snapshot.source.manifestSha256, (value) => this.copyText(value));
-    createHashKvRow(body, '快照版本', snapshot.version, (value) => this.copyText(value));
+    addPaperHashRow('导出 SHA-256', snapshot.source.sha256, 'source-export-sha256');
+    addPaperHashRow('清单 SHA-256', snapshot.source.manifestSha256, 'source-manifest-sha256');
+    addPaperHashRow('快照版本', snapshot.version, 'snapshot-version-sha256');
 
     const provenance = paper.provenance;
     if (provenance === null) {
@@ -5005,7 +5317,7 @@ class RlaWorkbenchView extends ItemView {
       const known = new Set();
       if (hasOwn(provenance, 'export_sha256')) {
         known.add('export_sha256');
-        createHashKvRow(body, '记录导出 SHA-256', provenance.export_sha256, (value) => this.copyText(value));
+        addPaperHashRow('记录导出 SHA-256', provenance.export_sha256, 'record-export-sha256');
       }
       if (hasOwn(provenance, 'index')) {
         known.add('index');
@@ -5175,9 +5487,9 @@ class RlaWorkbenchView extends ItemView {
     return row;
   }
 
-  handleOpenFile(rawPath) {
+  handleOpenFile(rawPath, expectedSha256 = null) {
     return this.runAction(async () => {
-      const opened = await this.plugin.openVaultFile(rawPath);
+      const opened = await this.plugin.openVaultFile(rawPath, expectedSha256);
       return `已在当前 Vault 打开 ${opened}。`;
     });
   }
@@ -5372,10 +5684,16 @@ class RlaWorkbenchView extends ItemView {
     const hashes = card.createDiv({ cls: 'rla-wb-diff-hashes' });
     const beforeHash = hashes.createDiv({ cls: 'rla-wb-diff-hash' });
     beforeHash.createSpan({ text: '变更前' });
-    createHashChip(beforeHash, file.before, (value) => this.copyText(value));
+    const beforeButton = createHashChip(beforeHash, file.before, (value) => this.copyText(value));
+    if (beforeButton.tagName === 'BUTTON') {
+      beforeButton.setAttribute('data-review-plan-control', `file:${index}:before`);
+    }
     const afterHash = hashes.createDiv({ cls: 'rla-wb-diff-hash' });
     afterHash.createSpan({ text: '变更后' });
-    createHashChip(afterHash, file.after, (value) => this.copyText(value));
+    const afterButton = createHashChip(afterHash, file.after, (value) => this.copyText(value));
+    if (afterButton.tagName === 'BUTTON') {
+      afterButton.setAttribute('data-review-plan-control', `file:${index}:after`);
+    }
 
     const confidence = planDiffConfidence(file);
     if (confidence.ok) {
@@ -5428,11 +5746,13 @@ class RlaWorkbenchView extends ItemView {
     const sourceVersion = planSourceVersion(task.plan, this.plugin.data ? this.plugin.data.envelope : null);
     const versionGroup = body.createDiv({ cls: 'rla-wb-plan-version-group' });
     if (isSha256(sourceVersion)) {
-      createHashKvRow(versionGroup, '计划来源版本', sourceVersion, (value) => this.copyText(value));
+      const row = createHashKvRow(versionGroup, '计划来源版本', sourceVersion, (value) => this.copyText(value));
+      markHashReviewControl(row, 'data-review-plan-control', 'plan:source-version');
     } else {
       createKvRow(versionGroup, '计划来源版本', sourceVersion);
     }
-    createHashKvRow(versionGroup, '计划 SHA-256', task.planSha256, (value) => this.copyText(value));
+    const planHashRow = createHashKvRow(versionGroup, '计划 SHA-256', task.planSha256, (value) => this.copyText(value));
+    markHashReviewControl(planHashRow, 'data-review-plan-control', 'plan:sha256');
 
     if (preview) {
       const planMatches = !!task.planSha256 && shaEqual(preview.planSha, task.planSha256);
@@ -5449,7 +5769,8 @@ class RlaWorkbenchView extends ItemView {
       });
       if (!matches) {
         const comparison = body.createDiv({ cls: 'rla-wb-plan-preview-comparison' });
-        createHashKvRow(comparison, '预览计划 SHA-256', preview.planSha, (value) => this.copyText(value));
+        const previewHashRow = createHashKvRow(comparison, '预览计划 SHA-256', preview.planSha, (value) => this.copyText(value));
+        markHashReviewControl(previewHashRow, 'data-review-plan-control', 'preview:sha256');
         createKvRow(comparison, '预览来源版本', preview.sourceVersion || '未提供');
       }
     }
@@ -5481,8 +5802,14 @@ class RlaWorkbenchView extends ItemView {
         setCellLabel(row.createEl('td', { text: conflict.area }), '区域');
         setCellLabel(row.createEl('td'), '路径').createEl('code', { cls: 'rla-wb-code', text: conflict.path || '未提供' });
         setCellLabel(row.createEl('td', { text: conflict.kind }), '类型');
-        createHashChip(setCellLabel(row.createEl('td'), '期望 SHA-256'), conflict.expected, (value) => this.copyText(value));
-        createHashChip(setCellLabel(row.createEl('td'), '实际 SHA-256'), conflict.observed, (value) => this.copyText(value));
+        const expectedHash = createHashChip(setCellLabel(row.createEl('td'), '期望 SHA-256'), conflict.expected, (value) => this.copyText(value));
+        if (expectedHash.tagName === 'BUTTON') {
+          expectedHash.setAttribute('data-review-plan-control', `conflict:${index}:expected`);
+        }
+        const observedHash = createHashChip(setCellLabel(row.createEl('td'), '实际 SHA-256'), conflict.observed, (value) => this.copyText(value));
+        if (observedHash.tagName === 'BUTTON') {
+          observedHash.setAttribute('data-review-plan-control', `conflict:${index}:observed`);
+        }
         const diffCell = setCellLabel(row.createEl('td'), '差异');
         if (conflict.diff) renderConflictDiff(diffCell, conflict.diff, {
           reviewIndex: index,
@@ -5494,6 +5821,7 @@ class RlaWorkbenchView extends ItemView {
         initialCount: reviewProgress ? reviewProgress.displayedConflicts : PLAN_FILES_PAGE_SIZE,
         paginationClass: 'rla-wb-plan-conflict-pagination',
         buttonClass: 'rla-wb-plan-conflict-pagination-button',
+        reviewFocusKey: 'plan:conflict-pagination',
         onDisplayed: (count) => {
           if (reviewProgress) reviewProgress.displayedConflicts = count;
         },
@@ -5547,6 +5875,7 @@ class RlaWorkbenchView extends ItemView {
         initialCount: reviewProgress ? reviewProgress.displayedFiles : PLAN_FILES_PAGE_SIZE,
         paginationClass: 'rla-wb-file-pagination',
         buttonClass: 'rla-wb-file-pagination-button',
+        reviewFocusKey: 'plan:file-pagination',
         onDisplayed: (count) => {
           if (reviewProgress) reviewProgress.displayedFiles = count;
         },
@@ -5788,7 +6117,23 @@ class RlaWorkbenchView extends ItemView {
   }
 
   renderEffects(parent, task) {
-    const section = createSection(parent, '已记录效果');
+    const dashboardReceipt = publishedDashboardReceipt(task);
+    const locatedDashboard = dashboardReceipt
+      ? this.plugin.locateVaultFile(dashboardReceipt.path)
+      : null;
+    const section = createSection(parent, '已记录效果', { action: !!(locatedDashboard && locatedDashboard.ok) });
+    if (locatedDashboard && locatedDashboard.ok) {
+      createButton(section.actionEl, '打开生成总览', () => this.handleOpenFile(
+        dashboardReceipt.path,
+        dashboardReceipt.sha256,
+      ), {
+        cls: 'rla-wb-secondary',
+        disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+        title: '只打开当前 Vault 索引中、由本次成功发布记录的 Dashboard.md。',
+        intent: true,
+        icon: 'EyeOpen',
+      });
+    }
     const body = section.body;
     if (task.effects === null) {
       renderEmpty(body, '服务未提供效果记录。');
@@ -5956,11 +6301,28 @@ class RlaWorkbenchView extends ItemView {
     const details = [`类型：${kindLabel(kind)}`, `对象：${subject}`];
     if (executor) details.push(`执行器：${executor}`);
     if (kind === 'publish') {
-      details.push(
-        context.activeBatch
-          ? `基线：活动批次 ${context.activeBatch}（预览会展示逐文件变更与恢复位置）`
-          : '基线：尚无活动批次（首批发布）',
-      );
+      const publicationCheck = this.plugin.session
+        ? this.plugin.getPublicationCheck(this.plugin.session.workspaceId)
+        : null;
+      const publicationCheckForWorkspace = !!publicationCheck;
+      let baseline;
+      if (context.activeBatch) {
+        baseline = `基线：活动批次 ${context.activeBatch}（预览会展示逐文件变更与恢复位置）`;
+      } else if (publicationCheckForWorkspace) {
+        baseline = '基线：活动批次待核对；当前不能按首批发布处理。';
+      } else if (context.activeBatchState === 'empty') {
+        baseline = '基线：尚无活动批次（首批发布）';
+      } else {
+        baseline = '基线：活动批次未知，不能按首批发布处理；请先核对当前快照。';
+      }
+      details.push(baseline);
+      if (publicationCheckForWorkspace) {
+        details.push(
+          `提示：此前成功任务 ${publicationCheck.taskId} 的活动批次仍待核对。`
+            + (context.activeBatch ? '当前基线来自最近一次有效快照。' : '')
+            + '建议取消此窗口并使用“只读刷新批次”确认当前基线。',
+        );
+      }
     }
     this.openConfirm({
       title: '新建任务',
@@ -6048,8 +6410,10 @@ class RlaWorkbenchPlugin extends Plugin {
     this.lastSuccessAt = null;
     this.markerOk = false;
     this.markerPath = null;
+    this.lastObservedMarkerWorkspaceId = null;
     this.contentPrefix = '';
     this.contentLayoutAvailable = null;
+    this.publicationChecks = new Map();
     this.previews = new Map();
     this.keys = new KeyRing();
     // POSTs whose response was lost. The record holds the original key, path,
@@ -6302,8 +6666,13 @@ class RlaWorkbenchPlugin extends Plugin {
     this.previews.clear();
     this.broadcast();
 
+    let readTaskData = null;
+    let reconciledPublicationTask = null;
+    let readWorkspaceId = null;
     try {
       const marker = await inspectVaultMarker(this.app.vault.adapter);
+      readWorkspaceId = marker.workspaceId;
+      this.lastObservedMarkerWorkspaceId = marker.workspaceId;
       // Keys and pending receipts survive a disconnect/reconnect only while
       // the marker identifies the same authenticated workspace.
       if (this.pendingWorkspaceId !== null && this.pendingWorkspaceId !== marker.workspaceId) {
@@ -6321,12 +6690,48 @@ class RlaWorkbenchPlugin extends Plugin {
       this.contentLayoutAvailable = marker.hasContentLayout;
 
       const snapshotBody = await this.getJson(buildApiPath('snapshot'));
-      const envelope = normalizeSnapshotPayload(snapshotBody, marker.workspaceId);
+      let envelope = normalizeSnapshotPayload(snapshotBody, marker.workspaceId);
       const tasksBody = await this.getJson(buildApiPath('tasks'));
-      const taskData = normalizeTasksPayload(tasksBody);
+      let taskData = normalizeTasksPayload(tasksBody);
+      readTaskData = taskData;
+      reconciledPublicationTask = this.reconcileSuccessfulPublishRunReceipts(
+        taskData.tasks,
+        marker.workspaceId,
+      );
+      const publicationCheckPending = !!this.getPublicationCheck(marker.workspaceId);
+      if (publicationCheckPending || reconciledPublicationTask) {
+        // For a pending publish receipt, read the identity-bound snapshot last:
+        // another client may have advanced the batch while tasks were fetched.
+        const latestSnapshotBody = await this.getJson(buildApiPath('snapshot'));
+        envelope = normalizeSnapshotPayload(latestSnapshotBody, marker.workspaceId);
+      }
+      const publicationCheckResolved = this.reconcilePublicationCheck(envelope, marker.workspaceId);
+      const publicationCheckUnresolved = !!this.getPublicationCheck(marker.workspaceId);
+      const retainCachedEnvelope = publicationCheckUnresolved && !publicationCheckResolved
+        && this.data && this.data.envelope
+        && this.data.envelope.workspaceId === marker.workspaceId;
+      const readEnvelope = retainCachedEnvelope ? this.data.envelope : envelope;
+      this.reconcilePendingReceipts({
+        envelope: readEnvelope,
+        tasks: taskData.tasks,
+        taskWarnings: taskData.warnings,
+      }, marker.workspaceId);
+      const publicationReceipt = this.getPublicationRecord(marker.workspaceId);
+      if (publicationReceipt) {
+        taskData = retainSuccessfulPublicationTask(
+          taskData.tasks,
+          taskData.warnings,
+          this.data && this.data.envelope
+            && this.data.envelope.workspaceId === marker.workspaceId
+            ? this.data.tasks
+            : null,
+          publicationReceipt,
+        );
+        readTaskData = taskData;
+      }
 
       this.data = {
-        envelope,
+        envelope: readEnvelope,
         tasks: taskData.tasks,
         taskWarnings: taskData.warnings,
       };
@@ -6338,10 +6743,15 @@ class RlaWorkbenchPlugin extends Plugin {
       this.lastError = null;
       this.lastErrorCode = null;
       this.reconcilePreviews();
-      // Read-only only: this settles receipts already present in the newly
-      // read tasks and never resends a pending approval or write.
-      this.reconcilePendingReceipts();
     } catch (error) {
+      if (readTaskData && reconciledPublicationTask) {
+        this.preservePublicationRunReadback(
+          readTaskData,
+          reconciledPublicationTask,
+          readWorkspaceId,
+          error,
+        );
+      }
       const finalError = error instanceof WorkbenchError
         ? error
         : new WorkbenchError('connect_failed', errorText(error));
@@ -6393,8 +6803,11 @@ class RlaWorkbenchPlugin extends Plugin {
     this.busy += 1;
     if (!background) this.broadcast();
     let markerValidated = false;
+    let taskDataForRead = null;
+    let reconciledPublicationTask = null;
     try {
       const marker = await inspectVaultMarker(this.app.vault.adapter);
+      this.lastObservedMarkerWorkspaceId = marker.workspaceId;
       if (marker.workspaceId !== markerSession.workspaceId) {
         fail('workspace_mismatch', '当前 Vault 标记与服务连接的工作区不一致，操作已拒绝。');
       }
@@ -6411,24 +6824,65 @@ class RlaWorkbenchPlugin extends Plugin {
       } else {
         envelopeBody = await this.getJson(path);
       }
-      const envelope = normalizeSnapshotPayload(envelopeBody, markerSession.workspaceId);
+      let envelope = normalizeSnapshotPayload(envelopeBody, markerSession.workspaceId);
 
       const tasksBody = await this.getJson(buildApiPath('tasks'));
-      const taskData = normalizeTasksPayload(tasksBody);
-
-      this.data = {
-        envelope,
+      let taskData = normalizeTasksPayload(tasksBody);
+      taskDataForRead = taskData;
+      reconciledPublicationTask = this.reconcileSuccessfulPublishRunReceipts(
+        taskData.tasks,
+        markerSession.workspaceId,
+      );
+      const publicationCheckPending = !!this.getPublicationCheck(markerSession.workspaceId);
+      if (publicationCheckPending || reconciledPublicationTask) {
+        // Resolve against the newest workspace-validated snapshot, not the
+        // one read before the task list while another client may be publishing.
+        const latestSnapshotBody = await this.getJson(path);
+        envelope = normalizeSnapshotPayload(latestSnapshotBody, markerSession.workspaceId);
+      }
+      const publicationCheckResolved = this.reconcilePublicationCheck(envelope, markerSession.workspaceId);
+      const publicationCheckUnresolved = !!this.getPublicationCheck(markerSession.workspaceId);
+      const retainCachedEnvelope = publicationCheckUnresolved && !publicationCheckResolved
+        && this.data && this.data.envelope
+        && this.data.envelope.workspaceId === markerSession.workspaceId;
+      const readEnvelope = retainCachedEnvelope ? this.data.envelope : envelope;
+      this.reconcilePendingReceipts({
+        envelope: readEnvelope,
         tasks: taskData.tasks,
         taskWarnings: taskData.warnings,
-      };
+      }, markerSession.workspaceId);
+      const publicationReceipt = this.getPublicationRecord(markerSession.workspaceId);
+      if (publicationReceipt) {
+        taskData = retainSuccessfulPublicationTask(
+          taskData.tasks,
+          taskData.warnings,
+          this.data && this.data.envelope
+            && this.data.envelope.workspaceId === markerSession.workspaceId
+            ? this.data.tasks
+            : null,
+          publicationReceipt,
+        );
+        taskDataForRead = taskData;
+      }
+
+      this.data = retainCachedEnvelope
+        ? { ...this.data, envelope: readEnvelope, tasks: taskData.tasks, taskWarnings: taskData.warnings }
+        : { envelope: readEnvelope, tasks: taskData.tasks, taskWarnings: taskData.warnings };
       this.state = 'online';
       this.lastSuccessAt = nowIso();
       this.markerSessionSuccess(markerSession);
       this.lastError = null;
       this.lastErrorCode = null;
       this.reconcilePreviews();
-      this.reconcilePendingReceipts();
     } catch (error) {
+      if (taskDataForRead && reconciledPublicationTask) {
+        this.preservePublicationRunReadback(
+          taskDataForRead,
+          reconciledPublicationTask,
+          markerSession.workspaceId,
+          error,
+        );
+      }
       if (!markerValidated) this.markerOk = false;
       this.state = 'offline';
       this.lastError = errorText(error);
@@ -6448,6 +6902,125 @@ class RlaWorkbenchPlugin extends Plugin {
   markerSessionSuccess(session) {
     if (!session) return;
     session.lastSuccessAt = this.lastSuccessAt;
+  }
+
+  getPublicationRecord(workspaceId) {
+    if (!workspaceId) return null;
+    return this.publicationChecks.get(workspaceId) || null;
+  }
+
+  getPublicationCheck(workspaceId) {
+    const record = this.getPublicationRecord(workspaceId);
+    return record && record.status === 'pending' ? record : null;
+  }
+
+  get publicationCheck() {
+    const workspaceId = this.session && this.session.workspaceId
+      ? this.session.workspaceId
+      : this.lastObservedMarkerWorkspaceId;
+    return this.getPublicationCheck(workspaceId);
+  }
+
+  storePublicationCheck(check) {
+    if (!check || !check.workspaceId) return false;
+    this.publicationChecks.set(check.workspaceId, check);
+    return true;
+  }
+
+  reconcilePublicationCheck(envelope, workspaceId) {
+    const check = this.getPublicationCheck(workspaceId);
+    if (!check || check.workspaceId !== workspaceId || !envelope
+        || envelope.workspaceId !== workspaceId
+        || envelope.activeBatchState !== 'present'
+        || typeof envelope.activeBatch !== 'string'
+        || envelope.activeBatch.length === 0) return false;
+    // A verified latest snapshot is the authoritative baseline, even when a
+    // different client has advanced it since this task succeeded. Keep the
+    // successful task proof for later bounded task-list refreshes.
+    this.storePublicationCheck({ ...check, status: 'verified', lastError: null });
+    return true;
+  }
+
+  setPublicationCheck(task, workspaceId) {
+    if (!task || task.kind !== 'publish' || task.status !== 'succeeded'
+        || !workspaceId || !task.id) return false;
+    this.storePublicationCheck({
+      workspaceId,
+      taskId: task.id,
+      attemptId: task.attemptId || null,
+      batchId: publishBatchId(task),
+      // Preserve the verified normalized task if another workspace replaces
+      // the shared task cache before this workspace is reconciled.
+      successfulTask: task,
+      status: 'pending',
+      observedBatch: this.data && this.data.envelope
+        && this.data.envelope.workspaceId === workspaceId
+        ? this.data.envelope.activeBatch
+        : null,
+      lastError: null,
+    });
+    return true;
+  }
+
+  hasPendingRunReceipt(workspaceId) {
+    return Array.from(this.pending.values()).some((record) => record
+      && record.action === 'run'
+      && record.workspaceId === workspaceId);
+  }
+
+  reconcileSuccessfulPublishRunReceipts(tasks, workspaceId) {
+    if (!Array.isArray(tasks) || !workspaceId) return null;
+    const tasksById = new Map(tasks.filter((task) => task && task.id).map((task) => [task.id, task]));
+    let reconciledTask = null;
+    for (const record of Array.from(this.pending.values())) {
+      if (!record || record.action !== 'run' || record.workspaceId !== workspaceId) continue;
+      const task = tasksById.get(record.taskId);
+      const body = isPlainObject(record.body) ? record.body : {};
+      if (!task || task.kind !== 'publish' || task.status !== 'succeeded'
+          || !runRecordedForAttempt(task, body.plan_sha256, record.attemptId)) continue;
+      this.setPublicationCheck(task, workspaceId);
+      this.settlePendingOperation(record.signature);
+      reconciledTask = task;
+    }
+    return reconciledTask;
+  }
+
+  preservePublicationRunReadback(taskData, task, workspaceId, error) {
+    if (taskData && Array.isArray(taskData.tasks) && this.data && this.data.envelope
+        && this.data.envelope.workspaceId === workspaceId) {
+      this.data = {
+        ...this.data,
+        tasks: taskData.tasks,
+        taskWarnings: taskData.warnings,
+      };
+    }
+    const check = this.getPublicationCheck(workspaceId);
+    if (check && task && check.workspaceId === workspaceId
+        && check.taskId === task.id && check.attemptId === (task.attemptId || null)) {
+      this.storePublicationCheck({ ...check, lastError: errorText(error) });
+    }
+  }
+
+  async refreshPublishedSnapshot(task) {
+    if (!task || task.kind !== 'publish' || task.status !== 'succeeded') return;
+    const session = this.session;
+    if (!session || !session.workspaceId) return;
+    this.setPublicationCheck(task, session.workspaceId);
+    try {
+      // This is read-only and reuses readAll's Vault-marker and workspace
+      // identity checks. A failed read cannot change the successful POST.
+      await this.readAll(false);
+    } catch (error) {
+      const check = this.getPublicationCheck(session.workspaceId);
+      if (check && check.taskId === task.id
+          && check.attemptId === (task.attemptId || null)) {
+        this.storePublicationCheck({
+          ...check,
+          lastError: errorText(error),
+        });
+      }
+      this.broadcast();
+    }
   }
 
   async poll() {
@@ -6519,8 +7092,8 @@ class RlaWorkbenchPlugin extends Plugin {
     }
   }
 
-  evaluatePendingReceipt(record) {
-    if (!record || !this.data) return { settled: false, detail: '尚无最新快照与任务数据。' };
+  evaluatePendingReceipt(record, data = this.data) {
+    if (!record || !data) return { settled: false, detail: '尚无最新快照与任务数据。' };
     const body = isPlainObject(record.body) ? record.body : {};
     if (record.action === 'create') {
       if (!Array.isArray(record.baselineTaskIds)) {
@@ -6531,7 +7104,7 @@ class RlaWorkbenchPlugin extends Plugin {
         };
       }
       const baseline = new Set(record.baselineTaskIds);
-      const candidates = this.data.tasks.filter((task) => {
+      const candidates = data.tasks.filter((task) => {
         if (baseline.has(task.id)) return false;
         if (typeof body.kind === 'string' && task.kind !== body.kind) return false;
         if (body.kind === 'paper_audit'
@@ -6559,14 +7132,16 @@ class RlaWorkbenchPlugin extends Plugin {
       };
     }
     if (record.action === 'reading') {
-      const reading = this.data.envelope && isPlainObject(this.data.envelope.reading)
-        ? this.data.envelope.reading
+      const reading = data.envelope && isPlainObject(data.envelope.reading)
+        ? data.envelope.reading
         : {};
       return reading[body.paper_id] === body.status
         ? { settled: true, detail: `快照已记录论文 ${body.paper_id} 的阅读状态。` }
         : { settled: false, detail: '快照尚未显示该阅读状态。' };
     }
-    const task = record.taskId ? this.taskById(record.taskId) : null;
+    const task = record.taskId
+      ? data.tasks.find((item) => item && item.id === record.taskId) || null
+      : null;
     if (!task) return { settled: false, detail: '该任务不在当前任务列表中。' };
     const planSha = typeof body.plan_sha256 === 'string' ? body.plan_sha256 : null;
     if (record.action === 'approve') {
@@ -6635,13 +7210,17 @@ class RlaWorkbenchPlugin extends Plugin {
   // Read-only reconciliation over the latest snapshot and task list. It
   // settles a receipt when the service state proves the request took effect;
   // it never sends the original approval or write again.
-  reconcilePendingReceipts() {
-    if (!this.session || !this.data) return 0;
+  reconcilePendingReceipts(data = this.data, workspaceId = this.session && this.session.workspaceId) {
+    if (!workspaceId || !data) return 0;
     let settled = 0;
     for (const record of Array.from(this.pending.values())) {
-      if (record.workspaceId !== this.session.workspaceId) continue;
-      const outcome = this.evaluatePendingReceipt(record);
+      if (record.workspaceId !== workspaceId) continue;
+      const outcome = this.evaluatePendingReceipt(record, data);
       if (outcome.settled) {
+        if (record.action === 'run' && outcome.task
+            && outcome.task.kind === 'publish' && outcome.task.status === 'succeeded') {
+          this.setPublicationCheck(outcome.task, record.workspaceId);
+        }
         this.settlePendingOperation(record.signature);
         settled += 1;
       } else if (Array.isArray(outcome.candidates) || Array.isArray(outcome.clues)) {
@@ -6684,7 +7263,8 @@ class RlaWorkbenchPlugin extends Plugin {
   }
 
   async replayPendingReceipt(signature) {
-    return this.withBusy(async () => {
+    let publicationTask = null;
+    const result = await this.withBusy(async () => {
       const session = this.requireOnlineSession();
       const record = this.pending.get(signature);
       if (!record) fail('not_found', '待核对操作不存在或已经结算。');
@@ -6717,6 +7297,9 @@ class RlaWorkbenchPlugin extends Plugin {
       let task = null;
       if (record.action !== 'reading') {
         const recorded = normalizeTaskResponse(response);
+        if (record.action === 'run' && recorded.kind === 'publish' && recorded.status === 'succeeded') {
+          publicationTask = recorded;
+        }
         task = recorded;
         // The recorded response predates any later progress. Prefer the
         // current task record and refresh it read-only instead of
@@ -6731,6 +7314,9 @@ class RlaWorkbenchPlugin extends Plugin {
           try {
             task = await this.fetchTask(refreshId);
             this.upsertTask(task);
+            if (record.action === 'run' && task.kind === 'publish' && task.status === 'succeeded') {
+              publicationTask = task;
+            }
           } catch (error) {
             // Keep the current or response-shaped task when the read fails.
           }
@@ -6747,6 +7333,8 @@ class RlaWorkbenchPlugin extends Plugin {
       this.settlePendingOperation(signature);
       return { record, task };
     });
+    if (publicationTask) await this.refreshPublishedSnapshot(publicationTask);
+    return result;
   }
 
   async fetchTask(taskId) {
@@ -6857,7 +7445,7 @@ class RlaWorkbenchPlugin extends Plugin {
   }
 
   async runTask(taskId, planSha) {
-    return this.withBusy(async () => {
+    const updated = await this.withBusy(async () => {
       this.requireOnlineSession();
       if (!isSha256(planSha)) fail('invalid_request', '计划摘要无效。');
       const path = buildApiPath('tasks', taskId, 'run');
@@ -6907,6 +7495,10 @@ class RlaWorkbenchPlugin extends Plugin {
       this.upsertTask(updated);
       return updated;
     });
+    if (updated.kind === 'publish' && updated.status === 'succeeded') {
+      await this.refreshPublishedSnapshot(updated);
+    }
+    return updated;
   }
 
   async retryTask(taskId) {
@@ -7017,15 +7609,38 @@ class RlaWorkbenchPlugin extends Plugin {
   }
 
   async refreshTasks() {
+    const session = this.requireOnlineSession();
+    const publicationCheckPending = !!this.getPublicationCheck(session.workspaceId);
+    if (publicationCheckPending || this.hasPendingRunReceipt(session.workspaceId)) {
+      await this.readAll(false);
+      return this.data ? this.data.tasks : [];
+    }
     return this.withBusy(async () => {
       this.requireOnlineSession();
       const body = await this.getJson(buildApiPath('tasks'));
-      const taskData = normalizeTasksPayload(body);
+      let taskData = normalizeTasksPayload(body);
       if (!this.data) fail('not_connected', '尚无可用快照。');
+      this.reconcilePendingReceipts({
+        envelope: this.data.envelope,
+        tasks: taskData.tasks,
+        taskWarnings: taskData.warnings,
+      }, session.workspaceId);
+      const publicationReceipt = this.getPublicationRecord(session.workspaceId);
+      if (publicationReceipt) {
+        const cachedTasks = this.data.envelope
+          && this.data.envelope.workspaceId === session.workspaceId
+          ? this.data.tasks
+          : null;
+        taskData = retainSuccessfulPublicationTask(
+          taskData.tasks,
+          taskData.warnings,
+          cachedTasks,
+          publicationReceipt,
+        );
+      }
       this.data.tasks = taskData.tasks;
       this.data.taskWarnings = taskData.warnings;
       this.reconcilePreviews();
-      this.reconcilePendingReceipts();
       return taskData.tasks;
     });
   }
@@ -7049,9 +7664,34 @@ class RlaWorkbenchPlugin extends Plugin {
     }
   }
 
-  async openVaultFile(rawPath) {
+  async openVaultFile(rawPath, expectedSha256 = null) {
     const located = this.locateVaultFile(rawPath);
     if (!located.ok) fail('file_unavailable', located.reason);
+    if (expectedSha256 !== null) {
+      if (!isSha256(expectedSha256)) {
+        fail('invalid_request', '无法核验文件：预期 SHA-256 无效，文件未打开。');
+      }
+      const vault = this.app && this.app.vault;
+      if (!vault || typeof vault.readBinary !== 'function') {
+        fail('file_unavailable', '当前 Vault 不支持读取文件内容以核验 SHA-256，文件未打开。');
+      }
+      let binary;
+      try {
+        binary = await vault.readBinary(located.file);
+      } catch (error) {
+        fail('file_unavailable', '无法读取当前 Vault 文件以核验 SHA-256，文件未打开。');
+      }
+      if (!(binary instanceof ArrayBuffer) && !ArrayBuffer.isView(binary)) {
+        fail('file_unavailable', 'Vault 未返回可核验的二进制文件内容，文件未打开。');
+      }
+      const bytes = binary instanceof ArrayBuffer
+        ? Buffer.from(binary)
+        : Buffer.from(binary.buffer, binary.byteOffset, binary.byteLength);
+      const actualSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      if (!shaEqual(actualSha256, expectedSha256)) {
+        fail('file_changed', '当前 Vault 文件与成功发布计划中的 Dashboard SHA-256 不符，文件未打开。');
+      }
+    }
     const leaf = this.app.workspace.getLeaf(true);
     if (!leaf || typeof leaf.openFile !== 'function') {
       fail('vault_unavailable', '当前工作区无法打开文件。');
@@ -7066,6 +7706,32 @@ function normalizeTaskResponse(body) {
   // A paper-audit run returns the frozen handoff envelope around the task.
   if (isPlainObject(body) && isPlainObject(body.task_body)) return normalizeTask(body.task_body);
   return normalizeTask(body);
+}
+
+function publishBatchId(task) {
+  if (!task || task.kind !== 'publish' || !isPlainObject(task.plan)
+      || task.plan.kind !== 'rla_workbench_publish_plan') return null;
+  const batchId = task.plan.batch_id;
+  return isPublishBatchId(batchId) ? batchId : null;
+}
+
+function publishedDashboardReceipt(task) {
+  if (!task || task.id == null || task.kind !== 'publish' || task.status !== 'succeeded'
+      || !task.attemptId || !isSha256(task.planSha256)) return null;
+  const batchId = publishBatchId(task);
+  if (!batchId || !Array.isArray(task.plan.changes) || !Array.isArray(task.effects)) return null;
+  const path = `Generated/${batchId}/Dashboard.md`;
+  const dashboardChanges = task.plan.changes.filter((change) => isPlainObject(change) && change.path === path);
+  const receipt = task.dashboardReceipt;
+  if (dashboardChanges.length !== 1 || !receipt || receipt.path !== path
+      || !isSha256(receipt.sha256)
+      || !shaEqual(dashboardChanges[0].after_sha256, receipt.sha256)) return null;
+  return { path, sha256: receipt.sha256.toLowerCase() };
+}
+
+function publishedDashboardPath(task) {
+  const receipt = publishedDashboardReceipt(task);
+  return receipt ? receipt.path : null;
 }
 
 module.exports = RlaWorkbenchPlugin;
@@ -7118,6 +7784,8 @@ module.exports.__test = {
   normalizePaper,
   normalizeTask,
   normalizeTaskResponse,
+  publishBatchId,
+  publishedDashboardPath,
   normalizeTasksPayload,
   handoffBinding,
   approvalPlanHash,

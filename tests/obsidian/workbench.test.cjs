@@ -98,6 +98,9 @@ const {
 const SHA_A = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
 const SHA_C = 'c'.repeat(64);
+const BATCH_ID = 'd'.repeat(32);
+const DASHBOARD_BYTES = Buffer.from('synthetic generated Dashboard', 'utf8');
+const DASHBOARD_SHA256 = crypto.createHash('sha256').update(DASHBOARD_BYTES).digest('hex');
 const TOKEN = 'test-token-abcdef';
 
 /* ------------------------------------------------------------------ */
@@ -151,6 +154,7 @@ function makeEnvelope(overrides = {}) {
     snapshot: makeSnapshot(),
     reading: {},
     activeBatch: null,
+    activeBatchState: 'empty',
     conflicts: [],
     warnings: [],
     ...overrides,
@@ -170,7 +174,7 @@ function makeTask(overrides = {}) {
       kind: 'rla_workbench_publish_plan',
       batch_id: 'batch-2',
       source_version: SHA_A,
-      previous_batch: 'batch-1',
+      previous_batch: BATCH_ID,
       changes: [],
       conflicts: [],
       recovery: { target_dir: 'Generated/batch-2' },
@@ -235,6 +239,30 @@ function makePlugin(overrides = {}) {
   };
   Object.assign(plugin, overrides);
   return plugin;
+}
+
+function rememberPendingRun(plugin, task) {
+  const path = T.buildApiPath('tasks', task.id, 'run');
+  const body = { plan_sha256: task.planSha256 };
+  const signature = T.actionSignature('POST', path, body);
+  const key = plugin.keys.keyFor(signature);
+  plugin.pendingWorkspaceId = plugin.session.workspaceId;
+  plugin.pending.set(signature, {
+    signature,
+    key,
+    path,
+    body,
+    action: 'run',
+    label: '执行计划',
+    taskId: task.id,
+    workspaceId: plugin.session.workspaceId,
+    createdAt: '2026-11-30T00:00:00Z',
+    lastError: '网络中断，执行响应未收到。',
+    attemptId: task.attemptId,
+    previousAttemptId: null,
+    baselineTaskIds: null,
+  });
+  return signature;
 }
 
 function fakeMarkerAdapter(files) {
@@ -302,6 +330,7 @@ function fakeDomElement(tag = 'div', options = {}) {
     value: '',
     parent: null,
     focused: false,
+    ownerDocument: null,
     classList: {
       add(...names) {
         for (const name of names) if (!classes.includes(name)) classes.push(name);
@@ -324,11 +353,16 @@ function fakeDomElement(tag = 'div', options = {}) {
       },
     },
     empty() {
+      const active = this.ownerDocument && this.ownerDocument.activeElement;
+      if (active && this.contains(active)) {
+        this.ownerDocument.activeElement = this.ownerDocument.body || null;
+      }
       this.children = [];
     },
     createEl(childTag, options = {}) {
       const child = fakeDomElement(childTag, options);
       child.parent = this;
+      child.ownerDocument = this.ownerDocument;
       this.children.push(child);
       return child;
     },
@@ -375,7 +409,10 @@ function fakeDomElement(tag = 'div', options = {}) {
       return payload;
     },
     click() { this.dispatch('click'); },
-    focus() { this.focused = true; },
+    focus() {
+      this.focused = true;
+      if (this.ownerDocument) this.ownerDocument.activeElement = this;
+    },
     contains(target) {
       if (target === this) return true;
       return this.children.some((child) => child.contains(target));
@@ -391,6 +428,16 @@ function fakeDomElement(tag = 'div', options = {}) {
     },
   });
   return node;
+}
+
+function fakeDocumentFor(view) {
+  const body = fakeDomElement('body');
+  const documentElement = fakeDomElement('html');
+  const document = { activeElement: body, body, documentElement };
+  body.ownerDocument = document;
+  documentElement.ownerDocument = document;
+  view.contentEl.ownerDocument = document;
+  return document;
 }
 
 function domTextNodes(node, out = []) {
@@ -470,7 +517,7 @@ test('API paths are built from encoded segments and reject traversal', () => {
 });
 
 test('content paths stay inside RLA ownership directories', () => {
-  assert.equal(T.normalizeVaultPath('Generated/batch-1/a.md'), 'Generated/batch-1/a.md');
+  assert.equal(T.normalizeVaultPath(`Generated/${BATCH_ID}/a.md`), `Generated/${BATCH_ID}/a.md`);
   assert.equal(T.normalizeVaultPath('Handwritten/p1.md'), 'Handwritten/p1.md');
   assert.equal(T.normalizeVaultPath('Assets/p1.pdf'), 'Assets/p1.pdf');
   for (const bad of [
@@ -579,7 +626,7 @@ test('snapshot normalization binds workspace identity and never invents values',
         ],
       },
       reading: { p1: 'deep_read', p2: 'unknown-status' },
-      active_batch: 'batch-1',
+      active_batch: BATCH_ID,
       conflicts: ['example conflict'],
     },
     'workspace-1',
@@ -589,9 +636,35 @@ test('snapshot normalization binds workspace identity and never invents values',
   assert.equal(envelope.snapshot.papers[0].attachments[0].status, 'available');
   assert.equal(envelope.reading.p1, 'deep_read');
   assert.equal(Object.prototype.hasOwnProperty.call(envelope.reading, 'p2'), false);
-  assert.equal(envelope.activeBatch, 'batch-1');
+  assert.equal(envelope.activeBatch, BATCH_ID);
+  assert.equal(envelope.activeBatchState, 'present');
   assert.ok(envelope.warnings.some((warning) => warning.includes('p2')));
   assert.ok(envelope.warnings.some((warning) => warning.includes('不存在')));
+
+  const normalizeActiveBatch = (include, value) => {
+    const raw = { workspace_id: 'workspace-1', snapshot: null };
+    if (include) raw.active_batch = value;
+    return T.normalizeSnapshotPayload(raw, 'workspace-1');
+  };
+  assert.equal(normalizeActiveBatch(true, null).activeBatchState, 'empty');
+  const missingBatch = normalizeActiveBatch(false);
+  assert.equal(missingBatch.activeBatchState, 'missing');
+  assert.equal(missingBatch.activeBatch, null);
+  assert.ok(missingBatch.warnings.some((warning) => warning.includes('active_batch')));
+  for (const value of [
+    {},
+    '',
+    'batch-1',
+    'a'.repeat(31),
+    'g'.repeat(32),
+    'A'.repeat(32),
+    'a'.repeat(33),
+  ]) {
+    const invalidBatch = normalizeActiveBatch(true, value);
+    assert.equal(invalidBatch.activeBatchState, 'invalid', String(value));
+    assert.equal(invalidBatch.activeBatch, null, String(value));
+  }
+  assert.equal(normalizeActiveBatch(true, BATCH_ID).activeBatchState, 'present');
 
   assert.throws(
     () => T.normalizeSnapshotPayload({ workspace_id: 'other', snapshot: null }, 'workspace-1'),
@@ -630,6 +703,32 @@ test('task normalization keeps missing values distinct from empty values', () =>
   assert.throws(() => T.normalizeTask({}), (error) => error.code === 'invalid_response');
 });
 
+test('task normalization keeps the newest 500 records and reports older records omitted', () => {
+  const tasks = Array.from({ length: 501 }, (_, index) => rawTaskResponse(makeTask({
+    id: `task-${String(index + 1).padStart(3, '0')}`,
+    status: index === 500 ? 'succeeded' : 'failed',
+  })));
+  const normalized = T.normalizeTasksPayload({ tasks });
+  assert.equal(normalized.tasks.length, 500);
+  assert.equal(normalized.tasks[0].id, 'task-002');
+  assert.equal(normalized.tasks.at(-1).id, 'task-501');
+  assert.equal(normalized.tasks.at(-1).status, 'succeeded');
+  assert.ok(normalized.warnings.some((warning) => /501 项任务.*最新 500 项/.test(warning)));
+
+  const plugin = makePlugin({
+    data: {
+      envelope: makeEnvelope(),
+      tasks: normalized.tasks,
+      taskWarnings: normalized.warnings,
+    },
+  });
+  const view = Object.create(pluginModule.RlaWorkbenchView.prototype);
+  view.plugin = plugin;
+  const root = fakeDomElement();
+  view.renderTasks(root);
+  assert.ok(domTextNodes(root).some((text) => /已保留最新 500 项/.test(text)));
+});
+
 test('handoff binding requires task, attempt, input, and artifact agreement', () => {
   const task = T.normalizeTask({
     id: 'task-1',
@@ -665,12 +764,12 @@ test('plan helpers expose server-shaped before/after, batching, and conflicts', 
   const plan = {
     target: 'Generated/batch-2',
     batch_id: 'batch-2',
-    previous_batch: 'batch-1',
+    previous_batch: BATCH_ID,
     source_version: SHA_A,
     changes: [
       {
         path: 'Generated/batch-2/a.md',
-        before_path: 'Generated/batch-1/a.md',
+        before_path: `Generated/${BATCH_ID}/a.md`,
         before_sha256: SHA_B,
         after_sha256: SHA_A,
         before: 'old',
@@ -679,7 +778,7 @@ test('plan helpers expose server-shaped before/after, batching, and conflicts', 
     ],
     conflicts: [
       {
-        path: 'Generated/batch-1/a.md',
+        path: `Generated/${BATCH_ID}/a.md`,
         area: 'generated',
         kind: 'digest_mismatch',
         expected_sha256: SHA_B,
@@ -720,7 +819,7 @@ test('approval summaries follow actual publish and paper-audit plan shapes', () 
     kind: 'rla_workbench_publish_plan',
     batch_id: 'batch-2',
     source_version: SHA_A,
-    previous_batch: 'batch-1',
+    previous_batch: BATCH_ID,
     previous_plan_sha256: SHA_A,
     changes: Array.from({ length: 28 }, (_, index) => {
       const path = `Generated/batch-2/file-${index + 1}.md`;
@@ -800,7 +899,7 @@ test('empty file diff is content-same only when both bodies verify against the s
   const digest = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
   const unchanged = T.extractPlanFiles({ changes: [{
     path: 'Generated/batch-2/same.md',
-    before_path: 'Generated/batch-1/same.md',
+    before_path: `Generated/${BATCH_ID}/same.md`,
     before_sha256: digest,
     after_sha256: digest,
     before: content,
@@ -816,7 +915,7 @@ test('empty file diff is content-same only when both bodies verify against the s
 
   const missingEvidence = T.extractPlanFiles({ changes: [{
     path: 'Generated/batch-2/unknown.md',
-    before_path: 'Generated/batch-1/unknown.md',
+    before_path: `Generated/${BATCH_ID}/unknown.md`,
     before_sha256: SHA_A,
     after_sha256: SHA_A,
     before: 'body does not match its declared digest',
@@ -1078,6 +1177,98 @@ test('header keeps connection details private and dashboard shows readable readi
   await view.onClose();
 });
 
+test('category paper tables ignore the dashboard query and retain it on return', () => {
+  const papers = Array.from({ length: 24 }, (_, index) => {
+    const id = `p${String(index + 1).padStart(2, '0')}`;
+    return makePaper({
+      id,
+      title: `合成论文 ${id}`,
+      categories: [index < 9 ? '理论设计' : '其他'],
+    });
+  });
+  const plugin = makePlugin();
+  plugin.data.envelope.snapshot = makeSnapshot({
+    papers,
+    categories: [
+      { name: '理论设计', paperIds: papers.slice(0, 9).map((paper) => paper.id) },
+      { name: '其他', paperIds: papers.slice(9).map((paper) => paper.id) },
+    ],
+    counts: { papers: 24, notes: 24, attachments: 24 },
+  });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.search = 'p24';
+  view.routes = [{ name: 'category', index: 0 }];
+  view.render();
+
+  let tableRows = domNodesByTag(view.contentEl, 'tbody')[0].children
+    .filter((row) => domNodesByClass(row, 'rla-wb-title-button').length > 0);
+  assert.equal(tableRows.length, 9);
+  assert.equal(tableRows.filter((row) => row.classList.contains('is-hidden')).length, 0);
+
+  view.routes = [{ name: 'dashboard' }];
+  view.render();
+  const search = domNodesByTag(view.contentEl, 'input').find((input) => input.type === 'search');
+  assert.equal(search.value, 'p24');
+  tableRows = domNodesByTag(view.contentEl, 'tbody')[0].children
+    .filter((row) => domNodesByClass(row, 'rla-wb-title-button').length > 0);
+  assert.equal(tableRows.length, 24);
+  assert.equal(tableRows.filter((row) => !row.classList.contains('is-hidden')).length, 1);
+  assert.equal(domNodesByClass(tableRows.find((row) => !row.classList.contains('is-hidden')), 'rla-wb-title-button')[0].text,
+    '合成论文 p24');
+});
+
+test('background poll preserves paper provenance state and its summary focus without stealing modal focus', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  plugin.getJson = async (requestPath) => {
+    if (requestPath === '/v1/snapshot') return apiSnapshotBody();
+    if (requestPath === '/v1/tasks') return { tasks: [] };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  const leaf = {};
+  const view = new pluginModule.RlaWorkbenchView(leaf, plugin);
+  const document = fakeDocumentFor(view);
+  const leaves = [{ view }];
+  plugin.app.workspace.getLeavesOfType = () => leaves;
+  view.routes = [{ name: 'paper', paperId: 'p1' }];
+  view.render();
+
+  let provenance = domNodesByClass(view.contentEl, 'rla-wb-provenance')[0];
+  provenance.open = true;
+  const summary = domNodesByTag(provenance, 'summary')[0];
+  summary.focus();
+  assert.equal(document.activeElement, summary);
+
+  await plugin.poll();
+  provenance = domNodesByClass(view.contentEl, 'rla-wb-provenance')[0];
+  const restoredSummary = domNodesByTag(provenance, 'summary')[0];
+  assert.equal(provenance.open, true);
+  assert.equal(document.activeElement, restoredSummary);
+
+  const provenanceCopy = domNodesByClass(provenance, 'rla-wb-hash-chip')[0];
+  assert.equal(provenanceCopy.attrs['data-review-paper-control'], 'source-export-sha256');
+  provenanceCopy.focus();
+  await plugin.poll();
+  provenance = domNodesByClass(view.contentEl, 'rla-wb-provenance')[0];
+  const restoredCopy = domNodesByClass(provenance, 'rla-wb-hash-chip')
+    .find((button) => button.attrs['data-review-paper-control'] === 'source-export-sha256');
+  assert.equal(provenance.open, true);
+  assert.ok(restoredCopy);
+  assert.equal(document.activeElement, restoredCopy, 'poll should restore focus to the same provenance copy control');
+
+  const modal = fakeDomElement('div');
+  modal.ownerDocument = document;
+  document.activeElement = modal;
+  await plugin.poll();
+  provenance = domNodesByClass(view.contentEl, 'rla-wb-provenance')[0];
+  assert.equal(document.activeElement, modal, 'a poll must not take focus from an open modal');
+
+  document.activeElement = domNodesByTag(provenance, 'summary')[0];
+  view.routes = [{ name: 'dashboard' }];
+  view.render();
+  assert.equal(document.activeElement, document.body, 'route changes must not restore Paper focus');
+});
+
 test('hash chip shows the short code and local success or failure feedback', () => {
   const successRoot = fakeDomElement();
   const copied = [];
@@ -1130,7 +1321,7 @@ test('empty workbench state uses an inline SVG and task timeline keeps warning s
 
 test('publish creation treats an active batch as the normal next baseline', () => {
   const withActiveBatch = T.computeCreateControls(
-    { online: true, busy: false, hasSnapshot: true, activeBatch: 'batch-1' },
+    { online: true, busy: false, hasSnapshot: true, activeBatch: BATCH_ID },
     null,
   );
   assert.equal(withActiveBatch.publish.enabled, true);
@@ -1143,7 +1334,7 @@ test('publish creation treats an active batch as the normal next baseline', () =
   assert.equal(firstBatch.publish.enabled, true);
 
   const noSnapshot = T.computeCreateControls(
-    { online: true, busy: false, hasSnapshot: false, activeBatch: 'batch-1' },
+    { online: true, busy: false, hasSnapshot: false, activeBatch: BATCH_ID },
     null,
   );
   assert.equal(noSnapshot.publish.enabled, false);
@@ -1550,7 +1741,7 @@ function apiSnapshotBody(workspaceId = 'workspace-1') {
       ],
     },
     reading: {},
-    active_batch: 'batch-1',
+    active_batch: BATCH_ID,
     conflicts: [],
   };
 }
@@ -1585,11 +1776,590 @@ test('connect verifies the Vault marker and reads snapshot and tasks', async () 
   assert.equal(plugin.contentPrefix, '');
   assert.equal(plugin.session.workspaceId, 'workspace-1');
   assert.equal(plugin.session.token, TOKEN);
-  assert.equal(plugin.data.envelope.activeBatch, 'batch-1');
+  assert.equal(plugin.data.envelope.activeBatch, BATCH_ID);
   assert.equal(plugin.data.envelope.snapshot.papers[0].id, 'p1');
   assert.deepEqual(plugin.data.tasks, []);
   assert.deepEqual(seen.map((entry) => entry.url).sort(), ['/v1/snapshot', '/v1/tasks']);
   for (const entry of seen) assert.equal(entry.authHeader, `Bearer ${TOKEN}`);
+});
+
+test('connect reconciles a pending publication check only for the authenticated workspace', async () => {
+  for (const checkWorkspaceId of ['workspace-1', 'workspace-other']) {
+    const plugin = makePlugin();
+    plugin.state = 'offline';
+    plugin.session = null;
+    plugin.app.vault.adapter = rootLayoutAdapter('workspace-1');
+    const pendingCheck = {
+      workspaceId: checkWorkspaceId,
+      taskId: 'publish-task',
+      attemptId: 'attempt-1',
+      batchId: BATCH_ID,
+      status: 'pending',
+      observedBatch: null,
+      lastError: 'read failed',
+    };
+    plugin.storePublicationCheck(pendingCheck);
+    const cachedPublish = makeTask({
+      id: 'publish-task',
+      kind: 'publish',
+      status: 'succeeded',
+      attemptId: 'attempt-1',
+    });
+    plugin.data.tasks = [cachedPublish];
+
+    await withServer((request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (request.url === '/v1/snapshot') {
+        const snapshot = apiSnapshotBody('workspace-1');
+        snapshot.active_batch = 'f'.repeat(32);
+        response.end(JSON.stringify(snapshot));
+      } else if (request.url === '/v1/tasks') {
+        response.end(JSON.stringify({ tasks: [] }));
+      } else {
+        response.end(JSON.stringify({ error: 'not_found' }));
+      }
+    }, async (port) => {
+      await plugin.connect({ port, token: TOKEN });
+    });
+
+    assert.equal(plugin.data.envelope.activeBatch, 'f'.repeat(32));
+    if (checkWorkspaceId === 'workspace-1') {
+      assert.equal(plugin.publicationCheck, null);
+      assert.equal(plugin.taskById('publish-task').status, 'succeeded');
+      assert.ok(plugin.data.taskWarnings.some((warning) => /已保留其本机成功回执/.test(warning)));
+    } else {
+      assert.equal(plugin.getPublicationCheck(checkWorkspaceId), pendingCheck, 'a successful read in another workspace cannot clear this check');
+      assert.equal(plugin.taskById('publish-task'), null, 'a check for another workspace cannot preserve its cached task');
+    }
+  }
+});
+
+test('connect settles a lost publish run only after reading the latest identity-bound snapshot', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+  plugin.data.tasks = [approved];
+  const signature = rememberPendingRun(plugin, approved);
+  plugin.state = 'offline';
+  plugin.session = null;
+
+  const reads = [];
+  let snapshotReads = 0;
+  await withServer((request, response) => {
+    reads.push(request.url);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (request.url === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = snapshotReads++ === 0 ? 'a'.repeat(32) : 'e'.repeat(32);
+      response.end(JSON.stringify(snapshot));
+    } else if (request.url === '/v1/tasks') {
+      response.end(JSON.stringify({ tasks: [rawTaskResponse(succeeded)] }));
+    } else {
+      response.end(JSON.stringify({ error: 'not_found' }));
+    }
+  }, async (port) => {
+    await plugin.connect({ port, token: TOKEN });
+  });
+
+  assert.deepEqual(reads, ['/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+  assert.equal(plugin.data.envelope.activeBatch, 'e'.repeat(32));
+  assert.equal(plugin.taskById('task-1').status, 'succeeded');
+  assert.equal(plugin.publicationCheck, null);
+  assert.equal(plugin.pending.has(signature), false);
+  assert.equal(plugin.keys.has(signature), false);
+});
+
+test('failed connect keeps a cached publication check visible and same-workspace reconnect clears it', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+  plugin.data.tasks = [approved];
+  const signature = rememberPendingRun(plugin, approved);
+  assert.equal(plugin.disconnect(), true);
+
+  let snapshotReads = 0;
+  let failFinalSnapshot = true;
+  const requests = [];
+  await withServer((request, response) => {
+    requests.push({ method: request.method, url: request.url });
+    if (request.url === '/v1/snapshot') {
+      snapshotReads += 1;
+      if (failFinalSnapshot && snapshotReads === 2) {
+        response.writeHead(503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'snapshot_unavailable' }));
+        return;
+      }
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = snapshotReads % 2 === 1 ? 'a'.repeat(32) : 'e'.repeat(32);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(snapshot));
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (request.url === '/v1/tasks') response.end(JSON.stringify({ tasks: [rawTaskResponse(succeeded)] }));
+    else response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    assert.equal(plugin.session, null, 'a failed final snapshot does not retain the token or session');
+    assert.equal(plugin.state, 'offline');
+    assert.equal(plugin.taskById('task-1').status, 'succeeded');
+    assert.equal(plugin.publicationCheck.workspaceId, 'workspace-1');
+    assert.equal(plugin.publicationCheck.taskId, 'task-1');
+    assert.equal(plugin.pending.has(signature), false, 'the proven run receipt is settled');
+    assert.equal(plugin.keys.has(signature), false);
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.render();
+    const offlineText = domTextNodes(view.contentEl).join('\n');
+    assert.match(offlineText, /活动批次待核对/);
+    assert.match(offlineText, /task-1/);
+    assert.match(offlineText, /attempt-1/);
+    assert.match(offlineText, new RegExp(BATCH_ID));
+    assert.match(offlineText, /请使用上方连接表单重新连接同一工作区/);
+    assert.equal(
+      domNodesByTag(view.contentEl, 'button').some((button) => button.text === '只读刷新批次'),
+      false,
+      'without a session the banner offers no refresh operation',
+    );
+
+    const cachedEnvelope = plugin.data.envelope;
+    plugin.data.envelope = { ...cachedEnvelope, workspaceId: 'workspace-other' };
+    view.render();
+    assert.ok(
+      domTextNodes(view.contentEl).some((text) => text.includes('活动批次待核对')),
+      'the matching marker and verified success record remain sufficient when another workspace replaced the shared cache',
+    );
+    plugin.data.envelope = cachedEnvelope;
+
+    failFinalSnapshot = false;
+    await plugin.connect({ port, token: TOKEN });
+    assert.equal(plugin.session.workspaceId, 'workspace-1');
+    assert.equal(plugin.data.envelope.activeBatch, 'e'.repeat(32));
+    assert.equal(plugin.publicationCheck, null);
+    view.render();
+    assert.equal(
+      domTextNodes(view.contentEl).some((text) => text.includes('活动批次待核对')),
+      false,
+      'a same-workspace reconnect with a verified latest batch clears the warning',
+    );
+  });
+
+  assert.deepEqual(requests, [
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/tasks' },
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/tasks' },
+    { method: 'GET', url: '/v1/snapshot' },
+  ]);
+});
+
+test('a different Vault marker hides another workspace publication check after failed reconnect', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter('workspace-1');
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+  plugin.data.tasks = [approved];
+  const signature = rememberPendingRun(plugin, approved);
+  assert.equal(plugin.disconnect(), true);
+
+  const requests = [];
+  let snapshotReads = 0;
+  await withServer((request, response) => {
+    requests.push({ method: request.method, url: request.url });
+    if (request.url === '/v1/snapshot' && snapshotReads++ === 0) {
+      const snapshot = apiSnapshotBody('workspace-1');
+      snapshot.active_batch = 'a'.repeat(32);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(snapshot));
+      return;
+    }
+    if (request.url === '/v1/tasks') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ tasks: [rawTaskResponse(succeeded)] }));
+      return;
+    }
+    response.writeHead(503, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'snapshot_unavailable' }));
+  }, async (port) => {
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    assert.equal(plugin.publicationCheck.workspaceId, 'workspace-1');
+    assert.equal(plugin.taskById('task-1').status, 'succeeded');
+    assert.equal(plugin.pending.has(signature), false, 'the read task settles the lost run receipt');
+
+    plugin.app.vault.adapter = rootLayoutAdapter('workspace-2');
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    assert.equal(plugin.session, null, 'a failed connection to the newly marked workspace keeps no token');
+    assert.equal(plugin.getPublicationCheck('workspace-1').workspaceId, 'workspace-1', 'the old workspace receipt stays in memory');
+    assert.equal(plugin.data.envelope.workspaceId, 'workspace-1');
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.render();
+    assert.equal(
+      domTextNodes(view.contentEl).some((text) => text.includes('活动批次待核对')),
+      false,
+      'the confirmed workspace-2 marker masks workspace-1 receipt details',
+    );
+
+    plugin.app.vault.adapter = rootLayoutAdapter('workspace-1');
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    view.render();
+    const returnedToWorkspaceText = domTextNodes(view.contentEl).join('\n');
+    assert.match(returnedToWorkspaceText, /活动批次待核对/);
+    assert.match(returnedToWorkspaceText, /task-1/);
+    assert.equal(plugin.getPublicationCheck('workspace-1').workspaceId, 'workspace-1');
+  });
+
+  assert.deepEqual(requests, [
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/tasks' },
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/snapshot' },
+  ], 'failed reconnect reconciliation uses GET only and never resends the publish POST');
+});
+
+test('readAll marker mismatch masks the old workspace publication check', async () => {
+  const plugin = makePlugin();
+  plugin.storePublicationCheck({
+    workspaceId: 'workspace-1',
+    taskId: 'task-1',
+    attemptId: 'attempt-1',
+    batchId: BATCH_ID,
+    status: 'pending',
+    observedBatch: null,
+    lastError: 'snapshot unavailable',
+  });
+  plugin.data.tasks = [makeTask({ status: 'succeeded', plan: { ...makeTask().plan, batch_id: BATCH_ID } })];
+  plugin.app.vault.adapter = rootLayoutAdapter('workspace-2');
+
+  await assert.rejects(
+    () => plugin.readAll(false),
+    (error) => error.code === 'workspace_mismatch',
+  );
+
+  assert.equal(plugin.publicationCheck.workspaceId, 'workspace-1', 'marker mismatch does not discard the cached receipt');
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render();
+  assert.equal(
+    domTextNodes(view.contentEl).some((text) => text.includes('活动批次待核对')),
+    false,
+    'a live session for workspace-1 cannot show its receipt after workspace-2 was observed in the Vault',
+  );
+});
+
+test('unverified publish receipts stay scoped to their workspace across successful and failed reconnects', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter('workspace-1');
+  plugin.app.vault.getAbstractFileByPath = (path) => new FakeTFile(path);
+  const batchA = 'a'.repeat(32);
+  const batchB = 'b'.repeat(32);
+  const latestBatchA = 'f'.repeat(32);
+  const approvedA = makeTask({
+    id: 'publish-a',
+    attemptId: 'attempt-a',
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: batchA },
+  });
+  const dashboardPathA = `Generated/${batchA}/Dashboard.md`;
+  const succeededA = makeTask({
+    ...approvedA,
+    status: 'succeeded',
+    plan: {
+      ...approvedA.plan,
+      changes: [{ path: dashboardPathA, after_sha256: DASHBOARD_SHA256 }],
+    },
+    effects: [`vault/${dashboardPathA}`],
+    events: [
+      {
+        type: 'publication_verified',
+        at: '2026-11-30T00:00:00Z',
+        attempt_id: 'attempt-a',
+        plan_sha256: approvedA.planSha256,
+      },
+      {
+        type: 'succeeded',
+        at: '2026-11-30T00:00:01Z',
+        attempt_id: 'attempt-a',
+        plan_sha256: approvedA.planSha256,
+        error: null,
+        effect_count: 1,
+      },
+    ],
+  });
+  const currentTaskA = makeTask({
+    id: 'publish-a',
+    attemptId: 'attempt-a-current',
+    kind: 'publish',
+    status: 'running',
+  });
+  const newerATasks = Array.from({ length: 500 }, (_, index) => rawTaskResponse(makeTask({
+    id: `newer-a-${String(index + 1).padStart(3, '0')}`,
+    kind: 'paper_audit',
+    status: 'failed',
+  })));
+  let succeededB = null;
+  plugin.data.tasks = [approvedA];
+  rememberPendingRun(plugin, approvedA);
+  assert.equal(plugin.disconnect(), true);
+
+  let mode = 'a-first-read';
+  let snapshotReads = 0;
+  const requests = [];
+  const changeMode = (next) => {
+    mode = next;
+    snapshotReads = 0;
+  };
+  await withServer((request, response) => {
+    requests.push({ method: request.method, url: request.url, mode });
+    if (request.url === '/v1/snapshot') {
+      snapshotReads += 1;
+      const fails = (mode === 'a-first-read' && snapshotReads === 2)
+        || (mode === 'b-publish-read' && snapshotReads === 2)
+        || mode === 'a-return-fails';
+      if (fails) {
+        response.writeHead(503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'snapshot_unavailable' }));
+        return;
+      }
+      const workspaceId = mode.startsWith('b-') ? 'workspace-2' : 'workspace-1';
+      const activeBatch = mode.startsWith('b-') ? batchB : latestBatchA;
+      const snapshot = apiSnapshotBody(workspaceId);
+      snapshot.active_batch = activeBatch;
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(snapshot));
+      return;
+    }
+    if (request.url === '/v1/tasks') {
+      const tasks = mode === 'a-first-read'
+        ? [rawTaskResponse(succeededA)]
+        : mode === 'a-verify'
+          ? [rawTaskResponse(succeededA), ...newerATasks]
+          : mode === 'a-current-task'
+            ? [...newerATasks, rawTaskResponse(currentTaskA)]
+            : mode === 'b-connect'
+              ? []
+              : [rawTaskResponse(succeededB)];
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ tasks }));
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    assert.equal(plugin.publicationCheck.workspaceId, 'workspace-1');
+    assert.deepEqual(
+      plugin.getPublicationCheck('workspace-1').successfulTask.dashboardReceipt,
+      { path: dashboardPathA, sha256: DASHBOARD_SHA256 },
+      'the workspace receipt retains its normalized successful task and Dashboard proof',
+    );
+
+    plugin.app.vault.adapter = rootLayoutAdapter('workspace-2');
+    changeMode('b-connect');
+    await plugin.connect({ port, token: TOKEN });
+    assert.equal(plugin.data.envelope.workspaceId, 'workspace-2');
+    assert.equal(plugin.publicationCheck, null, 'the compatibility getter is scoped to online workspace-2');
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.render();
+    assert.equal(
+      domTextNodes(view.contentEl).some((text) => text.includes('publish-a')),
+      false,
+      'an online workspace-2 session never renders workspace-1 receipt details',
+    );
+    assert.equal(
+      domTextNodes(view.contentEl).some((text) => text.includes('活动批次待核对')),
+      false,
+      'workspace-2 has no pending banner until its own run is reconciled',
+    );
+
+    const approvedB = makeTask({
+      id: 'publish-b',
+      attemptId: 'attempt-b',
+      status: 'approved',
+      plan: { ...makeTask().plan, batch_id: batchB },
+    });
+    succeededB = makeTask({ ...approvedB, status: 'succeeded' });
+    plugin.data.tasks = [approvedB];
+    rememberPendingRun(plugin, approvedB);
+    assert.equal(plugin.disconnect(), true);
+    changeMode('b-publish-read');
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    assert.equal(plugin.publicationCheck.workspaceId, 'workspace-2');
+    view.render();
+    const bOfflineText = domTextNodes(view.contentEl).join('\n');
+    assert.match(bOfflineText, /publish-b/);
+    assert.doesNotMatch(bOfflineText, /publish-a/);
+
+    plugin.app.vault.adapter = rootLayoutAdapter('workspace-1');
+    changeMode('a-return-fails');
+    await assert.rejects(
+      () => plugin.connect({ port, token: TOKEN }),
+      (error) => error.code === 'http_error',
+    );
+    view.render();
+    const aOfflineText = domTextNodes(view.contentEl).join('\n');
+    assert.equal(plugin.publicationCheck.workspaceId, 'workspace-1', 'the offline getter follows the most recently read marker');
+    assert.match(aOfflineText, /publish-a/);
+    assert.doesNotMatch(aOfflineText, /publish-b/);
+
+    changeMode('a-verify');
+    await plugin.connect({ port, token: TOKEN });
+    assert.equal(plugin.data.envelope.workspaceId, 'workspace-1');
+    assert.equal(plugin.data.envelope.activeBatch, latestBatchA, 'the latest verified A snapshot remains authoritative');
+    assert.equal(plugin.getPublicationCheck('workspace-1'), null, 'the verified workspace-1 snapshot clears its own check');
+    assert.equal(
+      plugin.publicationChecks.get('workspace-1').status,
+      'verified',
+      'the successful task proof remains in the workspace record after batch verification',
+    );
+    assert.equal(plugin.publicationCheck, null, 'the read-only getter follows the connected workspace after verification');
+    assert.ok(plugin.getPublicationCheck('workspace-2'), 'checking workspace-1 leaves workspace-2 pending');
+    assert.equal(plugin.data.tasks.length, 500, 'retaining A stays within the service task display cap');
+    const recoveredA = plugin.taskById('publish-a');
+    assert.ok(recoveredA, 'the verified A publication task survives the service newest-500 window');
+    assert.deepEqual(recoveredA.dashboardReceipt, { path: dashboardPathA, sha256: DASHBOARD_SHA256 });
+    assert.equal(plugin.taskById('newer-a-500').id, 'newer-a-500', 'the newest service task remains in the capped list');
+    assert.ok(plugin.data.taskWarnings.some((warning) => /501 项任务.*最新 500 项/.test(warning)));
+    assert.ok(plugin.data.taskWarnings.some((warning) => /已保留其本机成功回执/.test(warning)));
+    view.render();
+    const aOnlineText = domTextNodes(view.contentEl).join('\n');
+    assert.doesNotMatch(aOnlineText, /活动批次待核对/);
+    assert.doesNotMatch(aOnlineText, /publish-b/);
+    view.routes = [{ name: 'task', taskId: 'publish-a' }];
+    view.render();
+    assert.ok(
+      domNodesByTag(view.contentEl, 'button').some((button) => button.text === '打开生成总览'),
+      'the restored successful task retains its indexed Dashboard entry',
+    );
+
+    const assertRecoveredA = (phase) => {
+      assert.equal(plugin.data.tasks.length, 500, `${phase}: the task list remains bounded`);
+      assert.equal(plugin.taskById('publish-a').status, 'succeeded', `${phase}: the successful A task remains available`);
+      assert.deepEqual(
+        plugin.taskById('publish-a').dashboardReceipt,
+        { path: dashboardPathA, sha256: DASHBOARD_SHA256 },
+        `${phase}: the Dashboard proof remains available`,
+      );
+      assert.equal(plugin.getPublicationRecord('workspace-1').status, 'verified');
+      view.routes = [{ name: 'task', taskId: 'publish-a' }];
+      view.render();
+      assert.ok(
+        domNodesByTag(view.contentEl, 'button').some((button) => button.text === '打开生成总览'),
+        `${phase}: the generated Dashboard action remains available`,
+      );
+      assert.doesNotMatch(domTextNodes(view.contentEl).join('\n'), /活动批次待核对/);
+      assert.ok(plugin.getPublicationCheck('workspace-2'), `${phase}: workspace B remains independently pending`);
+    };
+
+    const requestsBeforePoll = requests.length;
+    plugin.app.workspace.getLeavesOfType = () => [{ view }];
+    await plugin.poll();
+    assert.deepEqual(
+      requests.slice(requestsBeforePoll).map((request) => request.url),
+      ['/v1/snapshot', '/v1/tasks'],
+      'background polling uses the existing read-only snapshot and task requests',
+    );
+    assertRecoveredA('background poll');
+
+    const requestsBeforeManualRefresh = requests.length;
+    await plugin.refreshTasks();
+    assert.deepEqual(
+      requests.slice(requestsBeforeManualRefresh).map((request) => request.url),
+      ['/v1/tasks'],
+      'direct task refresh uses only the existing task list request',
+    );
+    assertRecoveredA('manual task refresh');
+
+    changeMode('a-current-task');
+    const currentTaskList = await plugin.refreshTasks();
+    assert.equal(currentTaskList.length, 500);
+    assert.equal(
+      plugin.taskById('publish-a').attemptId,
+      'attempt-a-current',
+      'a current service task with the same ID takes precedence over the remembered success',
+    );
+    assert.equal(plugin.taskById('publish-a').status, 'running');
+  });
+
+  assert.equal(requests.every((request) => request.method === 'GET'), true, 'all reconnect and reconciliation requests are read-only');
+  assert.equal(requests.some((request) => request.method === 'POST'), false, 'no second publish POST is sent');
+});
+
+test('a later successful publish replaces only that workspace publication proof', () => {
+  const plugin = makePlugin();
+  const oldSuccess = makeTask({
+    id: 'publish-old',
+    kind: 'publish',
+    status: 'succeeded',
+    attemptId: 'attempt-old',
+    plan: { ...makeTask().plan, batch_id: 'a'.repeat(32) },
+  });
+  const newSuccess = makeTask({
+    id: 'publish-new',
+    kind: 'publish',
+    status: 'succeeded',
+    attemptId: 'attempt-new',
+    plan: { ...makeTask().plan, batch_id: 'b'.repeat(32) },
+  });
+  const otherWorkspaceRecord = {
+    workspaceId: 'workspace-2',
+    taskId: 'publish-b',
+    attemptId: 'attempt-b',
+    status: 'pending',
+    successfulTask: makeTask({
+      id: 'publish-b',
+      kind: 'publish',
+      status: 'succeeded',
+      attemptId: 'attempt-b',
+    }),
+  };
+  plugin.storePublicationCheck({
+    workspaceId: 'workspace-1',
+    taskId: oldSuccess.id,
+    attemptId: oldSuccess.attemptId,
+    status: 'verified',
+    successfulTask: oldSuccess,
+  });
+  plugin.storePublicationCheck(otherWorkspaceRecord);
+
+  assert.equal(plugin.setPublicationCheck(newSuccess, 'workspace-1'), true);
+
+  const latest = plugin.getPublicationRecord('workspace-1');
+  assert.equal(latest.status, 'pending');
+  assert.equal(latest.taskId, 'publish-new');
+  assert.equal(latest.attemptId, 'attempt-new');
+  assert.equal(latest.successfulTask, newSuccess);
+  assert.equal(plugin.getPublicationRecord('workspace-2'), otherWorkspaceRecord);
 });
 
 test('connect rejects a service workspace that does not match the marker', async () => {
@@ -1619,7 +2389,7 @@ test('connect rejects a service workspace that does not match the marker', async
 
 test('createTask publishes with an active batch present', async () => {
   const plugin = makePlugin();
-  plugin.data.envelope.activeBatch = 'batch-1';
+  plugin.data.envelope.activeBatch = BATCH_ID;
   const calls = [];
   plugin.postJson = async (requestPath, body) => {
     calls.push({ requestPath, body });
@@ -1628,7 +2398,7 @@ test('createTask publishes with an active batch present', async () => {
       kind: 'publish',
       status: 'awaiting_approval',
       plan_sha256: SHA_B,
-      plan: { source_version: SHA_A, previous_batch: 'batch-1', conflicts: [] },
+      plan: { source_version: SHA_A, previous_batch: BATCH_ID, conflicts: [] },
     };
   };
   const task = await plugin.createTask('publish', null);
@@ -1670,7 +2440,7 @@ test('createTask blocks publish only when no source snapshot exists', async () =
   plugin.data.envelope = makeEnvelope({
     sourceStatus: 'unavailable',
     snapshot: null,
-    activeBatch: 'batch-1',
+    activeBatch: BATCH_ID,
   });
   let called = false;
   plugin.postJson = async () => {
@@ -1699,11 +2469,11 @@ test('previewTask asks the service to re-freeze the plan', async () => {
       plan_sha256: SHA_B,
       plan: {
         source_version: SHA_A,
-        previous_batch: 'batch-1',
+        previous_batch: BATCH_ID,
         changes: [
           {
             path: 'Generated/batch-2/a.md',
-            before_path: 'Generated/batch-1/a.md',
+            before_path: `Generated/${BATCH_ID}/a.md`,
             before_sha256: SHA_B,
             after_sha256: SHA_A,
           },
@@ -1735,8 +2505,8 @@ test('previewTask records conflicts and a mismatched frozen source version', asy
     plan_sha256: SHA_B,
     plan: {
       source_version: SHA_B,
-      previous_batch: 'batch-1',
-      conflicts: [{ path: 'Generated/batch-1/a.md', kind: 'digest_mismatch' }],
+      previous_batch: BATCH_ID,
+      conflicts: [{ path: `Generated/${BATCH_ID}/a.md`, kind: 'digest_mismatch' }],
     },
     events: [],
     effects: [],
@@ -1754,7 +2524,7 @@ test('runTask refuses a conflicted frozen plan before calling the service', asyn
     planSha256: SHA_B,
     plan: {
       ...makeTask().plan,
-      conflicts: [{ path: 'Generated/batch-1/a.md', kind: 'digest_mismatch' }],
+      conflicts: [{ path: `Generated/${BATCH_ID}/a.md`, kind: 'digest_mismatch' }],
     },
   });
   plugin.data.tasks = [task];
@@ -1788,6 +2558,567 @@ test('runTask executes an approved, previewed, conflict-free plan', async () => 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].requestPath, '/v1/tasks/task-1/run');
   assert.deepEqual(calls[0].body, { plan_sha256: SHA_B });
+});
+
+test('successful publish run reads back the active batch and the next confirmation uses it', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const currentBatch = 'e'.repeat(32);
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({
+    status: 'succeeded',
+    plan: approved.plan,
+    effects: [`vault/Generated/${BATCH_ID}/Dashboard.md`],
+  });
+  plugin.data.tasks = [approved];
+  plugin.previews.set('task-1', { planSha: SHA_B, attemptId: 'attempt-1', sourceVersion: SHA_A });
+  const reads = [];
+  const posts = [];
+  let snapshotReads = 0;
+  const concurrentSuccess = makeTask({
+    id: 'task-from-other-client',
+    status: 'succeeded',
+    plan: { ...makeTask().plan, batch_id: currentBatch },
+  });
+  plugin.getJson = async (requestPath) => {
+    reads.push(requestPath);
+    if (requestPath === '/v1/tasks/task-1') return rawTaskResponse(approved);
+    if (requestPath === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      // The first snapshot is stale; another client's success is visible in
+      // GET /tasks, and the final identity-bound snapshot carries its batch.
+      snapshot.active_batch = snapshotReads++ === 0 ? 'a'.repeat(32) : currentBatch;
+      return snapshot;
+    }
+    if (requestPath === '/v1/tasks') {
+      return { tasks: [rawTaskResponse(succeeded), rawTaskResponse(concurrentSuccess)] };
+    }
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  plugin.postJson = async (requestPath, body) => {
+    posts.push({ requestPath, body });
+    return rawTaskResponse(succeeded);
+  };
+
+  const result = await plugin.runTask('task-1', SHA_B);
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(posts, [{
+    requestPath: '/v1/tasks/task-1/run',
+    body: { plan_sha256: SHA_B },
+  }]);
+  assert.deepEqual(reads, ['/v1/tasks/task-1', '/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+  assert.equal(plugin.data.envelope.activeBatch, currentBatch);
+  assert.equal(plugin.taskById('task-1').status, 'succeeded');
+  assert.equal(plugin.taskById('task-from-other-client').status, 'succeeded');
+  assert.equal(plugin.publicationCheck, null);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  view.openCreateTask('publish', null);
+  assert.match(confirmation.details, new RegExp(`基线：活动批次 ${currentBatch}`));
+});
+
+test('publish success survives a failed snapshot read and exposes a read-only retry', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({
+    status: 'succeeded',
+    plan: approved.plan,
+    effects: [`vault/Generated/${BATCH_ID}/Dashboard.md`],
+  });
+  plugin.data.tasks = [approved];
+  plugin.previews.set('task-1', { planSha: SHA_B, attemptId: 'attempt-1', sourceVersion: SHA_A });
+  let failSnapshot = true;
+  const reads = [];
+  const posts = [];
+  plugin.getJson = async (requestPath) => {
+    reads.push(requestPath);
+    if (requestPath === '/v1/tasks/task-1') return rawTaskResponse(approved);
+    if (requestPath === '/v1/snapshot') {
+      if (failSnapshot) throw new T.WorkbenchError('network', 'isolated GET failure');
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = BATCH_ID;
+      return snapshot;
+    }
+    if (requestPath === '/v1/tasks') return { tasks: [rawTaskResponse(succeeded)] };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  plugin.postJson = async (requestPath, body) => {
+    posts.push({ requestPath, body });
+    return rawTaskResponse(succeeded);
+  };
+
+  const result = await plugin.runTask('task-1', SHA_B);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(plugin.taskById('task-1').status, 'succeeded');
+  assert.equal(plugin.publicationCheck.status, 'pending');
+  assert.equal(plugin.publicationCheck.batchId, BATCH_ID);
+  assert.equal(plugin.data.envelope.activeBatch, null);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(reads, ['/v1/tasks/task-1', '/v1/snapshot']);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render();
+  assert.ok(domTextNodes(view.contentEl).some((text) => /活动批次待核对/.test(text)));
+  let refresh;
+  view.runAction = (fn) => {
+    refresh = Promise.resolve().then(fn);
+    return refresh;
+  };
+  plugin.state = 'online';
+  failSnapshot = false;
+  const bannerRoot = fakeDomElement();
+  view.renderBanners(bannerRoot);
+  const refreshButton = domNodesByTag(bannerRoot, 'button')
+    .find((button) => button.text === '只读刷新批次');
+  assert.ok(refreshButton);
+  refreshButton.dispatch('click');
+  await refresh;
+
+  assert.equal(plugin.data.envelope.activeBatch, BATCH_ID);
+  assert.equal(plugin.publicationCheck, null);
+  assert.equal(posts.length, 1, 'read-only recovery must not repeat the successful POST');
+  assert.deepEqual(reads, [
+    '/v1/tasks/task-1',
+    '/v1/snapshot',
+    '/v1/snapshot',
+    '/v1/tasks',
+    '/v1/snapshot',
+  ]);
+});
+
+test('publish read-back keeps its successful task and cached baseline for missing, empty, or invalid active_batch', async () => {
+  const cases = [
+    {
+      label: 'missing',
+      cachedBatch: null,
+      cachedState: 'missing',
+      omitFromTaskList: true,
+      update(snapshot) { delete snapshot.active_batch; },
+    },
+    {
+      label: 'explicit null',
+      cachedBatch: null,
+      cachedState: 'empty',
+      update(snapshot) { snapshot.active_batch = null; },
+    },
+    {
+      label: 'invalid type',
+      cachedBatch: 'prior-batch',
+      cachedState: 'present',
+      update(snapshot) { snapshot.active_batch = { id: 'unexpected' }; },
+    },
+    {
+      label: 'blank string',
+      cachedBatch: 'prior-batch',
+      cachedState: 'present',
+      update(snapshot) { snapshot.active_batch = ''; },
+    },
+  ];
+
+  for (const testCase of cases) {
+    const plugin = makePlugin();
+    plugin.app.vault.adapter = rootLayoutAdapter();
+    plugin.data.envelope.activeBatch = testCase.cachedBatch;
+    plugin.data.envelope.activeBatchState = testCase.cachedState;
+    const cachedEnvelope = plugin.data.envelope;
+    const approved = makeTask({
+      status: 'approved',
+      plan: { ...makeTask().plan, batch_id: BATCH_ID },
+    });
+    const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+    plugin.data.tasks = [approved];
+    plugin.previews.set('task-1', { planSha: SHA_B, attemptId: 'attempt-1', sourceVersion: SHA_A });
+    const reads = [];
+    plugin.getJson = async (requestPath) => {
+      reads.push(requestPath);
+      if (requestPath === '/v1/tasks/task-1') return rawTaskResponse(approved);
+      if (requestPath === '/v1/tasks') {
+        return { tasks: testCase.omitFromTaskList ? [] : [rawTaskResponse(succeeded)] };
+      }
+      if (requestPath === '/v1/snapshot') {
+        const snapshot = apiSnapshotBody();
+        testCase.update(snapshot);
+        return snapshot;
+      }
+      throw new Error(`Unexpected path ${requestPath}`);
+    };
+    let posts = 0;
+    plugin.postJson = async () => {
+      posts += 1;
+      return rawTaskResponse(succeeded);
+    };
+
+    const result = await plugin.runTask('task-1', SHA_B);
+    assert.equal(result.status, 'succeeded', testCase.label);
+    assert.equal(plugin.taskById('task-1').status, 'succeeded', testCase.label);
+    assert.equal(plugin.publicationCheck.status, 'pending', testCase.label);
+    assert.equal(plugin.data.envelope, cachedEnvelope, `${testCase.label}: unverified snapshot must not replace the cache`);
+    assert.deepEqual(reads, ['/v1/tasks/task-1', '/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+    assert.equal(posts, 1, `${testCase.label}: read-back never repeats the successful POST`);
+    if (testCase.omitFromTaskList) {
+      assert.ok(plugin.data.taskWarnings.some((warning) => /已保留其本机成功回执/.test(warning)));
+    }
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    view.openCreateTask('publish', null);
+    if (testCase.label === 'missing') {
+      assert.match(confirmation.details, /活动批次待核对/);
+      assert.doesNotMatch(confirmation.details, /尚无活动批次（首批发布）/);
+    }
+    if (testCase.label === 'explicit null') {
+      assert.match(confirmation.details, /活动批次待核对/);
+      assert.doesNotMatch(confirmation.details, /尚无活动批次（首批发布）/);
+    }
+  }
+});
+
+test('read-only run reconciliation sees the service task before retaining a verified historical publish', async () => {
+  for (const entrypoint of ['connect', 'queryPendingReceipt', 'refreshTasks']) {
+    const plugin = makePlugin();
+    plugin.app.vault.adapter = rootLayoutAdapter();
+    const oldSuccess = makeTask({
+      id: 'publish-old',
+      kind: 'publish',
+      status: 'succeeded',
+      attemptId: 'attempt-old',
+      plan: { ...makeTask().plan, batch_id: BATCH_ID },
+    });
+    plugin.setPublicationCheck(oldSuccess, 'workspace-1');
+    plugin.storePublicationCheck({
+      ...plugin.getPublicationRecord('workspace-1'),
+      status: 'verified',
+    });
+    const otherWorkspaceRecord = {
+      workspaceId: 'workspace-2',
+      taskId: 'publish-b',
+      attemptId: 'attempt-b',
+      status: 'verified',
+      successfulTask: makeTask({
+        id: 'publish-b',
+        kind: 'publish',
+        status: 'succeeded',
+        attemptId: 'attempt-b',
+      }),
+    };
+    plugin.storePublicationCheck(otherWorkspaceRecord);
+
+    const approved = makeTask({
+      id: 'publish-current',
+      kind: 'publish',
+      status: 'approved',
+      attemptId: 'attempt-current',
+      planSha256: SHA_C,
+      plan: { ...makeTask().plan, batch_id: 'e'.repeat(32) },
+    });
+    const succeeded = makeTask({
+      ...approved,
+      status: 'succeeded',
+      events: [{
+        type: 'succeeded',
+        at: '2026-11-30T00:00:01Z',
+        attempt_id: approved.attemptId,
+        plan_sha256: approved.planSha256,
+      }],
+    });
+    plugin.data.tasks = [oldSuccess, approved];
+    const signature = rememberPendingRun(plugin, approved);
+    const serviceTasks = [rawTaskResponse(oldSuccess), rawTaskResponse(succeeded), ...Array.from({ length: 499 }, (_, index) => (
+      rawTaskResponse(makeTask({
+        id: `later-${String(index + 1).padStart(3, '0')}`,
+        kind: 'paper_audit',
+        status: 'failed',
+      }))
+    ))];
+    assert.equal(serviceTasks.length, 501);
+    assert.equal(serviceTasks[0].id, 'publish-old');
+    assert.equal(serviceTasks[1].id, 'publish-current', 'the current attempt is first in the normalized newest 500');
+
+    const requests = [];
+    let snapshotReads = 0;
+    let posts = 0;
+    await withServer((request, response) => {
+      requests.push({ method: request.method, url: request.url });
+      if (request.method !== 'GET') {
+        posts += 1;
+        response.writeHead(405);
+        response.end();
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (request.url === '/v1/snapshot') {
+        const snapshot = apiSnapshotBody('workspace-1');
+        snapshot.active_batch = snapshotReads++ === 0 ? 'a'.repeat(32) : 'f'.repeat(32);
+        response.end(JSON.stringify(snapshot));
+      } else if (request.url === '/v1/tasks') {
+        response.end(JSON.stringify({ tasks: serviceTasks }));
+      } else {
+        response.writeHead(404);
+        response.end(JSON.stringify({ error: 'not_found' }));
+      }
+    }, async (port) => {
+      if (entrypoint === 'connect') {
+        assert.equal(plugin.disconnect(), true);
+        await plugin.connect({ port, token: TOKEN });
+      } else {
+        plugin.session.port = port;
+        if (entrypoint === 'queryPendingReceipt') {
+          const result = await plugin.queryPendingReceipt(signature);
+          assert.equal(result.settled, true, 'the exact pending run is settled by its service task');
+        } else {
+          const refreshed = await plugin.refreshTasks();
+          assert.equal(refreshed.length, 500);
+        }
+      }
+    });
+
+    assert.deepEqual(
+      requests.map(({ method, url }) => [method, url]),
+      [
+        ['GET', '/v1/snapshot'],
+        ['GET', '/v1/tasks'],
+        ['GET', '/v1/snapshot'],
+      ],
+      `${entrypoint}: reconcile against the original service list and read the latest snapshot last`,
+    );
+    assert.equal(snapshotReads, 2, `${entrypoint}: latest snapshot follows the task list`);
+    assert.equal(plugin.data.envelope.activeBatch, 'f'.repeat(32), `${entrypoint}: the final snapshot is authoritative`);
+    assert.equal(plugin.data.tasks.length, 500, `${entrypoint}: the displayed task list stays bounded`);
+    assert.equal(plugin.data.tasks[0].id, 'publish-current', `${entrypoint}: the service's current success remains visible`);
+    assert.equal(plugin.taskById('publish-current').status, 'succeeded');
+    assert.equal(plugin.taskById('publish-old'), null, `${entrypoint}: older success yields its slot to the current service task`);
+    assert.equal(plugin.getPublicationRecord('workspace-1').taskId, 'publish-current');
+    assert.equal(plugin.getPublicationRecord('workspace-1').status, 'verified');
+    assert.equal(plugin.pending.has(signature), false, `${entrypoint}: the original receipt is settled`);
+    assert.equal(
+      plugin.getPublicationRecord('workspace-2'),
+      otherWorkspaceRecord,
+      `${entrypoint}: another workspace record remains untouched`,
+    );
+    assert.equal(posts, 0, `${entrypoint}: reconciliation is read-only`);
+  }
+});
+
+test('read-only pending cancellation reconciliation uses the service list before historical task retention', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const oldSuccess = makeTask({
+    id: 'publish-old',
+    kind: 'publish',
+    status: 'succeeded',
+    attemptId: 'attempt-old',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  plugin.setPublicationCheck(oldSuccess, 'workspace-1');
+  plugin.storePublicationCheck({
+    ...plugin.getPublicationRecord('workspace-1'),
+    status: 'verified',
+  });
+  const cancelled = makeTask({
+    id: 'cancel-current',
+    kind: 'paper_audit',
+    status: 'cancelled',
+  });
+  const cancelPath = T.buildApiPath('tasks', cancelled.id, 'cancel');
+  const cancelBody = {};
+  const signature = T.actionSignature('POST', cancelPath, cancelBody);
+  plugin.keys.keyFor(signature);
+  plugin.pendingWorkspaceId = plugin.session.workspaceId;
+  plugin.rememberPendingOperation(signature, cancelPath, cancelBody, plugin.session, {});
+  plugin.data.tasks = [oldSuccess, makeTask({ ...cancelled, status: 'running' })];
+
+  const serviceTasks = [rawTaskResponse(oldSuccess), rawTaskResponse(cancelled), ...Array.from({ length: 499 }, (_, index) => (
+    rawTaskResponse(makeTask({
+      id: `later-cancel-${String(index + 1).padStart(3, '0')}`,
+      kind: 'paper_audit',
+      status: 'failed',
+    }))
+  ))];
+  const requests = [];
+  let posts = 0;
+  await withServer((request, response) => {
+    requests.push({ method: request.method, url: request.url });
+    if (request.method !== 'GET') posts += 1;
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (request.url === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody('workspace-1');
+      snapshot.active_batch = 'f'.repeat(32);
+      response.end(JSON.stringify(snapshot));
+    } else if (request.url === '/v1/tasks') {
+      response.end(JSON.stringify({ tasks: serviceTasks }));
+    } else {
+      response.end(JSON.stringify({ error: 'not_found' }));
+    }
+  }, async (port) => {
+    plugin.session.port = port;
+    const result = await plugin.queryPendingReceipt(signature);
+    assert.equal(result.settled, true, 'the cancelled task is checked before the historical success is inserted');
+  });
+
+  assert.deepEqual(requests, [
+    { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/tasks' },
+  ]);
+  assert.equal(plugin.pending.has(signature), false);
+  assert.equal(posts, 0, 'read-only cancellation reconciliation never repeats the POST');
+  assert.equal(plugin.data.tasks.length, 500);
+  assert.equal(plugin.taskById('publish-old').status, 'succeeded');
+});
+
+test('querying a lost publish run reads the current batch after the successful task list', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const approved = makeTask({
+    status: 'approved',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+  plugin.data.tasks = [approved];
+  const signature = rememberPendingRun(plugin, approved);
+  let snapshotReads = 0;
+  const reads = [];
+  plugin.getJson = async (requestPath) => {
+    reads.push(requestPath);
+    if (requestPath === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = snapshotReads++ === 0 ? 'a'.repeat(32) : 'e'.repeat(32);
+      return snapshot;
+    }
+    if (requestPath === '/v1/tasks') return { tasks: [rawTaskResponse(succeeded)] };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  let posts = 0;
+  plugin.postJson = async () => {
+    posts += 1;
+    throw new Error('read-only reconciliation must not POST');
+  };
+
+  const result = await plugin.queryPendingReceipt(signature);
+
+  assert.deepEqual(reads, ['/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+  assert.equal(result.settled, true);
+  assert.equal(plugin.data.envelope.activeBatch, 'e'.repeat(32));
+  assert.equal(plugin.taskById('task-1').status, 'succeeded');
+  assert.equal(plugin.publicationCheck, null);
+  assert.equal(plugin.pending.has(signature), false);
+  assert.equal(plugin.keys.has(signature), false);
+  assert.equal(posts, 0);
+});
+
+test('lost publish success stays visible when the final snapshot fails or has an invalid batch id', async () => {
+  for (const finalRead of ['failed', 'invalid']) {
+    const plugin = makePlugin();
+    plugin.app.vault.adapter = rootLayoutAdapter();
+    const approved = makeTask({
+      status: 'approved',
+      plan: { ...makeTask().plan, batch_id: BATCH_ID },
+    });
+    const succeeded = makeTask({ status: 'succeeded', plan: approved.plan });
+    plugin.data.tasks = [approved];
+    const cachedEnvelope = plugin.data.envelope;
+    const signature = rememberPendingRun(plugin, approved);
+    let snapshotReads = 0;
+    plugin.getJson = async (requestPath) => {
+      if (requestPath === '/v1/snapshot') {
+        snapshotReads += 1;
+        if (snapshotReads === 2 && finalRead === 'failed') {
+          throw new T.WorkbenchError('network', 'latest snapshot read failed');
+        }
+        const snapshot = apiSnapshotBody();
+        snapshot.active_batch = snapshotReads === 1 ? 'a'.repeat(32) : 'batch-1';
+        return snapshot;
+      }
+      if (requestPath === '/v1/tasks') return { tasks: [rawTaskResponse(succeeded)] };
+      throw new Error(`Unexpected path ${requestPath}`);
+    };
+    let posts = 0;
+    plugin.postJson = async () => { posts += 1; };
+
+    if (finalRead === 'failed') {
+      await assert.rejects(
+        () => plugin.queryPendingReceipt(signature),
+        (error) => error.code === 'network',
+      );
+      assert.match(plugin.publicationCheck.lastError, /latest snapshot read failed/);
+    } else {
+      const result = await plugin.queryPendingReceipt(signature);
+      assert.equal(result.settled, true);
+      assert.equal(plugin.publicationCheck.lastError, null);
+    }
+
+    assert.equal(snapshotReads, 2, finalRead);
+    assert.equal(plugin.data.envelope, cachedEnvelope, `${finalRead}: the earlier snapshot is not promoted`);
+    assert.equal(plugin.data.envelope.activeBatch, null, `${finalRead}: the cached baseline remains intact`);
+    assert.equal(plugin.taskById('task-1').status, 'succeeded', `${finalRead}: task success is retained`);
+    assert.equal(plugin.publicationCheck.status, 'pending', `${finalRead}: the batch remains unverified`);
+    assert.equal(plugin.publicationCheck.taskId, 'task-1');
+    assert.equal(plugin.pending.has(signature), false, `${finalRead}: the task receipt is settled by its exact attempt`);
+    assert.equal(plugin.keys.has(signature), false);
+    assert.equal(posts, 0);
+  }
+});
+
+test('refreshTasks preserves a pending successful publish omitted from the newest 500 tasks', async () => {
+  const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
+  const oldSuccess = makeTask({
+    id: 'publish-old',
+    status: 'succeeded',
+    attemptId: 'attempt-old',
+    plan: { ...makeTask().plan, batch_id: BATCH_ID },
+  });
+  plugin.data.tasks = [oldSuccess];
+  plugin.storePublicationCheck({
+    workspaceId: 'workspace-1',
+    taskId: oldSuccess.id,
+    attemptId: oldSuccess.attemptId,
+    batchId: BATCH_ID,
+    status: 'pending',
+    observedBatch: null,
+    lastError: null,
+  });
+
+  const freshTasks = Array.from({ length: 501 }, (_, index) => rawTaskResponse(makeTask({
+    id: `fresh-${String(index + 1).padStart(3, '0')}`,
+    kind: 'paper_audit',
+    status: 'failed',
+  })));
+  const reads = [];
+  let snapshotReads = 0;
+  plugin.getJson = async (requestPath) => {
+    reads.push(requestPath);
+    if (requestPath === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = snapshotReads++ === 0 ? 'a'.repeat(32) : 'batch-1';
+      return snapshot;
+    }
+    if (requestPath === '/v1/tasks') return { tasks: freshTasks };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
+  let posts = 0;
+  plugin.postJson = async () => { posts += 1; };
+
+  const tasks = await plugin.refreshTasks();
+
+  assert.deepEqual(reads, ['/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+  assert.equal(tasks.length, 500);
+  assert.equal(tasks.at(-1).id, 'publish-old');
+  assert.equal(plugin.taskById('publish-old').status, 'succeeded');
+  assert.ok(plugin.data.taskWarnings.some((warning) => /501 项任务.*最新 500 项/.test(warning)));
+  assert.ok(plugin.data.taskWarnings.some((warning) => /已保留其本机成功回执/.test(warning)));
+  assert.equal(plugin.publicationCheck.status, 'pending', 'invalid final active_batch cannot clear the check');
+  assert.equal(plugin.data.envelope.activeBatch, null, 'snapshot A is not promoted over the cached baseline');
+  assert.equal(posts, 0, 'the shared task refresh remains read-only');
 });
 
 test('a synchronous publish run gets its own bounded budget', async () => {
@@ -2652,6 +3983,7 @@ test('approveTask reconciles a retained key although local state moved on', asyn
 
 test('runTask reconciles a retained key when the same attempt already ran', async () => {
   const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
   const requestPath = '/v1/tasks/task-1/run';
   const requestBody = { plan_sha256: SHA_B };
   const signature = T.actionSignature('POST', requestPath, requestBody);
@@ -2661,6 +3993,15 @@ test('runTask reconciles a retained key when the same attempt already ran', asyn
 
   const succeeded = makeTask({ status: 'succeeded' });
   plugin.fetchTask = async () => succeeded;
+  plugin.getJson = async (requestPath) => {
+    if (requestPath === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = BATCH_ID;
+      return snapshot;
+    }
+    if (requestPath === '/v1/tasks') return { tasks: [rawTaskResponse(succeeded)] };
+    throw new Error(`Unexpected path ${requestPath}`);
+  };
   let posted = 0;
   plugin.postJson = async () => {
     posted += 1;
@@ -2671,6 +4012,8 @@ test('runTask reconciles a retained key when the same attempt already ran', asyn
   assert.equal(result.status, 'succeeded');
   assert.equal(posted, 0);
   assert.equal(plugin.keys.has(signature), false);
+  assert.equal(plugin.data.envelope.activeBatch, BATCH_ID);
+  assert.equal(plugin.publicationCheck, null);
 });
 
 test('runTask never resends an unrecorded retained request automatically', async () => {
@@ -2783,6 +4126,7 @@ test('result_verified events are clues, not exact result receipts', async () => 
 
 test('replaying a publish run keeps its dedicated synchronous budget', async () => {
   const plugin = makePlugin();
+  plugin.app.vault.adapter = rootLayoutAdapter();
   const requestPath = '/v1/tasks/task-1/run';
   const requestBody = { plan_sha256: SHA_B };
   const signature = T.actionSignature('POST', requestPath, requestBody);
@@ -2811,12 +4155,23 @@ test('replaying a publish run keeps its dedicated synchronous budget', async () 
     return rawTaskResponse(makeTask({ status: 'succeeded' }));
   };
   plugin.fetchTask = async () => makeTask({ status: 'succeeded' });
+  plugin.getJson = async (path) => {
+    if (path === '/v1/snapshot') {
+      const snapshot = apiSnapshotBody();
+      snapshot.active_batch = BATCH_ID;
+      return snapshot;
+    }
+    if (path === '/v1/tasks') return { tasks: [rawTaskResponse(makeTask({ status: 'succeeded' }))] };
+    throw new Error(`Unexpected path ${path}`);
+  };
 
   const result = await plugin.replayPendingReceipt(signature);
   assert.equal(captured.options.timeoutMs, T.PUBLISH_RUN_TIMEOUT_MS);
   assert.equal(captured.options.timeoutMs, 60000);
   assert.equal(result.task.status, 'succeeded');
   assert.equal(plugin.pending.size, 0);
+  assert.equal(plugin.data.envelope.activeBatch, BATCH_ID);
+  assert.equal(plugin.publicationCheck, null);
 });
 
 test('replaying a completed create or reading keeps the current record', async () => {
@@ -2906,8 +4261,8 @@ test('replaying a completed create or reading keeps the current record', async (
 
 test('drift conflicts keep the real API shape and the appended edit', () => {
   const diffLines = [
-    '--- a/Generated/batch-1/Dashboard.md',
-    '+++ b/Generated/batch-1/Dashboard.md',
+    `--- a/Generated/${BATCH_ID}/Dashboard.md`,
+    `+++ b/Generated/${BATCH_ID}/Dashboard.md`,
     '@@ -1,3 +1,4 @@',
   ];
   for (let index = 0; index < 120; index += 1) diffLines.push(` line ${index}`);
@@ -2920,7 +4275,7 @@ test('drift conflicts keep the real API shape and the appended edit', () => {
     snapshot: null,
     conflicts: [
       {
-        path: 'Generated/batch-1/Dashboard.md',
+        path: `Generated/${BATCH_ID}/Dashboard.md`,
         area: 'generated',
         kind: 'modified',
         expected_sha256: SHA_A,
@@ -2928,7 +4283,7 @@ test('drift conflicts keep the real API shape and the appended edit', () => {
         diff,
       },
       {
-        path: 'Generated/batch-1/Missing.md',
+        path: `Generated/${BATCH_ID}/Missing.md`,
         area: 'generated',
         kind: 'deleted',
         expected_sha256: SHA_A,
@@ -2941,7 +4296,7 @@ test('drift conflicts keep the real API shape and the appended edit', () => {
   assert.equal(envelope.conflicts.length, 2);
   const conflict = envelope.conflicts[0];
   assert.equal(conflict.structured, true);
-  assert.equal(conflict.path, 'Generated/batch-1/Dashboard.md');
+  assert.equal(conflict.path, `Generated/${BATCH_ID}/Dashboard.md`);
   assert.equal(conflict.area, 'generated');
   assert.equal(conflict.kind, 'modified');
   assert.equal(conflict.expected, SHA_A);
@@ -2986,7 +4341,7 @@ test('rendered drift conflicts expose structured fields and the visible diff', (
   const root = fakeDomElement();
   view.renderConflicts(root, [
     T.conflictRecord({
-      path: 'Generated/batch-1/Dashboard.md',
+      path: `Generated/${BATCH_ID}/Dashboard.md`,
       area: 'generated',
       kind: 'modified',
       expected_sha256: SHA_A,
@@ -2999,7 +4354,7 @@ test('rendered drift conflicts expose structured fields and the visible diff', (
   const texts = domTextNodes(root);
   assert.ok(texts.some((text) => text.includes('服务报告冲突')));
   assert.ok(texts.some((text) => text.includes(
-    'generated · Generated/batch-1/Dashboard.md · modified',
+    `generated · Generated/${BATCH_ID}/Dashboard.md · modified`,
   )));
   assert.ok(texts.some((text) => text.includes('期望 SHA-256')));
   assert.ok(texts.some((text) => text.includes('实际 SHA-256')));
@@ -3328,18 +4683,26 @@ test('poll redraw preserves same-plan file pages and expansions, then resets for
 
   const leaf = {};
   const view = new pluginModule.RlaWorkbenchView(leaf, plugin);
+  const document = fakeDocumentFor(view);
   const leaves = [{ view }];
   plugin.app.workspace.getLeavesOfType = () => leaves;
   view.routes = [{ name: 'task', taskId: currentTask.id }];
   view.render();
 
-  const more = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
+  let more = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
   assert.ok(more);
+  assert.equal(more.attrs['data-review-plan-control'], 'plan:file-pagination');
+  more.focus();
+  await plugin.poll();
+  more = domNodesByClass(view.contentEl, 'rla-wb-file-pagination-button')[0];
+  assert.equal(document.activeElement, more, 'poll should restore focus to the matching plan pagination control');
   more.click();
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 75);
   const firstDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
   firstDiff.open = true;
   firstDiff.dispatch('toggle');
+  const firstDiffSummary = domNodesByTag(firstDiff, 'summary')[0];
+  firstDiffSummary.focus();
   const fullDiff = domNodesByClass(firstDiff, 'rla-wb-full-diff')[0];
   assert.ok(fullDiff);
   fullDiff.open = true;
@@ -3361,6 +4724,7 @@ test('poll redraw preserves same-plan file pages and expansions, then resets for
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 75);
   const restoredDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
   assert.equal(restoredDiff.open, true);
+  assert.equal(document.activeElement, domNodesByTag(restoredDiff, 'summary')[0]);
   const restoredFull = domNodesByClass(restoredDiff, 'rla-wb-full-diff')[0];
   assert.equal(restoredFull.open, true);
   assert.equal(domNodesByTag(restoredFull, 'pre')[0].text, longDiff);
@@ -3371,11 +4735,21 @@ test('poll redraw preserves same-plan file pages and expansions, then resets for
     .find((details) => details.attrs['data-review-plan-detail'] === 'section:证据').open, true);
   assert.ok(domTextNodes(view.contentEl).includes('已批准（未执行）'));
 
+  const planCopy = domNodesByClass(view.contentEl, 'rla-wb-hash-chip')
+    .find((button) => button.attrs['data-review-plan-control'] === 'plan:sha256');
+  assert.ok(planCopy);
+  planCopy.focus();
+  await plugin.poll();
+  const restoredPlanCopy = domNodesByClass(view.contentEl, 'rla-wb-hash-chip')
+    .find((button) => button.attrs['data-review-plan-control'] === 'plan:sha256');
+  assert.equal(document.activeElement, restoredPlanCopy, 'poll should restore focus to the matching plan copy control');
+
   currentTask = buildTask(SHA_C, 'awaiting_approval');
   await plugin.poll();
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 50);
   const resetDiff = domNodesByClass(view.contentEl, 'rla-wb-file-diff-details')[0];
   assert.equal(!!resetDiff.open, false);
+  assert.equal(document.activeElement, document.body, 'a replacement plan must not inherit focus');
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-full-diff').length, 0);
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, false);
   assert.equal(domNodesByTag(view.contentEl, 'details')
@@ -3407,6 +4781,188 @@ test('poll redraw preserves same-plan file pages and expansions, then resets for
   plugin.broadcast();
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-diff-card').length, 50);
   assert.equal(domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')[0].open, false);
+});
+
+test('successful publish exposes only the indexed Dashboard whose binary digest matches the plan', async () => {
+  const path = `Generated/${BATCH_ID}/Dashboard.md`;
+  const succeeded = T.normalizeTask(rawTaskResponse(makeTask({
+    status: 'succeeded',
+    plan: {
+      ...makeTask().plan,
+      batch_id: BATCH_ID,
+      changes: [{ path, after_sha256: DASHBOARD_SHA256 }],
+    },
+    effects: [`vault/${path}`],
+    events: [
+      {
+        type: 'publication_verified',
+        at: '2026-11-30T00:00:00Z',
+        attempt_id: 'attempt-1',
+        plan_sha256: SHA_B,
+      },
+      {
+        type: 'succeeded',
+        at: '2026-11-30T00:00:01Z',
+        attempt_id: 'attempt-1',
+        plan_sha256: SHA_B,
+        error: null,
+        effect_count: 1,
+      },
+    ],
+  })));
+  assert.deepEqual(succeeded.dashboardReceipt, { path, sha256: DASHBOARD_SHA256 });
+  assert.equal(succeeded.events[0].details.attempt_id, 'attempt-1', 'the event remains available in its existing JSON detail');
+  const plugin = makePlugin();
+  plugin.data.tasks = [succeeded];
+  plugin.app.vault.getAbstractFileByPath = (vaultPath) => new FakeTFile(vaultPath);
+  plugin.app.vault.readBinary = async () => Buffer.from(DASHBOARD_BYTES);
+  const opened = [];
+  plugin.app.workspace.getLeaf = () => ({ openFile: async (file) => opened.push(file.path) });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.routes = [{ name: 'task', taskId: succeeded.id }];
+  view.render();
+
+  let action;
+  view.runAction = (fn) => {
+    action = Promise.resolve().then(fn);
+    return action;
+  };
+  const entry = domNodesByTag(view.contentEl, 'button')
+    .find((button) => button.text === '打开生成总览');
+  assert.ok(entry);
+  entry.click();
+  await action;
+  assert.deepEqual(opened, [`vault/${path}`]);
+  const binaryReads = [];
+  plugin.app.vault.readBinary = async (file) => {
+    binaryReads.push(file.path);
+    return Buffer.from(DASHBOARD_BYTES);
+  };
+  await plugin.openVaultFile('Assets/p1.pdf');
+  assert.deepEqual(binaryReads, [], 'ordinary indexed file opens keep the existing no-hash-read path');
+  assert.deepEqual(opened, [`vault/${path}`, 'vault/Assets/p1.pdf']);
+
+  const rejected = [
+    makeTask({ ...succeeded, status: 'awaiting_approval' }),
+    makeTask({ ...succeeded, kind: 'paper_audit' }),
+    makeTask({ ...succeeded, effects: [`vault/Generated/${BATCH_ID}/manifest.json`] }),
+    makeTask({
+      ...succeeded,
+      plan: { ...succeeded.plan, changes: [{ path: `Generated/${BATCH_ID}/Paper-p01.md` }] },
+    }),
+    makeTask({
+      ...succeeded,
+      plan: { ...succeeded.plan, batch_id: '../outside' },
+    }),
+  ];
+  for (const task of rejected) {
+    const root = fakeDomElement();
+    view.renderEffects(root, T.normalizeTask(rawTaskResponse(task)));
+    assert.equal(domNodesByTag(root, 'button').some((button) => button.text === '打开生成总览'), false);
+  }
+
+  plugin.app.vault.readBinary = async () => Buffer.from('modified Dashboard');
+  view.runAction = pluginModule.RlaWorkbenchView.prototype.runAction.bind(view);
+  const openedBeforeMismatch = opened.length;
+  await view.handleOpenFile(path, DASHBOARD_SHA256);
+  assert.equal(view.notice.kind, 'error');
+  assert.match(view.notice.text, /SHA-256 不符/);
+  assert.equal(opened.length, openedBeforeMismatch, 'a modified Dashboard is never opened');
+  await assert.rejects(
+    () => plugin.openVaultFile(path, DASHBOARD_SHA256),
+    (error) => error.code === 'file_changed' && /SHA-256 不符/.test(error.message),
+  );
+  plugin.app.vault.readBinary = async () => { throw new Error('read denied'); };
+  await assert.rejects(
+    () => plugin.openVaultFile(path, DASHBOARD_SHA256),
+    (error) => error.code === 'file_unavailable' && /无法读取/.test(error.message),
+  );
+
+  plugin.app.vault.getAbstractFileByPath = () => null;
+  const unindexed = fakeDomElement();
+  view.renderEffects(unindexed, succeeded);
+  assert.equal(domNodesByTag(unindexed, 'button').some((button) => button.text === '打开生成总览'), false);
+  await assert.rejects(
+    () => plugin.openVaultFile(path, DASHBOARD_SHA256),
+    (error) => error.code === 'file_unavailable' && /索引中没有/.test(error.message),
+  );
+});
+
+test('reconciled publish receipt exposes Dashboard proof beyond the event and effect display caps', async () => {
+  const path = `Generated/${BATCH_ID}/Dashboard.md`;
+  const effects = Array.from({ length: 201 }, (_, index) => `vault/Generated/${BATCH_ID}/extra-${index}.md`);
+  effects[200] = `vault/${path}`;
+  const events = Array.from({ length: 500 }, (_, index) => ({
+    type: 'progress',
+    at: `2026-11-30T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}Z`,
+    progress_index: index,
+  }));
+  events.push({
+    type: 'reconciled',
+    at: '2026-11-30T01:00:00Z',
+    attempt_id: 'attempt-1',
+    outcome: 'succeeded',
+  });
+  events.push({
+    type: 'succeeded',
+    at: '2026-11-30T01:00:01Z',
+    attempt_id: 'attempt-1',
+    plan_sha256: SHA_B,
+    error: null,
+    effect_count: effects.length,
+  });
+  const raw = rawTaskResponse(makeTask({
+    status: 'succeeded',
+    plan: {
+      ...makeTask().plan,
+      batch_id: BATCH_ID,
+      changes: [{ path, after_sha256: DASHBOARD_SHA256 }],
+    },
+    effects,
+    events,
+  }));
+  const normalized = T.normalizeTask(raw);
+  assert.equal(normalized.events.length, 500, 'event display normalization keeps its existing cap');
+  assert.equal(normalized.effects.length, 200, 'effect display normalization keeps its existing cap');
+  assert.equal(normalized.effects.includes(`vault/${path}`), false, 'the dashboard effect falls beyond the display cap');
+  assert.deepEqual(normalized.dashboardReceipt, { path, sha256: DASHBOARD_SHA256 }, 'proof is selected from the complete raw receipt');
+  assert.equal(normalized.events[0].details.progress_index, 0, 'the bounded event JSON remains available');
+
+  const plugin = makePlugin();
+  plugin.app.vault.getAbstractFileByPath = (vaultPath) => new FakeTFile(vaultPath);
+  plugin.app.vault.readBinary = async () => Buffer.from(DASHBOARD_BYTES);
+  const opened = [];
+  plugin.app.workspace.getLeaf = () => ({ openFile: async (file) => opened.push(file.path) });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  const root = fakeDomElement();
+  view.renderEffects(root, normalized);
+  const entry = domNodesByTag(root, 'button').find((button) => button.text === '打开生成总览');
+  assert.ok(entry, 'the verified recovered Dashboard remains available beyond display caps');
+  assert.equal(domNodesByTag(root, 'li').length, 200, 'the effects UI itself remains capped');
+  await plugin.openVaultFile(path, normalized.dashboardReceipt.sha256);
+  assert.deepEqual(opened, [`vault/${path}`], 'a recovered publication opens after its planned digest matches');
+
+  const invalidReceipts = [];
+  const needsReview = JSON.parse(JSON.stringify(raw));
+  needsReview.status = 'needs_review';
+  invalidReceipts.push(needsReview);
+  const wrongAttempt = JSON.parse(JSON.stringify(raw));
+  wrongAttempt.events[500].attempt_id = 'other-attempt';
+  invalidReceipts.push(wrongAttempt);
+  const wrongDigest = JSON.parse(JSON.stringify(raw));
+  wrongDigest.events[501].plan_sha256 = SHA_C;
+  invalidReceipts.push(wrongDigest);
+  const wrongEffectCount = JSON.parse(JSON.stringify(raw));
+  wrongEffectCount.events[501].effect_count -= 1;
+  invalidReceipts.push(wrongEffectCount);
+  for (const invalid of invalidReceipts) {
+    const invalidRoot = fakeDomElement();
+    view.renderEffects(invalidRoot, T.normalizeTask(invalid));
+    assert.equal(
+      domNodesByTag(invalidRoot, 'button').some((button) => button.text === '打开生成总览'),
+      false,
+    );
+  }
 });
 
 test('task responses accept the frozen handoff envelope around task_body', () => {
