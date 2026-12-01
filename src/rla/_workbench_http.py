@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _workbench_state
+from . import _workbench_intake
 from ._cli import _FixedArgumentParser, _write_stderr, _write_stdout
 
 HOST = "127.0.0.1"
@@ -127,11 +128,13 @@ class WorkbenchHTTPServer(ThreadingHTTPServer):
         address: tuple[str, int],
         workbench: _workbench_state.Workbench,
         token: str,
+        intake: _workbench_intake.WorkbenchIntake | None = None,
     ) -> None:
         if not valid_token(token):
             raise ValueError("invalid token")
         self.workbench = workbench
         self.token = token
+        self.intake = intake
         super().__init__(address, WorkbenchRequestHandler)
 
 
@@ -204,6 +207,11 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
                 self._error(exc.status, exc.code)
             except OSError:
                 pass
+        except _workbench_intake.WorkbenchIntakeError as exc:
+            try:
+                self._error(exc.status, exc.code)
+            except OSError:
+                pass
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
         except OSError:
@@ -263,6 +271,65 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
             return self._allowed(method, "GET", "snapshot")
         if segments == ["v1", "refresh"]:
             return self._allowed(method, "POST", "refresh")
+        if segments == ["v1", "intake"]:
+            return self._allowed(method, "GET", "intake_root")
+        if (
+            len(segments) >= 4
+            and segments[:2] == ["v1", "intake"]
+            and _HEX32_RE.fullmatch(segments[2]) is not None
+            and self.server.intake is not None
+        ):
+            intake_id = segments[2]
+            resource = segments[3]
+            if len(segments) == 4 and resource == "inputs":
+                return self._allowed(
+                    method, "GET", "intake_inputs", intake_id
+                )
+            if len(segments) == 4 and resource == "scan":
+                return self._allowed(
+                    method, "POST", "intake_scan", intake_id
+                )
+            if len(segments) == 4 and resource == "plans":
+                if method == "GET":
+                    return ("intake_plans", intake_id)
+                if method == "POST":
+                    return ("intake_plans_create", intake_id)
+                return ("method_not_allowed",)
+            if (
+                len(segments) == 5
+                and resource == "plans"
+                and re.fullmatch(r"[0-9a-f]{64}", segments[4]) is not None
+            ):
+                return self._allowed(
+                    method,
+                    "GET",
+                    "intake_plan",
+                    intake_id,
+                    segments[4],
+                )
+            if (
+                len(segments) == 6
+                and resource == "plans"
+                and re.fullmatch(r"[0-9a-f]{64}", segments[4]) is not None
+                and segments[5] in {"approve", "apply", "reconcile"}
+            ):
+                return self._allowed(
+                    method,
+                    "POST",
+                    "intake_" + segments[5],
+                    intake_id,
+                    segments[4],
+                )
+            if len(segments) == 5 and resource == "requests":
+                request_key = segments[4]
+                if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", request_key):
+                    return self._allowed(
+                        method,
+                        "GET",
+                        "intake_request",
+                        intake_id,
+                        request_key,
+                    )
         if segments == ["v1", "reading-events"]:
             return self._allowed(method, "POST", "reading")
         if segments == ["v1", "tasks"]:
@@ -317,6 +384,13 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
     # GET routes
 
     def _get(self, route: tuple) -> None:
+        if route[0].startswith("intake_"):
+            intake = self.server.intake
+            if intake is None:
+                self._error(404, "not_found")
+                return
+            self._send_json(200, intake.get(route))
+            return
         if route[0] == "snapshot":
             self._send_json(200, self.server.workbench.snapshot_response())
             return
@@ -336,6 +410,14 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
     def _post(self, route: tuple) -> None:
         raw, body = self._read_json_body()
         key = self._idempotency_key()
+        if route[0].startswith("intake_"):
+            intake = self.server.intake
+            if intake is None:
+                self._error(404, "not_found")
+                return
+            result = intake.post(route, body, key, self.path, raw)
+            self._send_json(200, result)
+            return
         request_sha256 = _workbench_state.sha256_hex(
             b"POST\n"
             + route[0].encode("ascii")
@@ -505,10 +587,12 @@ def create_server(
     workbench: _workbench_state.Workbench,
     token: str,
     port: int = 0,
+    *,
+    intake: _workbench_intake.WorkbenchIntake | None = None,
 ) -> WorkbenchHTTPServer:
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("invalid port")
-    return WorkbenchHTTPServer((HOST, port), workbench, token)
+    return WorkbenchHTTPServer((HOST, port), workbench, token, intake=intake)
 
 
 def _build_parser() -> _FixedArgumentParser:
@@ -550,6 +634,10 @@ def _build_parser() -> _FixedArgumentParser:
         type=int,
         default=DEFAULT_PORT,
         help=f"loopback port (default: {DEFAULT_PORT}; 0 selects one)",
+    )
+    serve_parser.add_argument(
+        "--intake-root",
+        help="optional bound synthetic P2 intake workspace root",
     )
     drive_parser = subcommands.add_parser(
         "drive-once",
@@ -696,18 +784,39 @@ def main(argv: list[str] | None = None) -> int:
     if not valid_token(token):
         _write_stderr("token_error\n")
         return 2
+    if parsed.intake_root is not None:
+        try:
+            _workbench_intake.validate_workbench_roots(
+                Path(parsed.workspace), Path(parsed.intake_root)
+            )
+        except (OSError, ValueError):
+            _write_stderr("server_error\n")
+            return 1
     try:
         workbench = _workbench_state.open_workspace(Path(parsed.workspace))
     except (OSError, ValueError):
         _write_stderr("workspace_error\n")
         return 1
     try:
+        intake = None
+        if parsed.intake_root is not None:
+            try:
+                intake = _workbench_intake.WorkbenchIntake(
+                    workbench.root,
+                    Path(parsed.intake_root),
+                    workbench.workspace_id,
+                )
+            except (OSError, ValueError):
+                _write_stderr("server_error\n")
+                return 1
         try:
             workbench.refresh()
         except Exception:
             pass
         try:
-            server = create_server(workbench, token, port)
+            server = create_server(
+                workbench, token, port, intake=intake
+            )
         except (OSError, ValueError):
             _write_stderr("server_error\n")
             return 1

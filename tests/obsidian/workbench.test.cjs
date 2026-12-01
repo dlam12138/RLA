@@ -241,6 +241,36 @@ function makePlugin(overrides = {}) {
   return plugin;
 }
 
+function makeIntake(overrides = {}) {
+  return {
+    availability: 'bound',
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    categories: ['合成分类'],
+    paused: false,
+    restoreState: 'none',
+    inputs: {
+      pdfNames: ['来源.pdf'],
+      cslNames: ['书目快照.json'],
+      truncated: false,
+    },
+    plans: [],
+    plansTruncated: false,
+    planDetails: new Map(),
+    candidate: null,
+    error: null,
+    refreshedAt: null,
+    ...overrides,
+    inputs: { pdfNames: ['来源.pdf'], cslNames: ['书目快照.json'], truncated: false, ...(overrides.inputs || {}) },
+  };
+}
+
+function bindIntake(plugin, overrides = {}) {
+  plugin.intake = makeIntake(overrides);
+  plugin.session.intakeId = plugin.intake.intakeId;
+  return plugin.intake;
+}
+
 function rememberPendingRun(plugin, task) {
   const path = T.buildApiPath('tasks', task.id, 'run');
   const body = { plan_sha256: task.planSha256 };
@@ -455,6 +485,12 @@ function domNodesByTag(node, tag, out = []) {
 function domNodesByClass(node, className, out = []) {
   if (node.classes.includes(className)) out.push(node);
   for (const child of node.children) domNodesByClass(child, className, out);
+  return out;
+}
+
+function domNodesByAttribute(node, name, value, out = []) {
+  if (node && typeof node.getAttribute === 'function' && node.getAttribute(name) === value) out.push(node);
+  for (const child of node.children || []) domNodesByAttribute(child, name, value, out);
   return out;
 }
 
@@ -1755,6 +1791,1882 @@ function rootLayoutAdapter(workspaceId = 'workspace-1') {
   });
 }
 
+test('P2 scan availability updates on file, DOI, CSL, and index user events without replacing focused inputs', () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  const document = fakeDocumentFor(view);
+  view.renderIntakeForm(view.contentEl, intake);
+
+  const control = (name) => domNodesByAttribute(view.contentEl, 'data-intake-control', name)[0];
+  const scan = control('scan');
+  const pdf = control('rla-wb-intake-pdf');
+  const doi = control('rla-wb-intake-doi');
+  const csl = control('rla-wb-intake-csl');
+  const index = control('rla-wb-intake-index');
+  assert.ok(scan && pdf && doi && csl && index);
+  assert.equal(scan.disabled, true, 'an empty source draft starts disabled');
+  assert.equal(index.disabled, true, 'the CSL index is disabled until a CSL file is selected');
+  assert.match(scan.getAttribute('aria-label'), /选择一个当前 Inbox PDF/);
+
+  pdf.value = '来源.pdf';
+  pdf.dispatch('change');
+  assert.equal(scan.disabled, false, 'selecting an Inbox PDF immediately enables scanning');
+  assert.equal(view.intakeDraft.pdfName, '来源.pdf');
+
+  doi.focus();
+  doi.value = '10.5555/example';
+  doi.dispatch('input');
+  assert.equal(scan.disabled, true, 'PDF plus DOI is rejected immediately');
+  assert.match(scan.title, /请选择一个当前 Inbox PDF/);
+  assert.equal(document.activeElement, doi, 'updating availability does not steal focus');
+
+  doi.value = '';
+  doi.dispatch('change');
+  assert.equal(scan.disabled, false, 'clearing DOI restores the selected PDF source');
+  pdf.value = '';
+  pdf.dispatch('input');
+  doi.value = '10.5555/example';
+  doi.dispatch('input');
+  assert.equal(scan.disabled, false, 'a DOI can replace the PDF source');
+
+  csl.value = '书目快照.json';
+  csl.dispatch('change');
+  assert.equal(index.disabled, false, 'selecting a CSL file enables its index input');
+  assert.equal(scan.disabled, true, 'CSL selection requires a zero-based index');
+  assert.match(scan.getAttribute('aria-label'), /CSL 文件和非负零基索引/);
+  index.focus();
+  index.value = '0';
+  index.dispatch('input');
+  assert.equal(scan.disabled, false, 'a valid CSL filename and index restore scanning');
+  assert.equal(document.activeElement, index, 'index validation leaves keyboard focus in place');
+  index.value = '0.5';
+  index.dispatch('change');
+  assert.equal(scan.disabled, true, 'fractional CSL indices stay blocked');
+
+  csl.focus();
+  csl.value = '';
+  csl.dispatch('change');
+  assert.equal(view.intakeDraft.cslName, '');
+  assert.equal(view.intakeDraft.index, '', 'cancelling CSL clears the saved zero-based index');
+  assert.equal(index.value, '', 'cancelling CSL clears the visible index');
+  assert.equal(index.disabled, true, 'the index cannot be edited without a selected CSL file');
+  assert.equal(scan.disabled, false, 'a DOI scan no longer carries an unpaired CSL index');
+  assert.equal(document.activeElement, csl, 'cancelling CSL preserves keyboard focus');
+
+  csl.value = '书目快照.json';
+  csl.dispatch('change');
+  assert.equal(index.disabled, false, 'reselecting CSL makes the index editable again');
+  assert.equal(index.value, '', 'reselecting CSL requires a fresh index');
+  assert.equal(scan.disabled, true, 'CSL cannot be submitted until a new valid index is entered');
+  index.value = '0';
+  index.dispatch('input');
+  assert.equal(scan.disabled, false);
+
+  const emptyPlugin = makePlugin();
+  const emptyIntake = bindIntake(emptyPlugin, {
+    categories: [],
+    inputs: { pdfNames: [], cslNames: [] },
+  });
+  const emptyView = new pluginModule.RlaWorkbenchView({}, emptyPlugin);
+  emptyView.renderIntakeForm(emptyView.contentEl, emptyIntake);
+  const emptyControl = (name) => domNodesByAttribute(emptyView.contentEl, 'data-intake-control', name)[0];
+  assert.equal(emptyControl('rla-wb-intake-pdf').disabled, true);
+  assert.equal(emptyControl('rla-wb-intake-csl').disabled, true);
+  emptyControl('rla-wb-intake-doi').value = '10.5555/doi-only';
+  emptyControl('rla-wb-intake-doi').dispatch('input');
+  assert.equal(emptyControl('scan').disabled, false, 'an empty Inbox still permits an explicit DOI scan');
+
+  const emptyCandidate = {
+    candidateId: SHA_A,
+    status: 'ready',
+    fields: { title: '合成论文' },
+    fieldDifferences: [],
+    duplicateCandidates: [],
+    categoryCandidates: [],
+    reviewReasons: [],
+    blockingReasons: [],
+    sources: [],
+    canFreeze: true,
+  };
+  emptyView.renderIntakeCandidate(emptyView.contentEl, emptyIntake, emptyCandidate);
+  assert.equal(
+    domNodesByAttribute(emptyView.contentEl, 'data-intake-control', 'create-plan')[0].disabled,
+    true,
+    'an empty category list cannot create an actionable freeze plan',
+  );
+});
+
+test('P2 duplicate candidates remain review evidence when the server allows freezing', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const candidate = {
+    candidateId: SHA_A,
+    status: 'needs_review',
+    fields: { title: '合成论文' },
+    fieldDifferences: [],
+    duplicateCandidates: [{ record_id: 'record-similar', reason: 'similar_title' }],
+    categoryCandidates: [],
+    reviewReasons: ['请核对相似记录'],
+    blockingReasons: [],
+    sources: [],
+    canFreeze: true,
+  };
+  intake.candidate = candidate;
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakeCandidate(view.contentEl, intake, candidate);
+  const create = domNodesByAttribute(view.contentEl, 'data-intake-control', 'create-plan')[0];
+  assert.ok(create, 'duplicate evidence alone does not suppress the server-approved freeze action');
+  assert.equal(create.disabled, false);
+  assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('重复与版本候选是人工复核证据')));
+
+  let posted = null;
+  plugin.postIntakeJson = async (...args) => { posted = args; return { planId: 'plan-1' }; };
+  await plugin.createIntakePlan(candidate.candidateId, '合成分类');
+  assert.equal(posted[1].operation, 'create');
+  assert.equal(posted[1].candidate_id, candidate.candidateId);
+  assert.equal(posted[1].category, '合成分类');
+
+  const hardDuplicate = { ...candidate, status: 'duplicate', canFreeze: true };
+  const duplicateView = new pluginModule.RlaWorkbenchView({}, plugin);
+  duplicateView.renderIntakeCandidate(duplicateView.contentEl, intake, hardDuplicate);
+  assert.equal(
+    domNodesByAttribute(duplicateView.contentEl, 'data-intake-control', 'create-plan').length,
+    0,
+    'a server-marked duplicate state has no freeze action',
+  );
+});
+
+test('P2 writes allow completed recovery and block pause, active restore, unknown state, and busy state', () => {
+  const cases = [
+    { paused: false, restoreState: 'none', allowed: true },
+    { paused: false, restoreState: 'complete', allowed: true },
+    { paused: true, restoreState: 'complete', allowed: false },
+    { paused: false, restoreState: 'staged', allowed: false },
+    { paused: false, restoreState: 'in_progress', allowed: false },
+    { paused: false, restoreState: 'partial', allowed: false },
+    { paused: false, restoreState: 'unexpected', allowed: false },
+  ];
+  for (const state of cases) {
+    const plugin = makePlugin();
+    const intake = bindIntake(plugin, state);
+    const candidate = {
+      candidateId: SHA_A,
+      status: 'ready',
+      fields: { title: '合成论文' },
+      fieldDifferences: [],
+      duplicateCandidates: [],
+      categoryCandidates: [],
+      reviewReasons: [],
+      blockingReasons: [],
+      sources: [],
+      canFreeze: true,
+    };
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.renderIntakeCandidate(view.contentEl, intake, candidate);
+    const create = domNodesByAttribute(view.contentEl, 'data-intake-control', 'create-plan')[0];
+    assert.ok(create, 'the state explanation remains visible');
+    assert.equal(create.disabled, !state.allowed, `write gate for ${state.paused}/${state.restoreState}`);
+  }
+
+  const busyPlugin = makePlugin({ busy: 1 });
+  const busyIntake = bindIntake(busyPlugin, { restoreState: 'none' });
+  const busyCandidate = {
+    candidateId: SHA_A,
+    status: 'ready',
+    fields: { title: '合成论文' },
+    fieldDifferences: [],
+    duplicateCandidates: [],
+    categoryCandidates: [],
+    reviewReasons: [],
+    blockingReasons: [],
+    sources: [],
+    canFreeze: true,
+  };
+  const busyView = new pluginModule.RlaWorkbenchView({}, busyPlugin);
+  busyView.renderIntakeCandidate(busyView.contentEl, busyIntake, busyCandidate);
+  assert.equal(domNodesByAttribute(busyView.contentEl, 'data-intake-control', 'create-plan')[0].disabled, true);
+});
+
+test('P2 redraw preserves draft values, expanded plans, and keyboard focus in the same library', () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const plan = {
+    planId: 'plan-open',
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-open',
+    status: 'planned',
+    approval: null,
+    execution: null,
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(plan.planId, plan);
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  const document = fakeDocumentFor(view);
+  view.routes = [{ name: 'intake' }];
+  view.render();
+
+  const findControl = (name) => domNodesByAttribute(view.contentEl, 'data-intake-control', name)[0];
+  let doi = findControl('rla-wb-intake-doi');
+  doi.value = '10.5555/draft';
+  doi.dispatch('input');
+  doi.focus();
+  let details = domNodesByAttribute(view.contentEl, 'data-intake-plan-id', plan.planId)[0];
+  details.open = true;
+
+  view.render();
+  doi = findControl('rla-wb-intake-doi');
+  details = domNodesByAttribute(view.contentEl, 'data-intake-plan-id', plan.planId)[0];
+  assert.equal(view.intakeDraft.doi, '10.5555/draft');
+  assert.equal(doi.value, '10.5555/draft');
+  assert.equal(details.open, true, 'an expanded plan remains expanded after redraw');
+  assert.equal(document.activeElement, doi, 'keyboard focus returns to the same intake control');
+});
+
+test('a late P2 list response from another intake library is discarded', async () => {
+  const plugin = makePlugin();
+  const intakeA = bindIntake(plugin, { inputs: { pdfNames: ['library-a.pdf'] } });
+  let resolveInputs;
+  let resolvePlans;
+  plugin.intakeGetJson = (path) => new Promise((resolve) => {
+    if (path.endsWith('/inputs')) resolveInputs = resolve;
+    else if (path.endsWith('/plans')) resolvePlans = resolve;
+    else throw new Error(`Unexpected intake GET ${path}`);
+  });
+  const pendingRead = plugin.readIntakeLists(plugin.session, intakeA.intakeId);
+
+  plugin.session.intakeId = 'intake-2';
+  plugin.intake = makeIntake({ intakeId: 'intake-2', inputs: { pdfNames: ['library-b.pdf'] } });
+  resolveInputs({
+    workspace_id: 'workspace-1', intake_id: 'intake-1', pdf_names: ['stale.pdf'], csl_names: [], truncated: false,
+  });
+  resolvePlans({ workspace_id: 'workspace-1', intake_id: 'intake-1', plans: [], truncated: false });
+
+  assert.equal(await pendingRead, false);
+  assert.equal(plugin.intake.intakeId, 'intake-2');
+  assert.deepEqual(plugin.intake.inputs.pdfNames, ['library-b.pdf']);
+});
+
+test('P2 replay requires a fresh GET unknown after every lost response and always reuses the original key', async () => {
+  const plugin = makePlugin();
+  bindIntake(plugin, { restoreState: 'none' });
+  const seenPosts = [];
+  let getCount = 0;
+  await withServer((request, response) => {
+    if (request.method === 'POST') {
+      const chunks = [];
+      request.on('data', (chunk) => chunks.push(chunk));
+      request.on('end', () => {
+        seenPosts.push({
+          path: request.url,
+          key: request.headers['idempotency-key'],
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+        if (seenPosts.length < 3) {
+          response.destroy();
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          candidate_id: SHA_A,
+          status: 'ready',
+          fields: { title: '合成论文' },
+          field_differences: [],
+          duplicate_candidates: [],
+          category_candidates: [],
+          review_reasons: [],
+          blocking_reasons: [],
+          sources: [],
+          can_freeze: true,
+        }));
+      });
+      return;
+    }
+    if (request.method === 'GET' && seenPosts[0]
+        && request.url === `/v1/intake/intake-1/requests/${seenPosts[0].key}`) {
+      getCount += 1;
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: getCount === 1 ? 'in_progress' : 'unknown',
+        ...(getCount === 1
+          ? { operation: 'scan', plan_id: null, recovery_action: 'retry_same_request', plan_status: null }
+          : { operation: null, plan_id: null }),
+        result: null,
+      }));
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    await assert.rejects(
+      () => plugin.scanIntake({ pdfName: '来源.pdf', cslName: '', index: '', version: 'unknown' }),
+      (error) => error.code === 'network',
+    );
+    const record = Array.from(plugin.intakePending.values())[0];
+    assert.ok(record);
+    assert.equal(record.requestStatus, 'unqueried');
+    assert.equal(plugin.keys.has(record.signature), true);
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    view.renderIntakePending(view.contentEl);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${record.signature}`).length, 0);
+    assert.ok(domTextNodes(view.contentEl).includes('待查询'));
+    assert.equal(seenPosts.length, 1);
+    assert.equal(getCount, 0);
+
+    await plugin.queryIntakeReceipt(record.signature);
+    assert.equal(record.requestStatus, 'in_progress');
+    assert.equal(record.recoveryAction, 'retry_same_request');
+    view.contentEl.empty();
+    view.renderIntakePending(view.contentEl);
+    const serviceRetry = domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${record.signature}`)[0];
+    assert.ok(serviceRetry, 'in_progress exposes a retry only when the service says retry_same_request');
+    assert.ok(domTextNodes(view.contentEl).includes('按服务指示重试原请求'));
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('in_progress')));
+    serviceRetry.click();
+    assert.equal(confirmation.confirmText, '重试原请求');
+    assert.match(confirmation.message, /retry_same_request/);
+    assert.equal(seenPosts.length, 1, 'opening a service-authorized retry confirmation does not POST');
+
+    await plugin.queryIntakeReceipt(record.signature);
+    assert.equal(record.requestStatus, 'unknown');
+    assert.equal(getCount, 2, 'the original key is queried until the service confirms unknown');
+    view.contentEl.empty();
+    view.renderIntakePending(view.contentEl);
+    const replay = domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${record.signature}`)[0];
+    assert.ok(replay, 'a GET unknown result exposes the explicit replay control');
+
+    replay.click();
+    assert.equal(confirmation.confirmText, '重放原请求');
+    assert.match(confirmation.message, /回执查询返回 unknown/);
+    assert.equal(seenPosts.length, 1, 'opening the confirmation does not issue a second POST');
+    await assert.rejects(() => confirmation.onConfirm(), (error) => error.code === 'network');
+    assert.equal(seenPosts.length, 2);
+    assert.equal(seenPosts[1].key, seenPosts[0].key, 'explicit replay uses the original idempotency key');
+    assert.equal(seenPosts[1].body, seenPosts[0].body, 'explicit replay sends the exact original body');
+    assert.equal(record.requestStatus, 'unqueried', 'a lost replay invalidates the earlier unknown receipt');
+    view.contentEl.empty();
+    view.renderIntakePending(view.contentEl);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${record.signature}`).length, 0);
+
+    await plugin.queryIntakeReceipt(record.signature);
+    assert.equal(record.requestStatus, 'unknown');
+    assert.equal(getCount, 3, 'a new GET is required after the failed replay');
+    view.contentEl.empty();
+    view.renderIntakePending(view.contentEl);
+    const retry = domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${record.signature}`)[0];
+    assert.ok(retry);
+    retry.click();
+    await confirmation.onConfirm();
+    assert.equal(seenPosts.length, 3);
+    assert.equal(seenPosts[2].key, seenPosts[0].key);
+    assert.equal(seenPosts[2].body, seenPosts[0].body);
+    assert.equal(plugin.intakePending.size, 0);
+    assert.equal(plugin.intake.candidate.candidateId, SHA_A);
+  });
+});
+
+test('P2 verify_effect stays read-only under the same key until a later recorded receipt arrives', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'd'.repeat(64);
+  const plan = {
+    planId,
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-verify-effect',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '提交后只读核验的合成记录' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '提交后只读核验的合成记录' }],
+    target: 'Records/record-verify-effect/rev-1.json',
+    backup: 'Backups/plan-verify-effect',
+    status: 'partial',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: { status: 'partial' },
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(planId, plan);
+  const signature = 'request-verify-effect';
+  const record = {
+    signature,
+    key: 'original-verify-effect-key',
+    path: `/v1/intake/intake-1/plans/${planId}/apply`,
+    body: { workspace_id: 'workspace-1', plan_sha256: SHA_A },
+    action: 'apply',
+    label: '执行已批准导入计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(signature, record);
+  const requestPath = `/v1/intake/intake-1/requests/${record.key}`;
+  const planResponse = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-verify-effect',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: plan.fieldsAfter,
+    category: '合成分类',
+    changes: plan.changes,
+    target_path: plan.target,
+    backup_path: plan.backup,
+    status: 'applied',
+    approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+    execution: { status: 'applied', revision_after: 1, record_sha256: SHA_C },
+  };
+  let receiptReads = 0;
+  const getPaths = [];
+  plugin.intakeGetJson = async (path) => {
+    getPaths.push(path);
+    if (path === requestPath) {
+      receiptReads += 1;
+      if (receiptReads === 1) {
+        return {
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          request_status: 'in_progress',
+          operation: 'apply',
+          plan_id: planId,
+          recovery_action: 'verify_effect',
+          plan_status: 'applying',
+          result: null,
+        };
+      }
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'recorded',
+        operation: 'apply',
+        plan_id: planId,
+        result: {
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plan_id: planId,
+          plan_sha256: SHA_A,
+          status: 'applied',
+          revision_after: 1,
+          record_sha256: SHA_C,
+          relative_backup: 'Backups/plan-verify-effect',
+        },
+      };
+    }
+    if (path === `/v1/intake/intake-1/plans/${planId}`) return planResponse;
+    if (path === '/v1/intake/intake-1/inputs') {
+      return {
+        workspace_id: 'workspace-1', intake_id: 'intake-1',
+        pdf_names: [], csl_names: [], truncated: false,
+      };
+    }
+    if (path === '/v1/intake/intake-1/plans') {
+      return {
+        workspace_id: 'workspace-1', intake_id: 'intake-1',
+        plans: [{
+          workspace_id: 'workspace-1', intake_id: 'intake-1',
+          plan_id: planId, plan_sha256: SHA_A, operation: 'create',
+          candidate_id: SHA_B, record_id: 'record-verify-effect',
+          status: 'applied', approval: planResponse.approval, execution_status: 'applied',
+        }],
+        truncated: false,
+      };
+    }
+    throw new Error(`Unexpected GET ${path}`);
+  };
+
+  const attemptedPosts = [];
+  await withServer((request, response) => {
+    if (request.method === 'POST') attemptedPosts.push(request.url);
+    request.resume();
+    response.writeHead(503, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'unexpected_post' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    const message = await plugin.queryIntakeReceipt(signature);
+    assert.match(message, /只读核验/);
+    assert.equal(record.requestStatus, 'in_progress');
+    assert.equal(record.recoveryAction, 'verify_effect');
+    assert.equal(plugin.intakePending.get(signature), record);
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.renderIntakePending(view.contentEl);
+    assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `query:${signature}`)[0]);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${signature}`).length, 0);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `inspect-plan:${signature}`).length, 0);
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('继续查询同一原键')));
+
+    view.contentEl.empty();
+    view.renderIntakePlans(view.contentEl, intake);
+    const reconcile = domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`)[0];
+    assert.ok(reconcile);
+    assert.equal(reconcile.disabled, true, 'verify_effect does not authorize a new reconciliation write');
+    await assert.rejects(
+      () => plugin.replayIntakeReceipt(signature),
+      (error) => error.code === 'invalid_request',
+    );
+    await assert.rejects(
+      () => plugin.reconcileIntakePlan(planId, SHA_A),
+      (error) => error.code === 'pending_receipt',
+    );
+    assert.deepEqual(attemptedPosts, []);
+
+    const laterMessage = await plugin.queryIntakeReceipt(signature);
+    assert.match(laterMessage, /记录的回执/);
+    assert.equal(receiptReads, 2, 'the follow-up GET queries the same original key');
+    assert.equal(plugin.intakePending.has(signature), false, 'only the later recorded result settles the key');
+    assert.equal(plugin.intake.planDetails.get(planId).status, 'applied');
+    assert.deepEqual(attemptedPosts, [], 'both verification queries and receipt adoption are GET-only');
+    assert.ok(getPaths.filter((path) => path === requestPath).length === 2);
+  });
+});
+
+test('P2 in-progress requests without a service recovery action remain read-only', () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin);
+  const signature = 'request-without-recovery-action';
+  plugin.intakePending.set(signature, {
+    signature,
+    key: 'original-key',
+    path: '/v1/intake/intake-1/scan',
+    body: { workspace_id: 'workspace-1', doi: '10.5555/example' },
+    action: 'scan',
+    label: '生成导入候选',
+    planId: null,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'in_progress',
+    recoveryAction: null,
+    planStatus: null,
+  });
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakePending(view.contentEl);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${signature}`).length, 0);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `inspect-plan:${signature}`).length, 0);
+  assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `query:${signature}`)[0]);
+  assert.equal(intake.intakeId, 'intake-1');
+});
+
+test('P2 5xx apply failures retain the original key and accept only the service recovery direction', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'plan-http-error';
+  const plan = {
+    planId,
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-http-error',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成论文' }],
+    target: 'Records/record-http-error/rev-1.json',
+    backup: 'Backups/plan-http-error',
+    status: 'approved',
+    approval: { planSha256: SHA_A },
+    execution: null,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(planId, plan);
+  const path = `/v1/intake/intake-1/plans/${planId}/apply`;
+  const body = { workspace_id: 'workspace-1', plan_sha256: SHA_A };
+  await withServer((request, response) => {
+    if (request.method === 'POST' && request.url === path) {
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'partial_error' }));
+      });
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    await assert.rejects(
+      () => plugin.postIntakeJson(path, body, { action: 'apply', label: '执行计划', planId }),
+      (error) => error.code === 'http_error' && error.status === 503,
+    );
+    const record = Array.from(plugin.intakePending.values())[0];
+    assert.ok(record);
+    assert.equal(plugin.keys.has(record.signature), true, 'an uncertain 5xx keeps its idempotency key');
+    assert.equal(record.requestStatus, 'unqueried');
+
+    plugin.intakeGetJson = async (requestPath) => {
+      assert.equal(requestPath, `/v1/intake/intake-1/requests/${record.key}`);
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'in_progress',
+        operation: 'apply',
+        plan_id: planId,
+        recovery_action: 'reconcile_plan',
+        plan_status: 'partial',
+        result: null,
+      };
+    };
+    await plugin.queryIntakeReceipt(record.signature);
+    assert.equal(record.requestStatus, 'in_progress');
+    assert.equal(record.recoveryAction, 'reconcile_plan');
+    assert.equal(record.planStatus, 'partial');
+    assert.equal(plugin.keys.has(record.signature), true);
+  });
+});
+
+test('P2 recorded plan creation matches service operation plan.create and adopts its exact plan', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin);
+  const planId = '1'.repeat(64);
+  const requestPath = '/v1/intake/intake-1/plans';
+  const body = {
+    workspace_id: 'workspace-1',
+    operation: 'create',
+    candidate_id: SHA_B,
+    category: '合成分类',
+  };
+  const signature = T.actionSignature('POST', requestPath, body);
+  const result = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-synthetic',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: { title: '合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-create',
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+  const record = {
+    signature,
+    key: plugin.keys.keyFor(signature),
+    path: requestPath,
+    body,
+    action: 'create',
+    label: '冻结新建计划',
+    planId: null,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(signature, record);
+  plugin.intakeGetJson = async (path) => {
+    if (path === `/v1/intake/intake-1/requests/${record.key}`) {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'recorded',
+        operation: 'plan.create',
+        plan_id: planId,
+        result,
+      };
+    }
+    if (path === `/v1/intake/intake-1/plans/${planId}`) return result;
+    throw new Error(`Unexpected GET ${path}`);
+  };
+
+  await plugin.queryIntakeReceiptInternal(record);
+  assert.equal(plugin.intakePending.has(signature), false);
+  assert.equal(plugin.keys.has(signature), false);
+  assert.equal(record.planId, planId);
+  assert.equal(plugin.intake.planDetails.get(planId).operation, 'create');
+  assert.equal(plugin.intake.planDetails.get(planId).category, '合成分类');
+});
+
+test('P2 plan detail preserves all 201 authors through HTTP, preview, and approval confirmation', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'e'.repeat(64);
+  const authors = Array.from({ length: 201 }, (_, index) => `合成作者 ${String(index + 1).padStart(3, '0')}`);
+  const rawPlan = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-201-authors',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: {
+      title: '201 位作者的合成书目',
+      author: authors,
+      abstract: '长摘要'.repeat(8000),
+    },
+    category: '合成分类',
+    changes: [{ field: 'author', before: [], after: authors }],
+    target_path: 'Records/record-201-authors/rev-1.json',
+    backup_path: 'Backups/plan-201-authors',
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+
+  await withServer((request, response) => {
+    if (request.method === 'GET' && request.url === `/v1/intake/intake-1/plans/${planId}`) {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(rawPlan));
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    const plan = await plugin.readIntakePlan(planId);
+    assert.equal(plan.displayComplete, true);
+    assert.equal(plan.fieldsAfter.author.length, 201);
+    assert.equal(plan.fieldsAfter.author[200], authors[200]);
+    assert.equal(plan.fieldsAfter.abstract.length, '长摘要'.length * 8000);
+    assert.equal(plan.changes[0].after.length, 201);
+    assert.equal(plan.changes[0].after[200], authors[200]);
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    view.openIntakeApprove(plan);
+    assert.ok(confirmation, 'a complete full-sized plan can open its confirmation');
+    const confirmationPlan = JSON.parse(confirmation.details);
+    assert.deepEqual(confirmationPlan.fields_after.author, authors);
+    assert.equal(confirmationPlan.fields_after.abstract, rawPlan.fields_after.abstract);
+    assert.deepEqual(confirmationPlan.changes[0].after, authors);
+    assert.equal(confirmationPlan.category, '合成分类');
+
+    view.renderIntakePlans(view.contentEl, plugin.intake);
+    const fieldPreviews = domNodesByClass(view.contentEl, 'rla-wb-intake-json');
+    assert.equal(fieldPreviews.length, 1);
+    assert.deepEqual(JSON.parse(fieldPreviews[0].text).author, authors);
+    const changeDetails = domNodesByClass(view.contentEl, 'rla-wb-plan-raw-data')
+      .find((details) => details.getAttribute('data-complete') === 'true');
+    assert.ok(changeDetails, 'the complete change preview avoids the generic JSON truncation');
+    assert.deepEqual(JSON.parse(domNodesByTag(changeDetails, 'pre')[0].text), rawPlan.changes);
+  });
+
+  const requestKey = 'original-create-with-201-authors';
+  const requestPath = `/v1/intake/intake-1/requests/${requestKey}`;
+  const record = {
+    signature: 'request-create-201-authors',
+    key: requestKey,
+    path: '/v1/intake/intake-1/plans',
+    body: { workspace_id: 'workspace-1', operation: 'create', candidate_id: SHA_B, category: '合成分类' },
+    action: 'create',
+    label: '冻结新建计划',
+    planId: null,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(record.signature, record);
+  plugin.intakeGetJson = async (path) => {
+    if (path === requestPath) {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'recorded',
+        operation: 'plan.create',
+        plan_id: planId,
+        result: JSON.parse(JSON.stringify(rawPlan)),
+      };
+    }
+    throw new Error('synthetic follow-up plan GET unavailable');
+  };
+  await assert.rejects(() => plugin.queryIntakeReceiptInternal(record));
+  const receiptPlan = plugin.intake.planDetails.get(planId);
+  assert.equal(receiptPlan.displayComplete, true);
+  assert.deepEqual(receiptPlan.fieldsAfter.author, authors);
+  assert.deepEqual(receiptPlan.changes[0].after, authors);
+  assert.equal(receiptPlan.fieldsAfter.abstract, rawPlan.fields_after.abstract);
+});
+
+test('P2 mismatched recorded request metadata leaves the pending request untouched', async () => {
+  const plugin = makePlugin();
+  bindIntake(plugin);
+  const planId = 'c'.repeat(64);
+  const path = `/v1/intake/intake-1/plans/${planId}/apply`;
+  const body = { workspace_id: 'workspace-1', plan_sha256: SHA_A };
+  const signature = T.actionSignature('POST', path, body);
+  const record = {
+    signature,
+    key: plugin.keys.keyFor(signature),
+    path,
+    body,
+    action: 'apply',
+    label: '执行计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(signature, record);
+  const base = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    request_status: 'recorded',
+    operation: 'apply',
+    plan_id: planId,
+    result: {
+      workspace_id: 'workspace-1',
+      intake_id: 'intake-1',
+      plan_id: planId,
+      plan_sha256: SHA_A,
+      status: 'applied',
+      revision_after: 1,
+      record_sha256: SHA_C,
+    },
+  };
+  const mismatches = [
+    { ...base, operation: 'reconcile' },
+    { ...base, plan_id: 'd'.repeat(64) },
+    { ...base, result: { ...base.result, plan_sha256: SHA_B } },
+  ];
+  for (const response of mismatches) {
+    plugin.intakeGetJson = async () => response;
+    await assert.rejects(
+      () => plugin.queryIntakeReceiptInternal(record),
+      (error) => error.code === 'invalid_response',
+    );
+    assert.equal(record.requestStatus, 'unqueried');
+    assert.equal(record.recoveryAction, null);
+    assert.equal(record.planStatus, null);
+    assert.equal(record.result, null);
+    assert.equal(plugin.intakePending.get(signature), record);
+    assert.equal(plugin.keys.has(signature), true);
+  }
+});
+
+test('P2 inspect_plan reads the final plan but leaves the original request unconfirmed', async () => {
+  const plugin = makePlugin();
+  bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'plan-inspect';
+  const signature = 'request-inspect-plan';
+  const record = {
+    signature,
+    key: 'original-apply-key',
+    path: `/v1/intake/intake-1/plans/${planId}/apply`,
+    body: { workspace_id: 'workspace-1', plan_sha256: SHA_A },
+    action: 'apply',
+    label: '执行已批准导入计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(signature, record);
+  const gets = [];
+  plugin.intakeGetJson = async (path) => {
+    gets.push(path);
+    if (path === `/v1/intake/intake-1/requests/${record.key}`) {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'in_progress',
+        operation: 'apply',
+        plan_id: planId,
+        recovery_action: 'inspect_plan',
+        plan_status: 'applied',
+        result: null,
+      };
+    }
+    if (path === `/v1/intake/intake-1/plans/${planId}`) {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        plan_id: planId,
+        plan_sha256: SHA_A,
+        operation: 'create',
+        candidate_id: SHA_B,
+        record_id: 'record-synthetic',
+        fields_after: { title: '另一客户端创建的合成记录' },
+        category: '合成分类',
+        changes: [],
+        target_path: 'Records/record-synthetic/rev-1.json',
+        backup_path: 'Backups/plan-inspect',
+        status: 'applied',
+        approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+        execution: { status: 'applied', revision_after: 1, record_sha256: SHA_C },
+      };
+    }
+    throw new Error(`Unexpected GET ${path}`);
+  };
+
+  await plugin.queryIntakeReceipt(signature);
+  assert.equal(record.requestStatus, 'in_progress');
+  assert.equal(record.recoveryAction, 'inspect_plan');
+  assert.equal(plugin.intakePending.get(signature), record);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let pendingAction = null;
+  view.runAction = (fn) => { pendingAction = fn(); return pendingAction; };
+  view.renderIntakePending(view.contentEl);
+  const inspect = domNodesByAttribute(view.contentEl, 'data-intake-control', `inspect-plan:${signature}`)[0];
+  assert.ok(inspect);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${signature}`).length, 0);
+  assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('只有原键 GET 返回 recorded')));
+  inspect.click();
+  await pendingAction;
+
+  assert.deepEqual(gets, [
+    `/v1/intake/intake-1/requests/${record.key}`,
+    `/v1/intake/intake-1/plans/${planId}`,
+  ]);
+  assert.equal(plugin.intake.planDetails.get(planId).status, 'applied');
+  assert.equal(plugin.intakePending.get(signature), record, 'reading another client’s final plan does not settle the original request');
+  assert.equal(record.requestStatus, 'in_progress');
+  view.contentEl.empty();
+  view.renderIntakePlans(view.contentEl, plugin.intake);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`).length, 0);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${planId}`).length, 0);
+});
+
+test('P2 reconcile recovery requires the original apply request to match the frozen plan digest', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'b'.repeat(64);
+  const plan = {
+    planId,
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-digest-mismatch',
+    status: 'partial',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: { status: 'partial' },
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(planId, plan);
+  const signature = 'pending-wrong-plan-digest';
+  plugin.intakePending.set(signature, {
+    signature,
+    key: 'original-apply-key',
+    path: `/v1/intake/intake-1/plans/${planId}/apply`,
+    body: { workspace_id: 'workspace-1', plan_sha256: SHA_B },
+    action: 'apply',
+    label: '执行计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'in_progress',
+    recoveryAction: 'reconcile_plan',
+    planStatus: 'partial',
+  });
+  let reads = 0;
+  plugin.intakeGetJson = async () => { reads += 1; throw new Error('unexpected GET'); };
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakePlans(view.contentEl, intake);
+  const reconcile = domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`)[0];
+  assert.ok(reconcile);
+  assert.equal(reconcile.disabled, true);
+  await assert.rejects(
+    () => plugin.reconcileIntakePlan(planId, SHA_A),
+    (error) => error.code === 'pending_receipt',
+  );
+  assert.equal(reads, 0, 'a pending apply for another digest cannot reach the reconciliation request');
+});
+
+test('P2 post-reconcile inspect_plan remains visible as an unresolved original apply', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'd'.repeat(64);
+  const plan = {
+    planId,
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-inspect-after-reconcile',
+    status: 'partial',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: { status: 'partial' },
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(planId, plan);
+  const signature = 'original-apply-unresolved';
+  const record = {
+    signature,
+    key: 'original-apply-key',
+    path: `/v1/intake/intake-1/plans/${planId}/apply`,
+    body: { workspace_id: 'workspace-1', plan_sha256: SHA_A },
+    action: 'apply',
+    label: '执行计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'in_progress',
+    recoveryAction: 'reconcile_plan',
+    planStatus: 'partial',
+  };
+  plugin.intakePending.set(signature, record);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  plugin.reconcileIntakePlan = async () => {
+    plan.status = 'applied';
+    plan.execution = { status: 'applied', record_sha256: SHA_C };
+    record.recoveryAction = 'inspect_plan';
+    record.planStatus = 'applied';
+  };
+  view.openIntakeReconcile(plan);
+  await confirmation.onConfirm();
+
+  assert.equal(view.notice.kind, 'warning');
+  assert.match(view.notice.text, /inspect_plan/);
+  assert.match(view.notice.text, /尚未得到匹配的 recorded 回执/);
+  assert.equal(plugin.intakePending.get(signature), record);
+  view.contentEl.empty();
+  view.renderIntakePending(view.contentEl);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `replay:${signature}`).length, 0);
+  assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `inspect-plan:${signature}`)[0]);
+});
+
+test('P2 reconcile_plan requires confirmation, then settles only from the original apply key receipt', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'e'.repeat(64);
+  const plan = {
+    planId,
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '部分执行的合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '部分执行的合成论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-reconcile-request',
+    status: 'partial',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: { status: 'partial', relative_backup: 'Backups/plan-reconcile-request' },
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(planId, plan);
+  const applyPath = `/v1/intake/intake-1/plans/${planId}/apply`;
+  const applyBody = { workspace_id: 'workspace-1', plan_sha256: SHA_A };
+  const signature = T.actionSignature('POST', applyPath, applyBody);
+  const pending = {
+    signature,
+    key: 'original-apply-key',
+    path: applyPath,
+    body: applyBody,
+    action: 'apply',
+    label: '执行已批准导入计划',
+    planId,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'in_progress',
+    recoveryAction: 'reconcile_plan',
+    planStatus: 'partial',
+    result: null,
+  };
+  plugin.intakePending.set(signature, pending);
+
+  let planStatus = 'partial';
+  const requests = [];
+  const rawPlan = () => ({
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-synthetic',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: plan.fieldsAfter,
+    category: '合成分类',
+    changes: plan.changes,
+    target_path: plan.target,
+    backup_path: plan.backup,
+    status: planStatus,
+    approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+    execution: {
+      status: planStatus,
+      revision_after: 1,
+      record_sha256: planStatus === 'applied' ? SHA_C : null,
+      relative_backup: plan.backup,
+    },
+  });
+  await withServer((request, response) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      requests.push({ method: request.method, url: request.url, key: request.headers['idempotency-key'], body });
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (request.method === 'GET' && request.url === `/v1/intake/intake-1/plans/${planId}`) {
+        response.end(JSON.stringify(rawPlan()));
+      } else if (request.method === 'GET' && request.url === '/v1/intake/intake-1/inputs') {
+        response.end(JSON.stringify({
+          workspace_id: 'workspace-1', intake_id: 'intake-1', pdf_names: [], csl_names: [], truncated: false,
+        }));
+      } else if (request.method === 'GET' && request.url === '/v1/intake/intake-1/plans') {
+        response.end(JSON.stringify({
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plans: [{
+            workspace_id: 'workspace-1',
+            intake_id: 'intake-1',
+            plan_id: planId,
+            plan_sha256: SHA_A,
+            operation: 'create',
+            candidate_id: SHA_B,
+            record_id: 'record-synthetic',
+            status: planStatus,
+            approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+            execution_status: planStatus,
+          }],
+          truncated: false,
+        }));
+      } else if (request.method === 'POST' && request.url === `/v1/intake/intake-1/plans/${planId}/reconcile`) {
+        assert.deepEqual(JSON.parse(body), { workspace_id: 'workspace-1', plan_sha256: SHA_A });
+        assert.notEqual(request.headers['idempotency-key'], pending.key, 'reconcile has its own request key');
+        planStatus = 'applied';
+        response.end(JSON.stringify({
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plan_id: planId,
+          plan_sha256: SHA_A,
+          status: 'applied',
+          execution: { status: 'applied', revision_after: 1, record_sha256: SHA_C, relative_backup: plan.backup },
+        }));
+      } else if (request.method === 'GET' && request.url === `/v1/intake/intake-1/requests/${pending.key}`) {
+        response.end(JSON.stringify({
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          request_status: 'recorded',
+          operation: 'apply',
+          plan_id: planId,
+          result: {
+            workspace_id: 'workspace-1',
+            intake_id: 'intake-1',
+            plan_id: planId,
+            plan_sha256: SHA_A,
+            status: 'applied',
+            revision_after: 1,
+            record_sha256: SHA_C,
+            relative_backup: plan.backup,
+          },
+        }));
+      } else {
+        response.writeHead(404, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'not_found' }));
+      }
+    });
+  }, async (port) => {
+    plugin.session.port = port;
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    view.renderIntakePlans(view.contentEl, intake);
+    const reconcile = domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`)[0];
+    assert.ok(reconcile, 'the service-authorized plan reconciliation is reachable');
+    assert.equal(reconcile.disabled, false);
+    reconcile.click();
+    assert.equal(confirmation.confirmText, '确认对账');
+    assert.match(confirmation.details, /"category": "合成分类"/);
+    assert.equal(requests.length, 0, 'opening the confirmation issues no HTTP request');
+
+    await confirmation.onConfirm();
+    assert.equal(plugin.intakePending.size, 0, 'the original apply key settles only after its GET returns recorded');
+    assert.equal(plugin.keys.has(signature), false);
+    assert.equal(plugin.intake.planDetails.get(planId).status, 'applied');
+    assert.equal(plugin.intake.planDetails.get(planId).execution.record_sha256, SHA_C);
+    assert.deepEqual(requests.filter((item) => item.method === 'POST').map((item) => item.url), [
+      `/v1/intake/intake-1/plans/${planId}/reconcile`,
+    ]);
+    assert.ok(requests.some((item) => item.method === 'GET' && item.url === `/v1/intake/intake-1/requests/${pending.key}`));
+    assert.equal(requests.some((item) => item.method === 'POST' && item.url === applyPath), false);
+  });
+});
+
+test('a recorded P2 apply receipt is adopted without resending an already written request', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'f'.repeat(64);
+  const planSha = SHA_A;
+  const initialPlan = {
+    planId,
+    planSha256: planSha,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '已冻结论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '已冻结论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-recorded',
+    status: 'approved',
+    approval: { planSha256: planSha, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: null,
+    duplicate: false,
+  };
+  intake.plans = [initialPlan];
+  intake.planDetails.set(planId, initialPlan);
+  const posts = [];
+  let receiptKey = null;
+  await withServer((request, response) => {
+    if (request.method === 'POST') {
+      request.resume();
+      request.on('end', () => {
+        posts.push({ path: request.url, key: request.headers['idempotency-key'] });
+        receiptKey = request.headers['idempotency-key'];
+        response.destroy();
+      });
+      return;
+    }
+    if (request.method === 'GET' && request.url === `/v1/intake/intake-1/requests/${receiptKey}`) {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'recorded',
+        operation: 'apply',
+        plan_id: planId,
+        result: {
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plan_id: planId,
+          plan_sha256: planSha,
+          status: 'applied',
+          revision_after: 1,
+          record_sha256: SHA_C,
+          relative_backup: 'Backups/plan-recorded',
+        },
+      }));
+      return;
+    }
+    if (request.method === 'GET' && request.url === `/v1/intake/intake-1/plans/${planId}`) {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        plan_id: planId,
+        plan_sha256: planSha,
+        operation: 'create',
+        candidate_id: SHA_B,
+        record_id: 'record-synthetic',
+        revision_before: 0,
+        revision_after: 1,
+        fields_after: { title: '已冻结论文' },
+        category: '合成分类',
+        changes: [{ field: 'title', before: null, after: '已冻结论文' }],
+        target_path: 'Records/record-synthetic/rev-1.json',
+        backup_path: 'Backups/plan-recorded',
+        status: 'applied',
+        approval: { plan_sha256: planSha, approved_at: '2026-12-01T00:00:00Z' },
+        execution: {
+          status: 'applied',
+          revision_after: 1,
+          record_sha256: SHA_C,
+          relative_backup: 'Backups/plan-recorded',
+        },
+      }));
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not_found' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    const path = '/v1/intake/intake-1/plans/plan-recorded/apply';
+    const body = { workspace_id: 'workspace-1', plan_sha256: planSha };
+    await assert.rejects(
+      () => plugin.postIntakeJson(path, body, { action: 'apply', label: '执行计划', planId }),
+      (error) => error.code === 'network',
+    );
+    const record = Array.from(plugin.intakePending.values())[0];
+    assert.ok(record);
+    assert.equal(record.requestStatus, 'unqueried');
+
+    await plugin.queryIntakeReceipt(record.signature);
+    assert.equal(posts.length, 1, 'recorded success is recovered with GET and never replayed');
+    assert.equal(plugin.intakePending.size, 0);
+    assert.equal(plugin.keys.has(record.signature), false);
+    const recovered = plugin.intake.planDetails.get(planId);
+    assert.equal(recovered.status, 'applied');
+    assert.equal(recovered.execution.record_sha256, SHA_C);
+    assert.equal(recovered.execution.relative_backup, 'Backups/plan-recorded');
+
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.renderIntakePlans(view.contentEl, plugin.intake);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`).length, 0);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${planId}`).length, 0);
+  });
+});
+
+test('P2 incomplete or unsafe frozen plan content stays visible as incomplete and blocks every write gate', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'c'.repeat(64);
+  const planSha = SHA_A;
+  const rawBase = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: planSha,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-incomplete',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: { title: '合成标题' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成标题' }],
+    target_path: 'Records/record-incomplete/rev-1.json',
+    backup_path: 'Backups/plan-incomplete',
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+  const tooLong = {
+    ...rawBase,
+    fields_after: { title: 'x'.repeat(T.MAX_RESPONSE_BYTES + 1024) },
+  };
+  const unsafe = {
+    ...rawBase,
+    fields_after: { title: '安全合成标题', api_token: 'synthetic-secret-value' },
+  };
+  const omit = (value, key) => {
+    const copy = { ...value };
+    delete copy[key];
+    return copy;
+  };
+  const missingReviewFields = [
+    omit(rawBase, 'fields_after'),
+    omit(rawBase, 'changes'),
+    omit(rawBase, 'category'),
+    omit(rawBase, 'operation'),
+    omit(rawBase, 'candidate_id'),
+    omit(rawBase, 'record_id'),
+    omit(rawBase, 'revision_before'),
+    omit(rawBase, 'revision_after'),
+    omit(rawBase, 'status'),
+    omit(rawBase, 'approval'),
+    omit(rawBase, 'execution'),
+  ];
+  const invalidTargetPaths = [
+    '',
+    '   ',
+    'Records/record./rev-1.json',
+    'Records/record /rev-1.json',
+    'Records/record:stream/rev-1.json',
+    'Records/con.txt/rev-1.json',
+    'Records/COM1/rev-1.json',
+    'Records/COM¹/rev-1.json',
+    'Records/LPT².txt/rev-1.json',
+    'Records/a?b/rev-1.json',
+    'Records//record/rev-1.json',
+  ];
+  const invalidBackupPaths = [
+    '',
+    '   ',
+    'Backups/plan.',
+    'Backups/plan ',
+    'Backups/plan:metadata',
+    'Backups/NUL.json',
+    'Backups/COM³',
+    'Backups/LPT1',
+    'Backups/a|b',
+    'Backups//plan',
+  ];
+  const anomalies = [
+    tooLong,
+    unsafe,
+    { ...rawBase, fields_after: { title: Number.POSITIVE_INFINITY } },
+    { ...rawBase, fields_after: { title: '合成标题' }, target_path: '../outside/record.json' },
+    { ...rawBase, target_path: null },
+    omit(rawBase, 'target_path'),
+    { ...rawBase, target_path: 'C:\\outside\\record.json' },
+    { ...rawBase, backup_path: null },
+    omit(rawBase, 'backup_path'),
+    { ...rawBase, backup_path: '../outside/backup' },
+    ...missingReviewFields,
+    ...invalidTargetPaths.map((target_path) => ({ ...rawBase, target_path })),
+    ...invalidBackupPaths.map((backup_path) => ({ ...rawBase, backup_path })),
+  ];
+  const incompletePlans = [];
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.render = () => {};
+  view.openConfirm = () => assert.fail('incomplete plan data must not open a write confirmation');
+
+  for (const [anomalyIndex, rawPlan] of anomalies.entries()) {
+    plugin.intakeGetJson = async () => rawPlan;
+    const plan = await plugin.readIntakePlan(planId);
+    incompletePlans.push(plan);
+    assert.equal(plan.displayComplete, false);
+    const preview = view.intakePlanSummary(plan);
+    assert.equal(preview.complete, false);
+    assert.match(preview.error, /完整|缺失|异常|敏感|上限/);
+    if (rawPlan === unsafe) {
+      assert.doesNotMatch(JSON.stringify(plan.fieldsAfter), /synthetic-secret-value/);
+      assert.match(JSON.stringify(plan.fieldsAfter), /已隐藏/);
+    }
+
+    view.openIntakeApprove(plan);
+    const approved = { ...plan, status: 'approved', approval: { planSha256: planSha } };
+    view.openIntakeApply(approved);
+    view.openIntakeReconcile({ ...approved, status: 'partial', execution: { status: 'partial' } });
+
+    intake.plans = [plan];
+    intake.planDetails = new Map([[planId, plan]]);
+    view.contentEl.empty();
+    view.renderIntakePlans(view.contentEl, intake);
+    const approve = domNodesByAttribute(view.contentEl, 'data-intake-control', `approve:${planId}`)[0];
+    if (approve) {
+      assert.equal(approve.disabled, true, 'the card disables approval when frozen content is incomplete');
+    }
+
+    intake.plans = [approved];
+    intake.planDetails = new Map([[planId, approved]]);
+    view.contentEl.empty();
+    view.renderIntakePlans(view.contentEl, intake);
+    const apply = domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${planId}`)[0];
+    assert.ok(apply);
+    assert.equal(apply.disabled, true, 'the card disables execution when frozen content is incomplete');
+
+    const partial = { ...approved, status: 'partial', execution: { status: 'partial' } };
+    intake.plans = [partial];
+    intake.planDetails = new Map([[planId, partial]]);
+    view.contentEl.empty();
+    view.renderIntakePlans(view.contentEl, intake);
+    const reconcile = domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${planId}`)[0];
+    assert.ok(reconcile);
+    assert.equal(reconcile.disabled, true, 'the card disables reconciliation when the full plan cannot be reviewed');
+    assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${planId}`)[0], 'incomplete details retain a read-only refresh path');
+
+    const withoutCompletenessMarker = { ...plan, displayComplete: undefined, displayProblem: null };
+    if (anomalyIndex >= 4) {
+      view.openConfirm = () => assert.fail(`incomplete required plan data ${anomalyIndex} must not open approval confirmation`);
+      view.openIntakeApprove(withoutCompletenessMarker);
+    }
+    view.openConfirm = () => assert.fail('incomplete plan data must not open a write confirmation');
+  }
+
+  for (const invalidIdentity of [
+    omit(rawBase, 'plan_id'),
+    omit(rawBase, 'plan_sha256'),
+  ]) {
+    plugin.intakeGetJson = async () => invalidIdentity;
+    await assert.rejects(
+      () => plugin.readIntakePlan(planId),
+      (error) => error.code === 'invalid_response',
+      'a plan without its identity or digest is rejected before it can be reviewed',
+    );
+  }
+
+  const completePlan = {
+    planId,
+    planSha256: planSha,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-incomplete',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '完整缓存计划' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '完整缓存计划' }],
+    target: 'Records/record-incomplete/rev-1.json',
+    backup: 'Backups/plan-incomplete',
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+  plugin.intakeGetJson = async () => tooLong;
+  const attemptedRequests = [];
+  await withServer((request, response) => {
+    attemptedRequests.push({ method: request.method, url: request.url });
+    request.resume();
+    response.writeHead(503, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'unexpected_request' }));
+  }, async (port) => {
+    plugin.session.port = port;
+    for (const operation of ['approve', 'apply', 'reconcile']) {
+      const cachedPlan = {
+        ...completePlan,
+        status: operation === 'reconcile' ? 'partial' : 'approved',
+        approval: operation === 'approve' ? null : { planSha256: planSha },
+        execution: operation === 'reconcile' ? { status: 'partial' } : null,
+      };
+      intake.plans = [cachedPlan];
+      intake.planDetails = new Map([[planId, cachedPlan]]);
+      await assert.rejects(
+        () => operation === 'approve'
+          ? plugin.approveIntakePlan(planId, planSha)
+          : operation === 'apply'
+            ? plugin.applyIntakePlan(planId, planSha)
+            : plugin.reconcileIntakePlan(planId, planSha),
+        (error) => error.code === 'plan_incomplete',
+      );
+    }
+
+    await assert.rejects(
+      () => plugin.postIntakeJson(
+        `/v1/intake/intake-1/plans/${planId}/apply`,
+        { workspace_id: 'workspace-1', plan_sha256: planSha },
+        { action: 'apply', label: '执行计划', planId },
+      ),
+      (error) => error.code === 'plan_incomplete',
+    );
+    for (const [index, plan] of incompletePlans.entries()) {
+      if (index < 4) continue;
+      const unmarkedPlan = { ...plan, displayComplete: undefined, displayProblem: null };
+      intake.planDetails = new Map([[planId, unmarkedPlan]]);
+      for (const action of ['approve', 'apply', 'reconcile']) {
+        await assert.rejects(
+          () => plugin.postIntakeJson(
+            `/v1/intake/intake-1/plans/${planId}/${action}`,
+            { workspace_id: 'workspace-1', plan_sha256: planSha },
+            { action, label: action, planId },
+          ),
+          (error) => error.code === 'plan_incomplete',
+          `the shared POST gate rejects incomplete review data for ${action} before HTTP`,
+        );
+      }
+    }
+    assert.ok(incompletePlans.every((plan) => plan.displayComplete === false));
+    assert.deepEqual(attemptedRequests, [], 'the centralized POST boundary rejects before HTTP');
+  });
+});
+
+test('P2 complete frozen plans with safe target and backup paths can open approval confirmation', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const planId = 'b'.repeat(64);
+  const rawPlan = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: planId,
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: 'record-complete',
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: { title: '完整合成书目' },
+    changes: [{ field: 'title', before: null, after: '完整合成书目' }],
+    category: '合成分类',
+    target_path: 'Records\\中文 研究/rev-1.json',
+    backup_path: 'Backups\\计划 2',
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+  plugin.intakeGetJson = async () => rawPlan;
+  const plan = await plugin.readIntakePlan(planId);
+  assert.equal(plan.displayComplete, true);
+  assert.equal(plan.target, 'Records/中文 研究/rev-1.json');
+  assert.equal(plan.backup, 'Backups/计划 2');
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  view.openIntakeApprove(plan);
+  assert.ok(confirmation, 'a complete plan with safe target and backup paths remains approvable');
+  assert.match(confirmation.details, /Records\/中文 研究\/rev-1\.json/);
+  assert.match(confirmation.details, /Backups\/计划 2/);
+
+  intake.plans = [plan];
+  intake.planDetails = new Map([[planId, plan]]);
+  view.renderIntakePlans(view.contentEl, intake);
+  assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${planId}`)[0], 'complete plans retain refresh details');
+});
+
+test('P2 applied receipt fields are retained and a successful plan has no reconcile action', () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin);
+  const plan = {
+    planId: 'plan-applied',
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-applied',
+    status: 'approved',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: null,
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(plan.planId, plan);
+  const receipt = plugin.intakeMutationValue({
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: plan.planId,
+    plan_sha256: SHA_A,
+    status: 'applied',
+    revision_after: 1,
+    record_sha256: SHA_C,
+    relative_backup: 'Backups/plan-applied',
+  }, 'apply', 'workspace-1', 'intake-1', {
+    planId: plan.planId,
+    body: { plan_sha256: SHA_A },
+  });
+  assert.equal(receipt.status, 'applied');
+  assert.equal(receipt.execution.status, 'applied');
+  assert.equal(receipt.execution.revision_after, 1);
+  assert.equal(receipt.execution.record_sha256, SHA_C);
+  assert.equal(receipt.execution.relative_backup, 'Backups/plan-applied');
+  plugin.storeIntakeMutation({
+    action: 'apply',
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+  }, receipt);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  view.openIntakeApply(plan);
+  assert.match(confirmation.details, /"category": "合成分类"/);
+  view.renderIntakePlans(view.contentEl, plugin.intake);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${plan.planId}`).length, 0);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `approve:${plan.planId}`).length, 0);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${plan.planId}`).length, 0);
+  assert.ok(domTextNodes(view.contentEl).includes('applied'));
+  assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('执行回执')));
+});
+
+test('P2 list refresh keeps frozen fields and category while applying newer approval and execution state', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin);
+  const detail = {
+    planId: 'plan-refresh',
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '冻结标题', DOI: '10.5555/example' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '冻结标题' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-refresh',
+    status: 'planned',
+    approval: null,
+    execution: null,
+    duplicate: false,
+  };
+  intake.plans = [detail];
+  intake.planDetails.set(detail.planId, detail);
+  plugin.intakeGetJson = async (path) => {
+    if (path === '/v1/intake/intake-1/inputs') {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        pdf_names: [],
+        csl_names: [],
+        truncated: false,
+      };
+    }
+    if (path === '/v1/intake/intake-1/plans') {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        plans: [{
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plan_id: detail.planId,
+          plan_sha256: SHA_A,
+          operation: 'create',
+          candidate_id: SHA_B,
+          record_id: 'record-synthetic',
+          status: 'applied',
+          approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+          execution_status: 'applied',
+        }],
+        truncated: false,
+      };
+    }
+    throw new Error(`Unexpected intake GET ${path}`);
+  };
+
+  assert.equal(await plugin.readIntakeLists(plugin.session, intake.intakeId), true);
+  const refreshed = plugin.intake.planDetails.get(detail.planId);
+  assert.ok(refreshed);
+  assert.deepEqual(refreshed.fieldsAfter, detail.fieldsAfter, 'frozen values survive list refresh');
+  assert.deepEqual(refreshed.changes, detail.changes);
+  assert.equal(refreshed.category, '合成分类', 'the chosen category survives a summary without category projection');
+  assert.equal(refreshed.status, 'applied', 'the newer list status replaces the stale detail status');
+  assert.equal(refreshed.approval.planSha256, SHA_A, 'the current list approval replaces stale approval state');
+  assert.equal(refreshed.execution.status, 'applied', 'execution_status is retained as the latest execution state');
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakePlans(view.contentEl, plugin.intake);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${detail.planId}`).length, 0);
+  assert.match(view.intakePlanSummary(refreshed).text, /"category": "合成分类"/);
+
+  const refresh = domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${detail.planId}`)[0];
+  assert.ok(refresh, 'a complete plan still has a read-only refresh action');
+  assert.equal(refresh.disabled, false);
+  const reads = [];
+  plugin.intakeGetJson = async (path) => {
+    reads.push(path);
+    return {
+      workspace_id: 'workspace-1',
+      intake_id: 'intake-1',
+      plan_id: detail.planId,
+      plan_sha256: SHA_A,
+      operation: 'create',
+      candidate_id: SHA_B,
+      record_id: 'record-synthetic',
+      revision_before: 0,
+      revision_after: 1,
+      fields_after: detail.fieldsAfter,
+      category: '合成分类',
+      changes: detail.changes,
+      target_path: detail.target,
+      backup_path: detail.backup,
+      status: 'applied',
+      approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+      execution: { status: 'applied', revision_after: 1, record_sha256: SHA_C },
+    };
+  };
+  plugin.postIntakeJson = async () => assert.fail('refreshing a plan must never POST');
+  let readAction = null;
+  view.runAction = (fn) => { readAction = fn(); return readAction; };
+  refresh.click();
+  await readAction;
+  assert.deepEqual(reads, ['/v1/intake/intake-1/plans/plan-refresh']);
+  assert.equal(plugin.intake.planDetails.get(detail.planId).status, 'applied');
+
+  plugin.busy = 1;
+  view.contentEl.empty();
+  view.renderIntakePlans(view.contentEl, plugin.intake);
+  assert.equal(
+    domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${detail.planId}`)[0].disabled,
+    true,
+    'plan detail refresh is disabled while another request is busy',
+  );
+  plugin.busy = 0;
+  plugin.state = 'offline';
+  view.contentEl.empty();
+  view.renderIntakePlans(view.contentEl, plugin.intake);
+  assert.equal(
+    domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${detail.planId}`)[0].disabled,
+    true,
+    'plan detail refresh is disabled while disconnected',
+  );
+});
+
+test('P2 partial execution exposes only the separately confirmed reconcile action', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { restoreState: 'complete' });
+  const plan = {
+    planId: 'plan-partial',
+    planSha256: SHA_A,
+    operation: 'create',
+    candidateId: SHA_B,
+    recordId: 'record-synthetic',
+    revisionBefore: 0,
+    revisionAfter: 1,
+    fieldsAfter: { title: '合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: '合成论文' }],
+    target: 'Records/record-synthetic/rev-1.json',
+    backup: 'Backups/plan-partial',
+    status: 'partial',
+    approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    execution: { status: 'partial', relative_backup: 'Backups/plan-partial' },
+    duplicate: false,
+  };
+  intake.plans = [plan];
+  intake.planDetails.set(plan.planId, plan);
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  let reconcileCalls = 0;
+  plugin.reconcileIntakePlan = async (planId, planSha256) => {
+    reconcileCalls += 1;
+    assert.equal(planId, plan.planId);
+    assert.equal(planSha256, SHA_A);
+  };
+  view.renderIntakePlans(view.contentEl, intake);
+  const reconcile = domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${plan.planId}`)[0];
+  assert.ok(reconcile);
+  assert.equal(reconcile.disabled, false);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${plan.planId}`).length, 0);
+  reconcile.click();
+  assert.equal(reconcileCalls, 0, 'opening the confirmation cannot write');
+  assert.equal(confirmation.confirmText, '确认对账');
+  assert.match(confirmation.details, /"category": "合成分类"/);
+  await confirmation.onConfirm();
+  assert.equal(reconcileCalls, 1, 'the separate confirmation invokes exactly one reconcile action');
+});
+
 test('connect verifies the Vault marker and reads snapshot and tasks', async () => {
   const plugin = makePlugin();
   plugin.state = 'offline';
@@ -1764,6 +3676,11 @@ test('connect verifies the Vault marker and reads snapshot and tasks', async () 
   const seen = [];
   await withServer((request, response) => {
     seen.push({ url: request.url, authHeader: request.headers['authorization'] });
+    if (request.url === '/v1/intake') {
+      response.writeHead(404, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'not_found' }));
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     if (request.url === '/v1/snapshot') response.end(JSON.stringify(apiSnapshotBody()));
     else if (request.url === '/v1/tasks') response.end(JSON.stringify({ tasks: [] }));
@@ -1776,10 +3693,11 @@ test('connect verifies the Vault marker and reads snapshot and tasks', async () 
   assert.equal(plugin.contentPrefix, '');
   assert.equal(plugin.session.workspaceId, 'workspace-1');
   assert.equal(plugin.session.token, TOKEN);
+  assert.equal(plugin.intake.availability, 'unbound', 'a legacy service 404 leaves P2 unavailable and the P1 connection intact');
   assert.equal(plugin.data.envelope.activeBatch, BATCH_ID);
   assert.equal(plugin.data.envelope.snapshot.papers[0].id, 'p1');
   assert.deepEqual(plugin.data.tasks, []);
-  assert.deepEqual(seen.map((entry) => entry.url).sort(), ['/v1/snapshot', '/v1/tasks']);
+  assert.deepEqual(seen.map((entry) => entry.url).sort(), ['/v1/intake', '/v1/snapshot', '/v1/tasks']);
   for (const entry of seen) assert.equal(entry.authHeader, `Bearer ${TOKEN}`);
 });
 
@@ -1851,6 +3769,11 @@ test('connect settles a lost publish run only after reading the latest identity-
   let snapshotReads = 0;
   await withServer((request, response) => {
     reads.push(request.url);
+    if (request.url === '/v1/intake') {
+      response.writeHead(404, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'not_found' }));
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     if (request.url === '/v1/snapshot') {
       const snapshot = apiSnapshotBody();
@@ -1865,7 +3788,7 @@ test('connect settles a lost publish run only after reading the latest identity-
     await plugin.connect({ port, token: TOKEN });
   });
 
-  assert.deepEqual(reads, ['/v1/snapshot', '/v1/tasks', '/v1/snapshot']);
+  assert.deepEqual(reads, ['/v1/snapshot', '/v1/tasks', '/v1/snapshot', '/v1/intake']);
   assert.equal(plugin.data.envelope.activeBatch, 'e'.repeat(32));
   assert.equal(plugin.taskById('task-1').status, 'succeeded');
   assert.equal(plugin.publicationCheck, null);
@@ -1890,6 +3813,11 @@ test('failed connect keeps a cached publication check visible and same-workspace
   const requests = [];
   await withServer((request, response) => {
     requests.push({ method: request.method, url: request.url });
+    if (request.url === '/v1/intake') {
+      response.writeHead(404, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'not_found' }));
+      return;
+    }
     if (request.url === '/v1/snapshot') {
       snapshotReads += 1;
       if (failFinalSnapshot && snapshotReads === 2) {
@@ -1962,6 +3890,7 @@ test('failed connect keeps a cached publication check visible and same-workspace
     { method: 'GET', url: '/v1/snapshot' },
     { method: 'GET', url: '/v1/tasks' },
     { method: 'GET', url: '/v1/snapshot' },
+    { method: 'GET', url: '/v1/intake' },
   ]);
 });
 
@@ -2286,8 +4215,8 @@ test('unverified publish receipts stay scoped to their workspace across successf
     await plugin.poll();
     assert.deepEqual(
       requests.slice(requestsBeforePoll).map((request) => request.url),
-      ['/v1/snapshot', '/v1/tasks'],
-      'background polling uses the existing read-only snapshot and task requests',
+      ['/v1/snapshot', '/v1/tasks', '/v1/intake'],
+      'background polling reads the P1 snapshot, task list, and optional P2 binding',
     );
     assertRecoveredA('background poll');
 
@@ -2855,6 +4784,11 @@ test('read-only run reconciliation sees the service task before retaining a veri
         response.end();
         return;
       }
+      if (request.url === '/v1/intake') {
+        response.writeHead(404, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'not_found' }));
+        return;
+      }
       response.writeHead(200, { 'Content-Type': 'application/json' });
       if (request.url === '/v1/snapshot') {
         const snapshot = apiSnapshotBody('workspace-1');
@@ -2882,13 +4816,15 @@ test('read-only run reconciliation sees the service task before retaining a veri
       }
     });
 
+    const expectedReads = [
+      ['GET', '/v1/snapshot'],
+      ['GET', '/v1/tasks'],
+      ['GET', '/v1/snapshot'],
+    ];
+    expectedReads.push(['GET', '/v1/intake']);
     assert.deepEqual(
       requests.map(({ method, url }) => [method, url]),
-      [
-        ['GET', '/v1/snapshot'],
-        ['GET', '/v1/tasks'],
-        ['GET', '/v1/snapshot'],
-      ],
+      expectedReads,
       `${entrypoint}: reconcile against the original service list and read the latest snapshot last`,
     );
     assert.equal(snapshotReads, 2, `${entrypoint}: latest snapshot follows the task list`);
@@ -2949,6 +4885,11 @@ test('read-only pending cancellation reconciliation uses the service list before
   await withServer((request, response) => {
     requests.push({ method: request.method, url: request.url });
     if (request.method !== 'GET') posts += 1;
+    if (request.url === '/v1/intake') {
+      response.writeHead(404, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'not_found' }));
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     if (request.url === '/v1/snapshot') {
       const snapshot = apiSnapshotBody('workspace-1');
@@ -2968,6 +4909,7 @@ test('read-only pending cancellation reconciliation uses the service list before
   assert.deepEqual(requests, [
     { method: 'GET', url: '/v1/snapshot' },
     { method: 'GET', url: '/v1/tasks' },
+    { method: 'GET', url: '/v1/intake' },
   ]);
   assert.equal(plugin.pending.has(signature), false);
   assert.equal(posts, 0, 'read-only cancellation reconciliation never repeats the POST');

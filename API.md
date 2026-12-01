@@ -79,7 +79,7 @@ python -m rla review-record --root ROOT --input EXPORT --input-sha256 HASH --rec
 
 ~~~text
 python -m rla workbench init-demo --workspace ROOT
-python -m rla workbench serve --workspace ROOT [--port PORT]
+python -m rla workbench serve --workspace ROOT [--port PORT] [--intake-root P2]
 python -m rla workbench drive-once --port PORT --workspace-id W --task-id T --attempt-id A
     --input-sha256 I --plan-sha256 P --executor synthetic-stdio-v1 [--timeout-ms MS]
 ~~~
@@ -118,6 +118,23 @@ worker 请求上限 64 KiB、stdout/stderr 各 4 KiB、HTTP 响应 4 MiB、HTTP 
 写入文件后、SQLite 终态提交前中断会保留文件并标记 `needs_review`。不能仅凭现有文件字节相同就认领。完整操作与隔离边界见 [P1 工作台手册](docs/WORKBENCH.md#审批发布与人工交接) · [ADR-0018](docs/adr/0018-restricted-workbench-bridge.md)。
 
 `init-demo` 和 `serve` 的退出码 `0` 表示初始化成功或服务正常停止，`1` 表示工作区或服务启动失败，`2` 表示参数或令牌错误，`4` 表示命令输出失败。命令行诊断使用固定错误代码。启动拒绝时 stdout 为空。 [回环 JSON 接口](docs/WORKBENCH.md#回环-json-接口)
+
+### 工作台导入接口
+
+`--intake-root` 接受已从当前 P1 样本工作区初始化的独立 P2 合成库。服务启动时固定两库身份。接口沿用认证回环、64 KiB JSON 请求上限和 POST 的 `Idempotency-Key`。未绑定时 `GET /v1/intake` 返回 404。成功响应含 `workspace_id` 和 `intake_id`。除绑定查询外，下列路径以 `/v1/intake/{intake_id}` 开头。POST 请求体含 `workspace_id`。
+
+| 方法和路径 | 请求与结果 |
+| --- | --- |
+| `GET /v1/intake` | 查询双库身份、分类、暂停和恢复状态。 |
+| `GET /inputs` | 列出 Inbox 直属普通 PDF 和 CSL JSON 的 `pdf_names`、`csl_names`，超出显示上限时返回 `truncated`。 |
+| `POST /scan` | `pdf_name` 与 `doi` 二选一。`csl_name` 与从 0 开始的 `index` 成对出现。可提供 `version`、`edition`、`category_hints`。结果含候选 ID、字段、出处、差异、重复与分类线索、阻断原因和 `can_freeze`。 |
+| `POST /plans` | `operation` 为 `create`，提供 `candidate_id` 和 `category`。返回冻结计划、计划摘要、目标记录、修订和变更字段。`target` 和 `backup` 给出相对于绑定 P2 库的目标文件与备份目录。 |
+| `GET /plans`、`GET /plans/{plan_id}` | 读取绑定库的计划列表或详情，分别提供冻结、批准及执行状态。 |
+| `POST /plans/{plan_id}/approve`、`POST /plans/{plan_id}/apply` | 各自提交 `plan_sha256`，分别记录批准和执行。执行使用该请求的原键，回执记录结果与目标修订。 |
+| `GET /requests/{key}` | 按原键查看 `request_status` 与已记录的操作和结果。仍在处理时可返回 `recovery_action` 与 `plan_status`。 |
+| `POST /plans/{plan_id}/reconcile` | 提交 `plan_sha256`，调用 P2 对账。恢复时可能补写修订。 |
+
+GET 查询只读。执行结果不确定时先查询原键。成功回执须由绑定的执行意图、冻结计划、目标修订和实际文件摘要共同证明。`verify_effect` 表示提交后的效果还待核验，继续查询原键可复查。收到 `unknown` 或 `retry_same_request` 后，可另行确认以原键、原路径及原请求体重试。`reconcile_plan` 指向可单独确认的对账操作。`inspect_plan` 表示可读取计划证据，确切回执仍以原键查询为准。`409 intent_key_mismatch` 表示该计划的执行意图已绑定另一请求键，其结果可经原键查询。新建计划接受由工作台导入接口准入的候选。后续附件关联或书目修订有各自的计划。 [工作台操作](docs/WORKBENCH.md#导入合成书目) · [P2 网关决定](docs/adr/0011-recoverable-intake.md)
 
 ## P2 可恢复导入
 

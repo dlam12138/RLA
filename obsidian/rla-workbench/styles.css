@@ -2079,3 +2079,87 @@
   white-space: normal !important;
   overflow-wrap: anywhere !important;
 }
+
+.rla-wb-intake-heading {
+  align-items: center;
+  gap: 8px;
+}
+
+.rla-wb-intake-heading h2 {
+  margin: 0;
+}
+
+.rla-wb-intake-status,
+.rla-wb-intake-candidate-head,
+.rla-wb-intake-pending,
+.rla-wb-intake-plan-body {
+  min-width: 0;
+}
+
+.rla-wb-intake-select {
+  appearance: auto;
+}
+
+.rla-wb-intake-textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+
+.rla-wb-intake-evidence {
+  min-width: 0;
+  border: 1px solid var(--rla-border);
+  border-radius: var(--rla-radius);
+  background: var(--rla-surface);
+  padding: 12px;
+}
+
+.rla-wb-intake-evidence h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.rla-wb-intake-json {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rla-wb-intake-source,
+.rla-wb-intake-pending,
+.rla-wb-intake-plan {
+  min-width: 0;
+  border: 1px solid var(--rla-border);
+  border-radius: var(--rla-radius);
+  background: var(--rla-surface);
+  padding: 12px;
+}
+
+.rla-wb-intake-source + .rla-wb-intake-source,
+.rla-wb-intake-pending + .rla-wb-intake-pending,
+.rla-wb-intake-plan + .rla-wb-intake-plan {
+  margin-top: 8px;
+}
+
+.rla-wb-intake-plan > summary {
+  cursor: pointer;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rla-wb-intake-plan-actions {
+  margin-top: 12px;
+}
+
+@media (max-width: 520px) {
+  .rla-wb-intake-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .rla-wb-intake-source,
+  .rla-wb-intake-pending,
+  .rla-wb-intake-plan {
+    padding: 8px;
+  }
+}

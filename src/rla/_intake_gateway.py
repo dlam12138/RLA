@@ -118,6 +118,7 @@ MAX_CANDIDATE_BYTES = 1024 * 1024
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = _attachment_import.MAX_ATTACHMENT_BYTES
 MAX_REASON_CHARS = 2000
+MAX_HTTP_PENDING_VERIFICATIONS = 128
 MAX_DOI_CHARS = 512
 MAX_EDITION_CHARS = 256
 MAX_NAME_CHARS = 256
@@ -1785,10 +1786,22 @@ class IntakeGateway:
         *,
         clock: Callable[[], dt.datetime] | None = None,
         fault_hook: Callable[[str], None] | None = None,
+        expected_catalog_workspace_id: str | None = None,
+        expected_intake_workspace_id: str | None = None,
     ) -> None:
         self._root = _root_argument(root)
         self._clock = clock
         self._fault_hook = fault_hook
+        self._expected_catalog_workspace_id = (
+            None
+            if expected_catalog_workspace_id is None
+            else _hex32(expected_catalog_workspace_id, "usage_error")
+        )
+        self._expected_intake_workspace_id = (
+            None
+            if expected_intake_workspace_id is None
+            else _hex32(expected_intake_workspace_id, "usage_error")
+        )
 
     @property
     def root(self) -> str:
@@ -1858,11 +1871,1067 @@ class IntakeGateway:
     ) -> None:
         marker = _load_marker(self._root)
         try:
-            self._check_database_compatibility(conn, marker)
+            meta = self._check_database_compatibility(conn, marker)
         except sqlite3.Error as exc:
             raise GatewayError(
                 _sqlite_compatibility_error_code(exc)
             ) from None
+        self._assert_catalog_workspace(meta)
+
+    def _assert_catalog_workspace(self, meta: dict[str, Any]) -> None:
+        expected_intake = self._expected_intake_workspace_id
+        if (
+            expected_intake is not None
+            and meta.get("workspace_id") != expected_intake
+        ):
+            raise GatewayError("workspace_binding_mismatch")
+        expected = self._expected_catalog_workspace_id
+        if expected is None:
+            return
+        source = meta.get("catalog_source")
+        if (
+            not isinstance(source, dict)
+            or source.get("workspace_id") != expected
+        ):
+            raise GatewayError("workspace_binding_mismatch")
+
+    def bind_workbench_http_intake(self, intake_id: str) -> None:
+        """Fix the P2 identity observed at server startup for later opens."""
+
+        identity = _hex32(intake_id, "usage_error")
+        current = self._expected_intake_workspace_id
+        if current is not None and current != identity:
+            raise GatewayError("workspace_binding_mismatch")
+        self._expected_intake_workspace_id = identity
+        with self._open() as (_conn, _meta):
+            pass
+
+    def _http_admission_key(self, kind: str, identifier: str) -> str:
+        if kind not in {"candidate", "plan"}:
+            raise GatewayError("state_mismatch")
+        return f"rla.workbench.http.v1.{kind}.{identifier}"
+
+    @staticmethod
+    def _http_request_meta_key(key: str) -> str:
+        return "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+
+    @staticmethod
+    def _http_verification_meta_key(key: str) -> str:
+        return "rla.workbench.http.v1.verify." + _digest(
+            key.encode("ascii", "strict")
+        )
+
+    def _http_admission(
+        self,
+        conn: sqlite3.Connection,
+        kind: str,
+        identifier: str,
+        meta: dict[str, Any],
+    ) -> dict[str, Any]:
+        key = self._http_admission_key(kind, identifier)
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            raise GatewayError(f"{kind}_not_http_admitted")
+        value = _read_meta_json(row["value"], "state_mismatch")
+        expected_keys = {
+            "kind",
+            "identifier",
+            "workspace_id",
+            "catalog_workspace_id",
+        }
+        if kind == "plan":
+            expected_keys.add("candidate_id")
+        if (
+            not isinstance(value, dict)
+            or set(value) != expected_keys
+            or value.get("kind") != kind
+            or value.get("identifier") != identifier
+            or value.get("workspace_id") != meta["workspace_id"]
+            or value.get("catalog_workspace_id")
+            != self._expected_catalog_workspace_id
+        ):
+            raise GatewayError("state_mismatch")
+        if kind == "plan":
+            _hex64(value.get("candidate_id"), "state_mismatch")
+        return value
+
+    def mark_workbench_http_admission(
+        self,
+        conn: sqlite3.Connection,
+        kind: str,
+        identifier: str,
+        meta: dict[str, Any],
+        *,
+        candidate_id: str | None = None,
+    ) -> None:
+        self._assert_catalog_workspace(meta)
+        key = self._http_admission_key(kind, identifier)
+        if kind == "candidate":
+            value = {
+                "kind": kind,
+                "identifier": _hex64(identifier, "state_mismatch"),
+                "workspace_id": meta["workspace_id"],
+                "catalog_workspace_id": self._expected_catalog_workspace_id,
+            }
+        else:
+            if candidate_id is None:
+                raise GatewayError("state_mismatch")
+            value = {
+                "kind": kind,
+                "identifier": _hex64(identifier, "state_mismatch"),
+                "workspace_id": meta["workspace_id"],
+                "catalog_workspace_id": self._expected_catalog_workspace_id,
+                "candidate_id": _hex64(candidate_id, "state_mismatch"),
+            }
+        text = _compact(value).decode("utf-8")
+        existing = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (key,)
+        ).fetchone()
+        if existing is not None:
+            if existing["value"] != text:
+                raise GatewayError("state_mismatch")
+            return
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?)", (key, text)
+        )
+
+    def _validate_workbench_candidate_sources(
+        self,
+        candidate: dict[str, Any],
+        *,
+        recheck_sources: bool,
+    ) -> None:
+        inbox = os.path.normcase(os.path.abspath(_join(self._root, INBOX_DIR)))
+        for source in candidate["sources"]:
+            path = source["path"]
+            if (
+                os.path.normcase(os.path.dirname(os.path.abspath(path)))
+                != inbox
+            ):
+                raise GatewayError("source_outside_inbox")
+            name = _basename(path)
+            try:
+                _safe_child(name, "candidate_invalid")
+            except GatewayError:
+                raise GatewayError("candidate_invalid") from None
+            if source["kind"] == "pdf":
+                valid_suffix = name.casefold().endswith(".pdf")
+            else:
+                valid_suffix = name.casefold().endswith(".json")
+            if not valid_suffix:
+                raise GatewayError("candidate_invalid")
+        if recheck_sources:
+            try:
+                _intake_candidate.recheck_sources(candidate["sources"])
+            except OSError:
+                raise GatewayError("source_unreadable") from None
+            except ValueError:
+                raise GatewayError("source_changed") from None
+
+    def require_workbench_http_candidate(
+        self,
+        conn: sqlite3.Connection,
+        candidate: dict[str, Any],
+        meta: dict[str, Any],
+        *,
+        recheck_sources: bool,
+    ) -> None:
+        candidate_id = _hex64(
+            candidate.get("candidate_id"), "candidate_invalid"
+        )
+        self._http_admission(conn, "candidate", candidate_id, meta)
+        self._validate_workbench_candidate_sources(
+            candidate, recheck_sources=recheck_sources
+        )
+
+    def require_workbench_http_plan(
+        self,
+        conn: sqlite3.Connection,
+        plan_id: str,
+        meta: dict[str, Any],
+    ) -> dict[str, Any]:
+        admission = self._http_admission(conn, "plan", plan_id, meta)
+        self._http_admission(
+            conn, "candidate", admission["candidate_id"], meta
+        )
+        return admission
+
+    def claim_workbench_http_request(
+        self, request: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Durably reserve one authenticated workbench POST without replay."""
+
+        required = {
+            "key",
+            "method",
+            "path",
+            "request_sha256",
+            "workspace_id",
+            "intake_id",
+            "operation",
+            "plan_id",
+            "plan_sha256",
+        }
+        if not isinstance(request, dict) or set(request) != required:
+            raise GatewayError("usage_error")
+        key = _token(request.get("key"), "usage_error", limit=128)
+        if not 8 <= len(key) <= 128:
+            raise GatewayError("usage_error")
+        if request.get("method") != "POST":
+            raise GatewayError("usage_error")
+        _text(request.get("path"), "usage_error", limit=MAX_REASON_CHARS)
+        _hex64(request.get("request_sha256"), "usage_error")
+        _hex32(request.get("workspace_id"), "usage_error")
+        _hex32(request.get("intake_id"), "usage_error")
+        _text(request.get("operation"), "usage_error", limit=64)
+        if request.get("plan_id") is not None:
+            _hex64(request["plan_id"], "usage_error")
+        if request.get("plan_sha256") is not None:
+            _hex64(request["plan_sha256"], "usage_error")
+        if request["operation"] in {"approve", "apply", "reconcile"}:
+            if request.get("plan_id") is None or request.get("plan_sha256") is None:
+                raise GatewayError("usage_error")
+        elif request.get("plan_sha256") is not None:
+            raise GatewayError("usage_error")
+        meta_key = "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+        with self._open() as (conn, meta):
+            self._assert_catalog_workspace(meta)
+            with self._write_transaction(conn):
+                self._require_writable(meta)
+                self._resolve_workbench_http_verifications(conn, meta)
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?", (meta_key,)
+                ).fetchone()
+                if row is not None:
+                    saved = _read_meta_json(row["value"], "state_mismatch")
+                    if not isinstance(saved, dict):
+                        raise GatewayError("state_mismatch")
+                    bound = (
+                        "key", "method", "path", "request_sha256",
+                        "workspace_id", "intake_id", "operation", "plan_id",
+                        "plan_sha256",
+                    )
+                    if any(saved.get(name) != request.get(name) for name in bound):
+                        raise GatewayError("idempotency_conflict")
+                    if saved.get("state") == "recorded":
+                        status = saved.get("http_status")
+                        result = saved.get("result")
+                        if type(status) is not int or not isinstance(result, dict):
+                            raise GatewayError("state_mismatch")
+                        if saved.get("effect_verification") is True and not (
+                            self._workbench_http_request_effect_proven(
+                                conn, meta, saved
+                            )
+                        ):
+                            raise GatewayError("readback_unverified")
+                        return {
+                            "state": "recorded",
+                            "http_status": status,
+                            "result": copy.deepcopy(result),
+                            "effect_verification": (
+                                saved.get("effect_verification") is True
+                            ),
+                        }
+                    if saved.get("state") == "in_progress":
+                        return {"state": "in_progress"}
+                    raise GatewayError("state_mismatch")
+                value = {
+                    **{
+                        name: request[name]
+                        for name in (
+                            "key",
+                            "method",
+                            "path",
+                            "request_sha256",
+                            "workspace_id",
+                            "intake_id",
+                            "operation",
+                            "plan_id",
+                            "plan_sha256",
+                        )
+                    },
+                    "state": "in_progress",
+                    "http_status": None,
+                    "result_plan_id": None,
+                    "result": None,
+                }
+                conn.execute(
+                    "INSERT INTO meta(key, value) VALUES(?, ?)",
+                    (meta_key, _compact(value).decode("utf-8")),
+                )
+        return None
+
+    def finish_workbench_http_request(
+        self,
+        conn: sqlite3.Connection,
+        request: dict[str, Any],
+        result: dict[str, Any],
+        meta: dict[str, Any],
+        *,
+        http_status: int = 200,
+        plan_id: str | None = None,
+        verification_required: bool = False,
+    ) -> None:
+        """Record one HTTP result in the caller's P2 write transaction."""
+
+        self._assert_catalog_workspace(meta)
+        key = request["key"]
+        meta_key = "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (meta_key,)
+        ).fetchone()
+        if row is None:
+            raise GatewayError("state_mismatch")
+        saved = _read_meta_json(row["value"], "state_mismatch")
+        if (
+            not isinstance(saved, dict)
+            or saved.get("state") != "in_progress"
+            or any(
+                saved.get(name) != request.get(name)
+                for name in (
+                    "key", "method", "path", "request_sha256",
+                    "workspace_id", "intake_id", "operation", "plan_id",
+                    "plan_sha256",
+                )
+            )
+        ):
+            raise GatewayError("state_mismatch")
+        if type(verification_required) is not bool:
+            raise GatewayError("usage_error")
+        if verification_required and (
+            request.get("operation") not in {"apply", "reconcile"}
+            or request.get("plan_id") is None
+            or request.get("plan_sha256") is None
+            or plan_id != request.get("plan_id")
+        ):
+            raise GatewayError("state_mismatch")
+        stored = copy.deepcopy(saved)
+        stored.update(
+            {
+                "state": (
+                    "verification_pending"
+                    if verification_required
+                    else "recorded"
+                ),
+                "effect_verification": verification_required,
+                "http_status": http_status,
+                "result": _json_copy(
+                    result, "state_mismatch", limit=MAX_PLAN_BYTES
+                ),
+                "result_plan_id": (
+                    _hex64(plan_id, "state_mismatch")
+                    if plan_id is not None
+                    else saved.get("result_plan_id")
+                ),
+            }
+        )
+        if verification_required:
+            verify_key = self._http_verification_meta_key(key)
+            verification = {
+                "key": key,
+                "plan_id": request["plan_id"],
+                "plan_sha256": request["plan_sha256"],
+                "workspace_id": request["workspace_id"],
+                "intake_id": request["intake_id"],
+            }
+            existing_verify = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (verify_key,)
+            ).fetchone()
+            if existing_verify is not None:
+                if existing_verify["value"] != _compact(verification).decode(
+                    "utf-8"
+                ):
+                    raise GatewayError("state_mismatch")
+            else:
+                conn.execute(
+                    "INSERT INTO meta(key, value) VALUES(?, ?)",
+                    (verify_key, _compact(verification).decode("utf-8")),
+                )
+        conn.execute(
+            "UPDATE meta SET value = ? WHERE key = ?",
+            (_compact(stored).decode("utf-8"), meta_key),
+        )
+
+    def abort_workbench_http_request(self, request: dict[str, Any]) -> None:
+        """Release a failed request whose business path is transaction-only."""
+
+        if request.get("operation") not in {"scan", "plan.create", "approve"}:
+            raise GatewayError("state_mismatch")
+        key = request.get("key")
+        if not isinstance(key, str):
+            raise GatewayError("usage_error")
+        meta_key = "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+        with self._open() as (conn, meta):
+            self._assert_catalog_workspace(meta)
+            with self._write_transaction(conn):
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?", (meta_key,)
+                ).fetchone()
+                if row is None:
+                    return
+                saved = _read_meta_json(row["value"], "state_mismatch")
+                if (
+                    not isinstance(saved, dict)
+                    or saved.get("state") != "in_progress"
+                    or any(
+                        saved.get(name) != request.get(name)
+                        for name in (
+                            "key",
+                            "method",
+                            "path",
+                            "request_sha256",
+                            "workspace_id",
+                            "intake_id",
+                            "operation",
+                            "plan_id",
+                            "plan_sha256",
+                        )
+                    )
+                ):
+                    raise GatewayError("state_mismatch")
+                conn.execute("DELETE FROM meta WHERE key = ?", (meta_key,))
+
+    def _discard_rejected_workbench_http_apply(
+        self,
+        conn: sqlite3.Connection,
+        request_key: str,
+        plan_id: str,
+        plan_sha256: str,
+        meta: dict[str, Any],
+    ) -> None:
+        """Remove a claimed HTTP key that lost ownership to a completed intent."""
+
+        meta_key = self._http_request_meta_key(request_key)
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (meta_key,)
+        ).fetchone()
+        if row is None:
+            return
+        saved = _read_meta_json(row["value"], "state_mismatch")
+        expected_path = (
+            f"/v1/intake/{self._expected_intake_workspace_id}"
+            f"/plans/{plan_id}/apply"
+        )
+        if (
+            not isinstance(saved, dict)
+            or saved.get("state") != "in_progress"
+            or saved.get("key") != request_key
+            or saved.get("method") != "POST"
+            or saved.get("path") != expected_path
+            or saved.get("operation") != "apply"
+            or saved.get("plan_id") != plan_id
+            or saved.get("plan_sha256") != plan_sha256
+            or saved.get("workspace_id")
+            != self._expected_catalog_workspace_id
+            or saved.get("intake_id") != self._expected_intake_workspace_id
+            or saved.get("result") is not None
+            or saved.get("result_plan_id") is not None
+        ):
+            raise GatewayError("state_mismatch")
+        _hex64(saved.get("request_sha256"), "state_mismatch")
+        conn.execute("DELETE FROM meta WHERE key = ?", (meta_key,))
+
+    def get_workbench_http_request(self, key: str) -> dict[str, Any] | None:
+        meta_key = "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+        with self._workbench_http_read() as (conn, _meta):
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (meta_key,)
+            ).fetchone()
+            if row is None:
+                result = None
+            else:
+                result = _read_meta_json(row["value"], "state_mismatch")
+                if not isinstance(result, dict) or result.get("key") != key:
+                    raise GatewayError("state_mismatch")
+                if result.get("effect_verification") is True:
+                    result["effect_verified"] = (
+                        self._workbench_http_request_effect_proven(
+                            conn, _meta, result
+                        )
+                    )
+                elif result.get("state") == "verification_pending":
+                    result["effect_verified"] = False
+        return copy.deepcopy(result)
+
+    def workbench_http_recovery_apply(
+        self,
+        conn: sqlite3.Connection,
+        plan_id: str,
+        plan_sha256: str,
+        result: dict[str, Any],
+        meta: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Find the exact pending HTTP apply request adopted by this intent."""
+
+        self._assert_catalog_workspace(meta)
+        expected_sha = _hex64(plan_sha256, "state_mismatch")
+        self.require_workbench_http_plan(conn, plan_id, meta)
+        _row, plan, current_sha = self._fetch_plan(conn, plan_id)
+        if current_sha != expected_sha or plan["operation"] != "create":
+            return None
+        intent = self._fetch_intent(conn, plan_id)
+        if (
+            intent is None
+            or intent["state"] != "complete"
+            or intent["plan_sha256"] != expected_sha
+        ):
+            return None
+        intent_result = self._load_result(
+            intent["result_json"], "state_mismatch"
+        )
+        if (
+            intent_result != result
+            or intent_result.get("status") != "complete"
+            or intent_result.get("operation") != plan["operation"]
+            or intent_result.get("plan_id") != plan_id
+            or intent_result.get("plan_sha256") != expected_sha
+        ):
+            return None
+
+        key = _token(intent["request_key"], "state_mismatch", limit=128)
+        meta_key = "rla.workbench.http.v1.request." + _digest(
+            key.encode("ascii", "strict")
+        )
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (meta_key,)
+        ).fetchone()
+        if row is None:
+            return None
+        saved = _read_meta_json(row["value"], "state_mismatch")
+        if not isinstance(saved, dict):
+            raise GatewayError("state_mismatch")
+        expected_path = (
+            f"/v1/intake/{meta['workspace_id']}/plans/{plan_id}/apply"
+        )
+        if saved.get("state") != "in_progress":
+            return None
+        if any(
+            saved.get(name) != expected
+            for name, expected in (
+                ("key", key),
+                ("method", "POST"),
+                ("path", expected_path),
+                ("workspace_id", self._expected_catalog_workspace_id),
+                ("intake_id", self._expected_intake_workspace_id),
+                ("operation", "apply"),
+                ("plan_id", plan_id),
+                ("plan_sha256", expected_sha),
+                ("result_plan_id", None),
+                ("result", None),
+            )
+        ):
+            return None
+        _hex64(saved.get("request_sha256"), "state_mismatch")
+        key_row = conn.execute(
+            "SELECT plan_id FROM request_keys WHERE request_key = ?", (key,)
+        ).fetchone()
+        if key_row is None or key_row["plan_id"] != plan_id:
+            return None
+        request = {
+            name: saved[name]
+            for name in (
+                "key",
+                "method",
+                "path",
+                "request_sha256",
+                "workspace_id",
+                "intake_id",
+                "operation",
+                "plan_id",
+                "plan_sha256",
+            )
+        }
+        return request, intent_result
+
+    @contextlib.contextmanager
+    def _workbench_http_read(self):
+        """Hold one stable read snapshot for the workbench projection."""
+        try:
+            _attachment_import._verify_directory(self._root, "invalid_root")
+        except _attachment_import.ImportFailure:
+            raise GatewayError("invalid_root") from None
+        marker = _load_marker(self._root)
+        _check_layout(self._root)
+        conn = None
+        try:
+            conn = _state_compat.open_readonly_database(
+                _db_path(self._root), timeout=10.0
+            )
+            _state_compat.begin_readonly_snapshot(conn)
+            meta = self._check_database_compatibility(conn, marker)
+            self._assert_catalog_workspace(meta)
+            yield conn, meta
+            conn.execute("COMMIT")
+        except GatewayError:
+            if conn is not None and conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        except sqlite3.Error as exc:
+            if conn is not None and conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise GatewayError(_sqlite_compatibility_error_code(exc)) from None
+        except (OSError, ValueError):
+            if conn is not None and conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise GatewayError("state_unavailable") from None
+        except BaseException:
+            if conn is not None and conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+    def _workbench_http_p2_effect_proven(
+        self,
+        conn: sqlite3.Connection,
+        meta: dict[str, Any],
+        plan_id: str,
+        plan_sha256: str,
+        *,
+        intent_key: str | None = None,
+    ) -> bool:
+        """Read-only proof of one committed create effect and its files."""
+
+        try:
+            plan_sha = _hex64(plan_sha256, "state_mismatch")
+            self.require_workbench_http_plan(conn, plan_id, meta)
+            plan_row, plan, stored_sha = self._fetch_plan(conn, plan_id)
+            self._validate_plan(plan, plan_row, meta)
+            if (
+                stored_sha != plan_sha
+                or plan_row["status"] != "applied"
+                or plan["operation"] != "create"
+            ):
+                return False
+            intent = self._fetch_intent(conn, plan_id)
+            if (
+                intent is None
+                or intent["state"] != "complete"
+                or intent["plan_sha256"] != plan_sha
+                or (intent_key is not None and intent["request_key"] != intent_key)
+            ):
+                return False
+            generation = intent["lease_generation"]
+            if type(generation) is not int:
+                return False
+            lease = conn.execute(
+                "SELECT plan_id, released_at FROM leases WHERE generation = ?",
+                (generation,),
+            ).fetchone()
+            if (
+                lease is None
+                or lease["plan_id"] != plan_id
+                or lease["released_at"] is None
+            ):
+                return False
+            key_row = conn.execute(
+                "SELECT plan_id FROM request_keys WHERE request_key = ?",
+                (intent["request_key"],),
+            ).fetchone()
+            if key_row is None or key_row["plan_id"] != plan_id:
+                return False
+            intent_result = self._load_result(
+                intent["result_json"], "state_mismatch"
+            )
+            after_bytes = _pretty(plan["after"])
+            after_digest = _digest(after_bytes)
+            record_id = plan["record"]["record_id"]
+            revision = plan["record"]["revision_after"]
+            if (
+                intent_result.get("status") not in {"applied", "complete"}
+                or intent_result.get("plan_id") != plan_id
+                or intent_result.get("plan_sha256") != plan_sha
+                or intent_result.get("operation") != "create"
+                or intent_result.get("record_id") != record_id
+                or intent_result.get("revision_after") != revision
+                or intent_result.get("record_sha256") != after_digest
+                or intent_result.get("record") != plan["after"]
+            ):
+                return False
+            record_row = self._record_row(conn, record_id, revision)
+            if (
+                record_row is None
+                or record_row["digest"] != after_digest
+                or record_row["record_json"] != after_bytes.decode("utf-8")
+            ):
+                return False
+            pointer = conn.execute(
+                "SELECT revision, digest FROM pointers WHERE record_id = ?",
+                (record_id,),
+            ).fetchone()
+            if pointer is None or pointer["revision"] < revision:
+                return False
+            if pointer["revision"] == revision:
+                if pointer["digest"] != after_digest:
+                    return False
+                payload, record, digest = _read_record_file(
+                    self._root,
+                    record_id,
+                    revision,
+                    "readback_failed",
+                    categories=meta["categories"],
+                )
+                if (
+                    payload != after_bytes
+                    or record != plan["after"]
+                    or digest != after_digest
+                ):
+                    return False
+            elif not self._verify_superseded_chain(
+                conn,
+                meta,
+                plan,
+                after_bytes,
+                after_digest,
+                pointer["revision"],
+                pointer["digest"],
+            ):
+                return False
+            return True
+        except (GatewayError, KeyError, TypeError, ValueError):
+            return False
+
+    def _workbench_http_request_effect_proven(
+        self,
+        conn: sqlite3.Connection,
+        meta: dict[str, Any],
+        request: dict[str, Any],
+    ) -> bool:
+        if (
+            request.get("effect_verification") is not True
+            or request.get("state") not in {"recorded", "verification_pending"}
+            or request.get("operation") not in {"apply", "reconcile"}
+        ):
+            return False
+        key = request.get("key")
+        plan_id = request.get("plan_id")
+        plan_sha = request.get("plan_sha256")
+        if (
+            not isinstance(key, str)
+            or not isinstance(plan_id, str)
+            or not isinstance(plan_sha, str)
+            or request.get("method") != "POST"
+            or request.get("workspace_id") != self._expected_catalog_workspace_id
+            or request.get("intake_id") != self._expected_intake_workspace_id
+            or request.get("path")
+            != f"/v1/intake/{request.get('intake_id')}/plans/{plan_id}/{request.get('operation')}"
+            or type(request.get("http_status")) is not int
+            or not isinstance(request.get("result"), dict)
+        ):
+            return False
+        try:
+            _token(key, "state_mismatch", limit=128)
+            _hex64(request.get("request_sha256"), "state_mismatch")
+            _hex32(request.get("workspace_id"), "state_mismatch")
+            _hex32(request.get("intake_id"), "state_mismatch")
+            _hex64(plan_id, "state_mismatch")
+            _hex64(plan_sha, "state_mismatch")
+        except GatewayError:
+            return False
+        result = request["result"]
+        if (
+            result.get("workspace_id") != request["workspace_id"]
+            or result.get("intake_id") != request["intake_id"]
+            or result.get("plan_id") != plan_id
+            or result.get("plan_sha256") != plan_sha
+            or result.get("operation") != "create"
+            or result.get("status") not in {"applied", "complete"}
+        ):
+            return False
+        proof_result = result
+        if (
+            result.get("record_sha256") is None
+            and isinstance(result.get("result"), dict)
+        ):
+            proof_result = result["result"]
+        if (
+            proof_result.get("plan_id") != plan_id
+            or proof_result.get("plan_sha256") != plan_sha
+            or proof_result.get("operation") != "create"
+            or proof_result.get("record_sha256") is None
+            or proof_result.get("revision_after") is None
+        ):
+            return False
+        expected_intent_key = key if request["operation"] == "apply" else None
+        if not self._workbench_http_p2_effect_proven(
+            conn,
+            meta,
+            plan_id,
+            plan_sha,
+            intent_key=expected_intent_key,
+        ):
+            return False
+        if (
+            request["operation"] == "apply"
+            and result.get("request_key") != key
+        ):
+            return False
+        return True
+
+    def _resolve_workbench_http_verifications(
+        self, conn: sqlite3.Connection, meta: dict[str, Any]
+    ) -> None:
+        prefix = "rla.workbench.http.v1.verify."
+        rows = conn.execute(
+            "SELECT key, value FROM meta WHERE key GLOB ? "
+            "ORDER BY key LIMIT ?",
+            (prefix + "*", MAX_HTTP_PENDING_VERIFICATIONS + 1),
+        ).fetchall()
+        if len(rows) > MAX_HTTP_PENDING_VERIFICATIONS:
+            raise GatewayError("readback_unverified")
+        for marker_row in rows:
+            marker = _read_meta_json(marker_row["value"], "state_mismatch")
+            if not isinstance(marker, dict) or set(marker) != {
+                "key", "plan_id", "plan_sha256", "workspace_id", "intake_id"
+            }:
+                raise GatewayError("state_mismatch")
+            key = _token(marker.get("key"), "state_mismatch", limit=128)
+            if marker_row["key"] != self._http_verification_meta_key(key):
+                raise GatewayError("state_mismatch")
+            request_row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (self._http_request_meta_key(key),),
+            ).fetchone()
+            if request_row is None:
+                raise GatewayError("state_mismatch")
+            saved = _read_meta_json(request_row["value"], "state_mismatch")
+            if (
+                not isinstance(saved, dict)
+                or saved.get("state") != "verification_pending"
+                or saved.get("effect_verification") is not True
+                or any(
+                    saved.get(name) != marker.get(name)
+                    for name in (
+                        "key", "plan_id", "plan_sha256", "workspace_id", "intake_id"
+                    )
+                )
+            ):
+                raise GatewayError("state_mismatch")
+            if not self._workbench_http_request_effect_proven(
+                conn, meta, saved
+            ):
+                raise GatewayError("readback_unverified")
+            saved["state"] = "recorded"
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = ?",
+                (
+                    _compact(saved).decode("utf-8"),
+                    self._http_request_meta_key(key),
+                ),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ?", (marker_row["key"],)
+            )
+
+    def confirm_workbench_http_request(self, key: str) -> None:
+        """Persist a successful readback proof without changing P2 business data."""
+
+        _token(key, "usage_error", limit=128)
+        request_key = self._http_request_meta_key(key)
+        verify_key = self._http_verification_meta_key(key)
+        with self._open() as (conn, meta):
+            with self._write_transaction(conn):
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?", (request_key,)
+                ).fetchone()
+                if row is None:
+                    raise GatewayError("state_mismatch")
+                saved = _read_meta_json(row["value"], "state_mismatch")
+                if not isinstance(saved, dict) or saved.get("key") != key:
+                    raise GatewayError("state_mismatch")
+                if saved.get("effect_verification") is not True:
+                    return
+                if not self._workbench_http_request_effect_proven(
+                    conn, meta, saved
+                ):
+                    raise GatewayError("readback_unverified")
+                if saved.get("state") == "verification_pending":
+                    saved["state"] = "recorded"
+                    conn.execute(
+                        "UPDATE meta SET value = ? WHERE key = ?",
+                        (_compact(saved).decode("utf-8"), request_key),
+                    )
+                elif saved.get("state") != "recorded":
+                    raise GatewayError("state_mismatch")
+                conn.execute("DELETE FROM meta WHERE key = ?", (verify_key,))
+
+    def _workbench_http_candidate_gate(
+        self,
+        conn: sqlite3.Connection,
+        meta: dict[str, Any],
+        candidate: dict[str, Any],
+        *,
+        require_admitted: bool = True,
+    ) -> dict[str, Any]:
+        candidate_id = _hex64(
+            candidate.get("candidate_id"), "candidate_invalid"
+        )
+        if require_admitted:
+            self._http_admission(conn, "candidate", candidate_id, meta)
+        self._validate_workbench_candidate_sources(
+            candidate, recheck_sources=False
+        )
+        reasons = _candidate_blocking(candidate)
+        if candidate["status"] == "missing":
+            reasons.append("source_missing")
+        if not _candidate_has_content(candidate):
+            reasons.append("candidate_invalid")
+        conflicts = _identity_conflicts(
+            candidate, self._load_active_records(conn, meta)
+        )
+        if conflicts:
+            reasons.append("duplicate_conflict")
+        return {
+            "candidate": copy.deepcopy(candidate),
+            "can_freeze": not reasons,
+            "blocking_reasons": list(dict.fromkeys(reasons)),
+            "identity_conflicts": conflicts,
+        }
+
+    def workbench_http_intake(self) -> dict[str, Any]:
+        with self._workbench_http_read() as (_conn, meta):
+            return {
+                "intake_id": meta["workspace_id"],
+                "categories": list(meta["categories"]),
+                "paused": meta["paused"],
+                "restore_state": meta["restore_state"],
+            }
+
+    def workbench_http_scan_context(self) -> dict[str, Any]:
+        with self._workbench_http_read() as (conn, meta):
+            return {
+                "categories": list(meta["categories"]),
+                "records": copy.deepcopy(
+                    self._load_active_records(conn, meta)
+                ),
+            }
+
+    def workbench_http_candidate(self, candidate_id: str) -> dict[str, Any]:
+        candidate_id = _hex64(candidate_id, "usage_error")
+        with self._workbench_http_read() as (conn, meta):
+            candidate = self._fetch_candidate(conn, candidate_id)
+            return self._workbench_http_candidate_gate(
+                conn, meta, candidate
+            )
+
+    def _workbench_http_plan_view(
+        self,
+        conn: sqlite3.Connection,
+        meta: dict[str, Any],
+        plan_id: str,
+    ) -> dict[str, Any]:
+        self.require_workbench_http_plan(conn, plan_id, meta)
+        row, plan, plan_sha = self._fetch_plan(conn, plan_id)
+        self._validate_plan(plan, row, meta)
+        approval_row = self._fetch_approval(conn, plan_id)
+        approval = (
+            None
+            if approval_row is None
+            else {
+                "plan_sha256": approval_row["plan_sha256"],
+                "approved_at": approval_row["approved_at"],
+            }
+        )
+        intent = self._fetch_intent(conn, plan_id)
+        if intent is None:
+            execution = None
+        elif intent["result_json"] is None:
+            execution = {
+                "status": intent["state"],
+                "plan_sha256": intent["plan_sha256"],
+                "generation": intent["lease_generation"],
+            }
+        else:
+            execution = self._load_result(
+                intent["result_json"], "state_mismatch"
+            )
+        if (
+            intent is not None
+            and intent["state"] == "complete"
+            and row["status"] == "applied"
+            and not self._workbench_http_p2_effect_proven(
+                conn, meta, plan_id, plan_sha
+            )
+        ):
+            execution = {
+                "status": "verification_pending",
+                "plan_sha256": plan_sha,
+                "generation": intent["lease_generation"],
+            }
+        return {
+            "plan_id": plan_id,
+            "plan_sha256": plan_sha,
+            "operation": plan["operation"],
+            "candidate_id": plan["candidate_id"],
+            "record_id": plan["record"]["record_id"],
+            "revision_before": plan["record"]["revision_before"],
+            "revision_after": plan["record"]["revision_after"],
+            "category": plan["category"],
+            "fields_after": copy.deepcopy(plan["after"]["fields"]),
+            "changes": copy.deepcopy(plan["changes"]),
+            "target_path": plan["record"]["path"],
+            "backup_path": plan["backup"]["directory"],
+            "status": row["status"],
+            "approval": approval,
+            "execution": execution,
+            "created_at": plan["created_at"],
+        }
+
+    def workbench_http_plan(self, plan_id: str) -> dict[str, Any]:
+        plan_id = _hex64(plan_id, "usage_error")
+        with self._workbench_http_read() as (conn, meta):
+            return self._workbench_http_plan_view(conn, meta, plan_id)
+
+    def workbench_http_plans(
+        self, *, limit: int = 100
+    ) -> dict[str, Any]:
+        _uint(limit, "usage_error")
+        if not 1 <= limit <= 500:
+            raise GatewayError("usage_error")
+        with self._workbench_http_read() as (conn, meta):
+            rows = conn.execute(
+                "SELECT p.plan_id FROM plans AS p "
+                "JOIN meta AS a ON a.key = "
+                "'rla.workbench.http.v1.plan.' || p.plan_id "
+                "ORDER BY p.created_at DESC, p.plan_id DESC LIMIT ?",
+                (limit + 1,),
+            ).fetchall()
+            truncated = len(rows) > limit
+            plans = [
+                self._workbench_http_plan_view(
+                    conn, meta, row["plan_id"]
+                )
+                for row in rows[:limit]
+            ]
+            return {"plans": plans, "truncated": truncated}
 
     @contextlib.contextmanager
     def _write_transaction(self, conn: sqlite3.Connection):
@@ -2117,6 +3186,7 @@ class IntakeGateway:
             try:
                 conn.execute("BEGIN DEFERRED")
                 meta = self._check_database_compatibility(conn, marker)
+                self._assert_catalog_workspace(meta)
                 conn.execute("COMMIT")
             except sqlite3.Error as exc:
                 if conn.in_transaction:
@@ -2233,7 +3303,15 @@ class IntakeGateway:
 
     # -- candidates --------------------------------------------------------
 
-    def store_candidate(self, candidate: Any) -> dict[str, Any]:
+    def store_candidate(
+        self,
+        candidate: Any,
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+    ) -> dict[str, Any]:
         normalized = _normalize_candidate(candidate)
         payload = _compact(normalized)
         digest = _digest(payload)
@@ -2243,22 +3321,48 @@ class IntakeGateway:
         with self._open() as (conn, meta):
             self._require_writable(meta)
             with self._write_transaction(conn):
+                if _http_commit is not None:
+                    self._assert_catalog_workspace(meta)
+                    self._validate_workbench_candidate_sources(
+                        normalized, recheck_sources=True
+                    )
                 row = conn.execute(
                     "SELECT status, identity_sha256, payload, digest, stored_at "
                     "FROM candidates WHERE candidate_id = ?",
                     (normalized["candidate_id"],),
                 ).fetchone()
                 if row is not None:
-                    if (
+                    differs = (
                         row["payload"] != text
                         or row["digest"] != digest
-                        or row["identity_sha256"] != identity
                         or row["status"] != normalized["status"]
-                    ):
-                        raise GatewayError("candidate_conflict")
-                    stored = json.loads(row["payload"])
-                    created = False
-                    stored_at = row["stored_at"]
+                    )
+                    if differs:
+                        if _http_commit is None:
+                            raise GatewayError("candidate_conflict")
+                        previous = self._fetch_candidate(
+                            conn, normalized["candidate_id"]
+                        )
+                        if (
+                            row["identity_sha256"] != identity
+                            or _candidate_identity(previous) != identity
+                        ):
+                            raise GatewayError("candidate_conflict")
+                        # Candidate rows are immutable. A repeated explicit
+                        # selection may have newer duplicate/category review
+                        # evidence; return that projection without replacing
+                        # the stored candidate or admitting it as a new plan.
+                        stored = copy.deepcopy(normalized)
+                        review_projection = True
+                        created = False
+                        stored_at = row["stored_at"]
+                    else:
+                        if row["identity_sha256"] != identity:
+                            raise GatewayError("candidate_conflict")
+                        stored = json.loads(row["payload"])
+                        review_projection = False
+                        created = False
+                        stored_at = row["stored_at"]
                 else:
                     conn.execute(
                         "INSERT INTO candidates(candidate_id, status, "
@@ -2275,10 +3379,14 @@ class IntakeGateway:
                         ),
                     )
                     stored = copy.deepcopy(normalized)
+                    review_projection = False
                     created = True
                     stored_at = now
-        stored["created"] = created
-        stored["stored_at"] = stored_at
+                stored["created"] = created
+                stored["stored_at"] = stored_at
+                if _http_commit is not None:
+                    stored["http_review_projection"] = review_projection
+                    _http_commit(conn, copy.deepcopy(stored), meta)
         return stored
 
     def _fetch_candidate(
@@ -2322,6 +3430,10 @@ class IntakeGateway:
         category: Any = None,
         file: Any = None,
         role: Any = None,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
     ) -> dict[str, Any]:
         op = _text(operation, "usage_error", limit=32)
         if op not in OPERATIONS:
@@ -2362,6 +3474,23 @@ class IntakeGateway:
             self._require_writable(meta)
             now = self._now()
             now_text = _iso(now)
+            if _http_commit is not None:
+                if op != "create" or cid is None:
+                    raise GatewayError("usage_error")
+                with self._write_transaction(conn):
+                    candidate = self._fetch_candidate(conn, cid)
+                    self.require_workbench_http_candidate(
+                        conn,
+                        candidate,
+                        meta,
+                        recheck_sources=True,
+                    )
+                    plan_doc = self._build_create_plan(
+                        conn, meta, cid, category_value, now_text
+                    )
+                    return self._store_plan(
+                        conn, plan_doc, _http_commit=_http_commit, meta=meta
+                    )
             if op == "create":
                 plan_doc = self._build_create_plan(
                     conn, meta, cid, category_value, now_text
@@ -2987,7 +4116,15 @@ class IntakeGateway:
         return plan
 
     def _store_plan(
-        self, conn: sqlite3.Connection, plan: dict[str, Any]
+        self,
+        conn: sqlite3.Connection,
+        plan: dict[str, Any],
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload = _pretty(plan)
         if len(payload) > MAX_PLAN_BYTES:
@@ -2997,6 +4134,15 @@ class IntakeGateway:
         seed_digest = plan["seed_sha256"]
         text = payload.decode("utf-8")
         with self._write_transaction(conn):
+            if _http_commit is not None:
+                if meta is None:
+                    raise GatewayError("state_mismatch")
+                self._http_admission(
+                    conn,
+                    "candidate",
+                    plan["candidate_id"],
+                    meta,
+                )
             row = conn.execute(
                 "SELECT * FROM plans WHERE plan_id = ?", (plan_id,)
             ).fetchone()
@@ -3033,7 +4179,7 @@ class IntakeGateway:
                 )
                 stored_plan = plan
                 stored_sha = plan_sha256
-        return {
+            result = {
             "plan_id": plan_id,
             "plan_sha256": stored_sha,
             "status": status,
@@ -3046,11 +4192,23 @@ class IntakeGateway:
             "revision_after": stored_plan["record"]["revision_after"],
             "changes": copy.deepcopy(stored_plan["changes"]),
             "plan": copy.deepcopy(stored_plan),
-        }
+            }
+            if _http_commit is not None:
+                _http_commit(conn, copy.deepcopy(result), meta)
+        return result
 
     # -- approval ----------------------------------------------------------
 
-    def approve(self, plan_id: Any, plan_sha256: Any) -> dict[str, Any]:
+    def approve(
+        self,
+        plan_id: Any,
+        plan_sha256: Any,
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+    ) -> dict[str, Any]:
         plan_value = _token(plan_id, "usage_error")
         approval_sha = _hex64(plan_sha256, "usage_error")
         with self._open() as (conn, meta):
@@ -3061,6 +4219,19 @@ class IntakeGateway:
                 raise GatewayError("plan_mismatch")
             now = _iso(self._now())
             with self._write_transaction(conn):
+                if _http_commit is not None:
+                    self.require_workbench_http_plan(
+                        conn, plan_value, meta
+                    )
+                    if plan["candidate_id"] is not None:
+                        self.require_workbench_http_candidate(
+                            conn,
+                            self._fetch_candidate(
+                                conn, plan["candidate_id"]
+                            ),
+                            meta,
+                            recheck_sources=True,
+                        )
                 existing = conn.execute(
                     "SELECT plan_sha256, approved_at FROM approvals "
                     "WHERE plan_id = ?",
@@ -3079,13 +4250,16 @@ class IntakeGateway:
                     )
                     approved_at = now
                     replayed = False
-        return {
+                result = {
             "status": "approved",
             "plan_id": plan_value,
             "plan_sha256": stored_sha,
             "approved_at": approved_at,
             "replayed": replayed,
-        }
+                }
+                if _http_commit is not None:
+                    _http_commit(conn, copy.deepcopy(result), meta)
+        return result
 
     def _fetch_plan(
         self, conn: sqlite3.Connection, plan_id: str
@@ -3428,13 +4602,32 @@ class IntakeGateway:
             raise GatewayError(code)
         return parsed
 
-    def apply(self, plan_id: Any, request_key: Any) -> dict[str, Any]:
+    def apply(
+        self,
+        plan_id: Any,
+        request_key: Any,
+        *,
+        _expected_plan_sha256: str | None = None,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+    ) -> dict[str, Any]:
         plan_value = _token(plan_id, "usage_error")
         request_value = _text(request_key, "usage_error", limit=512)
+        expected_sha = (
+            None
+            if _expected_plan_sha256 is None
+            else _hex64(_expected_plan_sha256, "usage_error")
+        )
         with self._open() as (conn, meta):
             self._require_writable(meta)
             row, plan, plan_sha = self._fetch_plan(conn, plan_value)
             self._validate_plan(plan, row, meta)
+            if expected_sha is not None and expected_sha != plan_sha:
+                raise GatewayError("plan_mismatch")
+            if _http_commit is not None:
+                self.require_workbench_http_plan(conn, plan_value, meta)
             approval = self._fetch_approval(conn, plan_value)
             if approval is None:
                 raise GatewayError("approval_missing")
@@ -3445,18 +4638,53 @@ class IntakeGateway:
             if intent is not None:
                 state = intent["state"]
                 if state in ("complete", "unchanged"):
+                    rejected_http_key = False
+                    result = None
                     with self._write_transaction(conn):
+                        current_row, current_plan, current_sha = (
+                            self._fetch_plan(conn, plan_value)
+                        )
+                        if (
+                            current_sha != plan_sha
+                            or current_plan != plan
+                            or (
+                                expected_sha is not None
+                                and current_sha != expected_sha
+                            )
+                        ):
+                            raise GatewayError("plan_mismatch")
+                        if _http_commit is not None:
+                            self.require_workbench_http_plan(
+                                conn, plan_value, meta
+                            )
                         current = self._fetch_intent(conn, plan_value)
                         if current is None or current["state"] != state:
                             raise GatewayError("in_progress")
-                        self._bind_request_key(
-                            conn, plan_value, request_value
-                        )
-                    result = self._load_result(
-                        current["result_json"], "state_mismatch"
-                    )
-                    result = copy.deepcopy(result)
-                    result["replayed"] = True
+                        if (
+                            _http_commit is not None
+                            and current["request_key"] != request_value
+                        ):
+                            self._discard_rejected_workbench_http_apply(
+                                conn,
+                                request_value,
+                                plan_value,
+                                plan_sha,
+                                meta,
+                            )
+                            rejected_http_key = True
+                        else:
+                            self._bind_request_key(
+                                conn, plan_value, request_value
+                            )
+                            result = self._load_result(
+                                current["result_json"], "state_mismatch"
+                            )
+                            result = copy.deepcopy(result)
+                            result["replayed"] = True
+                            if _http_commit is not None:
+                                _http_commit(conn, result, meta)
+                    if rejected_http_key:
+                        raise GatewayError("intent_key_mismatch")
                     return result
                 if state == "claimed":
                     raise GatewayError("in_progress")
@@ -3470,11 +4698,25 @@ class IntakeGateway:
                 if intent is not None:
                     raise GatewayError("state_mismatch")
                 return self._apply_unchanged(
-                    conn, meta, plan_value, plan, plan_sha, request_value
+                    conn,
+                    meta,
+                    plan_value,
+                    plan,
+                    plan_sha,
+                    request_value,
+                    expected_sha=expected_sha,
+                    _http_commit=_http_commit,
                 )
             self._recheck_preconditions(conn, meta, plan)
             generation, holder = self._claim(
-                conn, plan_value, request_value, plan_sha, plan
+                conn,
+                plan_value,
+                request_value,
+                plan_sha,
+                plan,
+                meta=meta,
+                expected_plan_sha256=expected_sha,
+                require_http_admission=_http_commit is not None,
             )
             try:
                 result = self._execute(
@@ -3486,6 +4728,7 @@ class IntakeGateway:
                     request_value,
                     generation,
                     holder,
+                    _http_commit=_http_commit,
                 )
             except BaseException as exc:
                 effects = self._effects_present(plan)
@@ -3512,6 +4755,12 @@ class IntakeGateway:
         plan: dict[str, Any],
         plan_sha: str,
         request_key: str,
+        *,
+        expected_sha: str | None = None,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
     ) -> dict[str, Any]:
         self._recheck_unchanged(conn, meta, plan)
         now = _iso(self._now())
@@ -3528,29 +4777,61 @@ class IntakeGateway:
             "replayed": False,
         }
         text = _compact(result).decode("utf-8")
+        rejected_http_key = False
+        replay_result = None
         with self._write_transaction(conn):
+            if expected_sha is not None:
+                current_plan = conn.execute(
+                    "SELECT plan_sha256 FROM plans WHERE plan_id = ?",
+                    (plan_id,),
+                ).fetchone()
+                if (
+                    current_plan is None
+                    or current_plan["plan_sha256"] != expected_sha
+                ):
+                    raise GatewayError("plan_mismatch")
+            if _http_commit is not None:
+                self.require_workbench_http_plan(conn, plan_id, meta)
             current = self._fetch_intent(conn, plan_id)
             if current is not None:
                 if current["state"] in ("unchanged", "complete"):
-                    self._bind_request_key(conn, plan_id, request_key)
-                    stored = self._load_result(
-                        current["result_json"], "state_mismatch"
-                    )
-                    stored = copy.deepcopy(stored)
-                    stored["replayed"] = True
-                    return stored
-                raise GatewayError("state_mismatch")
-            self._bind_request_key(conn, plan_id, request_key)
-            conn.execute(
-                "INSERT INTO intents(plan_id, request_key, plan_sha256, "
-                "state, lease_generation, created_at, updated_at, result_json) "
-                "VALUES(?, ?, ?, 'unchanged', NULL, ?, ?, ?)",
-                (plan_id, request_key, plan_sha, now, now, text),
-            )
-            conn.execute(
-                "UPDATE plans SET status = 'unchanged' WHERE plan_id = ?",
-                (plan_id,),
-            )
+                    if (
+                        _http_commit is not None
+                        and current["request_key"] != request_key
+                    ):
+                        self._discard_rejected_workbench_http_apply(
+                            conn, request_key, plan_id, plan_sha, meta
+                        )
+                        rejected_http_key = True
+                    else:
+                        self._bind_request_key(conn, plan_id, request_key)
+                        replay_result = self._load_result(
+                            current["result_json"], "state_mismatch"
+                        )
+                        replay_result = copy.deepcopy(replay_result)
+                        replay_result["replayed"] = True
+                        if _http_commit is not None:
+                            _http_commit(conn, replay_result, meta)
+                else:
+                    raise GatewayError("state_mismatch")
+            else:
+                self._bind_request_key(conn, plan_id, request_key)
+                conn.execute(
+                    "INSERT INTO intents(plan_id, request_key, plan_sha256, "
+                    "state, lease_generation, created_at, updated_at, result_json) "
+                    "VALUES(?, ?, ?, 'unchanged', NULL, ?, ?, ?)",
+                    (plan_id, request_key, plan_sha, now, now, text),
+                )
+                conn.execute(
+                    "UPDATE plans SET status = 'unchanged' WHERE plan_id = ?",
+                    (plan_id,),
+                )
+                if _http_commit is not None:
+                    _http_commit(conn, result, meta)
+        if rejected_http_key:
+            raise GatewayError("intent_key_mismatch")
+        if replay_result is not None:
+            return replay_result
         self._hook("after_commit")
         return result
 
@@ -3561,6 +4842,10 @@ class IntakeGateway:
         request_key: str,
         plan_sha: str,
         plan: dict[str, Any],
+        *,
+        meta: dict[str, Any],
+        expected_plan_sha256: str | None = None,
+        require_http_admission: bool = False,
     ) -> tuple[int, str]:
         now = self._now()
         now_text = _iso(now)
@@ -3568,6 +4853,19 @@ class IntakeGateway:
             row, current_plan, current_sha = self._fetch_plan(conn, plan_id)
             if current_sha != plan_sha or current_plan != plan:
                 raise GatewayError("plan_invalid")
+            if (
+                expected_plan_sha256 is not None
+                and current_sha != expected_plan_sha256
+            ):
+                raise GatewayError("plan_mismatch")
+            if require_http_admission:
+                self.require_workbench_http_plan(conn, plan_id, meta)
+                self.require_workbench_http_candidate(
+                    conn,
+                    self._fetch_candidate(conn, plan["candidate_id"]),
+                    meta,
+                    recheck_sources=False,
+                )
             approval = self._fetch_approval(conn, plan_id)
             if approval is None or approval["plan_sha256"] != plan_sha:
                 raise GatewayError("approval_missing")
@@ -4135,6 +5433,11 @@ class IntakeGateway:
         request_key: str,
         generation: int,
         holder: str,
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
     ) -> dict[str, Any]:
         operation = plan["operation"]
         record_id = plan["record"]["record_id"]
@@ -4143,6 +5446,14 @@ class IntakeGateway:
         after_digest = _digest(after_bytes)
 
         with self._write_transaction(conn):
+            if _http_commit is not None:
+                self.require_workbench_http_plan(conn, plan_id, meta)
+                self.require_workbench_http_candidate(
+                    conn,
+                    self._fetch_candidate(conn, plan["candidate_id"]),
+                    meta,
+                    recheck_sources=False,
+                )
             backup = self._write_backup(meta, plan, generation)
             self._hook("after_backup")
             self._fence_apply(
@@ -4310,6 +5621,8 @@ class IntakeGateway:
                 (result_text, now_text, plan_id, generation),
             )
             self._release_lease(conn, generation, holder, now)
+            if _http_commit is not None:
+                _http_commit(conn, result, meta)
         self._hook("after_commit")
         return result
 
@@ -4481,33 +5794,106 @@ class IntakeGateway:
 
     # -- reconcile ---------------------------------------------------------
 
-    def reconcile(self, plan_id: Any) -> dict[str, Any]:
+    def reconcile(
+        self,
+        plan_id: Any,
+        *,
+        _expected_plan_sha256: str | None = None,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+    ) -> dict[str, Any]:
         plan_value = _token(plan_id, "usage_error")
+        expected_sha = (
+            None
+            if _expected_plan_sha256 is None
+            else _hex64(_expected_plan_sha256, "usage_error")
+        )
         with self._open() as (conn, meta):
             self._require_writable(meta)
             row, plan, plan_sha = self._fetch_plan(conn, plan_value)
             self._validate_plan(plan, row, meta)
+            if expected_sha is not None and expected_sha != plan_sha:
+                raise GatewayError("plan_mismatch")
+            if _http_commit is not None:
+                self.require_workbench_http_plan(conn, plan_value, meta)
+            finalized = [False]
+
+            def finalize(
+                active_conn: sqlite3.Connection,
+                result: dict[str, Any],
+                active_meta: dict[str, Any],
+            ) -> None:
+                if _http_commit is None:
+                    return
+                self.require_workbench_http_plan(
+                    active_conn, plan_value, active_meta
+                )
+                _http_commit(active_conn, result, active_meta)
+                finalized[0] = True
+
+            def finish(result: dict[str, Any]) -> None:
+                if _http_commit is None:
+                    return
+                with self._write_transaction(conn):
+                    current_row, _current_plan, current_sha = self._fetch_plan(
+                        conn, plan_value
+                    )
+                    if (
+                        current_sha != plan_sha
+                        or (
+                            expected_sha is not None
+                            and current_sha != expected_sha
+                        )
+                    ):
+                        raise GatewayError("plan_mismatch")
+                    finalize(conn, result, meta)
+
             if self._live_lease(conn) is not None:
                 # A live library lease proves another execution or recovery
                 # owns the workspace. Reconcile must not read the effect as a
                 # verdict, change the active intent or release that lease.
-                return self._in_progress_report(
+                result = self._in_progress_report(
                     plan_value, plan_sha, "lease_live"
                 )
+                finish(result)
+                return result
             try:
                 generation, holder = self._acquire_reconcile_lease(
-                    conn, plan_value, plan, plan_sha
+                    conn,
+                    plan_value,
+                    plan,
+                    plan_sha,
+                    meta=meta,
+                    expected_plan_sha256=expected_sha,
+                    require_http_admission=_http_commit is not None,
                 )
             except GatewayError as exc:
                 if exc.code in ("in_progress", "lease_busy"):
-                    return self._in_progress_report(
+                    result = self._in_progress_report(
                         plan_value, plan_sha, exc.code
                     )
+                    finish(result)
+                    return result
                 raise
             try:
-                return self._reconcile_under_lease(
-                    conn, meta, plan, plan_sha, generation, holder
+                result = self._reconcile_under_lease(
+                    conn,
+                    meta,
+                    plan,
+                    plan_sha,
+                    generation,
+                    holder,
+                    _http_commit=finalize if _http_commit is not None else None,
                 )
+                if _http_commit is not None:
+                    # Effect adoption commits the response alongside its P2
+                    # state. Read-only or no-effect outcomes are recorded
+                    # before releasing the reconciliation lease.
+                    if not finalized[0]:
+                        finish(result)
+                return result
             finally:
                 self._release_recovery_lease(conn, generation, holder)
 
@@ -4519,6 +5905,11 @@ class IntakeGateway:
         plan_sha: str,
         generation: int,
         holder: str,
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
     ) -> dict[str, Any]:
         plan_id = plan["plan_id"]
         intent = self._fetch_intent(conn, plan_id)
@@ -4617,6 +6008,8 @@ class IntakeGateway:
                     generation,
                     holder,
                     record_effect,
+                    _http_commit=_http_commit,
+                    meta=meta,
                 )
             except BaseException:
                 self._record_failure(
@@ -4645,12 +6038,14 @@ class IntakeGateway:
             # ("complete"); only an incomplete package stays manual.
             return self._reconcile_missing_record(
                 conn,
+                meta,
                 plan,
                 plan_sha,
                 generation,
                 holder,
                 intent,
                 package_effect,
+                _http_commit=_http_commit,
             )
 
         if package_state == "missing" and record_state in (
@@ -4681,12 +6076,18 @@ class IntakeGateway:
     def _reconcile_missing_record(
         self,
         conn: sqlite3.Connection,
+        meta: dict[str, Any],
         plan: dict[str, Any],
         plan_sha: str,
         generation: int,
         holder: str,
         intent: sqlite3.Row | None,
         package_effect: dict[str, Any] | None,
+        *,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
     ) -> dict[str, Any]:
         plan_id = plan["plan_id"]
         if intent is None:
@@ -4738,6 +6139,8 @@ class IntakeGateway:
                 holder,
                 {"state": "complete", "digest": after_digest},
                 write_record_file=True,
+                _http_commit=_http_commit,
+                meta=meta,
             )
         except BaseException:
             self._record_failure(conn, plan_id, generation, holder, True)
@@ -5053,12 +6456,29 @@ class IntakeGateway:
         plan_id: str,
         plan: dict[str, Any],
         plan_sha: str,
+        *,
+        meta: dict[str, Any],
+        expected_plan_sha256: str | None = None,
+        require_http_admission: bool = False,
     ) -> tuple[int, str]:
         now = self._now()
         with self._write_transaction(conn):
             row, current_plan, current_sha = self._fetch_plan(conn, plan_id)
             if current_sha != plan_sha or current_plan != plan:
                 raise GatewayError("plan_invalid")
+            if (
+                expected_plan_sha256 is not None
+                and current_sha != expected_plan_sha256
+            ):
+                raise GatewayError("plan_mismatch")
+            if require_http_admission:
+                self.require_workbench_http_plan(conn, plan_id, meta)
+                self.require_workbench_http_candidate(
+                    conn,
+                    self._fetch_candidate(conn, plan["candidate_id"]),
+                    meta,
+                    recheck_sources=False,
+                )
             return self._acquire_lease(conn, now, plan_id)
 
     def _release_recovery_lease(
@@ -5180,6 +6600,11 @@ class IntakeGateway:
         record_effect: dict[str, Any],
         *,
         write_record_file: bool = False,
+        _http_commit: Callable[
+            [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
+        ]
+        | None = None,
+        meta: dict[str, Any],
     ) -> dict[str, Any]:
         now = self._now()
         now_text = _iso(now)
@@ -5293,6 +6718,8 @@ class IntakeGateway:
                 (result_text, now_text, plan["plan_id"]),
             )
             self._release_lease(conn, generation, holder, now)
+            if _http_commit is not None:
+                _http_commit(conn, result, meta)
         return result
 
     # -- resume ------------------------------------------------------------

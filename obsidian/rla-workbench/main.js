@@ -113,6 +113,13 @@ const PUBLISH_RUN_TIMEOUT_MS = 60000;
 const MAX_MARKER_BYTES = 64 * 1024;
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_VAULT_PATH_LENGTH = 1024;
+const WINDOWS_RESERVED_DEVICE_NAMES = new Set([
+  'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$',
+  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'COM¹', 'COM²', 'COM³',
+  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+  'LPT¹', 'LPT²', 'LPT³',
+]);
 const POLL_INTERVAL_MS = 60000;
 const MENU_OPEN_DELAY_MS = 120;
 const MENU_CLOSE_DELAY_MS = 220;
@@ -680,6 +687,124 @@ function formatPlanJson(value) {
       text: '无法将计划数据序列化为完整 JSON。',
     };
   }
+}
+
+function hasUnviewablePlanData(value) {
+  const pending = [value];
+  const seen = new WeakSet();
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === null || typeof current === 'boolean' || typeof current === 'string') continue;
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) return true;
+      continue;
+    }
+    if (typeof current !== 'object') return true;
+    if (seen.has(current)) return true;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      if (Object.keys(current).length !== current.length || Object.getOwnPropertySymbols(current).length) return true;
+      for (let index = 0; index < current.length; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(current, index)) return true;
+        pending.push(current[index]);
+      }
+      continue;
+    }
+    if (!isPlainObject(current) || Object.getOwnPropertySymbols(current).length) return true;
+    for (const key of Object.keys(current)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype'
+          || /token|password|secret|authorization|credential|api[_-]?key/i.test(key)) return true;
+      pending.push(current[key]);
+    }
+  }
+  return false;
+}
+
+function formatIntakePlanProjection(plan, intake) {
+  if (!plan || !intake
+      || typeof intake.workspaceId !== 'string' || !intake.workspaceId
+      || typeof intake.intakeId !== 'string' || !intake.intakeId
+      || typeof plan.planId !== 'string' || !plan.planId
+      || !isSha256(plan.planSha256)) {
+    return { complete: false, bytes: 0, text: '缺少目标身份或冻结计划数据；已锁定批准、执行和对账。' };
+  }
+  return formatPlanJson({
+    target_library: {
+      workspace_id: intake.workspaceId,
+      intake_id: intake.intakeId,
+    },
+    plan_id: plan.planId,
+    plan_sha256: plan.planSha256,
+    operation: plan.operation,
+    candidate_id: plan.candidateId,
+    record_id: plan.recordId,
+    revision_before: plan.revisionBefore,
+    revision_after: plan.revisionAfter,
+    category: plan.category ?? null,
+    fields_after: plan.fieldsAfter,
+    changes: plan.changes,
+    target: plan.target,
+    backup: plan.backup,
+    status: plan.status,
+    approval: plan.approval,
+    execution: plan.execution,
+  });
+}
+
+function intakePlanReviewStatus(plan, intake) {
+  if (!plan || !isPlainObject(plan.fieldsAfter) || !Array.isArray(plan.changes)) {
+    return { complete: false, error: '服务没有返回完整 fields_after 和 changes；批准、执行与对账已锁定。' };
+  }
+  if (plan.displayComplete === false) {
+    return {
+      complete: false,
+      error: plan.displayProblem || '冻结计划内容不完整；批准、执行与对账已锁定。',
+    };
+  }
+  const categoryProvided = plan.categoryProvided === false
+    ? false
+    : Object.prototype.hasOwnProperty.call(plan, 'category');
+  const requiredReviewDataPresent = typeof plan.planId === 'string' && plan.planId.length > 0
+    && isSha256(plan.planSha256)
+    && plan.operation === 'create'
+    && plan.operationProvided !== false
+    && isSha256(plan.candidateId)
+    && typeof plan.recordId === 'string' && plan.recordId.trim().length > 0
+    && Number.isInteger(plan.revisionBefore) && plan.revisionBefore >= 0
+    && Number.isInteger(plan.revisionAfter) && plan.revisionAfter >= 0
+    && categoryProvided && (plan.category === null || typeof plan.category === 'string')
+    && typeof plan.status === 'string' && plan.status.length > 0
+    && plan.statusProvided !== false
+    && plan.approvalProvided !== false
+    && plan.executionProvided !== false
+    && plan.fieldsAfterProvided !== false
+    && plan.changesProvided !== false
+    && safeIntakeRelativePath(plan.target) !== null
+    && safeIntakeRelativePath(plan.backup) !== null;
+  if (!requiredReviewDataPresent) {
+    return {
+      complete: false,
+      error: '冻结计划缺少必要身份、状态、目标记录路径或备份目录路径，批准、执行与对账已锁定。',
+    };
+  }
+  if (hasUnviewablePlanData(plan.fieldsAfter)
+      || hasUnviewablePlanData(plan.changes)
+      || hasUnviewablePlanData(plan.execution)) {
+    return { complete: false, error: '计划包含无法完整且安全显示的字段；批准、执行与对账已锁定。' };
+  }
+  const fields = formatPlanJson(plan.fieldsAfter);
+  const changes = formatPlanJson(plan.changes);
+  if (!fields.complete || !changes.complete) {
+    return { complete: false, error: fields.complete ? changes.text : fields.text };
+  }
+  const projection = formatIntakePlanProjection(plan, intake);
+  if (!projection.complete) return { complete: false, error: projection.text };
+  return { complete: true, error: null };
+}
+
+function intakePlanActionable(plan, intake) {
+  return !!plan && plan.displayComplete !== false
+    && intakePlanReviewStatus(plan, intake).complete;
 }
 
 function formatTextValue(value) {
@@ -1757,6 +1882,414 @@ function normalizeTasksPayload(raw) {
   return { tasks, warnings };
 }
 
+function safeInboxName(value, extension) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 255
+      || value === '.' || value === '..'
+      || /[\\/\u0000-\u001f\u007f]/.test(value)
+      || !value.toLowerCase().endsWith(extension)) return null;
+  return value;
+}
+
+function normalizeIntakeBinding(raw, expectedWorkspaceId) {
+  if (!isPlainObject(raw)
+      || typeof raw.workspace_id !== 'string'
+      || raw.workspace_id !== expectedWorkspaceId
+      || typeof raw.intake_id !== 'string'
+      || raw.intake_id.length === 0
+      || raw.intake_id.length > 256
+      || !Array.isArray(raw.categories)
+      || typeof raw.paused !== 'boolean'
+      || typeof raw.restore_state !== 'string') {
+    fail('invalid_response', '导入库身份或状态响应无效，已隐藏导入操作。');
+  }
+  const categories = [];
+  const seen = new Set();
+  for (const entry of raw.categories) {
+    const name = typeof entry === 'string'
+      ? entry
+      : (isPlainObject(entry) ? entry.name : null);
+    if (typeof name !== 'string' || name.length === 0 || name.length > 512 || seen.has(name)) continue;
+    seen.add(name);
+    categories.push(name);
+  }
+  return {
+    workspaceId: raw.workspace_id,
+    intakeId: raw.intake_id,
+    categories,
+    paused: raw.paused,
+    restoreState: boundedText(raw.restore_state, 80),
+  };
+}
+
+function assertIntakeResponseIdentity(raw, workspaceId, intakeId) {
+  if (!isPlainObject(raw)
+      || raw.workspace_id !== workspaceId
+      || raw.intake_id !== intakeId) {
+    fail('intake_identity_mismatch', '导入响应与当前双库身份不一致，已丢弃该响应。');
+  }
+}
+
+function normalizeIntakeInputs(raw, workspaceId, intakeId) {
+  assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+  if (!Array.isArray(raw.pdf_names) || !Array.isArray(raw.csl_names)) {
+    fail('invalid_response', '导入 Inbox 列表响应无效。');
+  }
+  const pdfNames = raw.pdf_names.map((name) => safeInboxName(name, '.pdf')).filter(Boolean);
+  const cslNames = raw.csl_names.map((name) => safeInboxName(name, '.json')).filter(Boolean);
+  return {
+    pdfNames: Array.from(new Set(pdfNames)).slice(0, 500),
+    cslNames: Array.from(new Set(cslNames)).slice(0, 500),
+    truncated: raw.truncated === true,
+  };
+}
+
+function sourceDisplayName(source) {
+  if (!isPlainObject(source)) return null;
+  let name = source.name || source.file_name || source.filename;
+  if (typeof name !== 'string' && typeof source.path === 'string') {
+    name = source.path.split(/[\\/]/).pop();
+  }
+  if (typeof name !== 'string' || !name) return null;
+  const leaf = name.split(/[\\/]/).pop();
+  if (!leaf || leaf === '.' || leaf === '..' || /[\u0000-\u001f\u007f]/.test(leaf)) return null;
+  return boundedText(leaf, 255);
+}
+
+function normalizeIntakeCandidate(raw, workspaceId, intakeId) {
+  assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+  if (typeof raw.candidate_id !== 'string' || !isSha256(raw.candidate_id)
+      || !isPlainObject(raw.fields)) {
+    fail('invalid_response', '候选响应缺少有效标识或字段。');
+  }
+  const sources = Array.isArray(raw.sources) ? raw.sources.slice(0, 8).map((source) => ({
+    kind: typeof source.kind === 'string' ? boundedText(source.kind, 40) : 'unknown',
+    name: sourceDisplayName(source) || '名称未提供',
+    bytes: asNonNegativeInteger(source.bytes),
+    sha256: isSha256(source.sha256) ? source.sha256.toLowerCase() : null,
+    status: typeof source.status === 'string' ? boundedText(source.status, 40) : 'unknown',
+  })) : [];
+  return {
+    candidateId: raw.candidate_id.toLowerCase(),
+    status: typeof raw.status === 'string' ? boundedText(raw.status, 80) : 'unknown',
+    fields: sanitizeJson(raw.fields),
+    fieldDifferences: Array.isArray(raw.field_differences) ? sanitizeJson(raw.field_differences) : [],
+    duplicateCandidates: Array.isArray(raw.duplicate_candidates) ? sanitizeJson(raw.duplicate_candidates) : [],
+    categoryCandidates: Array.isArray(raw.category_candidates) ? sanitizeJson(raw.category_candidates) : [],
+    reviewReasons: Array.isArray(raw.review_reasons) ? sanitizeJson(raw.review_reasons) : [],
+    blockingReasons: Array.isArray(raw.blocking_reasons) ? sanitizeJson(raw.blocking_reasons) : [],
+    sources,
+    canFreeze: raw.can_freeze === true,
+  };
+}
+
+function isReservedWindowsPathSegment(segment) {
+  if (segment.trim().length === 0 || segment.endsWith('.') || segment.endsWith(' ')
+      || /[<>:"|?*]/.test(segment)) return true;
+  const deviceName = segment.split('.', 1)[0].replace(/ +$/g, '').toUpperCase();
+  return WINDOWS_RESERVED_DEVICE_NAMES.has(deviceName);
+}
+
+function safeIntakeRelativePath(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_VAULT_PATH_LENGTH
+      || value.startsWith('/') || value.startsWith('\\') || /^[A-Za-z]:/.test(value)) return null;
+  const normalized = value.replace(/\\/g, '/');
+  const segments = normalized.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..'
+      || isReservedWindowsPathSegment(segment)
+      || /[\u0000-\u001f\u007f]/.test(segment))) return null;
+  return normalized;
+}
+
+function normalizeIntakeApproval(value) {
+  if (!isPlainObject(value) || !isSha256(value.plan_sha256)) return null;
+  return {
+    planSha256: value.plan_sha256.toLowerCase(),
+    approvedAt: typeof value.approved_at === 'string' ? boundedText(value.approved_at, 100) : null,
+  };
+}
+
+function normalizeIntakeExecution(value) {
+  if (!isPlainObject(value)) return null;
+  const out = Object.create(null);
+  for (const key of [
+    'status', 'plan_id', 'plan_sha256', 'operation', 'record_id', 'revision',
+    'revision_after', 'record_sha256',
+    'relative_backup', 'changed', 'replayed', 'adopted', 'request_key', 'partial', 'retry', 'error',
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    if (key === 'relative_backup') {
+      const path = safeIntakeRelativePath(value[key]);
+      if (path) out[key] = path;
+      continue;
+    }
+    out[key] = sanitizePlanJson(value[key]);
+  }
+  if (isPlainObject(value.record)) {
+    const record = Object.create(null);
+    for (const key of [
+      'kind', 'schema_version', 'record_id', 'revision', 'fields', 'doi_key',
+      'version', 'original_pdf_sha256', 'category', 'attachments',
+      'source_candidate_id', 'created_at', 'updated_at',
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(value.record, key)) record[key] = sanitizePlanJson(value.record[key]);
+    }
+    out.record = record;
+  }
+  return out;
+}
+
+function normalizeIntakePlan(raw, workspaceId, intakeId) {
+  assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+  const embedded = isPlainObject(raw.plan) ? raw.plan : null;
+  const after = embedded && isPlainObject(embedded.after) ? embedded.after : null;
+  const record = embedded && isPlainObject(embedded.record) ? embedded.record : null;
+  const rawId = raw.plan_id || (embedded && embedded.plan_id);
+  const rawSha = raw.plan_sha256 || (embedded && embedded.plan_sha256);
+  if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > 256 || !isSha256(rawSha)) {
+    fail('invalid_response', '冻结计划缺少有效标识或 SHA-256。');
+  }
+  const rawOperation = typeof raw.operation === 'string' ? raw.operation : (embedded && embedded.operation);
+  const operationProvided = typeof rawOperation === 'string';
+  const operation = typeof rawOperation === 'string' ? rawOperation : 'create';
+  const rawCandidateId = typeof raw.candidate_id === 'string'
+    ? raw.candidate_id
+    : (embedded && embedded.candidate_id);
+  const candidateId = typeof rawCandidateId === 'string' ? rawCandidateId : null;
+  const rawRecordId = typeof raw.record_id === 'string'
+    ? raw.record_id
+    : (record && record.record_id);
+  const recordId = typeof rawRecordId === 'string' ? rawRecordId : null;
+  const revisionBefore = asNonNegativeInteger(raw.revision_before)
+    ?? (record ? asNonNegativeInteger(record.revision_before) : null);
+  const revisionAfter = asNonNegativeInteger(raw.revision_after)
+    ?? (record ? asNonNegativeInteger(record.revision_after) : null);
+  const rawTarget = Object.prototype.hasOwnProperty.call(raw, 'target_path') ? raw.target_path
+    : (Object.prototype.hasOwnProperty.call(raw, 'target') ? raw.target
+      : (record && Object.prototype.hasOwnProperty.call(record, 'path') ? record.path : null));
+  const rawBackup = Object.prototype.hasOwnProperty.call(raw, 'backup_path') ? raw.backup_path
+    : (Object.prototype.hasOwnProperty.call(raw, 'backup') ? raw.backup
+      : (embedded && isPlainObject(embedded.backup) ? embedded.backup.directory : null));
+  const target = safeIntakeRelativePath(rawTarget);
+  const backup = safeIntakeRelativePath(rawBackup);
+  const missingTarget = rawTarget == null;
+  const missingBackup = rawBackup == null;
+  const malformedTarget = rawTarget != null && target === null;
+  const malformedBackup = rawBackup != null && backup === null;
+  const malformedPlanIdentity = !operationProvided || operation !== 'create'
+    || !isSha256(candidateId)
+    || typeof recordId !== 'string' || recordId.trim().length === 0
+    || revisionBefore === null || revisionAfter === null;
+  const fieldsAfter = isPlainObject(raw.fields_after)
+    ? raw.fields_after
+    : (after && isPlainObject(after.fields) ? after.fields : null);
+  const rawChanges = Array.isArray(raw.changes)
+    ? raw.changes
+    : (embedded && Array.isArray(embedded.changes) ? embedded.changes : null);
+  const categoryProvided = Object.prototype.hasOwnProperty.call(raw, 'category')
+    || !!(embedded && Object.prototype.hasOwnProperty.call(embedded, 'category'))
+    || !!(after && Object.prototype.hasOwnProperty.call(after, 'category'));
+  const fieldsAfterProvided = Object.prototype.hasOwnProperty.call(raw, 'fields_after')
+    || !!(after && Object.prototype.hasOwnProperty.call(after, 'fields'));
+  const changesProvided = Object.prototype.hasOwnProperty.call(raw, 'changes')
+    || !!(embedded && Object.prototype.hasOwnProperty.call(embedded, 'changes'));
+  const malformedFieldsAfter = Object.prototype.hasOwnProperty.call(raw, 'fields_after')
+    && !isPlainObject(raw.fields_after);
+  const malformedChanges = Object.prototype.hasOwnProperty.call(raw, 'changes')
+    && !Array.isArray(raw.changes);
+  const statusProvided = typeof raw.status === 'string' && raw.status.trim().length > 0;
+  const approvalProvided = Object.prototype.hasOwnProperty.call(raw, 'approval');
+  const approval = normalizeIntakeApproval(raw.approval);
+  const malformedApproval = approvalProvided && raw.approval != null && !approval;
+  const executionProvided = Object.prototype.hasOwnProperty.call(raw, 'execution');
+  const malformedExecution = executionProvided && raw.execution != null && !isPlainObject(raw.execution);
+  const malformedExecutionRecord = isPlainObject(raw.execution)
+    && Object.prototype.hasOwnProperty.call(raw.execution, 'record')
+    && !isPlainObject(raw.execution.record);
+  const unviewableExecution = isPlainObject(raw.execution) && hasUnviewablePlanData(raw.execution);
+  const safeFieldsAfter = fieldsAfter ? sanitizePlanJson(fieldsAfter) : null;
+  const safeChanges = rawChanges ? sanitizePlanJson(rawChanges) : [];
+  const valuesProjection = formatPlanJson({ fields_after: safeFieldsAfter, changes: safeChanges });
+  const unviewableValues = (fieldsAfter && hasUnviewablePlanData(fieldsAfter))
+    || (rawChanges && hasUnviewablePlanData(rawChanges));
+  const rawCategory = Object.prototype.hasOwnProperty.call(raw, 'category') ? raw.category
+    : (embedded && Object.prototype.hasOwnProperty.call(embedded, 'category') ? embedded.category
+      : (after && after.category));
+  let displayProblem = null;
+  if (!fieldsAfter || !Array.isArray(rawChanges) || !fieldsAfterProvided || !changesProvided) {
+    displayProblem = '服务没有返回完整 fields_after 和 changes；计划内容不完整。';
+  } else if (!categoryProvided || (rawCategory != null && typeof rawCategory !== 'string')) {
+    displayProblem = '服务没有返回可核对的冻结分类；计划内容不完整。';
+  } else if (malformedPlanIdentity || !statusProvided || !approvalProvided || !executionProvided
+      || missingTarget || missingBackup || malformedTarget || malformedBackup) {
+    displayProblem = '计划身份、状态、批准或执行状态、目标记录路径或备份目录路径缺失或异常；计划摘要不完整。';
+  } else if (malformedFieldsAfter || malformedChanges || malformedApproval || malformedExecution
+      || malformedExecutionRecord || unviewableValues || unviewableExecution) {
+    displayProblem = '冻结书目、变更或执行回执包含异常或敏感字段，无法完整且安全显示。';
+  } else if (!valuesProjection.complete) {
+    displayProblem = valuesProjection.text;
+  }
+  const displayComplete = displayProblem === null;
+  const executionStatusProvided = Object.prototype.hasOwnProperty.call(raw, 'execution_status');
+  const executionStatus = typeof raw.execution_status === 'string'
+    ? boundedText(raw.execution_status, 80)
+    : null;
+  const execution = normalizeIntakeExecution(raw.execution)
+    || (executionStatus ? { status: executionStatus } : null);
+  return {
+    planId: rawId,
+    planSha256: rawSha.toLowerCase(),
+    operation,
+    operationProvided,
+    candidateId,
+    recordId,
+    revisionBefore,
+    revisionAfter,
+    fieldsAfter: safeFieldsAfter,
+    fieldsAfterProvided,
+    category: rawCategory ?? null,
+    changes: safeChanges,
+    changesProvided,
+    displayComplete,
+    displayProblem,
+    target,
+    backup,
+    status: typeof raw.status === 'string' ? boundedText(raw.status, 80) : 'unknown',
+    statusProvided,
+    approval,
+    approvalProvided,
+    categoryProvided,
+    executionProvided,
+    executionStatus,
+    executionStatusProvided,
+    execution,
+    duplicate: raw.duplicate === true,
+    duplicateProvided: Object.prototype.hasOwnProperty.call(raw, 'duplicate'),
+  };
+}
+
+function mergeIntakePlanSummary(detail, latest) {
+  if (!detail || detail.planSha256 !== latest.planSha256) return null;
+  const merged = { ...detail };
+  if (latest.statusProvided) merged.status = latest.status;
+  if (latest.approvalProvided) merged.approval = latest.approval;
+  if (latest.categoryProvided) merged.category = latest.category;
+  if (latest.revisionAfter !== null) merged.revisionAfter = latest.revisionAfter;
+  if (latest.executionStatusProvided) {
+    if (latest.executionStatus === null) {
+      merged.execution = null;
+    } else {
+      merged.execution = {
+        ...(detail.execution || {}),
+        ...(latest.execution || {}),
+        status: latest.executionStatus,
+      };
+    }
+  } else if (latest.execution) {
+    merged.execution = { ...(detail.execution || {}), ...latest.execution };
+  }
+  if (latest.duplicateProvided) merged.duplicate = latest.duplicate;
+  return merged;
+}
+
+function normalizeIntakePlans(raw, workspaceId, intakeId) {
+  assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+  if (!Array.isArray(raw.plans)) fail('invalid_response', '导入计划列表响应无效。');
+  const plans = [];
+  const seen = new Set();
+  for (const entry of raw.plans.slice(-200)) {
+    try {
+      const plan = normalizeIntakePlan(entry, workspaceId, intakeId);
+      if (seen.has(plan.planId)) continue;
+      seen.add(plan.planId);
+      plans.push(plan);
+    } catch (error) {
+      // A malformed list item is omitted; opening its detail still requires
+      // a fresh identity-bound GET and full plan validation.
+    }
+  }
+  return { plans, truncated: raw.truncated === true || raw.plans.length > 200 };
+}
+
+function normalizeIntakeRequest(raw, workspaceId, intakeId) {
+  assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+  if (!['unknown', 'in_progress', 'recorded'].includes(raw.request_status)) {
+    fail('invalid_response', '导入请求回执状态无效。');
+  }
+  const recoveryActions = ['retry_same_request', 'reconcile_plan', 'inspect_plan', 'verify_effect'];
+  if (raw.recovery_action != null
+      && (typeof raw.recovery_action !== 'string' || !recoveryActions.includes(raw.recovery_action))) {
+    fail('invalid_response', '导入请求恢复建议无效。');
+  }
+  if (raw.plan_status != null && typeof raw.plan_status !== 'string') {
+    fail('invalid_response', '导入请求关联计划状态无效。');
+  }
+  return {
+    requestStatus: raw.request_status,
+    operation: typeof raw.operation === 'string' ? boundedText(raw.operation, 80) : null,
+    planId: typeof raw.plan_id === 'string' ? raw.plan_id : null,
+    recoveryAction: typeof raw.recovery_action === 'string' ? raw.recovery_action : null,
+    planStatus: typeof raw.plan_status === 'string' ? boundedText(raw.plan_status, 80) : null,
+    result: isPlainObject(raw.result)
+      ? (raw.operation === 'plan.create' ? sanitizePlanJson(raw.result) : sanitizeJson(raw.result))
+      : null,
+  };
+}
+
+function assertIntakeRequestMatches(record, receipt, workspaceId, intakeId) {
+  if (receipt.requestStatus === 'unknown') {
+    if (receipt.operation !== null || receipt.planId !== null || receipt.result !== null
+        || receipt.recoveryAction !== null || receipt.planStatus !== null) {
+      fail('invalid_response', 'unknown 请求响应携带了不一致的业务回执。');
+    }
+    return;
+  }
+
+  const expectedOperation = {
+    scan: 'scan',
+    create: 'plan.create',
+    approve: 'approve',
+    apply: 'apply',
+    reconcile: 'reconcile',
+  }[record.action];
+  if (!expectedOperation || receipt.operation !== expectedOperation
+      || (record.planId && receipt.planId !== record.planId)) {
+    fail('invalid_response', '原键回执的操作或计划 ID 与待核对请求不匹配。');
+  }
+  if (record.action === 'scan' && receipt.planId !== null) {
+    fail('invalid_response', '候选扫描回执意外关联了计划。');
+  }
+  if (record.action === 'create' && receipt.planId !== null && !isSha256(receipt.planId)) {
+    fail('invalid_response', '新建计划回执包含无效计划 ID。');
+  }
+  if (receipt.requestStatus !== 'recorded') return;
+
+  const result = receipt.result;
+  if (!result) fail('invalid_response', '已记录的导入请求没有成功回执内容。');
+  assertIntakeResponseIdentity(result, workspaceId, intakeId);
+  if (record.action === 'scan') {
+    if (receipt.planId !== null || result.plan_id != null) {
+      fail('invalid_response', '候选扫描回执关联了不匹配的计划。');
+    }
+    return;
+  }
+
+  const resultPlanId = result.plan_id;
+  if (!isSha256(receipt.planId) || receipt.planId !== resultPlanId
+      || (record.planId && receipt.planId !== record.planId)) {
+    fail('invalid_response', '已记录回执的计划 ID 与原请求不匹配。');
+  }
+  if (record.action === 'create') {
+    if (result.operation !== 'create' || !isSha256(result.plan_sha256)) {
+      fail('invalid_response', '新建计划回执的操作或摘要无效。');
+    }
+    return;
+  }
+  if (!isPlainObject(record.body) || !isSha256(record.body.plan_sha256)
+      || !isSha256(result.plan_sha256) || !shaEqual(result.plan_sha256, record.body.plan_sha256)) {
+    fail('invalid_response', '已记录回执的计划摘要与原请求不匹配。');
+  }
+}
+
 function retainSuccessfulPublicationTask(tasks, warnings, cachedTasks, check) {
   if (!Array.isArray(tasks) || !check || !check.taskId) return { tasks, warnings };
   const matchesCheck = (task) => task && task.id === check.taskId
@@ -2454,6 +2987,11 @@ function createButton(parent, text, onClick, options = {}) {
     button.title = options.title;
     button.setAttribute('aria-label', options.title);
   }
+  if (isPlainObject(options.attr)) {
+    for (const [name, value] of Object.entries(options.attr)) {
+      if (typeof name === 'string' && value != null) button.setAttribute(name, String(value));
+    }
+  }
   if (options.icon) createIcon(button, options.icon);
   if (onClick) {
     button.addEventListener('click', () => {
@@ -2828,8 +3366,8 @@ function renderPlanJsonDetails(parent, value, options = {}) {
   details.open = !!options.open;
   details.createEl('summary', {
     text: result.complete
-      ? '查看原始计划数据（按字段名隐藏敏感值，正文按服务返回显示）'
-      : '计划数据未完整显示',
+      ? `${options.summaryText || '查看原始计划数据'}（按字段名隐藏敏感值，正文按服务返回显示）`
+      : `${options.summaryText || '计划数据'}未完整显示`,
   });
   details.createEl('pre', { cls: 'rla-wb-pre', text: result.text });
   return details;
@@ -3099,6 +3637,18 @@ class RlaWorkbenchView extends ItemView {
     this.draftPort = String(DEFAULT_PORT);
     this.draftToken = '';
     this.resultDrafts = new Map();
+    this.intakeDraft = {
+      pdfName: '',
+      doi: '',
+      cslName: '',
+      index: '',
+      version: 'unknown',
+      edition: '',
+      categoryHints: '',
+      category: '',
+    };
+    this.openIntakePlanIds = new Set();
+    this.intakeFocus = null;
     this.pendingRender = false;
     this.focusOutHandler = null;
     this.closed = false;
@@ -3233,6 +3783,52 @@ class RlaWorkbenchView extends ItemView {
         || !this.mainEl) return;
     const details = findElementsByClass(this.mainEl, 'rla-wb-provenance')[0];
     if (details) this.paperProgress.provenanceOpen = !!details.open;
+  }
+
+  captureIntakeProgress() {
+    if (this.currentRoute().name !== 'intake' || !this.mainEl) return null;
+    const intake = this.plugin.intake || emptyIntakeState();
+    const openPlanIds = [];
+    visitElements(this.mainEl, (element) => {
+      if (!element || typeof element.getAttribute !== 'function' || !element.open) return;
+      const planId = element.getAttribute('data-intake-plan-id');
+      if (typeof planId === 'string' && planId) openPlanIds.push(planId);
+    });
+    this.openIntakePlanIds = new Set(openPlanIds);
+    const active = this.currentDocumentActiveElement();
+    const controlId = active && typeof active.getAttribute === 'function'
+      ? active.getAttribute('data-intake-control')
+      : null;
+    this.intakeFocus = controlId ? {
+      routeKey: this.renderedRouteKey,
+      source: active,
+      controlId,
+      workspaceId: intake.workspaceId,
+      intakeId: intake.intakeId,
+    } : null;
+    return this.intakeFocus;
+  }
+
+  restoreIntakeProgress(saved, previousRouteKey, routeKey) {
+    if (!saved || saved.routeKey !== routeKey || previousRouteKey !== routeKey || !this.mainEl) return;
+    const intake = this.plugin.intake || emptyIntakeState();
+    if (intake.workspaceId !== saved.workspaceId || intake.intakeId !== saved.intakeId) return;
+    const ownerDocument = this.contentEl && this.contentEl.ownerDocument;
+    const active = this.currentDocumentActiveElement();
+    const body = ownerDocument && ownerDocument.body;
+    const documentElement = ownerDocument && ownerDocument.documentElement;
+    if (active && active !== saved.source && active !== body && active !== documentElement) return;
+    let target = null;
+    visitElements(this.mainEl, (element) => {
+      if (!target && element && typeof element.getAttribute === 'function'
+          && element.getAttribute('data-intake-control') === saved.controlId) target = element;
+    });
+    if (!target || typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch (error) {
+      target.focus();
+    }
   }
 
   currentDocumentActiveElement() {
@@ -3518,6 +4114,7 @@ class RlaWorkbenchView extends ItemView {
     if (this.closed || !this.contentEl) return;
     this.captureReviewProgress();
     this.capturePaperProgress();
+    const savedIntakeFocus = this.captureIntakeProgress();
     const previousRouteKey = this.renderedRouteKey;
     const savedReviewFocus = this.captureReviewFocus();
     this.cleanupMenu();
@@ -3565,12 +4162,14 @@ class RlaWorkbenchView extends ItemView {
     else if (route.name === 'paper') this.renderPaper(main, route, paperProgress);
     else if (route.name === 'tasks') this.renderTasks(main, snapshotConflictProgress);
     else if (route.name === 'task') this.renderTask(main, route, reviewProgress);
+    else if (route.name === 'intake') this.renderIntake(main);
     else this.renderDashboard(main, snapshotConflictProgress);
 
     main.scrollTop = scrollTop;
     this.renderedRouteKey = routeKey;
     this.setupIntentObservers(main);
     this.restoreReviewFocus(savedReviewFocus, previousRouteKey, routeKey);
+    this.restoreIntakeProgress(savedIntakeFocus, previousRouteKey, routeKey);
   }
 
   renderNotice(parent) {
@@ -3637,6 +4236,7 @@ class RlaWorkbenchView extends ItemView {
     const routeName = this.currentRoute().name;
     const literatureActive = routeName === 'dashboard' || routeName === 'category' || routeName === 'paper';
     const tasksActive = routeName === 'tasks' || routeName === 'task';
+    const intakeActive = routeName === 'intake';
     createButton(nav, '文献', () => {
       this.routes = [{ name: 'dashboard' }];
       this.notice = null;
@@ -3656,6 +4256,16 @@ class RlaWorkbenchView extends ItemView {
       disabled: plugin.busy > 0,
       title: plugin.busy > 0 ? '正在处理上一个请求。' : '',
       icon: 'Task',
+    });
+    createButton(nav, '导入', () => {
+      this.routes = [{ name: 'intake' }];
+      this.notice = null;
+      this.render();
+    }, {
+      cls: `rla-wb-nav-button${intakeActive ? ' is-active' : ''}`,
+      disabled: plugin.busy > 0,
+      title: plugin.busy > 0 ? '正在处理上一个请求。' : '查看已绑定 P2 导入库，生成并审阅书目候选。',
+      icon: 'Paperclip6',
     });
     const menuButton = createButton(nav, '菜单', null, {
       cls: 'rla-wb-nav-button rla-wb-menu-toggle',
@@ -5185,6 +5795,639 @@ class RlaWorkbenchView extends ItemView {
     });
   }
 
+  renderIntake(parent) {
+    const headingRow = parent.createDiv({ cls: 'rla-wb-page-heading rla-wb-intake-heading' });
+    headingRow.createEl('h2', { text: '导入' });
+    createButton(headingRow, '刷新导入状态', () => this.runAction(async () => (
+      this.plugin.refreshIntake()
+    )), {
+      cls: 'rla-wb-secondary',
+      disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+      title: this.plugin.state !== 'online' ? '连接在线后才能读取 P2 状态。' : '只读重载导入库身份、Inbox 列表、计划和回执。',
+      icon: 'Refresh3',
+      attr: { 'data-intake-control': 'refresh' },
+    });
+
+    const intake = this.plugin.intake || emptyIntakeState();
+    if (intake.availability !== 'bound') {
+      const section = createSection(parent, 'P2 导入库');
+      if (intake.availability === 'unbound') {
+        renderEmpty(section.body, '当前服务未绑定 P2 导入库。此页面保持只读；旧版 P1 服务仍可正常使用。');
+      } else if (intake.availability === 'error' || intake.availability === 'invalid') {
+        const warning = section.body.createDiv({ cls: 'rla-wb-banner is-warning' });
+        warning.createDiv({ cls: 'rla-wb-banner-detail', text: intake.error || '导入库身份尚未核验，所有导入操作均已隐藏。' });
+      } else {
+        renderEmpty(section.body, '连接后将只读查询是否绑定了 P2 合成导入库。');
+      }
+      const note = section.body.createDiv({ cls: 'rla-wb-note' });
+      note.setText('绑定状态只通过 GET /v1/intake 判断；不会自动初始化或切换导入库。');
+      return;
+    }
+
+    const summary = createSection(parent, '目标导入库');
+    const status = summary.body.createDiv({ cls: 'rla-wb-intake-status', attr: { role: 'status', 'aria-live': 'polite' } });
+    createKvRow(status, '工作区 ID', intake.workspaceId || '未提供', { code: true });
+    createKvRow(status, '导入库 ID', intake.intakeId || '未提供', { code: true });
+    createKvRow(status, '暂停', intake.paused ? '是' : '否');
+    createKvRow(status, '恢复状态', intake.restoreState || '未提供');
+    createKvRow(status, '已有分类', intake.categories.length ? intake.categories.join('、') : '无');
+    if (intake.refreshedAt) createKvRow(status, '只读刷新时间', formatTimestamp(intake.refreshedAt));
+    if (intakeWriteBlocked(intake)) {
+      const warning = summary.body.createDiv({ cls: 'rla-wb-banner is-warning' });
+      warning.createDiv({
+        cls: 'rla-wb-banner-detail',
+        text: '导入库暂停或处于恢复状态。候选、冻结、批准、执行和对账写入均已禁用。',
+      });
+    }
+    if (intake.error) {
+      const error = summary.body.createDiv({ cls: 'rla-wb-banner is-warning' });
+      error.createDiv({ cls: 'rla-wb-banner-detail', text: `最近一次只读导入刷新失败：${intake.error}` });
+    }
+
+    this.renderIntakeForm(parent, intake);
+    this.renderIntakePending(parent);
+    if (intake.candidate) this.renderIntakeCandidate(parent, intake, intake.candidate);
+    this.renderIntakePlans(parent, intake);
+  }
+
+  renderIntakeForm(parent, intake) {
+    const section = createSection(parent, '生成候选');
+    const body = section.body;
+    const draft = this.intakeDraft;
+    if (draft.cslName && !intake.inputs.cslNames.includes(draft.cslName)) {
+      draft.cslName = '';
+      draft.index = '';
+    }
+    const online = this.plugin.state === 'online';
+    const paused = intakeWriteBlocked(intake);
+    const locked = this.plugin.busy > 0 || !online || paused;
+    let indexInput = null;
+    let refreshFormState = () => {};
+    const options = (values, placeholder) => [
+      { value: '', label: placeholder },
+      ...values.map((value) => ({ value, label: value })),
+    ];
+    const makeSelect = (id, labelText, values, value, onChange, disabled = false) => {
+      const label = body.createEl('label', { cls: 'rla-wb-field-label', text: labelText });
+      const select = body.createEl('select', { cls: 'rla-wb-input rla-wb-intake-select' });
+      select.id = id;
+      select.setAttribute('aria-label', labelText);
+      select.setAttribute('data-intake-control', id);
+      label.setAttribute('for', id);
+      for (const optionValue of values) {
+        const option = select.createEl('option', { text: optionValue.label });
+        option.value = optionValue.value;
+      }
+      select.value = value;
+      select.disabled = disabled;
+      const update = () => {
+        onChange(select.value);
+        refreshFormState();
+      };
+      select.addEventListener('change', update);
+      select.addEventListener('input', update);
+      return select;
+    };
+    const makeTextInput = (id, labelText, value, onInput, optionsValue = {}) => {
+      const label = body.createEl('label', { cls: 'rla-wb-field-label', text: labelText });
+      const input = body.createEl('input', { cls: `rla-wb-input${optionsValue.code ? ' rla-wb-code' : ''}` });
+      input.id = id;
+      input.type = optionsValue.type || 'text';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.value = value;
+      if (optionsValue.placeholder) input.placeholder = optionsValue.placeholder;
+      if (optionsValue.min != null) input.min = String(optionsValue.min);
+      input.disabled = locked;
+      input.setAttribute('aria-label', labelText);
+      input.setAttribute('data-intake-control', id);
+      label.setAttribute('for', id);
+      const update = () => {
+        onInput(input.value);
+        refreshFormState();
+      };
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
+      return input;
+    };
+
+    const pdfSelect = makeSelect(
+      'rla-wb-intake-pdf',
+      'Inbox PDF（二选一）',
+      options(intake.inputs.pdfNames, intake.inputs.pdfNames.length ? '选择 PDF' : 'Inbox 没有 PDF'),
+      draft.pdfName,
+      (value) => { draft.pdfName = value; },
+      locked || intake.inputs.pdfNames.length === 0,
+    );
+    const doiInput = makeTextInput('rla-wb-intake-doi', 'DOI（二选一）', draft.doi, (value) => { draft.doi = value; }, {
+      placeholder: '10.… 或 doi.org URL',
+    });
+    const cslSelect = makeSelect(
+      'rla-wb-intake-csl',
+      '可选 CSL JSON',
+      options(intake.inputs.cslNames, intake.inputs.cslNames.length ? '不使用 CSL' : 'Inbox 没有 CSL JSON'),
+      draft.cslName,
+      (value) => {
+        draft.cslName = value;
+        if (!value) {
+          draft.index = '';
+          if (indexInput) indexInput.value = '';
+        }
+        if (indexInput) indexInput.disabled = locked || !value;
+      },
+      locked || intake.inputs.cslNames.length === 0,
+    );
+    indexInput = makeTextInput('rla-wb-intake-index', 'CSL 零基索引（选择 CSL 时必填）', draft.index, (value) => { draft.index = value; }, {
+      type: 'number',
+      min: 0,
+    });
+    indexInput.disabled = locked || !draft.cslName;
+    makeSelect('rla-wb-intake-version', '版别', [
+      { value: 'unknown', label: '未知' },
+      { value: 'preprint', label: '预印本' },
+      { value: 'accepted_manuscript', label: '作者接收稿' },
+      { value: 'published', label: '已发表' },
+    ], draft.version, (value) => { draft.version = value; }, locked);
+    makeTextInput('rla-wb-intake-edition', '版次（可选）', draft.edition, (value) => { draft.edition = value; });
+
+    const hintsLabel = body.createEl('label', { cls: 'rla-wb-field-label', text: '分类线索（每行一个，可选）' });
+    const hints = body.createEl('textarea', { cls: 'rla-wb-input rla-wb-intake-textarea' });
+    hints.id = 'rla-wb-intake-category-hints';
+    hints.value = draft.categoryHints;
+    hints.disabled = locked;
+    hints.setAttribute('aria-label', '分类线索（每行一个，可选）');
+    hints.setAttribute('data-intake-control', hints.id);
+    hintsLabel.setAttribute('for', hints.id);
+    hints.addEventListener('input', () => { draft.categoryHints = hints.value; });
+
+    if (intake.inputs.truncated) {
+      body.createDiv({ cls: 'rla-wb-note', text: 'Inbox 文件列表已截断；请从当前列出的直属文件中选择。' });
+    }
+    if (intake.inputs.pdfNames.length === 0 && intake.inputs.cslNames.length === 0) {
+      body.createDiv({ cls: 'rla-wb-note', text: '当前 Inbox 列表为空；仍可使用 DOI 输入生成候选。' });
+    }
+
+    const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+    let scanReasonEl = null;
+    const scanButton = createButton(actions, '生成候选', () => this.runAction(async () => {
+      const categoryHints = draft.categoryHints.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+      await this.plugin.scanIntake({ ...draft, categoryHints });
+      return '候选已生成；请核对字段、来源指纹、分类与重复线索。';
+    }), {
+      cls: 'rla-wb-primary',
+      disabled: true,
+      title: '请选择一个 Inbox PDF 或填写 DOI。',
+      attr: { 'data-intake-control': 'scan' },
+    });
+    scanReasonEl = body.createDiv({ cls: 'rla-wb-control-reason' });
+    refreshFormState = () => {
+      const selectedFile = pdfSelect.value && intake.inputs.pdfNames.includes(pdfSelect.value);
+      const doiEntered = typeof doiInput.value === 'string' && doiInput.value.trim().length > 0;
+      const exactlyOneSource = !!selectedFile !== doiEntered;
+      const cslValue = cslSelect.value || '';
+      const indexValue = Number(indexInput.value);
+      const indexValid = !cslValue || (intake.inputs.cslNames.includes(cslValue)
+        && indexInput.value !== '' && Number.isInteger(indexValue) && indexValue >= 0);
+      const reason = locked
+        ? (paused ? '导入库暂停或正在恢复。' : this.plugin.busy > 0 ? '已有请求正在处理。' : '连接在线后才能扫描。')
+        : !exactlyOneSource
+          ? '请选择一个当前 Inbox PDF，或只填写 DOI。'
+          : !indexValid
+            ? 'CSL 文件和非负零基索引必须成对提供。'
+            : '';
+      scanButton.disabled = !!reason;
+      scanButton.title = reason || '只使用当前 Inbox 直属文件或显式 DOI；不读取网络元数据。';
+      scanButton.setAttribute('aria-label', reason || '生成候选');
+      scanReasonEl.setText(reason);
+    };
+    refreshFormState();
+  }
+
+  renderIntakeCandidate(parent, intake, candidate) {
+    const section = createSection(parent, '候选证据');
+    const body = section.body;
+    const header = body.createDiv({ cls: 'rla-wb-intake-candidate-head' });
+    createBadge(header, candidate.status, candidate.status === 'ready' ? 'success' : 'warning');
+    createKvRow(header, '候选 ID', candidate.candidateId, { code: true });
+    body.createDiv({ cls: 'rla-wb-muted', text: candidate.canFreeze ? '服务端冻结门禁：允许' : '服务端冻结门禁：不允许' });
+
+    const fields = body.createDiv({ cls: 'rla-wb-intake-evidence' });
+    fields.createEl('h3', { text: '建议书目字段' });
+    const fieldText = fields.createEl('pre', { cls: 'rla-wb-pre rla-wb-intake-json' });
+    fieldText.setText(formatJson(candidate.fields));
+
+    if (candidate.sources.length) {
+      const sourceSection = body.createDiv({ cls: 'rla-wb-intake-evidence' });
+      sourceSection.createEl('h3', { text: '来源指纹' });
+      for (const source of candidate.sources) {
+        const row = sourceSection.createDiv({ cls: 'rla-wb-intake-source' });
+        createKvRow(row, '类型', source.kind);
+        createKvRow(row, '文件名', source.name);
+        createKvRow(row, '大小', formatByteCount(source.bytes));
+        createKvRow(row, '状态', source.status);
+        createHashKvRow(row, 'SHA-256', source.sha256, (value) => this.copyText(value));
+      }
+    }
+
+    if (candidate.fieldDifferences.length) renderJsonDetails(body, '字段清洗差异（原值与建议值）', candidate.fieldDifferences);
+    if (candidate.duplicateCandidates.length) {
+      renderJsonDetails(body, `重复与版本线索（${candidate.duplicateCandidates.length}）`, candidate.duplicateCandidates);
+      body.createDiv({
+        cls: 'rla-wb-note',
+        text: '重复与版本候选是人工复核证据；是否可冻结以服务端 can_freeze 和 blocking_reasons 为准。',
+      });
+    }
+    if (candidate.categoryCandidates.length) renderJsonDetails(body, '分类候选', candidate.categoryCandidates);
+    if (candidate.reviewReasons.length) renderJsonDetails(body, '待人工复核', candidate.reviewReasons);
+    if (candidate.blockingReasons.length) {
+      const blocked = body.createDiv({ cls: 'rla-wb-banner is-error' });
+      blocked.createDiv({ cls: 'rla-wb-banner-detail', text: '存在阻断原因，当前候选不能冻结。' });
+      renderJsonDetails(blocked, '阻断原因', candidate.blockingReasons);
+    }
+
+    const hasDuplicateStatus = ['duplicate', 'duplicate_conflict'].includes(candidate.status);
+    const canCreate = candidate.canFreeze === true
+      && candidate.blockingReasons.length === 0
+      && !hasDuplicateStatus
+      && intake.categories.length > 0
+      && !intake.paused
+      && !intakeWriteBlocked(intake)
+      && this.plugin.state === 'online'
+      && this.plugin.busy === 0;
+    if (candidate.canFreeze && !hasDuplicateStatus && candidate.blockingReasons.length === 0) {
+      const categoryLabel = body.createEl('label', { cls: 'rla-wb-field-label', text: '新记录分类' });
+      const category = body.createEl('select', { cls: 'rla-wb-input rla-wb-intake-select' });
+      category.id = 'rla-wb-intake-create-category';
+      category.setAttribute('aria-label', '新记录分类');
+      category.setAttribute('data-intake-control', category.id);
+      category.disabled = this.plugin.busy > 0 || intakeWriteBlocked(intake);
+      categoryLabel.setAttribute('for', category.id);
+      const none = category.createEl('option', { text: '无指定分类' });
+      none.value = '';
+      for (const name of intake.categories) {
+        const option = category.createEl('option', { text: name });
+        option.value = name;
+      }
+      category.value = this.intakeDraft.category;
+      category.addEventListener('change', () => { this.intakeDraft.category = category.value; });
+      const reason = !intake.categories.length
+        ? '目标库没有可选的既有分类。'
+        : intakeWriteBlocked(intake)
+          ? '导入库暂停或正在恢复。'
+          : this.plugin.busy > 0
+            ? '已有请求正在处理。'
+            : this.plugin.state !== 'online'
+              ? '连接在线后才能冻结计划。'
+              : '';
+      if (reason) body.createDiv({ cls: 'rla-wb-control-reason', text: reason });
+      const actions = body.createDiv({ cls: 'rla-wb-button-row' });
+      createButton(actions, '冻结新建计划', () => this.runAction(async () => {
+        await this.plugin.createIntakePlan(candidate.candidateId, this.intakeDraft.category || null);
+        return '冻结计划已创建；请打开计划并核对目标库、全部书目值、变更和摘要。';
+      }), {
+        cls: 'rla-wb-primary',
+        disabled: !canCreate,
+        title: reason || '只冻结一份新建计划；不会批准或执行。',
+        attr: { 'data-intake-control': 'create-plan' },
+      });
+    } else {
+      const reason = hasDuplicateStatus
+        ? '服务将候选标记为重复冲突，不能创建计划。'
+        : candidate.blockingReasons.length
+          ? '阻断原因未清除，不能创建计划。'
+          : '服务端 can_freeze 未允许冻结计划。';
+      body.createDiv({ cls: 'rla-wb-control-reason', text: reason });
+    }
+  }
+
+  renderIntakePending(parent) {
+    const pending = this.plugin.intakePendingForCurrent();
+    if (!pending.length) return;
+    const section = createSection(parent, `待核对导入请求（${pending.length}）`);
+    section.body.setAttribute('role', 'status');
+    section.body.setAttribute('aria-live', 'polite');
+    for (const record of pending) {
+      const card = section.body.createDiv({ cls: 'rla-wb-intake-pending' });
+      card.createEl('h3', { text: record.label });
+      const requestStatus = record.requestStatus === 'unknown'
+        ? 'unknown（服务尚未记录）'
+        : record.requestStatus === 'in_progress'
+          ? 'in_progress（服务仍在处理）'
+          : record.requestStatus === 'recorded'
+            ? 'recorded（已取回回执）'
+            : '待查询';
+      createKvRow(card, '请求状态', requestStatus);
+      createKvRow(card, '原幂等键', record.key, { code: true });
+      if (record.planId) createKvRow(card, '计划 ID', record.planId, { code: true });
+      if (record.planStatus) createKvRow(card, '服务端计划状态', record.planStatus);
+      if (record.recoveryAction) createKvRow(card, '服务端恢复建议', record.recoveryAction);
+      if (record.requestStatus === 'in_progress' && record.recoveryAction === 'inspect_plan') {
+        card.createDiv({
+          cls: 'rla-wb-note',
+          text: '计划状态仅作旁证；只有原键 GET 返回 recorded 才能结案，检查计划不会证明原请求成功。',
+        });
+      }
+      if (record.requestStatus === 'in_progress' && record.recoveryAction === 'verify_effect') {
+        card.createDiv({
+          cls: 'rla-wb-note',
+          text: '服务已发现提交证据，仍需只读核验；请继续查询同一原键。此状态不允许重放，也不允许启动新的对账写入。',
+        });
+      }
+      if (record.lastError) card.createDiv({ cls: 'rla-wb-warning-text', text: record.lastError });
+      const actions = card.createDiv({ cls: 'rla-wb-button-row' });
+      createButton(actions, '查询原键', () => this.runAction(async () => (
+        this.plugin.queryIntakeReceipt(record.signature)
+      )), {
+        cls: 'rla-wb-secondary',
+        disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+        title: '只 GET /requests/{key}，不会重发 POST。',
+        attr: { 'data-intake-control': `query:${record.signature}` },
+      });
+      const canReplay = record.requestStatus === 'unknown'
+        || (record.requestStatus === 'in_progress' && record.recoveryAction === 'retry_same_request');
+      if (canReplay) {
+        const retrying = record.requestStatus === 'in_progress';
+        createButton(actions, retrying ? '按服务指示重试原请求' : '使用原键重放', () => this.openIntakeReplay(record), {
+          cls: 'rla-wb-danger',
+          disabled: this.plugin.busy > 0 || this.plugin.state !== 'online'
+            || intakeWriteBlocked(this.plugin.intake),
+          title: retrying
+            ? '服务端 GET 明确允许 retry_same_request；确认后才会以原键和原请求体重试。'
+            : '只在再次核对后，以完全相同的请求体和原键显式重放。',
+          attr: { 'data-intake-control': `replay:${record.signature}` },
+        });
+      }
+      if (record.requestStatus === 'in_progress'
+          && ['inspect_plan', 'reconcile_plan'].includes(record.recoveryAction)
+          && record.planId) {
+        const inspectOnly = record.recoveryAction === 'inspect_plan';
+        createButton(actions, inspectOnly ? '检查最终计划' : '读取关联计划', () => this.runAction(async () => {
+          await this.plugin.readIntakePlan(record.planId);
+          return inspectOnly
+            ? '已读取最终计划；原请求仍未由原键回执确认。'
+            : '已读取关联计划；请在计划卡核对摘要后单独确认对账。';
+        }), {
+          cls: 'rla-wb-secondary',
+          disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+          title: inspectOnly
+            ? '只 GET 最终计划；不会将其他客户端的执行标记为原键回执。'
+            : '只 GET 关联计划；对账仍需在完整计划卡中单独确认。',
+          attr: { 'data-intake-control': `inspect-plan:${record.signature}` },
+        });
+      }
+    }
+  }
+
+  intakePlanSummary(plan) {
+    const intake = this.plugin.intake;
+    const projection = formatIntakePlanProjection(plan, intake);
+    const review = intakePlanReviewStatus(plan, intake);
+    if (!review.complete) {
+      return {
+        ...projection,
+        complete: false,
+        error: review.error,
+      };
+    }
+    return projection;
+  }
+
+  renderIntakePlans(parent, intake) {
+    const section = createSection(parent, `近期冻结计划（${intake.plans.length}）`);
+    if (intake.plansTruncated) {
+      section.body.createDiv({ cls: 'rla-wb-note', text: '服务端计划列表已截断；已显示返回的近期项目。' });
+    }
+    if (!intake.plans.length) {
+      renderEmpty(section.body, '尚无计划；候选扫描不会批准或执行任何计划。');
+      return;
+    }
+    for (const listed of intake.plans) {
+      const plan = intake.planDetails instanceof Map
+        ? intake.planDetails.get(listed.planId) || listed
+        : listed;
+      const details = section.body.createEl('details', { cls: 'rla-wb-details rla-wb-intake-plan' });
+      details.setAttribute('data-intake-plan-id', plan.planId);
+      details.open = this.openIntakePlanIds.has(plan.planId);
+      details.addEventListener('toggle', () => {
+        if (details.open) this.openIntakePlanIds.add(plan.planId);
+        else this.openIntakePlanIds.delete(plan.planId);
+      });
+      const summary = details.createEl('summary');
+      summary.setText(`计划 ${shortId(plan.planId)} · ${plan.status}`);
+      const card = details.createDiv({ cls: 'rla-wb-intake-plan-body' });
+      createKvRow(card, '目标工作区', intake.workspaceId, { code: true });
+      createKvRow(card, '目标导入库', intake.intakeId, { code: true });
+      createKvRow(card, '计划 ID', plan.planId, { code: true });
+      createHashKvRow(card, '完整计划 SHA-256', plan.planSha256, (value) => this.copyText(value));
+      createKvRow(card, '操作', plan.operation);
+      createKvRow(card, '记录 ID', plan.recordId, { code: true });
+      createKvRow(card, '修订', `${plan.revisionBefore == null ? '未提供' : plan.revisionBefore} → ${plan.revisionAfter == null ? '未提供' : plan.revisionAfter}`);
+      createKvRow(card, '计划状态', plan.status);
+      if (plan.target) createKvRow(card, '目标相对路径', plan.target, { code: true });
+      if (plan.backup) createKvRow(card, '备份相对路径', plan.backup, { code: true });
+      if (plan.approval) {
+        createHashKvRow(card, '批准绑定 SHA-256', plan.approval.planSha256, (value) => this.copyText(value));
+        if (plan.approval.approvedAt) createKvRow(card, '批准时间', plan.approval.approvedAt);
+      } else {
+        createKvRow(card, '批准状态', '未批准');
+      }
+      if (plan.execution) renderPlanJsonDetails(card, plan.execution, { summaryText: '执行回执' });
+
+      const fullSummary = this.intakePlanSummary(plan);
+      const complete = fullSummary.complete && intakePlanActionable(plan, intake);
+      if (complete) {
+        const fields = card.createDiv({ cls: 'rla-wb-intake-evidence' });
+        fields.createEl('h3', { text: '冻结后的完整书目值' });
+        const pre = fields.createEl('pre', { cls: 'rla-wb-pre rla-wb-intake-json' });
+        pre.setText(formatPlanJson(plan.fieldsAfter).text);
+        renderPlanJsonDetails(card, plan.changes, { summaryText: '完整计划变更' });
+        const readActions = card.createDiv({ cls: 'rla-wb-button-row' });
+        createButton(readActions, '刷新计划详情', () => this.runAction(async () => {
+          await this.plugin.readIntakePlan(plan.planId);
+          return '已读取服务端最新计划详情、批准和执行回执。';
+        }), {
+          cls: 'rla-wb-secondary',
+          disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+          title: '只 GET 当前导入库中的最新计划详情与回执。',
+          attr: { 'data-intake-control': `read-plan:${plan.planId}` },
+        });
+      } else {
+        const hasFrozenContent = isPlainObject(plan.fieldsAfter) && Array.isArray(plan.changes);
+        card.createDiv({
+          cls: 'rla-wb-note',
+          text: hasFrozenContent
+            ? `${fullSummary.error || fullSummary.text} 批准、执行和对账已禁用。`
+            : '此列表项是安全摘要；读取计划详情后才会显示完整字段值并允许批准或执行。',
+        });
+        const readActions = card.createDiv({ cls: 'rla-wb-button-row' });
+        createButton(readActions, '读取完整计划', () => this.runAction(async () => {
+          await this.plugin.readIntakePlan(plan.planId);
+          return '已读取计划详情；请核对完整书目字段和变更。';
+        }), {
+          cls: 'rla-wb-secondary',
+          disabled: this.plugin.busy > 0 || this.plugin.state !== 'online',
+          title: '只 GET 当前导入库中的计划详情。',
+          attr: { 'data-intake-control': `read-plan:${plan.planId}` },
+        });
+      }
+      if (!fullSummary.complete) {
+        card.createDiv({ cls: 'rla-wb-warning-text', text: fullSummary.error || fullSummary.text });
+      }
+
+      const duplicate = plan.duplicate || ['duplicate', 'duplicate_conflict'].includes(plan.status);
+      const pendingRecords = this.plugin.intakePendingForCurrent()
+        .filter((record) => record.planId === plan.planId);
+      const pending = pendingRecords.length > 0;
+      const pendingReconcileAuthorized = pendingRecords.length === 1
+        && intakePendingReconcileMatches(
+          pendingRecords[0],
+          plan,
+          intake.workspaceId,
+          intake.intakeId,
+          this.plugin.intakePath(intake.intakeId, 'plans', plan.planId, 'apply'),
+        );
+      const writable = this.plugin.state === 'online' && this.plugin.busy === 0
+        && !intakeWriteBlocked(intake) && !duplicate && !pending && complete;
+      const terminal = ['applied', 'complete', 'unchanged', 'succeeded'].includes(plan.status)
+        || !!(plan.execution && ['applied', 'complete', 'unchanged', 'succeeded'].includes(plan.execution.status));
+      const approvalMatches = !!(plan.approval && shaEqual(plan.approval.planSha256, plan.planSha256));
+      const controls = card.createDiv({ cls: 'rla-wb-button-row rla-wb-intake-plan-actions' });
+      if (duplicate) {
+        card.createDiv({ cls: 'rla-wb-control-reason', text: '服务端将此计划标记为重复冲突；没有批准或执行入口。' });
+      } else {
+        if (!plan.approval && ['planned', 'unchanged'].includes(plan.status)) {
+          createButton(controls, '批准计划', () => this.openIntakeApprove(plan), {
+            cls: 'rla-wb-primary',
+            disabled: !writable,
+            title: !complete ? '先读取完整计划。' : pending ? '原请求回执待核对。' : '只记录对完整计划摘要的批准，不会执行。',
+            attr: { 'data-intake-control': `approve:${plan.planId}` },
+          });
+        }
+        if (approvalMatches && !plan.execution && ['planned', 'unchanged', 'approved'].includes(plan.status)) {
+          createButton(controls, '执行已批准计划', () => this.openIntakeApply(plan), {
+            disabled: !writable,
+            title: !complete ? '先读取完整计划。' : pending ? '原请求回执待核对。' : '单独确认后执行当前批准的计划。',
+            attr: { 'data-intake-control': `apply:${plan.planId}` },
+          });
+        }
+        const reconcileStates = ['applying', 'partial', 'aborted', 'needs_review'];
+        const needsReconcile = approvalMatches && !terminal
+          && (reconcileStates.includes(plan.status)
+            || !!(plan.execution && reconcileStates.includes(plan.execution.status)));
+        if (needsReconcile) {
+          const reconcileWritable = this.plugin.state === 'online' && this.plugin.busy === 0
+            && !intakeWriteBlocked(intake) && !duplicate && complete
+            && (!pending || pendingReconcileAuthorized);
+          createButton(controls, '对账执行状态', () => this.openIntakeReconcile(plan), {
+            cls: 'rla-wb-secondary',
+            disabled: !reconcileWritable,
+            title: pending && !pendingReconcileAuthorized
+              ? '当前待核对请求尚未授权计划对账；请先查询原键。'
+              : '独立确认一次可能补记修订的 P2 对账操作；原请求键仍需单独查询。',
+            attr: { 'data-intake-control': `reconcile:${plan.planId}` },
+          });
+        }
+      }
+      if (pending) card.createDiv({ cls: 'rla-wb-control-reason', text: '此计划存在待核对请求；先查询原键，不能批准、执行或对账。' });
+    }
+  }
+
+  openIntakeReplay(record) {
+    const retrying = !!record && record.requestStatus === 'in_progress'
+      && record.recoveryAction === 'retry_same_request';
+    if (!record || (record.requestStatus !== 'unknown' && !retrying)
+        || !this.plugin.session || this.plugin.session.workspaceId !== record.workspaceId
+        || this.plugin.session.intakeId !== record.intakeId) {
+      this.notice = { kind: 'warning', text: '只能在原双库身份下，对 GET unknown 或明确允许 retry_same_request 的请求显式重放。' };
+      this.render();
+      return;
+    }
+    this.openConfirm({
+      title: '显式重放导入请求',
+      message: retrying
+        ? 'GET /requests/{key} 返回 in_progress，且服务端明确给出 retry_same_request。确认后将使用完全相同的 POST 路径、请求体和原幂等键；不会生成新键。'
+        : '回执查询返回 unknown。确认后将使用完全相同的 POST 路径、请求体和原幂等键；不会生成新键。',
+      confirmText: retrying ? '重试原请求' : '重放原请求',
+      confirmTone: 'danger',
+      details: `操作：${record.label}\n目标导入库：${record.intakeId}\n计划：${record.planId || '未提供'}\n原幂等键：${record.key}\nPOST ${record.path}\n\n请求体：\n${formatJson(record.body)}`,
+      onConfirm: async () => {
+        await this.plugin.replayIntakeReceipt(record.signature);
+        this.notice = { kind: 'success', text: '已用原键显式重放；请查看服务记录的回执和计划状态。' };
+        this.render();
+      },
+    });
+  }
+
+  openIntakeApprove(plan) {
+    const summary = this.intakePlanSummary(plan);
+    if (!summary.complete || !isPlainObject(plan.fieldsAfter)) {
+      this.notice = { kind: 'error', text: '完整计划摘要不可用，不能批准。' };
+      this.render();
+      return;
+    }
+    this.openConfirm({
+      title: '批准导入冻结计划',
+      message: '批准只记录对以下目标、修订、书目值和完整计划摘要的用户确认；不会执行写入。',
+      confirmText: '批准此计划',
+      details: summary.text,
+      onConfirm: async () => {
+        await this.plugin.approveIntakePlan(plan.planId, plan.planSha256);
+        this.notice = { kind: 'success', text: '已记录批准。执行仍需针对同一摘要单独确认。' };
+        this.render();
+      },
+    });
+  }
+
+  openIntakeApply(plan) {
+    const summary = this.intakePlanSummary(plan);
+    if (!summary.complete || !isPlainObject(plan.fieldsAfter)
+        || !plan.approval || !shaEqual(plan.approval.planSha256, plan.planSha256)) {
+      this.notice = { kind: 'error', text: '完整计划或匹配批准不可用，不能执行。' };
+      this.render();
+      return;
+    }
+    this.openConfirm({
+      title: '执行已批准导入计划',
+      message: '将向上方明确显示的 P2 合成库新建书目。PDF 仅作为来源证据；不会关联附件。',
+      confirmText: '执行此计划',
+      confirmTone: 'danger',
+      details: summary.text,
+      onConfirm: async () => {
+        await this.plugin.applyIntakePlan(plan.planId, plan.planSha256);
+        this.notice = { kind: 'success', text: '已提交执行；请核对服务回执、记录标识和目标修订。' };
+        this.render();
+      },
+    });
+  }
+
+  openIntakeReconcile(plan) {
+    const summary = this.intakePlanSummary(plan);
+    if (!summary.complete) {
+      this.notice = { kind: 'error', text: '完整计划摘要不可用，不能对账。' };
+      this.render();
+      return;
+    }
+    this.openConfirm({
+      title: '对账导入执行状态',
+      message: '这是独立 P2 对账操作，可能补记已核实的修订。先确认目标身份和完整计划摘要。',
+      confirmText: '确认对账',
+      confirmTone: 'danger',
+      details: summary.text,
+      onConfirm: async () => {
+        await this.plugin.reconcileIntakePlan(plan.planId, plan.planSha256);
+        const originalApply = this.plugin.intakePendingForCurrent().find((record) =>
+          record.action === 'apply' && record.planId === plan.planId);
+        this.notice = originalApply
+          ? {
+            kind: 'warning',
+            text: `独立对账已返回，但原 apply 键尚未得到匹配的 recorded 回执（${originalApply.recoveryAction || originalApply.requestStatus}）；原键仍待核对，未重发。`,
+          }
+          : { kind: 'success', text: '对账已完成；计划详情和原键回执已刷新。' };
+        this.render();
+      },
+    });
+  }
+
   renderCategory(parent, route) {
     const backRow = parent.createDiv({ cls: 'rla-wb-back-row' });
     createButton(backRow, '← 返回总览', () => this.backRoute(), { cls: 'rla-wb-secondary' });
@@ -6398,6 +7641,44 @@ class RlaWorkbenchView extends ItemView {
 /* Plugin                                                              */
 /* ------------------------------------------------------------------ */
 
+function emptyIntakeState() {
+  return {
+    availability: 'unknown',
+    workspaceId: null,
+    intakeId: null,
+    categories: [],
+    paused: null,
+    restoreState: null,
+    inputs: { pdfNames: [], cslNames: [], truncated: false },
+    plans: [],
+    plansTruncated: false,
+    planDetails: new Map(),
+    candidate: null,
+    error: null,
+    refreshedAt: null,
+  };
+}
+
+function intakeWriteBlocked(intake) {
+  return !intake || intake.paused !== false
+    || !['none', 'complete'].includes(intake.restoreState);
+}
+
+function intakePendingReconcileMatches(record, plan, workspaceId, intakeId, applyPath) {
+  return !!record
+    && record.action === 'apply'
+    && record.workspaceId === workspaceId
+    && record.intakeId === intakeId
+    && record.path === applyPath
+    && record.planId === plan.planId
+    && isPlainObject(record.body)
+    && record.body.workspace_id === workspaceId
+    && shaEqual(record.body.plan_sha256, plan.planSha256)
+    && record.requestStatus === 'in_progress'
+    && record.recoveryAction === 'reconcile_plan'
+    && ['applying', 'partial'].includes(record.planStatus);
+}
+
 class RlaWorkbenchPlugin extends Plugin {
   constructor(app, manifest) {
     super(app, manifest);
@@ -6421,6 +7702,8 @@ class RlaWorkbenchPlugin extends Plugin {
     // can reconcile without guessing and without resending automatically.
     this.pending = new Map();
     this.pendingWorkspaceId = null;
+    this.intake = emptyIntakeState();
+    this.intakePending = new Map();
   }
 
   async onload() {
@@ -6517,6 +7800,614 @@ class RlaWorkbenchPlugin extends Plugin {
       this.noteRequestError(error);
       throw error;
     }
+  }
+
+  currentIntakeSession(session, intakeId = null) {
+    return !!(session && this.session === session
+      && session.workspaceId
+      && (!intakeId || session.intakeId === intakeId));
+  }
+
+  async intakeGetJson(path, session = this.requireSession()) {
+    if (!session || typeof session.token !== 'string' || !session.token) {
+      fail('not_connected', '尚未连接导入服务。');
+    }
+    assertApiPath(path);
+    const response = await httpRequest({
+      port: session.port,
+      token: session.token,
+      method: 'GET',
+      path,
+    });
+    return response.body;
+  }
+
+  requireIntake() {
+    const session = this.requireOnlineSession();
+    const intake = this.intake;
+    if (!intake || intake.availability !== 'bound'
+        || intake.workspaceId !== session.workspaceId
+        || intake.intakeId !== session.intakeId) {
+      fail('intake_unavailable', '当前服务未绑定可核对身份的 P2 导入库。');
+    }
+    return { session, intake };
+  }
+
+  requireWritableIntake() {
+    const context = this.requireIntake();
+    if (intakeWriteBlocked(context.intake)) {
+      fail('intake_paused', '导入库处于暂停或恢复状态；本页只允许只读核对。');
+    }
+    return context;
+  }
+
+  intakePath(intakeId, ...segments) {
+    return buildApiPath('intake', intakeId, ...segments);
+  }
+
+  async loadIntake(session = this.session) {
+    if (!session || !session.token) return;
+    let rawBinding;
+    try {
+      rawBinding = await this.intakeGetJson(buildApiPath('intake'), session);
+    } catch (error) {
+      if (error instanceof WorkbenchError && error.code === 'http_error' && error.status === 404) {
+        if (!this.currentIntakeSession(session)) return;
+        session.intakeId = null;
+        this.intake = { ...emptyIntakeState(), availability: 'unbound' };
+        return;
+      }
+      if (!this.currentIntakeSession(session)) return;
+      session.intakeId = null;
+      this.intake = {
+        ...emptyIntakeState(),
+        availability: 'error',
+        error: errorText(error),
+      };
+      return;
+    }
+
+    let binding;
+    try {
+      binding = normalizeIntakeBinding(rawBinding, session.workspaceId);
+    } catch (error) {
+      if (!this.currentIntakeSession(session)) return;
+      session.intakeId = null;
+      this.intake = {
+        ...emptyIntakeState(),
+        availability: 'invalid',
+        error: errorText(error),
+      };
+      return;
+    }
+    if (!this.currentIntakeSession(session)) return;
+
+    const previous = this.intake;
+    const sameScope = previous && previous.workspaceId === binding.workspaceId
+      && previous.intakeId === binding.intakeId;
+    session.intakeId = binding.intakeId;
+    this.intake = {
+      ...(sameScope ? previous : emptyIntakeState()),
+      ...binding,
+      availability: 'bound',
+      error: null,
+    };
+
+    await this.reconcileIntakePending(session, binding.intakeId);
+    if (!this.currentIntakeSession(session, binding.intakeId)) return;
+    await this.readIntakeLists(session, binding.intakeId);
+  }
+
+  async readIntakeLists(session, intakeId) {
+    if (!this.currentIntakeSession(session, intakeId)) return false;
+    const previous = this.intake;
+    try {
+      const [inputsRaw, plansRaw] = await Promise.all([
+        this.intakeGetJson(this.intakePath(intakeId, 'inputs'), session),
+        this.intakeGetJson(this.intakePath(intakeId, 'plans'), session),
+      ]);
+      if (!this.currentIntakeSession(session, intakeId)
+          || this.intake.workspaceId !== session.workspaceId
+          || this.intake.intakeId !== intakeId) return false;
+      const inputs = normalizeIntakeInputs(inputsRaw, session.workspaceId, intakeId);
+      const plans = normalizeIntakePlans(plansRaw, session.workspaceId, intakeId);
+      const planDetails = new Map();
+      for (const plan of plans.plans) {
+        const old = previous.planDetails instanceof Map ? previous.planDetails.get(plan.planId) : null;
+        const merged = mergeIntakePlanSummary(old, plan);
+        if (merged) planDetails.set(plan.planId, merged);
+        else if (plan.fieldsAfter) planDetails.set(plan.planId, plan);
+      }
+      this.intake = {
+        ...this.intake,
+        inputs,
+        plans: plans.plans,
+        plansTruncated: plans.truncated,
+        planDetails,
+        error: null,
+        refreshedAt: nowIso(),
+      };
+      return true;
+    } catch (error) {
+      if (this.currentIntakeSession(session, intakeId)
+          && this.intake.workspaceId === session.workspaceId
+          && this.intake.intakeId === intakeId) {
+        this.intake = { ...this.intake, error: errorText(error) };
+      }
+      return false;
+    }
+  }
+
+  async readIntakePlanInternal(planId, session = this.session, intakeId = session && session.intakeId) {
+    if (!session || !intakeId || !this.currentIntakeSession(session, intakeId)) {
+      fail('intake_identity_mismatch', '当前导入库已变化，已丢弃计划响应。');
+    }
+    const raw = await this.intakeGetJson(this.intakePath(intakeId, 'plans', planId), session);
+    if (!this.currentIntakeSession(session, intakeId)) {
+      fail('intake_identity_mismatch', '当前导入库已变化，已丢弃过时计划响应。');
+    }
+    const plan = normalizeIntakePlan(raw, session.workspaceId, intakeId);
+    const details = new Map(this.intake.planDetails instanceof Map ? this.intake.planDetails : []);
+    details.set(plan.planId, plan);
+    const plans = this.intake.plans.filter((entry) => entry.planId !== plan.planId);
+    plans.unshift(plan);
+    this.intake = { ...this.intake, plans, planDetails: details };
+    return plan;
+  }
+
+  async refreshIntake() {
+    return this.withBusy(async () => {
+      const session = this.requireOnlineSession();
+      await this.loadIntake(session);
+      return this.intake.availability === 'bound'
+        ? '导入库状态、Inbox 列表和近期计划已只读刷新。'
+        : this.intake.availability === 'unbound'
+          ? '服务未绑定 P2 导入库。'
+          : '导入状态已检查；请查看导入页提示。';
+    });
+  }
+
+  async readIntakePlan(planId) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireIntake();
+      return this.readIntakePlanInternal(planId, session, intake.intakeId);
+    });
+  }
+
+  intakeMutationValue(raw, action, workspaceId, intakeId, record) {
+    if (action === 'scan') return normalizeIntakeCandidate(raw, workspaceId, intakeId);
+    if (action === 'create') return normalizeIntakePlan(raw, workspaceId, intakeId);
+    assertIntakeResponseIdentity(raw, workspaceId, intakeId);
+    if (typeof raw.status !== 'string'
+        || (record && record.planId && raw.plan_id !== record.planId)
+        || (record && record.body.plan_sha256 && raw.plan_sha256 !== record.body.plan_sha256)) {
+      fail('invalid_response', '导入操作回执与冻结计划不一致。');
+    }
+    if (action === 'approve') {
+      const approval = normalizeIntakeApproval(raw.approval || {
+        plan_sha256: raw.plan_sha256,
+        approved_at: raw.approved_at,
+      });
+      if (!approval || !shaEqual(approval.planSha256, raw.plan_sha256)) {
+        fail('invalid_response', '批准回执缺少匹配的计划摘要。');
+      }
+      return {
+        planId: raw.plan_id,
+        planSha256: raw.plan_sha256.toLowerCase(),
+        status: boundedText(raw.status, 80),
+        approval,
+      };
+    }
+    return {
+      planId: raw.plan_id,
+      planSha256: raw.plan_sha256.toLowerCase(),
+      status: boundedText(raw.status, 80),
+      execution: normalizeIntakeExecution(raw.execution || raw),
+    };
+  }
+
+  storeIntakeMutation(record, value) {
+    if (!record || !value || !this.intake
+        || this.intake.workspaceId !== record.workspaceId
+        || this.intake.intakeId !== record.intakeId) return;
+    if (record.action === 'scan') {
+      this.intake = { ...this.intake, candidate: value };
+      return;
+    }
+    const details = new Map(this.intake.planDetails instanceof Map ? this.intake.planDetails : []);
+    if (record.action === 'create') {
+      details.set(value.planId, value);
+      const plans = this.intake.plans.filter((plan) => plan.planId !== value.planId);
+      plans.unshift(value);
+      this.intake = { ...this.intake, plans, planDetails: details };
+      return;
+    }
+    const old = details.get(value.planId)
+      || this.intake.plans.find((plan) => plan.planId === value.planId);
+    if (!old) return;
+    const updated = record.action === 'approve'
+      ? { ...old, status: value.status, approval: value.approval }
+      : { ...old, status: value.status, execution: value.execution };
+    details.set(updated.planId, updated);
+    this.intake = {
+      ...this.intake,
+      plans: this.intake.plans.map((plan) => plan.planId === updated.planId ? updated : plan),
+      planDetails: details,
+    };
+  }
+
+  async postIntakeJson(path, body, { action, label, planId = null, replay = null } = {}) {
+    const session = this.requireOnlineSession();
+    const { intake } = this.requireWritableIntake();
+    if (!isPlainObject(body) || body.workspace_id !== session.workspaceId) {
+      fail('invalid_request', '导入 POST 必须绑定当前工作区身份。');
+    }
+    const prefix = this.intakePath(intake.intakeId);
+    if (!path.startsWith(`${prefix}/`)) fail('invalid_request', '导入请求路径与当前库不一致。');
+    const guardedAction = action || (replay && replay.action);
+    if (['approve', 'apply', 'reconcile'].includes(guardedAction)) {
+      const guardedPlanId = planId || (replay && replay.planId);
+      const guardedPlan = this.intakePlanForAction(guardedPlanId, body.plan_sha256);
+      if (!intakePlanActionable(guardedPlan, intake)) {
+        fail('plan_incomplete', '冻结计划不能完整且安全显示；已拒绝批准、执行或对账请求。');
+      }
+    }
+    const signature = actionSignature('POST', path, body);
+    let record = replay;
+    if (replay) {
+      const replayAuthorized = replay.requestStatus === 'unknown'
+        || (replay.requestStatus === 'in_progress' && replay.recoveryAction === 'retry_same_request');
+      if (this.intakePending.get(signature) !== replay
+          || replay.signature !== signature
+          || replay.workspaceId !== session.workspaceId
+          || replay.intakeId !== intake.intakeId
+          || replay.path !== path
+          || !replayAuthorized) {
+        fail('invalid_request', '导入重放未通过原请求、状态或双库身份核对。');
+      }
+    } else {
+      if (this.intakePending.has(signature)) {
+        fail('pending_receipt', '该导入请求尚未核对回执；请先查询原键。');
+      }
+      record = {
+        signature,
+        key: this.keys.keyFor(signature),
+        path,
+        body: JSON.parse(JSON.stringify(body)),
+        action,
+        label: label || '导入操作',
+        planId,
+        workspaceId: session.workspaceId,
+        intakeId: intake.intakeId,
+        createdAt: nowIso(),
+        lastError: null,
+        requestStatus: null,
+        recoveryAction: null,
+        planStatus: null,
+        result: null,
+      };
+    }
+    const requestKey = replay ? replay.key : record.key;
+    if (typeof requestKey !== 'string' || !requestKey) {
+      fail('pending_key_missing', '原幂等键未保留，已拒绝重放。');
+    }
+    try {
+      const response = await httpRequest({
+        port: session.port,
+        token: session.token,
+        method: 'POST',
+        path,
+        body: replay ? replay.body : body,
+        idempotencyKey: requestKey,
+      });
+      if (!this.currentIntakeSession(session, intake.intakeId)) {
+        fail('intake_identity_mismatch', '收到来自过时工作区的导入响应，已丢弃。');
+      }
+      const value = this.intakeMutationValue(
+        response.body,
+        action || record.action,
+        session.workspaceId,
+        intake.intakeId,
+        record,
+      );
+      this.keys.settle(signature, true);
+      this.intakePending.delete(signature);
+      this.storeIntakeMutation(record, value);
+      return value;
+    } catch (error) {
+      if (replay || shouldRetainKeyAfterError(error)) {
+        record.lastError = errorText(error);
+        // Any prior recovery action authorized only the POST that just failed.
+        // Query the original key again before exposing another retry.
+        record.requestStatus = 'unqueried';
+        record.recoveryAction = null;
+        record.planStatus = null;
+        record.result = null;
+        this.intakePending.set(signature, record);
+      } else {
+        this.keys.settle(signature, true);
+        this.intakePending.delete(signature);
+      }
+      throw error;
+    }
+  }
+
+  async queryIntakeReceiptInternal(record, session = this.session) {
+    if (!record || !session || !this.currentIntakeSession(session, record.intakeId)
+        || record.workspaceId !== session.workspaceId) {
+      fail('intake_identity_mismatch', '待核对请求不属于当前双库身份。');
+    }
+    const raw = await this.intakeGetJson(
+      this.intakePath(record.intakeId, 'requests', record.key),
+      session,
+    );
+    if (!this.currentIntakeSession(session, record.intakeId)) {
+      fail('intake_identity_mismatch', '收到来自过时导入库的回执，已丢弃。');
+    }
+    const receipt = normalizeIntakeRequest(raw, session.workspaceId, record.intakeId);
+    assertIntakeRequestMatches(record, receipt, session.workspaceId, record.intakeId);
+    const value = receipt.requestStatus === 'recorded'
+      ? this.intakeMutationValue(
+        receipt.result,
+        record.action,
+        session.workspaceId,
+        record.intakeId,
+        record,
+      )
+      : null;
+    if (!record.planId && receipt.planId) record.planId = receipt.planId;
+    record.requestStatus = receipt.requestStatus;
+    record.recoveryAction = receipt.recoveryAction;
+    record.planStatus = receipt.planStatus;
+    record.result = receipt.result;
+    if (receipt.requestStatus !== 'recorded') return receipt;
+
+    this.storeIntakeMutation(record, value);
+    this.keys.settle(record.signature, true);
+    this.intakePending.delete(record.signature);
+    const planId = receipt.planId || record.planId || value.planId || null;
+    if (planId && record.action !== 'scan') {
+      await this.readIntakePlanInternal(planId, session, record.intakeId);
+    }
+    return receipt;
+  }
+
+  async reconcileIntakePending(session, intakeId) {
+    const matching = Array.from(this.intakePending.values()).filter((record) => record
+      && record.workspaceId === session.workspaceId && record.intakeId === intakeId);
+    for (const record of matching) {
+      try {
+        await this.queryIntakeReceiptInternal(record, session);
+      } catch (error) {
+        if (this.currentIntakeSession(session, intakeId)) record.lastError = errorText(error);
+      }
+    }
+  }
+
+  intakePendingForCurrent() {
+    const session = this.session;
+    const intake = this.intake;
+    if (!session || !intake || intake.availability !== 'bound'
+        || intake.workspaceId !== session.workspaceId || intake.intakeId !== session.intakeId) return [];
+    return Array.from(this.intakePending.values()).filter((record) => record
+      && record.workspaceId === session.workspaceId && record.intakeId === intake.intakeId);
+  }
+
+  async queryIntakeReceipt(signature) {
+    return this.withBusy(async () => {
+      const record = this.intakePending.get(signature);
+      if (!record) fail('pending_missing', '没有找到该导入请求的原键。');
+      const receipt = await this.queryIntakeReceiptInternal(record);
+      if (receipt.requestStatus === 'unknown') return '服务尚未记录原键；未重发请求。';
+      if (receipt.requestStatus === 'in_progress') {
+        if (receipt.recoveryAction === 'retry_same_request') {
+          return '服务仍在处理原键，并明确允许使用同一请求键重试；需单独确认。';
+        }
+        if (receipt.recoveryAction === 'verify_effect') {
+          return '服务已发现提交证据，仍需只读核验；请继续查询同一原键。未重放请求或启动对账写入。';
+        }
+        if (receipt.recoveryAction === 'reconcile_plan') {
+          return '原键仍在处理中；服务建议独立核对关联计划，原请求尚未结案。';
+        }
+        if (receipt.recoveryAction === 'inspect_plan') {
+          return '原键仍在处理中；服务建议只读检查最终计划，不能据此认定原请求成功。';
+        }
+        return '服务仍在处理原键；未重发请求。';
+      }
+      await this.readIntakeLists(this.session, this.session.intakeId);
+      return '已按原键取回服务记录的回执，并刷新了计划状态。';
+    });
+  }
+
+  async replayIntakeReceipt(signature) {
+    return this.withBusy(async () => {
+      const record = this.intakePending.get(signature);
+      if (!record) fail('pending_missing', '没有找到该导入请求的原键。');
+      const value = await this.postIntakeJson(record.path, record.body, { replay: record });
+      if (record.action !== 'scan') {
+        await this.readIntakeLists(this.session, record.intakeId);
+        const planId = record.planId || value.planId;
+        if (planId) await this.readIntakePlanInternal(planId, this.session, record.intakeId);
+      }
+      return value;
+    });
+  }
+
+  async scanIntake(input) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireWritableIntake();
+      if (!isPlainObject(input)) fail('invalid_request', '候选输入无效。');
+      const pdfName = typeof input.pdfName === 'string' ? input.pdfName : '';
+      const doi = typeof input.doi === 'string' ? input.doi.trim() : '';
+      if (!!pdfName === !!doi) fail('invalid_request', '请选择一个 Inbox PDF 或填写 DOI，不能同时提交。');
+      if (pdfName && !intake.inputs.pdfNames.includes(pdfName)) fail('invalid_request', '所选 PDF 不在当前 Inbox 列表中。');
+      const cslName = typeof input.cslName === 'string' ? input.cslName : '';
+      if (cslName && !intake.inputs.cslNames.includes(cslName)) fail('invalid_request', '所选 CSL 文件不在当前 Inbox 列表中。');
+      if (!cslName && input.index !== '' && input.index != null
+          && String(input.index).trim() !== '') fail('invalid_request', 'CSL 文件与零基索引必须成对提供。');
+      const body = { workspace_id: session.workspaceId };
+      if (pdfName) body.pdf_name = pdfName;
+      if (doi) body.doi = doi;
+      if (cslName) {
+        const index = typeof input.index === 'number' ? input.index : Number(input.index);
+        if (!Number.isInteger(index) || index < 0) fail('invalid_request', 'CSL 零基索引必须是非负整数。');
+        body.csl_name = cslName;
+        body.index = index;
+      }
+      if (typeof input.version === 'string' && input.version && input.version !== 'unknown') body.version = input.version;
+      if (typeof input.edition === 'string' && input.edition.trim()) body.edition = input.edition.trim();
+      if (Array.isArray(input.categoryHints) && input.categoryHints.length) {
+        body.category_hints = Array.from(new Set(input.categoryHints
+          .filter((item) => typeof item === 'string')
+          .map((item) => item.trim()).filter(Boolean)));
+      }
+      const value = await this.postIntakeJson(
+        this.intakePath(intake.intakeId, 'scan'),
+        body,
+        { action: 'scan', label: '生成导入候选' },
+      );
+      return value;
+    });
+  }
+
+  async createIntakePlan(candidateId, category = null) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireWritableIntake();
+      const candidate = intake.candidate;
+      if (!candidate || candidate.candidateId !== candidateId) fail('candidate_missing', '请先生成并核对当前候选。');
+      if (candidate.canFreeze !== true || candidate.blockingReasons.length > 0
+          || ['duplicate', 'duplicate_conflict'].includes(candidate.status)) {
+        fail('candidate_blocked', '候选未通过冻结门禁；请先处理阻断证据。');
+      }
+      if (category !== null && (typeof category !== 'string' || !intake.categories.includes(category))) {
+        fail('unknown_category', '分类必须是当前导入库已有分类，或选择“无指定分类”。');
+      }
+      const body = {
+        workspace_id: session.workspaceId,
+        operation: 'create',
+        candidate_id: candidateId,
+        category,
+      };
+      return this.postIntakeJson(
+        this.intakePath(intake.intakeId, 'plans'),
+        body,
+        { action: 'create', label: '冻结新建计划' },
+      );
+    });
+  }
+
+  intakePlanForAction(planId, planSha256) {
+    const plan = this.intake.planDetails instanceof Map ? this.intake.planDetails.get(planId) : null;
+    if (!plan || !shaEqual(plan.planSha256, planSha256)) fail('plan_changed', '请先读取并核对当前完整计划。');
+    if (plan.operation !== 'create' || plan.duplicate) fail('plan_blocked', '当前工作台只允许处理非重复的新建书目计划。');
+    if (!intakePlanActionable(plan, this.intake)) {
+      fail('plan_incomplete', '冻结计划不能完整且安全显示；已拒绝批准、执行或对账请求。');
+    }
+    return plan;
+  }
+
+  async approveIntakePlan(planId, planSha256) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireWritableIntake();
+      let plan = this.intakePlanForAction(planId, planSha256);
+      plan = await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      if (!intakePlanActionable(plan, intake)) {
+        fail('plan_incomplete', '重新读取的冻结计划不完整；已拒绝批准请求。');
+      }
+      if (!shaEqual(plan.planSha256, planSha256) || plan.approval
+          || !['planned', 'unchanged'].includes(plan.status)) {
+        fail('plan_state', '当前计划状态不允许批准；请重新读取计划。');
+      }
+      const body = { workspace_id: session.workspaceId, plan_sha256: planSha256 };
+      const value = await this.postIntakeJson(
+        this.intakePath(intake.intakeId, 'plans', planId, 'approve'),
+        body,
+        { action: 'approve', label: '批准导入计划', planId },
+      );
+      await this.readIntakeLists(session, intake.intakeId);
+      await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      return value;
+    });
+  }
+
+  async applyIntakePlan(planId, planSha256) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireWritableIntake();
+      let plan = this.intakePlanForAction(planId, planSha256);
+      plan = await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      if (!intakePlanActionable(plan, intake)) {
+        fail('plan_incomplete', '重新读取的冻结计划不完整；已拒绝执行请求。');
+      }
+      if (!shaEqual(plan.planSha256, planSha256)
+          || !plan.approval || !shaEqual(plan.approval.planSha256, planSha256)
+          || plan.execution || !['planned', 'unchanged', 'approved'].includes(plan.status)) {
+        fail('plan_state', '计划尚未获得匹配批准、已执行或状态不允许执行。');
+      }
+      const body = { workspace_id: session.workspaceId, plan_sha256: planSha256 };
+      const value = await this.postIntakeJson(
+        this.intakePath(intake.intakeId, 'plans', planId, 'apply'),
+        body,
+        { action: 'apply', label: '执行已批准导入计划', planId },
+      );
+      await this.readIntakeLists(session, intake.intakeId);
+      await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      return value;
+    });
+  }
+
+  async reconcileIntakePlan(planId, planSha256) {
+    return this.withBusy(async () => {
+      const { session, intake } = this.requireWritableIntake();
+      let plan = this.intakePlanForAction(planId, planSha256);
+      const pendingRecords = this.intakePendingForCurrent()
+        .filter((record) => record.planId === planId);
+      const pendingReconcileAuthorized = pendingRecords.length === 1
+        && intakePendingReconcileMatches(
+          pendingRecords[0],
+          plan,
+          session.workspaceId,
+          intake.intakeId,
+          this.intakePath(intake.intakeId, 'plans', planId, 'apply'),
+        );
+      if (pendingRecords.length > 0 && !pendingReconcileAuthorized) {
+        fail('pending_receipt', '请先查询原请求键；未决请求期间不提供对账入口。');
+      }
+      plan = await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      if (!intakePlanActionable(plan, intake)) {
+        fail('plan_incomplete', '重新读取的冻结计划不完整；已拒绝对账请求。');
+      }
+      if (!shaEqual(plan.planSha256, planSha256) || !plan.approval
+          || ['applied', 'complete', 'unchanged', 'succeeded'].includes(plan.status)
+          || (plan.execution && ['applied', 'complete', 'unchanged', 'succeeded'].includes(plan.execution.status))) {
+        fail('plan_state', '当前计划没有待核对的获批执行状态。');
+      }
+      if (!['applying', 'partial', 'aborted', 'needs_review'].includes(plan.status)
+          && !(plan.execution && ['applying', 'partial', 'aborted', 'needs_review'].includes(plan.execution.status))) {
+        fail('plan_state', '计划详情没有可对账的执行状态。');
+      }
+      const body = { workspace_id: session.workspaceId, plan_sha256: planSha256 };
+      const value = await this.postIntakeJson(
+        this.intakePath(intake.intakeId, 'plans', planId, 'reconcile'),
+        body,
+        { action: 'reconcile', label: '对账导入执行状态', planId },
+      );
+      await this.readIntakeLists(session, intake.intakeId);
+      await this.readIntakePlanInternal(planId, session, intake.intakeId);
+      if (pendingReconcileAuthorized) {
+        const originalApply = pendingRecords[0];
+        try {
+          // Reconciliation is a distinct confirmed operation. Only the original
+          // apply key's recorded response can settle its pending receipt.
+          await this.queryIntakeReceiptInternal(originalApply, session);
+        } catch (error) {
+          if (this.intakePending.get(originalApply.signature) === originalApply
+              && this.currentIntakeSession(session, intake.intakeId)) {
+            originalApply.lastError = `对账后查询原键失败：${errorText(error)}`;
+          }
+        }
+      }
+      return value;
+    });
   }
 
   rememberPendingOperation(signature, path, body, session, options) {
@@ -6664,6 +8555,7 @@ class RlaWorkbenchPlugin extends Plugin {
     this.lastError = null;
     this.lastErrorCode = null;
     this.previews.clear();
+    this.intake = emptyIntakeState();
     this.broadcast();
 
     let readTaskData = null;
@@ -6735,6 +8627,7 @@ class RlaWorkbenchPlugin extends Plugin {
         tasks: taskData.tasks,
         taskWarnings: taskData.warnings,
       };
+      await this.loadIntake(this.session);
       this.markerOk = true;
       this.markerPath = marker.markerPath;
       this.state = 'online';
@@ -6869,6 +8762,7 @@ class RlaWorkbenchPlugin extends Plugin {
         ? { ...this.data, envelope: readEnvelope, tasks: taskData.tasks, taskWarnings: taskData.warnings }
         : { envelope: readEnvelope, tasks: taskData.tasks, taskWarnings: taskData.warnings };
       this.state = 'online';
+      await this.loadIntake(markerSession);
       this.lastSuccessAt = nowIso();
       this.markerSessionSuccess(markerSession);
       this.lastError = null;
