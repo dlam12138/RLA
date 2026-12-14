@@ -165,4 +165,26 @@ stateDiagram-v2
 | **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/离线 PDF.js 阅读器与原生对话框导出 | `Partial（构建与控制器验证通过）`（2026-12-14）：离线前端（`vite 8.4.3` + `pdfjs-dist 6.5.438`，`dist/index.html` 零外链）、`npx tsc --noEmit`、`npm run build`、`src-tauri` `cargo test`（2/2，含 `embedded_frontend_assets_and_zero_dev_url_configured` 校验 debug/release 均内嵌 `../dist`）、`cargo clippy -D warnings` 与 `cargo build`（产出 `rla-desktop.exe`，零 localhost 端口，显式 Typed IPC）均通过；交互式 GUI 窗口与实机 PDF 视觉渲染待用户启动核验。 |
 | **M3（连接器与 AI 联合整理）** | 接入 Zotero 10 Local API、Obsidian `Generated/` 发布、Notion 白名单同步及本地/ACP AI 分类 | 收件箱多篇联合分类通过测试集，满足 ≥3 篇聚类阈值；Notion 阻断手写笔记外发单测全绿。 |
 | **M4（P0–P5 契约等价与收口准备）** | Rust 端对齐现有 P2 检查点/保留、P3 双栏提取、P4 科研证据核对与 P5 就绪检查 | 复现全部既有 Golden Fixtures；经独立验收并获准后归档旧过渡入口。 |
-| **M5（GPUI 纯原生首版）** | `apps/gpui-future` 直接复用无头核心，基于 `gpui-kit 1.0.0` + 纯 Rust `hayro 0.10.0` 实现原生 GPU 工作台与无 WebView PDF 渲染/高亮 | `Partial（构建与引擎/控制器测试通过）`（2026-12-14）：核心 8 个 crate 零改动通过 17/17 测试；`rla-gpui` 通过 `cargo test`（2/2，含控制器 E2E 与 `hayro` BGRA 光栅化及归一化高亮定位）、`cargo clippy -D warnings` 零警告，并产出零控制台黑框 `rla-gpui.exe`；GUI 窗口实机视觉与中文 IME 交互待用户启动核验。 |
+| **M5（GPUI 纯原生首版）** | `apps/gpui-future` 直接复用无头核心，基于 `gpui-kit 1.0.0` + 纯 Rust `hayro 0.10.0` 实现原生 GPU 工作台与无 WebView PDF 渲染/高亮 | `Partial（构建与引擎/控制器测试通过）`（2026-12-14）：核心 8 个 crate 零改动通过 17/17 测试；`rla-gpui` 通过 `cargo test`（5/5）、`cargo clippy -D warnings` 零警告，并产出零控制台黑框 `rla-gpui.exe`；GUI 窗口实机视觉与中文 IME 交互待用户启动核验。 |
+
+---
+
+## 10. 首页静谧书房交互与字体规范登记（v3 原型）
+
+> [!NOTE]
+> **当前状态**：`已登记（HTML 原型待审阅）`（2026-12-14）。本节仅登记下一阶段首页布局与非系统字体规范并提供独立 HTML 交互样例 [rla-home-v3.html](prototypes/rla-home-v3.html)，**暂未改写 `rust/` 与 `rla-gpui` 现有实现**，待交互定稿后再按本规范接入 GPUI。
+
+### 10.1 空间布局与动画节律
+
+1. **居中静谧主舞台**：正中偏上仅展示大写衬线字标 **`RLA`** 与一行斜体副标 **`Keep what you read.`**，其下以低对比度细行显示实时统计（可直达对应边窗）；底部对话台展开时，主舞台通过弹簧曲线平缓上移让出视线空间。
+2. **左右边缘折叠浮动小窗**：
+   - **左侧边轨**：「`文献库`」（检索、专题筛选、固定至书桌/托盘）与「`收件箱`」（待分类计数徽标、模拟导入与一键提交 Agent 整理）。
+   - **右侧边轨**：「`书桌`」（当前在读进展与批注摘要）与「`托盘`」（Agent 联合对比上下文篮与导出预览）。
+   - 四个小窗均贴边收纳为轻量页签，点击后沿水平弹簧轨迹（`cubic-bezier(0.22, 1, 0.36, 1)`）在画布两侧展开为圆角暖纸浮窗，支持同屏对照与 `Esc` 收起。
+3. **底部居中 Agent 对话台**：平时仅保留上下文范围切换（`托盘` / `全库`）、快捷操作芯片与单行输入框；触发提问或联合整理后向上展开对话浮层，支持一键应用反碎片化分类建议（配写前快照撤销 Toast）及引用文献弹窗对照（Jasminum 信息 + `pdf2zh` 双栏视图）。
+
+### 10.2 非系统字体族与致谢边界
+
+- **主排版字栈（禁用系统默认界面字体作主字面）**：西文展示与衬线正文采用 `Source Serif 4`，中文配对 `Noto Serif SC`（思源宋体）；无衬线可选配对采用 `Geist` + `Noto Sans SC`（思源黑体）；DOI 与代码数字采用 `JetBrains Mono`（全部为 SIL OFL-1.1 开放字体，详见根 [README 设计致谢与字体许可](../README.md#设计致谢与字体许可)）。
+- **GPUI 接入计划**：交互定稿后，将对应 OTF/TTF 字体文件纳入独立应用资源并通过 GPUI `cx.text_system().add_fonts(...)` 注册，避免因平台或用户系统字体差异破坏暖纸阅读质感。
+- **版权与借鉴声明**：设计审美、Edge 书桌/托盘结构与「西文 `Source Serif 4` + 中文 `Noto Serif SC`」双字槽思路借鉴自 [caelyreth/incipit](https://github.com/caelyreth/incipit)（参考其公开设计理念与 Issue #18 讨论）；不复用其 AGPL-3.0 源码及保留版权的官方图标/品牌素材。
