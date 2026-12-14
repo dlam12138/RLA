@@ -3,7 +3,7 @@
 本目录承载面向独立桌面文献工作台的 **Rust Cargo Workspace**，落实 [ADR-0021](../docs/adr/0021-standalone-rust-workbench.md) 与 [工程设计文档](../docs/RUST_WORKBENCH_DESIGN.md)。
 
 > [!NOTE]
-> **M1 与 M2 构建/核心验收已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心与 M2 Tauri 2 桌面端构建验证：无头工作区 `cargo test --workspace --locked` 17 项全部通过（含 `cli_e2e`、`handwritten_note_fts_starred_and_pdf_path_persist` 与 `sample_pdf_generation_bounded_read_and_local_qa_work`），`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`apps/desktop` 完成 `npx tsc --noEmit`、`npm run build`（离线 `pdfjs-dist 6.5.438`）、`src-tauri` `cargo test`（2/2，含离线前端资产内嵌与零 `devUrl` 回归测试）、`cargo clippy --all-targets -- -D warnings` 零警告，并产出 `rla-desktop.exe`。GUI 窗口交互视觉检查待用户实机运行核验；M3（外部适配器与真 PDF 解析）至 M5（GPUI）待后续推进。
+> **M1、M2 与原生 GPUI 首版构建/核心验收已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成无头核心与双端桌面构建验证：无头工作区 `cargo test --workspace --locked` 17 项全部通过（零改动 `crates/*`），`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`apps/desktop`（Tauri 2 + `pdfjs-dist`）通过 `tsc`/`vite build`/`cargo test`（2/2）/`clippy -D warnings` 并产出 `rla-desktop.exe`；`apps/gpui-future`（`gpui-kit 1.0.0` + 纯 Rust `hayro 0.10.0` PDF 渲染与高亮，零 WebView / 零控制台黑框）通过 `cargo test`（2/2，含纯 Rust PDF 光栅化与文本高亮测试）、`cargo clippy --all-targets -- -D warnings` 零警告，并产出 `rla-gpui.exe`。GUI 窗口交互视觉与中文 IME 体验待用户实机运行核验；M3（外部适配器与真 PDF 深度解析）待后续推进。
 
 ## 分层目录结构
 
@@ -21,7 +21,7 @@ rust/
 │   └── rla-cli/                # 极薄 CLI 与 `doctor` 环境体检入口
 └── apps/
     ├── desktop/                # 阶段一：Tauri 2 + 显式 Typed IPC + 离线 PDF.js 桌面端（详见 apps/desktop/README.md）
-    └── gpui-future/            # 阶段二：GPUI 纯原生 GPU UI 替换壳说明
+    └── gpui-future/            # 阶段二：GPUI (gpui-kit 1.0) + 纯 Rust hayro 0.10 原生桌面端（详见 apps/gpui-future/README.md）
 ```
 
 ## 编译期防越权规则

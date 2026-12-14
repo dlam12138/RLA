@@ -31,3 +31,4 @@ htmlcov/
 /rust/apps/desktop/dist/
 /rust/apps/desktop/src-tauri/target/
 /rust/apps/desktop/src-tauri/gen/schemas/
+/rust/apps/gpui-future/target/

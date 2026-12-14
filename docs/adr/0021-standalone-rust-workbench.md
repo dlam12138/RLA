@@ -2,7 +2,7 @@
 
 ## 状态
 
-Accepted（M0 架构定稿、M1 无头 Rust 核心与 M2 Tauri 2 + 离线 PDF.js 桌面端构建/控制器测试已在 Windows x64 `rustc 1.100.1` / MSVC `14.44.35207` 通过验收；GUI 实机视觉交互待用户启动 `rla-desktop.exe` 核验；M3 外部连接器至 M5 GPUI 演进待后续分阶段验收）
+Accepted（M0 架构定稿、M1 无头 Rust 核心、M2 Tauri 2 + 离线 PDF.js 桌面端及零改动核心复用的 `apps/gpui-future` 原生 GPU 首版均已在 Windows x64 `rustc 1.100.1` / MSVC `14.44.35207` 通过构建与单测；GUI 实机视觉交互待用户启动核验；M3 外部连接器与 M4 契约等价对齐待后续分阶段验收）
 
 ## 背景
 
@@ -54,7 +54,7 @@ RLA 在 P0–P5 阶段已通过纯标准库 Python 核心验证了本地清单�
 
 ### 成本与限制
 
-- M1–M2 阶段已安装 `rustc 1.100.1`、`cargo 1.100.1`（`stable-x86_64-pc-windows-msvc`）与 VS 2022 C++ Build Tools（MSVC `14.44.35207`），完成无头 8-crate 核心（17/17 测试通过）与 Tauri 2 + 离线 `pdfjs-dist 6.5.438` 桌面端构建（采用显式 TypeScript/Rust Typed IPC 替代预发布 `tauri-specta`，无 localhost 端口）；交互式桌面窗口实机视觉检查、真实同步连接器与 GPUI 阶段待按 M2 人工目视验收及 M3–M5 里程碑推进并分别验收。
+- 已完成无头 8-crate 核心（17/17 测试通过）、Tauri 2 + 离线 `pdfjs-dist 6.5.438` 桌面端构建（2/2 测试通过）及纯原生 `apps/gpui-future`（`gpui-kit 1.0.0` + 纯 Rust `hayro 0.10.0` PDF 渲染与高亮，2/2 测试通过，零控制台黑框）；交互式桌面窗口实机视觉与中文 IME 检查、真实同步连接器与旧版全量契约等价仍待后续人工目视与 M3–M4 里程碑验收。
 - Tauri 2 阶段仍需维护极简前端视图与 PDF.js 集成，需严格约束前端只做展示与状态订阅，防止业务逻辑泄漏到 TypeScript 层。
 
 ## 依据与参考

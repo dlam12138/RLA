@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "rla-gpui"
+version = "0.1.0-alpha.1"
+edition = "2024"
+
+[[bin]]
+name = "rla-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = "1"
+hayro = "0.10"
+image = { version = "0.25", default-features = false }
+rfd = "0.18"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "fmt"] }
+
+rla-domain = { path = "../../crates/rla-domain" }
+rla-storage = { path = "../../crates/rla-storage" }
+rla-gateway = { path = "../../crates/rla-gateway" }
+rla-app = { path = "../../crates/rla-app" }
+
+[dev-dependencies]
+tempfile = "3"

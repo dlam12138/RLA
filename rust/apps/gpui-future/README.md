@@ -1,11 +1,27 @@
-# Phase 2 Native GPU Shell (`rust/apps/gpui-future`) — GPUI
+# Phase 2 Native GPU Shell (`rust/apps/gpui-future`) — GPUI + hayro 0.10
 
-阶段二计划在不改动 `crates/rla-*` 任何无头核心代码的前提下，将桌面展示层升级为 **GPUI** 纯原生 GPU 界面，实现与 `caelyreth/incipit` 同级的轻量桌面体验。
+> [!NOTE]
+> **纯原生 GPUI 首版构建与核心/PDF 引擎验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）在不改动 `rust/crates/*` 任何无头核心的前提下，完成 `rla-gpui` 桌面构建与双项单元测试：`cargo test` 2/2 通过（`gpui_controller_e2e_workflow` 与 `renders_sample_demo_pdf_to_nonempty_bgra_and_extracts_text_highlights`）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生 Direct3D11 GPU 可执行文件 `target/debug/rla-gpui.exe`（通过 `windows_subsystem = "windows"` 消除黑框，零 WebView / 零 Node / 零 localhost 端口）。交互式 GPU 窗口渲染、中文 IME 输入体验与外源复杂 PDF 目视核验待用户启动 `rla-gpui.exe` 实机检查。
 
-## 替换契约
+## 1B + 1A 融合架构
 
-1. **同一无头门面**：直接嵌入 `rla_app::WorkbenchApp`，订阅 `AppEvent` 并分发 `AppCommand`。
-2. **原生 PDF 纹理渲染**：通过 `rla-pdf` 接入 `pdfium-render`，将 PDF 页面输出为 GPU 纹理，并在其上叠加双栏字符边界框用于划词高亮与 P4 证据跳转。
-3. **准入门禁**：须在 M2–M4 通过 Tauri 2 阶段全部等价功能验收，并单独评估 GPUI 在 Windows x64 上的中文 IME 组合输入与无障碍兼容性后再启动实现。
+本应用组合了 **GPUI 组件体系（1B：`gpui-kit 1.0.0`）** 与 **纯 Rust PDF 引擎（1A：`hayro 0.10.0`）**，从 `rust/crates/*` 零改动复用 M1 无头 SQLite WAL + FTS5、写前快照一键撤销、防碎片化 AI 分类与四格式排他导出核心：
+
+1. **原生 GPU 展示与中文 IME（`gpui-kit 1.0.0`）**：使用官方 `gpui 0.3.0` + `gpui-component 1.0.0`（`TitleBar` 无系统黑框自绘标题栏、单行 `Input` 搜索/提问框、多行 `Textarea` 中文输入法手写批注、`ThemeMode` 暖纸/暗夜切换）与 `rfd 0.18` 系统原生文件/目录/保存对话框。
+2. **纯 Rust PDF 渲染与证据高亮（`src/pdf_engine.rs`、`src/pdf_view.rs`）**：通过 `hayro 0.10` 在后台线程按 DPI 与缩放倍率光栅化页面为白色底预乘 BGRA `gpui::RenderImage`（有界保留至多 5 页 GPU 纹理并用 `window.drop_image` 释放），并通过自定义 `hayro_interpret::Device` 提取 `(0.0..=1.0)` 归一化字形包围盒，支持页内搜索与从右侧点击「核验页码与证据锚点」直达跳页和琥珀色高亮框叠加。
+3. **无头核心零改动隔离（`src/controller.rs`）**：通过独立 `[workspace]` 配置将 GPU 与界面依赖隔离在 `rust/crates/*` 之外，仅嵌入 `rla_app::WorkbenchApp<SqliteStorage>`（保持 M1 无头核心 `cargo test --workspace --locked` 17/17 通过）。
+
+## 本地编译、测试与启动命令
+
+```powershell
+# 1. 运行控制器与纯 Rust PDF 光栅化/文本高亮测试 + 严格 Clippy 检查
+cd E:\RLA\rust\apps\gpui-future
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build
+
+# 2. 启动纯原生 GPU 桌面端（默认无控制台黑框）
+.\target\debug\rla-gpui.exe
+```
 
 相关规范见 [独立 Rust 工作台设计](../../../docs/RUST_WORKBENCH_DESIGN.md#阶段二gpui-纯原生升级)。
