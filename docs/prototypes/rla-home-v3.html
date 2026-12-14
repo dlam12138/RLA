@@ -398,6 +398,11 @@
       transition: transform 460ms var(--ease-spring), opacity 340ms ease;
     }
 
+    body.center-panel-open .view-home.active .hero-wrap {
+      transform: scale(0.95);
+      opacity: 0.24;
+    }
+
     body.agent-dock-open .view-home.active .hero-wrap {
       transform: translateY(-70px) scale(0.95);
     }
@@ -462,20 +467,19 @@
       color: var(--ink);
     }
 
-    /* Edge rails on Home */
+    /* Edge rails on Home (enlarged & tucked into screen edges; peek out on hover) */
     .edge-rail {
       position: fixed;
       top: 50%;
       transform: translateY(-50%);
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 18px;
       z-index: 25;
       transition: opacity 220ms ease, transform 300ms var(--ease-spring);
     }
 
-    .view-home:not(.active) .edge-rail,
-    .view-home:not(.active) .drawer-window {
+    .view-home:not(.active) .edge-rail {
       opacity: 0 !important;
       pointer-events: none !important;
     }
@@ -486,43 +490,60 @@
     .edge-tab {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
+      justify-content: flex-start;
+      gap: 11px;
+      min-width: 160px;
+      padding: 15px 18px;
       background: var(--bg-paper);
       border: 1px solid var(--border);
       color: var(--ink-muted);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 500;
-      box-shadow: 0 6px 20px -8px rgba(29, 26, 22, 0.14);
+      box-shadow: 0 8px 24px -8px rgba(29, 26, 22, 0.16);
       transition:
-        padding 240ms var(--ease-spring),
+        transform 320ms var(--ease-spring),
         color 180ms ease,
         border-color 180ms ease,
         background-color 180ms ease;
     }
 
     .edge-rail.left .edge-tab {
+      flex-direction: row-reverse;
       border-left: none;
-      border-radius: 0 12px 12px 0;
-      padding-right: 16px;
+      border-radius: 0 16px 16px 0;
+      padding-left: 20px;
+      padding-right: 15px;
+      transform: translateX(calc(-100% + 48px));
+    }
+
+    .edge-rail.left .edge-tab:hover,
+    .edge-rail.left .edge-tab:focus-visible,
+    .edge-rail.left .edge-tab.active {
+      transform: translateX(0);
     }
 
     .edge-rail.left .edge-tab:hover {
-      padding-left: 17px;
       color: var(--ink);
       background: var(--bg-subtle);
       border-color: var(--border-strong);
     }
 
     .edge-rail.right .edge-tab {
+      flex-direction: row;
       border-right: none;
-      border-radius: 12px 0 0 12px;
-      padding-left: 16px;
-      flex-direction: row-reverse;
+      border-radius: 16px 0 0 16px;
+      padding-left: 15px;
+      padding-right: 20px;
+      transform: translateX(calc(100% - 48px));
+    }
+
+    .edge-rail.right .edge-tab:hover,
+    .edge-rail.right .edge-tab:focus-visible,
+    .edge-rail.right .edge-tab.active {
+      transform: translateX(0);
     }
 
     .edge-rail.right .edge-tab:hover {
-      padding-right: 17px;
       color: var(--ink);
       background: var(--bg-subtle);
       border-color: var(--border-strong);
@@ -544,7 +565,7 @@
       border-color: var(--accent);
     }
 
-    .edge-tab svg { width: 15px; height: 15px; flex-shrink: 0; }
+    .edge-tab svg { width: 18px; height: 18px; flex-shrink: 0; }
 
     .tab-badge {
       font-family: var(--font-mono);
@@ -566,28 +587,48 @@
       color: #fffaf5;
     }
 
-    .drawer-window {
+    /* Centered screen panel modal (opens in the center like Incipit) */
+    .center-panel-backdrop {
       position: fixed;
+      inset: 0;
+      z-index: 34;
+      background: rgba(24, 20, 16, 0.22);
+      backdrop-filter: blur(4px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 240ms ease;
+    }
+
+    .center-panel-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .center-panel-modal {
+      position: fixed;
+      left: 50%;
       top: 50%;
-      width: min(378px, calc(100vw - 144px));
-      height: min(560px, calc(100vh - 160px));
+      width: min(760px, calc(100vw - 140px));
+      height: min(600px, calc(100vh - 130px));
       background: var(--bg-paper);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
       box-shadow: var(--shadow-float);
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      z-index: 30;
+      z-index: 36;
       opacity: 0;
       pointer-events: none;
-      transition: transform 420ms var(--ease-spring), opacity 240ms ease;
+      transform: translate(-50%, -47%) scale(0.96);
+      transition: transform 380ms var(--ease-spring), opacity 220ms ease;
     }
 
-    .drawer-window.left { left: 124px; transform: translate(-28px, -50%) scale(0.96); }
-    .drawer-window.left.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
-    .drawer-window.right { right: 124px; transform: translate(28px, -50%) scale(0.96); }
-    .drawer-window.right.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
+    .center-panel-modal.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, -50%) scale(1);
+    }
 
     /* Shared UI primitives */
     .panel-head {
@@ -742,25 +783,27 @@
     .paper-item-quote { font-size: 11.5px; color: var(--ink-muted); padding-left: 8px; border-left: 2px solid var(--accent); line-height: 1.45; }
     .paper-item-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
 
-    /* Bottom-left discreet utility pills on Home */
+    /* Bottom-left persistent studio bar (in-place switcher & inline theme selector) */
     .home-corner-nav {
       position: fixed;
       left: 18px;
       bottom: 18px;
-      z-index: 32;
+      z-index: 42;
       display: flex;
       align-items: center;
       gap: 6px;
-      transition: opacity 200ms ease;
+      flex-wrap: wrap;
+      max-width: calc(100vw - 36px);
+      transition: opacity 200ms ease, transform 200ms ease;
     }
 
-    .view-home:not(.active) .home-corner-nav { opacity: 0; pointer-events: none; }
+    body.view-reading .home-corner-nav { opacity: 0; pointer-events: none; transform: translateY(10px); }
 
     .corner-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 11px;
+      padding: 6px 12px;
       border-radius: 999px;
       background: var(--bg-paper);
       border: 1px solid var(--border);
@@ -771,6 +814,18 @@
     }
 
     .corner-pill:hover { color: var(--ink); border-color: var(--border-strong); }
+    .corner-pill.active { background: var(--tab-active-bg); color: var(--tab-active-fg); border-color: var(--tab-active-bd); font-weight: 600; }
+
+    .inline-theme-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+    }
 
     /* ================= FULL-SCREEN READING WORKBENCH ================= */
     .reading-shell {
@@ -1087,13 +1142,13 @@
     .settings-layout {
       flex: 1;
       min-height: 0;
-      max-width: 1060px;
+      max-width: 1220px;
       width: 100%;
       margin: 0 auto;
-      padding: 24px 20px 80px;
+      padding: 20px 24px 84px;
       display: grid;
-      grid-template-columns: 210px 1fr;
-      gap: 24px;
+      grid-template-columns: 176px 1fr;
+      gap: 22px;
     }
 
     .settings-nav {
@@ -1116,11 +1171,35 @@
     .settings-nav-btn.active { background: var(--bg-paper); color: var(--ink); border: 1px solid var(--border); }
 
     .settings-content {
+      min-height: 0;
       overflow-y: auto;
-      padding-right: 4px;
+      padding-right: 6px;
+      padding-bottom: 16px;
       display: flex;
       flex-direction: column;
       gap: 14px;
+    }
+
+    .appearance-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 368px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .appearance-controls-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .appearance-preview-col {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
 
     .setting-row {
@@ -1250,13 +1329,10 @@
     }
 
     .apply-bar {
-      position: sticky;
-      bottom: 8px;
-      z-index: 10;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       padding: 10px 14px;
       border-radius: 12px;
       background: var(--bg-paper);
@@ -1303,7 +1379,14 @@
       flex-direction: column;
       align-items: center;
       pointer-events: none;
-      width: min(700px, calc(100vw - 180px));
+      width: min(760px, calc(100vw - 180px));
+      transition: transform 280ms var(--ease-spring), opacity 200ms ease;
+    }
+
+    body.agent-hidden .agent-flap-wrap {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 120%);
     }
 
     /* Compact resting flap (when dock is folded away!) */
@@ -1429,6 +1512,7 @@
     }
 
     .agent-dock {
+      position: relative;
       background: var(--bg-paper);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -1440,11 +1524,96 @@
     }
 
     .dock-meta {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dock-meta-left {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
+      min-width: 0;
       flex-wrap: wrap;
+    }
+
+    .dock-meta-center {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .dock-meta-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .dock-collapse-icon {
+      width: 34px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+    }
+
+    .dock-collapse-icon:hover {
+      background: var(--bg-hover);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .dock-model-btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(63, 118, 89, 0.30);
+      transition: border-color 150ms ease, filter 150ms ease;
+    }
+
+    .dock-model-btn:hover {
+      border-color: var(--sage);
+      filter: brightness(0.97);
+    }
+
+    .agent-config-popover {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 10px);
+      width: min(460px, calc(100vw - 44px));
+      background: var(--bg-paper);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: var(--shadow-float);
+      padding: 13px 15px;
+      z-index: 65;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .agent-config-popover.open {
+      display: flex;
+      animation: overlay-pop-left 180ms var(--ease-spring);
+    }
+
+    @keyframes overlay-pop-left {
+      from { opacity: 0; transform: translateY(6px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .popover-sec-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      margin-bottom: 5px;
     }
 
     .dock-chips {
@@ -1491,12 +1660,17 @@
 
     .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
-    @media (max-width: 900px) {
+    @media (max-width: 980px) {
       .reading-workspace { flex-direction: column; }
       .reading-sidebar { width: 100%; height: 280px; }
       .settings-layout { grid-template-columns: 1fr; }
+      .appearance-split { grid-template-columns: 1fr; }
+      .appearance-preview-col { position: sticky; top: 0; z-index: 12; order: -1; }
       .radio-grid { grid-template-columns: 1fr; }
       .ascii-slot-grid { grid-template-columns: 1fr; }
+      .dock-meta { grid-template-columns: 1fr; gap: 6px; }
+      .dock-meta-center { order: -1; }
+      .center-panel-modal { width: calc(100vw - 36px); height: calc(100vh - 110px); }
       .agent-flap-wrap { width: calc(100vw - 24px); }
     }
   </style>
@@ -1541,20 +1715,8 @@
           </button>
         </aside>
 
-        <section class="drawer-window left" id="drawer-left"></section>
-        <section class="drawer-window right" id="drawer-right"></section>
-
-        <!-- Bottom-left discreet links to Settings / Export / History / Theme -->
-        <div class="home-corner-nav">
-          <button class="corner-pill" onclick="switchView('settings')">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>设置</span>
-          </button>
-          <button class="corner-pill" onclick="switchView('export')">导出</button>
-          <button class="corner-pill" onclick="switchView('history')">历史</button>
-          <button class="corner-pill" id="home-ascii-pill" onclick="cycleVisualTheme()">主题：暖纸</button>
-          <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
-        </div>
+        <div class="center-panel-backdrop" id="center-panel-backdrop" onclick="closeCenterPanel()"></div>
+        <section class="center-panel-modal" id="center-panel-modal" aria-label="中心面板"></section>
       </div>
     </section>
 
@@ -1569,6 +1731,20 @@
 
     <!-- ==================== 5. HISTORY & UNDO VIEW ==================== -->
     <section class="view view-history" id="view-history" aria-label="操作历史"></section>
+
+    <!-- Persistent bottom-left in-place studio bar (hidden in Reading view) -->
+    <div class="home-corner-nav" id="studio-corner-nav">
+      <button class="corner-pill" id="corner-home" onclick="switchView('home')">首页</button>
+      <button class="corner-pill" id="corner-settings" onclick="toggleCanvasView('settings')">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
+          <button class="corner-pill" id="corner-export" onclick="toggleCanvasView('export')">导出</button>
+          <button class="corner-pill" id="corner-history" onclick="toggleCanvasView('history')">历史</button>
+          <button class="corner-pill" id="home-ascii-pill" onclick="toggleInlineThemeStrip()">主题：暖纸</button>
+          <span class="inline-theme-strip" id="inline-theme-strip" style="display:none;"></span>
+          <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
+        </div>
 
     <!-- ==================== COLLAPSIBLE BOTTOM-CENTER AGENT FLAP & DOCK ==================== -->
     <div class="agent-flap-wrap" aria-label="可收纳 Agent 对话台">
@@ -1585,16 +1761,21 @@
         </div>
 
         <div class="agent-dock">
+          <div class="agent-config-popover" id="agent-config-popover" onclick="event.stopPropagation()"></div>
           <div class="dock-meta">
-            <div class="dock-chips">
+            <div class="dock-meta-left">
               <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：托盘 2 篇</button>
-              <span class="pill sage" id="dock-privacy-badge">ACP · DSH + MCP</span>
+              <button class="pill sage dock-model-btn" id="dock-privacy-badge" onclick="toggleAgentConfigPopover(event)" title="配置模型、思考强度与操作权限">DSH · DeepSeek-R1 · 均衡 · 提议</button>
             </div>
-            <div class="dock-chips">
+            <div class="dock-meta-center">
+              <button class="icon-btn dock-collapse-icon" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+            <div class="dock-meta-right">
               <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
               <button class="chip" onclick="triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">对比文献</button>
               <button class="chip" onclick="triggerPrompt('总结过电位与反应能垒证据')">查关键证据</button>
-              <button class="btn sm" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">收纳</button>
             </div>
           </div>
           <div class="dock-input-row">
@@ -2005,13 +2186,14 @@
       pendingSelection: null, // { page, quote }
       selectedHighlightId: null,
 
-      leftTab: null,
-      rightTab: null,
+      centerPanel: null, // null | library | inbox | desk | tray
       libQuery: "",
       libCategory: "全部",
 
       agentDockOpen: false,
       agentChatOpen: false,
+      agentConfigOpen: false,
+      inlineThemeStripOpen: false,
       scope: "tray", // tray | paper | all
       messages: [],
       historyLogs: [
@@ -2039,11 +2221,20 @@
 
       aiMode: "acp", // acp | local_llm | custom_api
       acpRunner: "dsh", // dsh | claude_acp | codex_acp | custom_acp
+      agentModel: "DeepSeek-R1",
+      thinkingEffort: "medium", // low | medium | high
+      agentPermission: "propose", // readonly | propose | propose_mcp
       mcpServerEnabled: true,
       localModelName: "qwen2.5:14b (Ollama 127.0.0.1:11434)",
       customEndpointUrl: "https://api.example.com/v1",
       minCluster: 3,
       maxCategories: 2,
+      pdf2zhEnabled: true,
+      pdf2zhService: "ollama", // ollama | deepseek | openai | deepl
+      pdf2zhOutput: "mono", // mono | dual
+      pdf2zhCli: "uv tool run pdf2zh",
+      pdf2zhCliStatus: "未检测",
+      translatingPaperId: null,
       zoteroPort: "23119",
       zoteroStatus: "未探测",
       autoJasminum: true,
@@ -2063,12 +2254,31 @@
     const currentPaper = () => state.papers.find((p) => p.id === state.activePaperId) || state.papers[0];
 
     /* ==================== NAVIGATION & TOP LEVEL ==================== */
+    function toggleCanvasView(target) {
+      if (state.view === target) switchView("home");
+      else switchView(target);
+    }
+
+    function syncAgentVisibility() {
+      const hide = ["settings", "export", "history"].includes(state.view) || !!state.centerPanel;
+      document.body.classList.toggle("agent-hidden", hide);
+      if (hide && (state.agentDockOpen || state.agentChatOpen || state.agentConfigOpen)) {
+        collapseAgentDock();
+      }
+    }
+
     function switchView(next) {
+      if (state.centerPanel) {
+        state.centerPanel = null;
+        renderCenterPanel();
+      }
+      state.inlineThemeStripOpen = false;
       if (next !== state.view) {
         if (state.view === "home" || state.view === "reading") state.prevView = state.view;
         if (next === "settings") syncDraftFromApplied();
         state.view = next;
       }
+      document.body.classList.toggle("view-reading", next === "reading");
       document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
       document.getElementById(`view-${next}`).classList.add("active");
       if (next === "reading") renderReadingView();
@@ -2076,6 +2286,7 @@
       else if (next === "export") renderExportView();
       else if (next === "history") renderHistoryView();
       updateGlobalBadges();
+      syncAgentVisibility();
       syncLivingAscii();
       syncPreviewAscii();
     }
@@ -2124,54 +2335,108 @@
 
       const runnerLabels = {
         dsh: "DSH",
-        claude_acp: "Claude Code",
-        codex_acp: "Codex CLI",
-        custom_acp: "自定义 ACP"
+        claude_acp: "Claude",
+        codex_acp: "Codex",
+        custom_acp: "ACP"
       };
-      const privMap = {
-        acp: `ACP · ${runnerLabels[state.acpRunner] || "Agent"}${state.mcpServerEnabled ? " + MCP" : ""}`,
-        local_llm: "本地轻量模型 · 零外发",
-        custom_api: "自定义端点 · 仅脱敏摘录"
-      };
-      document.getElementById("dock-privacy-badge").textContent = privMap[state.aiMode] || privMap.acp;
-      const visualLabel = (THEME_TOKENS[state.visualTheme] || THEME_TOKENS.paper).label;
-      const asciiPill = document.getElementById("home-ascii-pill");
-      if (asciiPill) asciiPill.textContent = `主题：${visualLabel}`;
-      document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "暖纸" : "暗夜";
-    }
-
-    /* ==================== HOME DRAWERS ==================== */
-    function toggleDrawer(side, tab) {
-      if (side === "left") state.leftTab = state.leftTab === tab ? null : tab;
-      else state.rightTab = state.rightTab === tab ? null : tab;
-      renderDrawers();
-    }
-
-    function openSpecificDrawer(side, tab) {
-      if (side === "left") state.leftTab = tab;
-      else state.rightTab = tab;
-      renderDrawers();
-    }
-
-    function renderDrawers() {
-      document.getElementById("tab-library").classList.toggle("active", state.leftTab === "library");
-      document.getElementById("tab-inbox").classList.toggle("active", state.leftTab === "inbox");
-      document.getElementById("tab-desk").classList.toggle("active", state.rightTab === "desk");
-      document.getElementById("tab-tray").classList.toggle("active", state.rightTab === "tray");
-
-      const leftEl = document.getElementById("drawer-left");
-      leftEl.classList.toggle("open", !!state.leftTab);
-      if (state.leftTab === "library") {
-        leftEl.innerHTML = buildLibraryDrawerHtml();
-        updateLibraryListOnly();
-      } else if (state.leftTab === "inbox") {
-        leftEl.innerHTML = buildInboxDrawerHtml();
+      const effortLabels = { low: "快速", medium: "均衡", high: "深度" };
+      const permLabels = { readonly: "只读", propose: "提议", propose_mcp: "提议+MCP" };
+      const backendLabel =
+        state.aiMode === "acp"
+          ? (runnerLabels[state.acpRunner] || "ACP")
+          : state.aiMode === "local_llm"
+            ? "Ollama"
+            : "自定义";
+      const badgeEl = document.getElementById("dock-privacy-badge");
+      if (badgeEl) {
+        badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(state.agentModel)} · ${effortLabels[state.thinkingEffort] || "均衡"} · ${permLabels[state.agentPermission] || "提议"}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
       }
 
-      const rightEl = document.getElementById("drawer-right");
-      rightEl.classList.toggle("open", !!state.rightTab);
-      if (state.rightTab === "desk") rightEl.innerHTML = buildDeskDrawerHtml();
-      else if (state.rightTab === "tray") rightEl.innerHTML = buildTrayDrawerHtml();
+      const visualLabel = (THEME_TOKENS[state.visualTheme] || THEME_TOKENS.paper).label;
+      const asciiPill = document.getElementById("home-ascii-pill");
+      if (asciiPill) {
+        asciiPill.textContent = `主题：${visualLabel}`;
+        asciiPill.classList.toggle("active", state.inlineThemeStripOpen);
+      }
+      document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "日间" : "暗夜";
+      document.getElementById("corner-home")?.classList.toggle("active", state.view === "home");
+      document.getElementById("corner-settings")?.classList.toggle("active", state.view === "settings");
+      document.getElementById("corner-export")?.classList.toggle("active", state.view === "export");
+      document.getElementById("corner-history")?.classList.toggle("active", state.view === "history");
+      renderInlineThemeStrip();
+      if (state.agentConfigOpen) renderAgentConfigPopover();
+    }
+
+    function toggleInlineThemeStrip() {
+      state.inlineThemeStripOpen = !state.inlineThemeStripOpen;
+      updateGlobalBadges();
+    }
+
+    function renderInlineThemeStrip() {
+      const el = document.getElementById("inline-theme-strip");
+      if (!el) return;
+      if (!state.inlineThemeStripOpen) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+      }
+      el.style.display = "inline-flex";
+      el.innerHTML = Object.entries(THEME_TOKENS).map(([k, tok]) =>
+        `<button class="chip ${state.visualTheme === k ? "active" : ""}" onclick="selectInlineVisualTheme('${k}')">${tok.label}</button>`
+      ).join("");
+    }
+
+    function selectInlineVisualTheme(k) {
+      state.visualTheme = k;
+      state.inlineThemeStripOpen = false;
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      if (state.view === "settings") renderSettingsView();
+      showToast(`已切换全局主题：${THEME_TOKENS[k].label}`);
+    }
+
+    /* ==================== CENTERED HOME PANELS ==================== */
+    function toggleDrawer(_side, tab) {
+      state.centerPanel = state.centerPanel === tab ? null : tab;
+      renderCenterPanel();
+    }
+
+    function openSpecificDrawer(_side, tab) {
+      state.centerPanel = tab;
+      renderCenterPanel();
+    }
+
+    function closeCenterPanel() {
+      state.centerPanel = null;
+      renderCenterPanel();
+    }
+
+    function renderCenterPanel() {
+      document.getElementById("tab-library").classList.toggle("active", state.centerPanel === "library");
+      document.getElementById("tab-inbox").classList.toggle("active", state.centerPanel === "inbox");
+      document.getElementById("tab-desk").classList.toggle("active", state.centerPanel === "desk");
+      document.getElementById("tab-tray").classList.toggle("active", state.centerPanel === "tray");
+
+      const open = !!state.centerPanel;
+      document.body.classList.toggle("center-panel-open", open);
+      document.getElementById("center-panel-backdrop")?.classList.toggle("open", open);
+      const modal = document.getElementById("center-panel-modal");
+      if (modal) {
+        modal.classList.toggle("open", open);
+        if (state.centerPanel === "library") {
+          modal.innerHTML = buildLibraryDrawerHtml();
+          updateLibraryListOnly();
+        } else if (state.centerPanel === "inbox") {
+          modal.innerHTML = buildInboxDrawerHtml();
+        } else if (state.centerPanel === "desk") {
+          modal.innerHTML = buildDeskDrawerHtml();
+        } else if (state.centerPanel === "tray") {
+          modal.innerHTML = buildTrayDrawerHtml();
+        }
+      }
+      syncAgentVisibility();
     }
 
     function buildLibraryDrawerHtml() {
@@ -2179,7 +2444,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">文献库</span> <span class="panel-sub" id="lib-count-sub"></span></div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">${SVG_CLOSE}</button>
+          <button class="icon-btn" onclick="closeCenterPanel()">${SVG_CLOSE}</button>
         </div>
         <div class="drawer-tools">
           <div class="search-box">
@@ -2187,7 +2452,7 @@
             <input type="text" placeholder="搜索标题、作者、期刊、DOI..." value="${escapeAttr(state.libQuery)}" oninput="state.libQuery=this.value; updateLibraryListOnly();" />
           </div>
           <div class="chip-row">
-            ${cats.map((c) => `<button class="chip ${state.libCategory === c ? "active" : ""}" onclick="state.libCategory='${escapeAttr(c)}'; renderDrawers();">${escapeHtml(c)}</button>`).join("")}
+            ${cats.map((c) => `<button class="chip ${state.libCategory === c ? "active" : ""}" onclick="state.libCategory='${escapeAttr(c)}'; renderCenterPanel();">${escapeHtml(c)}</button>`).join("")}
           </div>
         </div>
         <div class="scroll-area" id="lib-list-body"></div>
@@ -2234,7 +2499,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">收件箱</span> <span class="panel-sub">${list.length} 篇待分类</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">${SVG_CLOSE}</button>
+          <button class="icon-btn" onclick="closeCenterPanel()">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
@@ -2257,7 +2522,7 @@
         </div>
         <div class="drawer-foot">
           <button class="btn sm" onclick="addDemoInboxPaper()">+ 导入 PDF</button>
-          <button class="btn sm accent" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">交给 Agent 整理</button>
+          <button class="btn sm accent" onclick="closeCenterPanel(); triggerPrompt('请结合已有分类标准，联合整理收件箱')">交给 Agent 整理</button>
         </div>
       `;
     }
@@ -2267,12 +2532,12 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">书桌</span> <span class="panel-sub">${list.length} 篇在读</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">${SVG_CLOSE}</button>
+          <button class="icon-btn" onclick="closeCenterPanel()">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
             list.length === 0
-              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">书桌暂时清空，从「文献库」把常用文献放在手边。</div>`
+              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">书桌为空。</div>`
               : list.map((p) => `
                 <div class="paper-item">
                   <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
@@ -2293,13 +2558,13 @@
       const list = trayPapers();
       return `
         <div class="panel-head">
-          <div><span class="panel-title">托盘</span> <span class="panel-sub">上下文篮 (${list.length})</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">${SVG_CLOSE}</button>
+          <div><span class="panel-title">托盘</span> <span class="panel-sub">上下文 (${list.length})</span></div>
+          <button class="icon-btn" onclick="closeCenterPanel()">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
             list.length === 0
-              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">托盘为空。加入文献后可展开底部 Agent 直接联合对比或导出。</div>`
+              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">托盘为空。</div>`
               : list.map((p) => `
                 <div class="paper-item">
                   <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
@@ -2314,7 +2579,7 @@
         </div>
         <div class="drawer-foot">
           <button class="btn sm" onclick="state.exportScope='tray'; switchView('export')">导出 (${list.length})</button>
-          <button class="btn sm accent" onclick="state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
+          <button class="btn sm accent" onclick="closeCenterPanel(); state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
         </div>
       `;
     }
@@ -2324,7 +2589,7 @@
       if (!p) return;
       p[kind] = !p[kind];
       updateGlobalBadges();
-      if (state.view === "home") renderDrawers();
+      if (state.view === "home") renderCenterPanel();
       if (state.view === "reading") renderReadingView();
       showToast(p[kind] ? `已加入${kind === "desk" ? "书桌" : "托盘"}` : `已从${kind === "desk" ? "书桌" : "托盘"}移出`);
     }
@@ -2369,7 +2634,7 @@
         canUndo: false
       });
       updateGlobalBadges();
-      renderDrawers();
+      renderCenterPanel();
       showToast("已导入 1 篇新文献至收件箱");
     }
 
@@ -2452,8 +2717,9 @@
             <div style="display:flex; align-items:center; gap:6px;">
               ${
                 isMirror
-                  ? `<span style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">${escapeHtml(p.translatedPdfName || "未关联译文")}</span>
-                     <button class="btn sm" onclick="attachTranslatedPdf('${p.id}')">选择译文 PDF</button>`
+                  ? `<span style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">${escapeHtml(p.translatedPdfName || "未翻译")}</span>
+                     <button class="btn sm primary" onclick="translatePaperWithPdf2zh('${p.id}')">${state.translatingPaperId === p.id ? "翻译中..." : "立即翻译此文"}</button>
+                     <button class="btn sm" onclick="attachTranslatedPdf('${p.id}')">选择译文</button>`
                   : `<div class="search-box" style="padding:3px 8px; width:165px;">
                        <input type="text" placeholder="页内搜索..." value="${escapeAttr(state.pdfSearch)}" oninput="state.pdfSearch=this.value; refreshPdfSearchOnly();" />
                      </div>
@@ -2505,28 +2771,46 @@
             }
 
             <div class="pdf-scroll" id="${isMirror ? "pdf-scroll-mirror" : "pdf-scroll-orig"}" onscroll="onPdfScroll(${isMirror})" onmouseup="${isMirror ? "" : "handlePdfMouseUp(event)"}">
-              ${p.pages.map((pg, idx) => {
-                const pageNum = idx + 1;
-                const heading = isMirror ? pg.zhHeading : pg.enHeading;
-                const paras = isMirror ? pg.zhParas : pg.enParas;
-                return `
-                  <article class="pdf-page-sheet" data-page="${pageNum}" style="width:min(100%, ${sheetWidth}px);">
-                    ${
-                      idx === 0
-                        ? `<div class="pdf-paper-header pdf-margin-gutter">
-                             <div class="pdf-journal-tag">${isMirror ? "pdf2zh 保持原版式对照译文 · " : ""}${escapeHtml(p.venue)} · ${p.year} · ${escapeHtml(p.doi)}</div>
-                             <div class="pdf-paper-h1">${escapeHtml(p.title)}</div>
-                             <div class="pdf-paper-authors">${escapeHtml(p.authors)}</div>
-                           </div>`
-                        : ""
-                    }
-                    <h2 class="pdf-sec-h2">${escapeHtml(heading)}</h2>
-                    <div id="${isMirror ? `mirror-paras-${pageNum}` : `orig-paras-${pageNum}`}">
-                      ${paras.map((para) => `<p class="pdf-p">${isMirror ? escapeHtml(para) : decorateParagraph(para, p.highlights, pageNum, query)}</p>`).join("")}
-                    </div>
-                    <span class="pdf-page-badge">P${pageNum}</span>
-                  </article>`;
-              }).join("")}
+              ${
+                isMirror && state.translatingPaperId === p.id
+                  ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
+                       <span class="pill sage">pdf2zh 独立本地引擎运行中（无需 Zotero）</span>
+                       <div style="font-size:15px; font-weight:600;">正在翻译：${escapeHtml(p.title)}</div>
+                       <div style="font-size:12.5px; color:var(--ink-muted); font-family:var(--font-mono);">引擎：${escapeHtml(state.pdf2zhService)} · 版式：-${escapeHtml(state.pdf2zhOutput)}.pdf · 保留公式与图表</div>
+                     </article>`
+                  : isMirror && !p.translatedPdfName
+                    ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:12px; align-items:flex-start;">
+                         <span class="pill">尚未生成中文对照译文</span>
+                         <div style="font-size:15px; font-weight:600;">直接使用内置 pdf2zh 翻译当前文献</div>
+                         <div style="font-size:12.5px; color:var(--ink-muted);">无需启动 Zotero，直接基于本机原文 PDF 保留公式排版生成译文。</div>
+                         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                           <button class="btn primary" onclick="translatePaperWithPdf2zh('${p.id}')">使用 pdf2zh 立即翻译</button>
+                           <button class="btn" onclick="attachTranslatedPdf('${p.id}')">选择已有译文 PDF</button>
+                         </div>
+                       </article>`
+                    : p.pages.map((pg, idx) => {
+                        const pageNum = idx + 1;
+                        const heading = isMirror ? pg.zhHeading : pg.enHeading;
+                        const paras = isMirror ? pg.zhParas : pg.enParas;
+                        return `
+                          <article class="pdf-page-sheet" data-page="${pageNum}" style="width:min(100%, ${sheetWidth}px);">
+                            ${
+                              idx === 0
+                                ? `<div class="pdf-paper-header pdf-margin-gutter">
+                                     <div class="pdf-journal-tag">${isMirror ? "pdf2zh 独立译文 · " : ""}${escapeHtml(p.venue)} · ${p.year} · ${escapeHtml(p.doi)}</div>
+                                     <div class="pdf-paper-h1">${escapeHtml(p.title)}</div>
+                                     <div class="pdf-paper-authors">${escapeHtml(p.authors)}</div>
+                                   </div>`
+                                : ""
+                            }
+                            <h2 class="pdf-sec-h2">${escapeHtml(heading)}</h2>
+                            <div id="${isMirror ? `mirror-paras-${pageNum}` : `orig-paras-${pageNum}`}">
+                              ${paras.map((para) => `<p class="pdf-p">${isMirror ? escapeHtml(para) : decorateParagraph(para, p.highlights, pageNum, query)}</p>`).join("")}
+                            </div>
+                            <span class="pdf-page-badge">P${pageNum}</span>
+                          </article>`;
+                      }).join("")
+              }
             </div>
           </div>
         </div>
@@ -2834,6 +3118,27 @@
       }
     }
 
+    function translatePaperWithPdf2zh(id) {
+      const p = state.papers.find((x) => x.id === id);
+      if (!p || state.translatingPaperId === id) return;
+      state.translatingPaperId = id;
+      renderReadingView();
+      setTimeout(() => {
+        p.translatedPdfName = `${p.id}.zh-CN.${state.pdf2zhOutput}.pdf`;
+        state.translatingPaperId = null;
+        state.historyLogs.unshift({
+          id: `op-pdf2zh-${Date.now().toString().slice(-4)}`,
+          title: `pdf2zh 独立翻译完成 · ${p.id.toUpperCase()}`,
+          detail: `${state.pdf2zhService} -> ${p.translatedPdfName}`,
+          status: "已应用",
+          time: nowClock(),
+          canUndo: false
+        });
+        renderReadingView();
+        showToast(`pdf2zh 本地翻译完成（未调用 Zotero）：${p.translatedPdfName}`);
+      }, 650);
+    }
+
     function attachTranslatedPdf(id) {
       const p = state.papers.find((x) => x.id === id);
       if (p) {
@@ -2939,10 +3244,11 @@
     function renderSettingsView() {
       if (!draftAppearance) syncDraftFromApplied();
       const el = document.getElementById("view-settings");
+      const prevScrollTop = el.querySelector(".settings-content")?.scrollTop ?? 0;
       const tabs = [
         ["appearance", "外观与排版"],
         ["ai", "Agent 接入与分类"],
-        ["connectors", "Zotero / pdf2zh"],
+        ["connectors", "pdf2zh / Zotero"],
         ["doctor", "工作区体检"],
         ["about", "关于"]
       ];
@@ -2954,7 +3260,7 @@
               <button class="btn sm" onclick="switchView(state.prevView)">← 返回</button>
               <span style="font-size:15px; font-weight:600;">设置</span>
             </div>
-            <span class="pill">${state.settingsTab === "appearance" ? "外观需点应用后生效" : "功能配置已启用"}</span>
+            <span class="pill">${state.settingsTab === "appearance" ? "预览确认后应用到全局" : "功能配置已生效"}</span>
           </header>
 
           <div class="settings-layout">
@@ -2965,6 +3271,8 @@
           </div>
         </div>
       `;
+      const contentEl = el.querySelector(".settings-content");
+      if (contentEl) contentEl.scrollTop = prevScrollTop;
       syncPreviewAscii();
     }
 
@@ -2979,103 +3287,109 @@
         const dirty = isAppearanceDirty();
 
         return `
-          <div class="card">
-            <div class="card-head">
-              <span style="font-size:13.5px; font-weight:600;">效果预览（应用前仅在此生效）</span>
-              <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "未应用预览" : "已同步全局"}</span>
-            </div>
-            <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};">
-              <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
-              <div class="preview-foreground">
-                <div class="preview-mini-bar" style="background:${pal.paper}; border:1px solid ${pal.border};">
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <strong style="letter-spacing:0.14em; font-size:14px;">RLA</strong>
-                    <span style="font-size:11.5px; padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg};">文献库</span>
-                  </div>
-                  <div style="display:flex; align-items:center; gap:6px;">
-                    <span style="font-size:11px; color:${pal.inkMuted};">${pal.rgb ? `${THEME_TOKENS[d.visualTheme].label} · ${d.theme === "dark" ? "暗夜" : "日间"}` : ""}</span>
-                    <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
+          <div class="appearance-split">
+            <div class="appearance-controls-col">
+              <div class="card">
+                <div style="font-size:14px; font-weight:600;">全局主题与 Living-ASCII</div>
+                <div class="setting-row">
+                  <div class="setting-label">明暗极性</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn sm ${d.theme === "light" ? "primary" : ""}" onclick="draftAppearance.theme='light'; renderSettingsView();">日间</button>
+                    <button class="btn sm ${d.theme === "dark" ? "primary" : ""}" onclick="draftAppearance.theme='dark'; renderSettingsView();">暗夜</button>
                   </div>
                 </div>
-                <div class="preview-mini-paper" style="background:${previewSheetBg}; color:${previewSheetInk}; border:1px solid ${pal.border};">
-                  <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latinFont)} + ${escapeHtml(d.cjkFont)}</div>
-                  <div id="preview-paper-excerpt" style="font-size:${d.uiSize}px; line-height:${d.readLeading};">
-                    Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
+                <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+                  <div class="setting-label">全局视觉主题</div>
+                  <div class="ascii-slot-grid">
+                    ${[
+                      ["paper", "静默暖纸", "无背景动画，暖陶土色板"],
+                      ["bamboo", "竹影微风", "青竹纸色 + 垂直摆动字符流"],
+                      ["starflow", "星流脉动", "冷靛蓝灰 + 漂移星流字符"],
+                      ["custom", "自定义 Living-ASCII", "琥珀铜棕 + WebGL 预留槽位"]
+                    ].map(([k, t, desc]) => `
+                      <button class="radio-card ${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
+                        <span style="font-size:13px; font-weight:600;">${t}</span>
+                        <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
+                      </button>`).join("")}
                   </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.asciiOpacity * 100)}%</div>
+                  <input type="range" min="0.08" max="0.40" step="0.02" value="${d.asciiOpacity}" oninput="draftAppearance.asciiOpacity=Number(this.value); refreshAppearancePreviewOnly();" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">暗夜模式下保持 PDF 白纸底色</div>
+                  <button class="switch ${d.pdfWarmPaperInDark ? "on" : ""}" onclick="draftAppearance.pdfWarmPaperInDark=!draftAppearance.pdfWarmPaperInDark; renderSettingsView();"></button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div style="font-size:14px; font-weight:600;">排版字体栈</div>
+                <div class="setting-row">
+                  <div class="setting-label">西文字体</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn sm ${d.latinFont === "Source Serif 4" ? "primary" : ""}" onclick="draftAppearance.latinFont='Source Serif 4'; renderSettingsView();">Source Serif 4</button>
+                    <button class="btn sm ${d.latinFont === "Geist" ? "primary" : ""}" onclick="draftAppearance.latinFont='Geist'; renderSettingsView();">Geist</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">中文字体</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn sm ${d.cjkFont === "Noto Serif SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Serif SC'; renderSettingsView();">思源宋体</button>
+                    <button class="btn sm ${d.cjkFont === "Noto Sans SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Sans SC'; renderSettingsView();">思源黑体</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label" id="draft-uisize-label">界面字号：${d.uiSize} px</div>
+                  <input type="range" min="13" max="17" step="0.5" value="${d.uiSize}" oninput="draftAppearance.uiSize=Number(this.value); refreshAppearancePreviewOnly();" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label" id="draft-leading-label">正文行高：${d.readLeading.toFixed(2)}</div>
+                  <input type="range" min="1.45" max="1.95" step="0.05" value="${d.readLeading}" oninput="draftAppearance.readLeading=Number(this.value); refreshAppearancePreviewOnly();" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">中西文混排自动留白</div>
+                  <button class="switch ${d.panguSpacing ? "on" : ""}" onclick="draftAppearance.panguSpacing=!draftAppearance.panguSpacing; renderSettingsView();"></button>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="card">
-            <div style="font-size:14px; font-weight:600;">全局主题与 Living-ASCII</div>
-            <div class="setting-row">
-              <div class="setting-label">明暗极性</div>
-              <div style="display:flex; gap:6px;">
-                <button class="btn sm ${d.theme === "light" ? "primary" : ""}" onclick="draftAppearance.theme='light'; renderSettingsView();">日间</button>
-                <button class="btn sm ${d.theme === "dark" ? "primary" : ""}" onclick="draftAppearance.theme='dark'; renderSettingsView();">暗夜</button>
+            <div class="appearance-preview-col">
+              <div class="card">
+                <div class="card-head">
+                  <span style="font-size:13.5px; font-weight:600;">效果预览</span>
+                  <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "未应用预览" : "已同步全局"}</span>
+                </div>
+                <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};">
+                  <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
+                  <div class="preview-foreground">
+                    <div class="preview-mini-bar" style="background:${pal.paper}; border:1px solid ${pal.border};">
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <strong style="letter-spacing:0.14em; font-size:14px;">RLA</strong>
+                        <span style="font-size:11.5px; padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg};">文献库</span>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:6px;">
+                        <span style="font-size:11px; color:${pal.inkMuted};">${THEME_TOKENS[d.visualTheme].label} · ${d.theme === "dark" ? "暗夜" : "日间"}</span>
+                        <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
+                      </div>
+                    </div>
+                    <div class="preview-mini-paper" style="background:${previewSheetBg}; color:${previewSheetInk}; border:1px solid ${pal.border};">
+                      <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latinFont)} + ${escapeHtml(d.cjkFont)}</div>
+                      <div id="preview-paper-excerpt" style="font-size:${d.uiSize}px; line-height:${d.readLeading};">
+                        Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
-              <div class="setting-label">全局视觉主题</div>
-              <div class="ascii-slot-grid">
-                ${[
-                  ["paper", "静默暖纸", "无背景动画，暖陶土色板"],
-                  ["bamboo", "竹影微风", "青竹纸色 + 垂直摆动字符流"],
-                  ["starflow", "星流脉动", "冷靛蓝灰 + 漂移星流字符"],
-                  ["custom", "自定义 Living-ASCII", "琥珀铜棕 + WebGL 预留槽位"]
-                ].map(([k, t, desc]) => `
-                  <button class="radio-card ${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
-                    <span style="font-size:13px; font-weight:600;">${t}</span>
-                    <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
-                  </button>`).join("")}
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.asciiOpacity * 100)}%</div>
-              <input type="range" min="0.08" max="0.40" step="0.02" value="${d.asciiOpacity}" oninput="draftAppearance.asciiOpacity=Number(this.value); refreshAppearancePreviewOnly();" />
-            </div>
-            <div class="setting-row">
-              <div class="setting-label">暗夜模式下保持 PDF 白纸底色</div>
-              <button class="switch ${d.pdfWarmPaperInDark ? "on" : ""}" onclick="draftAppearance.pdfWarmPaperInDark=!draftAppearance.pdfWarmPaperInDark; renderSettingsView();"></button>
-            </div>
-          </div>
 
-          <div class="card">
-            <div style="font-size:14px; font-weight:600;">排版字体栈</div>
-            <div class="setting-row">
-              <div class="setting-label">西文字体</div>
-              <div style="display:flex; gap:6px;">
-                <button class="btn sm ${d.latinFont === "Source Serif 4" ? "primary" : ""}" onclick="draftAppearance.latinFont='Source Serif 4'; renderSettingsView();">Source Serif 4</button>
-                <button class="btn sm ${d.latinFont === "Geist" ? "primary" : ""}" onclick="draftAppearance.latinFont='Geist'; renderSettingsView();">Geist</button>
+              <div class="apply-bar">
+                <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到主界面" : "已同步至全局"}</span>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn sm" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="resetAppearanceDraft()">重置</button>
+                  <button class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="applyAppearanceDraft()">应用到全局</button>
+                </div>
               </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-label">中文字体</div>
-              <div style="display:flex; gap:6px;">
-                <button class="btn sm ${d.cjkFont === "Noto Serif SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Serif SC'; renderSettingsView();">思源宋体</button>
-                <button class="btn sm ${d.cjkFont === "Noto Sans SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Sans SC'; renderSettingsView();">思源黑体</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-label" id="draft-uisize-label">界面字号：${d.uiSize} px</div>
-              <input type="range" min="13" max="17" step="0.5" value="${d.uiSize}" oninput="draftAppearance.uiSize=Number(this.value); refreshAppearancePreviewOnly();" />
-            </div>
-            <div class="setting-row">
-              <div class="setting-label" id="draft-leading-label">正文行高：${d.readLeading.toFixed(2)}</div>
-              <input type="range" min="1.45" max="1.95" step="0.05" value="${d.readLeading}" oninput="draftAppearance.readLeading=Number(this.value); refreshAppearancePreviewOnly();" />
-            </div>
-            <div class="setting-row">
-              <div class="setting-label">中西文混排自动留白</div>
-              <button class="switch ${d.panguSpacing ? "on" : ""}" onclick="draftAppearance.panguSpacing=!draftAppearance.panguSpacing; renderSettingsView();"></button>
-            </div>
-          </div>
-
-          <div class="apply-bar">
-            <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到主界面" : "当前配置已应用到全局"}</span>
-            <div style="display:flex; gap:8px;">
-              <button class="btn sm" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="resetAppearanceDraft()">重置</button>
-              <button class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="applyAppearanceDraft()">应用到全局</button>
             </div>
           </div>
         `;
@@ -3172,17 +3486,41 @@
       if (state.settingsTab === "connectors") {
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">pdf2zh 独立译文（无需开启 Zotero）</div>
-            <div class="setting-row">
+            <div class="card-head">
               <div>
-                <div class="setting-label">自动配对本地译文 PDF</div>
-                <div class="setting-desc">独立扫描同目录 -mono.pdf / -dual.pdf / .zh-CN.mono.pdf，不依赖 Zotero 运行</div>
+                <div style="font-size:14px; font-weight:600;">pdf2zh 独立翻译（无需打开 Zotero）</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">由 RLA 直接驱动本地 pdf2zh 翻译原文并生成双语对照，无需启动 Zotero。</div>
               </div>
-              <button class="switch ${state.autoPdf2zh ? "on" : ""}" onclick="state.autoPdf2zh=!state.autoPdf2zh; renderSettingsView();"></button>
+              <button class="switch ${state.pdf2zhEnabled ? "on" : ""}" onclick="state.pdf2zhEnabled=!state.pdf2zhEnabled; renderSettingsView();"></button>
             </div>
             <div class="setting-row">
-              <div class="setting-label">独立 CLI 命令示例</div>
-              <span class="pill" style="font-family:var(--font-mono);">pdf2zh paper.pdf</span>
+              <div class="setting-label">翻译服务引擎</div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${[
+                  ["ollama", "Ollama 本地"],
+                  ["deepseek", "DeepSeek"],
+                  ["openai", "OpenAI 兼容"],
+                  ["deepl", "DeepL"]
+                ].map(([k, l]) => `<button class="btn sm ${state.pdf2zhService === k ? "primary" : ""}" onclick="state.pdf2zhService='${k}'; renderSettingsView();">${l}</button>`).join("")}
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">译文输出版式</div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn sm ${state.pdf2zhOutput === "mono" ? "primary" : ""}" onclick="state.pdf2zhOutput='mono'; renderSettingsView();">纯中文 (-mono)</button>
+                <button class="btn sm ${state.pdf2zhOutput === "dual" ? "primary" : ""}" onclick="state.pdf2zhOutput='dual'; renderSettingsView();">双语混排 (-dual)</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">本地引擎命令</div><div class="setting-desc" style="font-family:var(--font-mono);">${escapeHtml(state.pdf2zhCli)}</div></div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span class="pill ${state.pdf2zhCliStatus === "可用 (v1.9)" ? "sage" : ""}">${state.pdf2zhCliStatus}</span>
+                <button class="btn sm" onclick="state.pdf2zhCliStatus='可用 (v1.9)'; renderSettingsView(); showToast('已检测到本地 pdf2zh v1.9');">检测引擎</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">同时自动读取同目录已有译文 PDF</div>
+              <button class="switch ${state.autoPdf2zh ? "on" : ""}" onclick="state.autoPdf2zh=!state.autoPdf2zh; renderSettingsView();"></button>
             </div>
           </div>
 
@@ -3373,6 +3711,7 @@
 
     /* ==================== COLLAPSIBLE BOTTOM AGENT FLAP ==================== */
     function expandAgentDock() {
+      if (document.body.classList.contains("agent-hidden")) return;
       state.agentDockOpen = true;
       document.body.classList.add("agent-dock-open");
       setTimeout(() => document.getElementById("agent-input")?.focus(), 140);
@@ -3381,8 +3720,74 @@
     function collapseAgentDock() {
       state.agentDockOpen = false;
       state.agentChatOpen = false;
+      state.agentConfigOpen = false;
       document.body.classList.remove("agent-dock-open", "agent-chat-open");
-      document.getElementById("agent-sheet").classList.remove("open");
+      document.getElementById("agent-sheet")?.classList.remove("open");
+      document.getElementById("agent-config-popover")?.classList.remove("open");
+    }
+
+    function toggleAgentConfigPopover(e) {
+      if (e) e.stopPropagation();
+      state.agentConfigOpen = !state.agentConfigOpen;
+      renderAgentConfigPopover();
+    }
+
+    function closeAgentConfigPopover() {
+      if (!state.agentConfigOpen) return;
+      state.agentConfigOpen = false;
+      document.getElementById("agent-config-popover")?.classList.remove("open");
+    }
+
+    function renderAgentConfigPopover() {
+      const pop = document.getElementById("agent-config-popover");
+      if (!pop) return;
+      pop.classList.toggle("open", state.agentConfigOpen);
+      if (!state.agentConfigOpen) return;
+
+      pop.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <span style="font-size:13px; font-weight:600;">Agent 运行配置</span>
+          <button class="icon-btn" style="width:24px;height:24px;" onclick="closeAgentConfigPopover()">${SVG_CLOSE}</button>
+        </div>
+        <div>
+          <div class="popover-sec-label">接入端</div>
+          <div class="chip-row">
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "dsh" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='dsh'; updateGlobalBadges();">ACP · DSH</button>
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "claude_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='claude_acp'; updateGlobalBadges();">ACP · Claude</button>
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "codex_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='codex_acp'; updateGlobalBadges();">ACP · Codex</button>
+            <button class="chip ${state.aiMode === "local_llm" ? "active" : ""}" onclick="state.aiMode='local_llm'; updateGlobalBadges();">Ollama</button>
+            <button class="chip ${state.aiMode === "custom_api" ? "active" : ""}" onclick="state.aiMode='custom_api'; updateGlobalBadges();">自定义端点</button>
+          </div>
+        </div>
+        <div>
+          <div class="popover-sec-label">模型名称</div>
+          <div class="chip-row">
+            ${["DeepSeek-R1", "DeepSeek-V3", "Claude Sonnet 4.5", "GPT-5", "Qwen2.5-14B"].map((m) =>
+              `<button class="chip ${state.agentModel === m ? "active" : ""}" onclick="state.agentModel='${m}'; updateGlobalBadges();">${m}</button>`
+            ).join("")}
+          </div>
+        </div>
+        <div>
+          <div class="popover-sec-label">思考强度</div>
+          <div class="chip-row">
+            ${[["low", "快速"], ["medium", "均衡"], ["high", "深度推理"]].map(([k, l]) =>
+              `<button class="chip ${state.thinkingEffort === k ? "active" : ""}" onclick="state.thinkingEffort='${k}'; updateGlobalBadges();">${l}</button>`
+            ).join("")}
+          </div>
+        </div>
+        <div>
+          <div class="popover-sec-label">操作权限（手写笔记与原始 PDF 始终锁定禁止外发）</div>
+          <div class="chip-row">
+            ${[
+              ["readonly", "只读问答"],
+              ["propose", "提议修改（需快照确认）"],
+              ["propose_mcp", "提议 + 本地 MCP 检索"]
+            ].map(([k, l]) =>
+              `<button class="chip ${state.agentPermission === k ? "active" : ""}" onclick="state.agentPermission='${k}'; state.mcpServerEnabled=(state.agentPermission==='propose_mcp'); updateGlobalBadges();">${l}</button>`
+            ).join("")}
+          </div>
+        </div>
+      `;
     }
 
     function openAgentChat() {
@@ -3505,7 +3910,7 @@
         msgIdx
       });
       updateGlobalBadges();
-      if (state.view === "home") renderDrawers();
+      if (state.view === "home") renderCenterPanel();
       renderChat();
       showToast(`已归类 ${m.proposal.length} 篇文献`, () => undoHistoryItem(0));
     }
@@ -3519,7 +3924,7 @@
         state.messages[log.msgIdx].applied = false;
       }
       updateGlobalBadges();
-      if (state.view === "home") renderDrawers();
+      if (state.view === "home") renderCenterPanel();
       if (state.view === "history") renderHistoryView();
       renderChat();
       showToast("已通过写前快照撤销操作");
@@ -3729,13 +4134,32 @@
       return escapeHtml(s).replace(/'/g, "&#39;");
     }
 
+    document.addEventListener("click", (e) => {
+      if (state.agentConfigOpen) {
+        const pop = document.getElementById("agent-config-popover");
+        const trigger = document.getElementById("dock-privacy-badge");
+        if (pop && !pop.contains(e.target) && trigger && !trigger.contains(e.target)) {
+          closeAgentConfigPopover();
+        }
+      }
+      if (state.inlineThemeStripOpen) {
+        const nav = document.getElementById("studio-corner-nav");
+        if (nav && !nav.contains(e.target)) {
+          state.inlineThemeStripOpen = false;
+          updateGlobalBadges();
+        }
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
       const activeTag = document.activeElement?.tagName;
       if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(activeTag)) {
         e.preventDefault();
         expandAgentDock();
       } else if (e.key === "Escape") {
-        if (state.selectedHighlightId || state.pendingSelection) {
+        if (state.agentConfigOpen) {
+          closeAgentConfigPopover();
+        } else if (state.selectedHighlightId || state.pendingSelection) {
           state.selectedHighlightId = null;
           state.pendingSelection = null;
           if (state.view === "reading") renderReadingView();
@@ -3743,10 +4167,11 @@
           closeAgentChatOnly();
         } else if (state.agentDockOpen) {
           collapseAgentDock();
-        } else if (state.leftTab || state.rightTab) {
-          state.leftTab = null;
-          state.rightTab = null;
-          renderDrawers();
+        } else if (state.centerPanel) {
+          closeCenterPanel();
+        } else if (state.inlineThemeStripOpen) {
+          state.inlineThemeStripOpen = false;
+          updateGlobalBadges();
         }
       }
     });
@@ -3754,6 +4179,7 @@
     applyGlobalAppearanceVars();
     syncDraftFromApplied();
     updateGlobalBadges();
+    syncAgentVisibility();
     syncLivingAscii();
   </script>
 </body>
