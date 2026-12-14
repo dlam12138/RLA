@@ -43,6 +43,7 @@
       --msg-user-bd: #dfc6b5;
       --toast-bg: #2e2620;
       --toast-fg: #faf5ee;
+      --sheet-ink: #1c1917;
 
       --hl-amber: rgba(240, 186, 48, 0.32);
       --hl-amber-bd: rgba(201, 143, 12, 0.72);
@@ -97,6 +98,7 @@
       --msg-user-bd: #4c3a2d;
       --toast-bg: #2b251f;
       --toast-fg: #f5ede2;
+      --sheet-ink: #e6dfd5;
       --shadow-float: 0 24px 60px -14px rgba(0, 0, 0, 0.56), 0 4px 18px rgba(0, 0, 0, 0.35);
       --shadow-dock: 0 22px 50px -12px rgba(0, 0, 0, 0.62), 0 2px 12px rgba(0, 0, 0, 0.35);
       --shadow-sheet: 0 14px 36px -10px rgba(0, 0, 0, 0.45);
@@ -104,6 +106,191 @@
 
     html[data-theme="dark"].pdf-warm-paper {
       --bg-sheet: #f7f4ec;
+      --sheet-ink: #1c1917;
+    }
+
+    /* Visual Theme Presets (Global across all views) */
+    html[data-visual-theme="bamboo"] {
+      --bg-canvas: #f2f5f0;
+      --bg-paper: #f8fbf6;
+      --bg-pdf-desk: #e5ebe2;
+      --bg-subtle: #e9efe6;
+      --bg-hover: #dde6d9;
+      --ink: #18231c;
+      --ink-muted: #58695d;
+      --ink-faint: #849489;
+      --border: #d7e1d4;
+      --border-strong: #bfd0bc;
+      --accent: #2f6f52;
+      --accent-soft: rgba(47, 111, 82, 0.12);
+      --sage: #2f6f52;
+      --sage-soft: rgba(47, 111, 82, 0.14);
+      --tab-active-bg: #e1eee4;
+      --tab-active-fg: #1f543c;
+      --tab-active-bd: #9dc5ae;
+      --btn-primary-bg: #2f6f52;
+      --btn-primary-hover: #255b42;
+      --btn-primary-fg: #f6fbf7;
+      --chip-active-bg: #e1eee4;
+      --chip-active-fg: #1f543c;
+      --chip-active-bd: #9dc5ae;
+      --msg-user-bg: #e4efe6;
+      --msg-user-fg: #1a2920;
+      --msg-user-bd: #bdd5c4;
+    }
+
+    html[data-visual-theme="bamboo"][data-theme="dark"] {
+      --bg-canvas: #121814;
+      --bg-paper: #19211c;
+      --bg-pdf-desk: #0f1411;
+      --bg-sheet: #18201b;
+      --bg-subtle: #222d26;
+      --bg-hover: #2b3830;
+      --ink: #e4ede6;
+      --ink-muted: #98aa9e;
+      --ink-faint: #67786d;
+      --border: #2a372f;
+      --border-strong: #3d4f43;
+      --accent: #66b58d;
+      --accent-soft: rgba(102, 181, 141, 0.16);
+      --sage: #66b58d;
+      --sage-soft: rgba(102, 181, 141, 0.16);
+      --tab-active-bg: rgba(102, 181, 141, 0.22);
+      --tab-active-fg: #bce6cf;
+      --tab-active-bd: rgba(102, 181, 141, 0.50);
+      --btn-primary-bg: #4f9d76;
+      --btn-primary-hover: #66b58d;
+      --btn-primary-fg: #0e1511;
+      --chip-active-bg: rgba(102, 181, 141, 0.22);
+      --chip-active-fg: #bce6cf;
+      --chip-active-bd: rgba(102, 181, 141, 0.46);
+      --msg-user-bg: #202d25;
+      --msg-user-fg: #e4ede6;
+      --msg-user-bd: #344a3c;
+      --toast-bg: #1f2822;
+      --toast-fg: #e8f0ea;
+    }
+
+    html[data-visual-theme="starflow"] {
+      --bg-canvas: #eff2f7;
+      --bg-paper: #f7f9fc;
+      --bg-pdf-desk: #e2e7f0;
+      --bg-subtle: #e6ebf4;
+      --bg-hover: #dce3ef;
+      --ink: #18202c;
+      --ink-muted: #5b6678;
+      --ink-faint: #8994a6;
+      --border: #d4dce8;
+      --border-strong: #bcc7d8;
+      --accent: #3c5f8a;
+      --accent-soft: rgba(60, 95, 138, 0.12);
+      --sage: #397062;
+      --sage-soft: rgba(57, 112, 98, 0.13);
+      --tab-active-bg: #e0e8f4;
+      --tab-active-fg: #26446b;
+      --tab-active-bd: #9fb7d6;
+      --btn-primary-bg: #3c5f8a;
+      --btn-primary-hover: #304f75;
+      --btn-primary-fg: #f7faff;
+      --chip-active-bg: #e0e8f4;
+      --chip-active-fg: #26446b;
+      --chip-active-bd: #9fb7d6;
+      --msg-user-bg: #e3ebf6;
+      --msg-user-fg: #1a2433;
+      --msg-user-bd: #c2d1e5;
+    }
+
+    html[data-visual-theme="starflow"][data-theme="dark"] {
+      --bg-canvas: #11151d;
+      --bg-paper: #181e29;
+      --bg-pdf-desk: #0e1218;
+      --bg-sheet: #161c26;
+      --bg-subtle: #202837;
+      --bg-hover: #293346;
+      --ink: #e4e9f2;
+      --ink-muted: #98a3b6;
+      --ink-faint: #677285;
+      --border: #283142;
+      --border-strong: #39465e;
+      --accent: #7fa6d8;
+      --accent-soft: rgba(127, 166, 216, 0.16);
+      --sage: #69a998;
+      --sage-soft: rgba(105, 169, 152, 0.16);
+      --tab-active-bg: rgba(127, 166, 216, 0.22);
+      --tab-active-fg: #c2d9f7;
+      --tab-active-bd: rgba(127, 166, 216, 0.48);
+      --btn-primary-bg: #5e89bf;
+      --btn-primary-hover: #7fa6d8;
+      --btn-primary-fg: #0e131b;
+      --chip-active-bg: rgba(127, 166, 216, 0.22);
+      --chip-active-fg: #c2d9f7;
+      --chip-active-bd: rgba(127, 166, 216, 0.46);
+      --msg-user-bg: #1e2736;
+      --msg-user-fg: #e4e9f2;
+      --msg-user-bd: #313f57;
+      --toast-bg: #1d2431;
+      --toast-fg: #e7edf6;
+    }
+
+    html[data-visual-theme="custom"] {
+      --bg-canvas: #f6efe8;
+      --bg-paper: #fcf7f2;
+      --bg-pdf-desk: #eadfd4;
+      --bg-subtle: #efe3d8;
+      --bg-hover: #e4d5c6;
+      --ink: #241913;
+      --ink-muted: #6e5b4e;
+      --ink-faint: #9a8577;
+      --border: #e1d2c5;
+      --border-strong: #ccb7a4;
+      --accent: #a65a2a;
+      --accent-soft: rgba(166, 90, 42, 0.13);
+      --sage: #467458;
+      --sage-soft: rgba(70, 116, 88, 0.13);
+      --tab-active-bg: #f2dfd2;
+      --tab-active-fg: #7f3f19;
+      --tab-active-bd: #d5a382;
+      --btn-primary-bg: #a65a2a;
+      --btn-primary-hover: #8f4b21;
+      --btn-primary-fg: #fff9f4;
+      --chip-active-bg: #f2dfd2;
+      --chip-active-fg: #7f3f19;
+      --chip-active-bd: #d5a382;
+      --msg-user-bg: #f1e1d5;
+      --msg-user-fg: #2b1d14;
+      --msg-user-bd: #dfc3ae;
+    }
+
+    html[data-visual-theme="custom"][data-theme="dark"] {
+      --bg-canvas: #191411;
+      --bg-paper: #221b17;
+      --bg-pdf-desk: #15100e;
+      --bg-sheet: #1f1915;
+      --bg-subtle: #2c231e;
+      --bg-hover: #372c26;
+      --ink: #efe5dc;
+      --ink-muted: #ac998a;
+      --ink-faint: #78675b;
+      --border: #362c25;
+      --border-strong: #4b3d34;
+      --accent: #df915c;
+      --accent-soft: rgba(223, 145, 92, 0.16);
+      --sage: #6da983;
+      --sage-soft: rgba(109, 169, 131, 0.16);
+      --tab-active-bg: rgba(223, 145, 92, 0.22);
+      --tab-active-fg: #f5cfb4;
+      --tab-active-bd: rgba(223, 145, 92, 0.50);
+      --btn-primary-bg: #c67948;
+      --btn-primary-hover: #df915c;
+      --btn-primary-fg: #19130f;
+      --chip-active-bg: rgba(223, 145, 92, 0.22);
+      --chip-active-fg: #f5cfb4;
+      --chip-active-bd: rgba(223, 145, 92, 0.48);
+      --msg-user-bg: #33261f;
+      --msg-user-fg: #efe5dc;
+      --msg-user-bd: #4e3b30;
+      --toast-bg: #2a211c;
+      --toast-fg: #f3eae2;
     }
 
     * {
@@ -140,17 +327,25 @@
       cursor: pointer;
     }
 
+    input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
     /* Views stack */
     .app-shell {
       position: relative;
       width: 100vw;
       height: 100vh;
       overflow: hidden;
+      background: var(--bg-canvas);
+      transition: background-color 260ms ease;
     }
 
     .view {
       position: absolute;
       inset: 0;
+      z-index: 1;
       opacity: 0;
       pointer-events: none;
       transform: translateY(8px);
@@ -164,14 +359,8 @@
     }
 
     /* ================= HOME VIEW ================= */
-    .home-stage {
-      background:
-        radial-gradient(circle at 50% 34%, var(--accent-soft) 0%, transparent 48%),
-        var(--bg-canvas);
-    }
-
     .living-ascii-bg {
-      position: absolute;
+      position: fixed;
       inset: 0;
       width: 100%;
       height: 100%;
@@ -179,6 +368,21 @@
       z-index: 0;
       opacity: 0;
       transition: opacity 320ms ease;
+    }
+
+    .home-stage {
+      background:
+        radial-gradient(circle at 50% 34%, var(--accent-soft) 0%, transparent 48%),
+        transparent;
+    }
+
+    html.has-global-ascii .reading-shell,
+    html.has-global-ascii .subpage-shell {
+      background: color-mix(in srgb, var(--bg-canvas) 88%, transparent);
+    }
+
+    html.has-global-ascii .pdf-viewport-wrap {
+      background: color-mix(in srgb, var(--bg-pdf-desk) 88%, transparent);
     }
 
     .hero-wrap {
@@ -689,17 +893,13 @@
     .pdf-page-sheet {
       width: min(100%, 700px);
       background: var(--bg-sheet);
-      color: #1c1917;
+      color: var(--sheet-ink);
       border: 1px solid var(--border);
       border-radius: 4px;
       box-shadow: var(--shadow-sheet);
       padding: 40px 44px 36px;
       position: relative;
       transition: width 200ms ease;
-    }
-
-    html[data-theme="dark"]:not(.pdf-warm-paper) .pdf-page-sheet {
-      color: #e6dfd5;
     }
 
     .pdf-page-badge {
@@ -1006,6 +1206,64 @@
       line-height: var(--read-leading);
     }
 
+    .appearance-preview-stage {
+      position: relative;
+      overflow: hidden;
+      border-radius: 12px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+    }
+
+    .preview-ascii-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .preview-foreground {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .preview-mini-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 9px;
+    }
+
+    .preview-mini-paper {
+      padding: 12px 14px;
+      border-radius: 8px;
+    }
+
+    .apply-bar {
+      position: sticky;
+      bottom: 8px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-sheet);
+    }
+
     /* ================= EXPORT & HISTORY ================= */
     .subpage-container {
       flex: 1;
@@ -1245,10 +1503,10 @@
 </head>
 <body>
   <div class="app-shell">
+    <canvas id="living-ascii-canvas" class="living-ascii-bg" aria-hidden="true"></canvas>
     <!-- ==================== 1. HOME VIEW ==================== -->
-    <section class="view view-home active" id="view-home" aria-label="首页">
+    <section class="view view-home active home-stage" id="view-home" aria-label="首页">
       <div class="studio-canvas" style="width:100%;height:100%;position:relative;">
-        <canvas id="living-ascii-canvas" class="living-ascii-bg" aria-hidden="true"></canvas>
         <div class="hero-wrap">
           <div class="hero-inner">
             <h1 class="hero-wordmark">RLA</h1>
@@ -1294,7 +1552,7 @@
           </button>
           <button class="corner-pill" onclick="switchView('export')">导出</button>
           <button class="corner-pill" onclick="switchView('history')">历史</button>
-          <button class="corner-pill" id="home-ascii-pill" onclick="cycleAsciiTheme()" title="切换 Living-ASCII 首页氛围主题槽位">氛围：静默</button>
+          <button class="corner-pill" id="home-ascii-pill" onclick="cycleVisualTheme()">主题：暖纸</button>
           <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
         </div>
       </div>
@@ -1336,7 +1594,7 @@
               <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
               <button class="chip" onclick="triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">对比文献</button>
               <button class="chip" onclick="triggerPrompt('总结过电位与反应能垒证据')">查关键证据</button>
-              <button class="btn sm" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">收纳 ↓</button>
+              <button class="btn sm" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">收纳</button>
             </div>
           </div>
           <div class="dock-input-row">
@@ -1347,15 +1605,16 @@
               placeholder="向本地证据库提问、对比托盘文献、或让 Agent 联合整理..."
               onkeydown="if(event.key==='Enter'){submitPrompt();}"
             />
-            <button class="btn primary" onclick="submitPrompt()">发送 ↑</button>
+            <button class="btn primary" onclick="submitPrompt()">发送</button>
           </div>
         </div>
       </div>
 
       <button class="agent-flap" id="agent-flap" onclick="expandAgentDock()" title="展开 Agent 对话台 (快捷键 /)">
-        <span>✦ Agent</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.4L12 17l-1.9-5.6L4.5 10l5.6-1.4z"/></svg>
+        <span>Agent</span>
         <span class="tab-badge" id="flap-ctx-badge">托盘 2 篇</span>
-        <span style="font-size:10px; opacity:0.75;">▲</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
       </button>
     </div>
 
@@ -1363,6 +1622,35 @@
   </div>
 
   <script>
+    const SVG_CLOSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    const SVG_LEFT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>';
+    const SVG_RIGHT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
+    const SVG_STAR_ON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+    const SVG_STAR_OFF = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+
+    const THEME_TOKENS = {
+      paper: {
+        label: "暖纸",
+        light: { canvas: "#f7f5f0", paper: "#fcfbf8", sheet: "#ffffff", sheetInk: "#1c1917", ink: "#1d1a16", inkMuted: "#6c645b", border: "#e1dbd0", accent: "#b55d35", tabBg: "#f3e4da", tabFg: "#8c3f1e", btnBg: "#a9542e", btnFg: "#fffaf5", rgb: "120, 102, 86" },
+        dark: { canvas: "#171512", paper: "#1f1c18", sheet: "#1d1a17", sheetInk: "#e6dfd5", ink: "#ede7dc", inkMuted: "#a69c8e", border: "#322d26", accent: "#d8835a", tabBg: "rgba(216,131,90,0.22)", tabFg: "#f4c4a8", btnBg: "#c67249", btnFg: "#1b1612", rgb: "214, 198, 176" }
+      },
+      bamboo: {
+        label: "竹影",
+        light: { canvas: "#f2f5f0", paper: "#f8fbf6", sheet: "#ffffff", sheetInk: "#18231c", ink: "#18231c", inkMuted: "#58695d", border: "#d7e1d4", accent: "#2f6f52", tabBg: "#e1eee4", tabFg: "#1f543c", btnBg: "#2f6f52", btnFg: "#f6fbf7", rgb: "47, 111, 82" },
+        dark: { canvas: "#121814", paper: "#19211c", sheet: "#18201b", sheetInk: "#e4ede6", ink: "#e4ede6", inkMuted: "#98aa9e", border: "#2a372f", accent: "#66b58d", tabBg: "rgba(102,181,141,0.22)", tabFg: "#bce6cf", btnBg: "#4f9d76", btnFg: "#0e1511", rgb: "102, 181, 141" }
+      },
+      starflow: {
+        label: "星流",
+        light: { canvas: "#eff2f7", paper: "#f7f9fc", sheet: "#ffffff", sheetInk: "#18202c", ink: "#18202c", inkMuted: "#5b6678", border: "#d4dce8", accent: "#3c5f8a", tabBg: "#e0e8f4", tabFg: "#26446b", btnBg: "#3c5f8a", btnFg: "#f7faff", rgb: "60, 95, 138" },
+        dark: { canvas: "#11151d", paper: "#181e29", sheet: "#161c26", sheetInk: "#e4e9f2", ink: "#e4e9f2", inkMuted: "#98a3b6", border: "#283142", accent: "#7fa6d8", tabBg: "rgba(127,166,216,0.22)", tabFg: "#c2d9f7", btnBg: "#5e89bf", btnFg: "#0e131b", rgb: "127, 166, 216" }
+      },
+      custom: {
+        label: "自定义",
+        light: { canvas: "#f6efe8", paper: "#fcf7f2", sheet: "#ffffff", sheetInk: "#241913", ink: "#241913", inkMuted: "#6e5b4e", border: "#e1d2c5", accent: "#a65a2a", tabBg: "#f2dfd2", tabFg: "#7f3f19", btnBg: "#a65a2a", btnFg: "#fff9f4", rgb: "166, 90, 42" },
+        dark: { canvas: "#191411", paper: "#221b17", sheet: "#1f1915", sheetInk: "#efe5dc", ink: "#efe5dc", inkMuted: "#ac998a", border: "#362c25", accent: "#df915c", tabBg: "rgba(223,145,92,0.22)", tabFg: "#f5cfb4", btnBg: "#c67948", btnFg: "#19130f", rgb: "223, 145, 92" }
+      }
+    };
+
     const INITIAL_PAPERS = [
       {
         id: "p02",
@@ -1424,6 +1712,18 @@
               "钙钛矿金属氮氧化物 SrNbO2N 通过相应氧化物前驱体的高温氨解制备。氧化物前驱体采用聚合前驱体法（PPM），以五氯化铌、碳酸锶、柠檬酸及丙二醇为原料配制。",
               "随后将溶液在 120 °C 下加热 90 分钟使甲醇完全挥发并形成透明树脂；所得含金属阳离子的凝胶依次在 350 °C、650 °C 与 800 °C 下分段煅烧。",
               "未修饰的纯相 SrNbO2N 在 3 小时内仅降解 1.5% 染料，而负载氧化钴助催化剂后降解率跃升至 25%，性能提升接近 20 倍。"
+            ]
+          },
+          {
+            enHeading: "3 Results and discussion · 3.1 Photocatalytic stability",
+            enParas: [
+              "Recycle experiments over five consecutive 3-hour runs confirmed that 3D-printed CoOx/SrNbO2N monoliths retained 92% of initial methylene blue removal without mechanical disintegration.",
+              "Post-reaction XPS revealed stable Nb-N bonding and surface Co3+/Co2+ redox couples sustaining visible-light charge separation."
+            ],
+            zhHeading: "3 结果与讨论 · 3.1 光催化循环稳定性",
+            zhParas: [
+              "连续五轮、每轮 3 小时的循环测试表明，3D 打印 CoOx/SrNbO2N 整体柱催化体保持了 92% 的初始亚甲基蓝降解活性，未出现结构坍塌或粉化。",
+              "反应后 XPS 表征显示 Nb-N 配位键保持稳定，表面 Co3+/Co2+ 氧化还原对持续促进可见光激发载流子分离。"
             ]
           }
         ]
@@ -1697,7 +1997,8 @@
       activePaperId: "p02",
       readMode: "notes", // notes | bilingual | focus
       readZoom: 100,
-      readPage: 1,
+      origPage: 1,
+      mirrorPage: 1,
       syncScroll: true,
       absExpanded: false,
       pdfSearch: "",
@@ -1724,17 +2025,17 @@
         }
       ],
 
-      // Live customizable settings
+      // Live applied appearance (committed globally only via "应用到全局" or Home corner switcher)
       settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
+      visualTheme: "paper", // paper | bamboo | starflow | custom
+      asciiOpacity: 0.22,
       latinFont: "Source Serif 4",
       cjkFont: "Noto Serif SC",
       uiSize: 14,
       readLeading: 1.72,
       panguSpacing: true,
       pdfWarmPaperInDark: false,
-      asciiTheme: "none", // none | bamboo | starflow | custom
-      asciiOpacity: 0.24,
 
       aiMode: "acp", // acp | local_llm | custom_api
       acpRunner: "dsh", // dsh | claude_acp | codex_acp | custom_acp
@@ -1765,6 +2066,7 @@
     function switchView(next) {
       if (next !== state.view) {
         if (state.view === "home" || state.view === "reading") state.prevView = state.view;
+        if (next === "settings") syncDraftFromApplied();
         state.view = next;
       }
       document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
@@ -1775,12 +2077,14 @@
       else if (next === "history") renderHistoryView();
       updateGlobalBadges();
       syncLivingAscii();
+      syncPreviewAscii();
     }
 
     function openPaperInReader(id, mode = "notes") {
       state.activePaperId = id;
       state.readMode = mode;
-      state.readPage = 1;
+      state.origPage = 1;
+      state.mirrorPage = 1;
       state.pendingSelection = null;
       state.selectedHighlightId = null;
       state.absExpanded = false;
@@ -1830,14 +2134,9 @@
         custom_api: "自定义端点 · 仅脱敏摘录"
       };
       document.getElementById("dock-privacy-badge").textContent = privMap[state.aiMode] || privMap.acp;
-      const asciiLabels = {
-        none: "氛围：静默",
-        bamboo: "氛围：竹影",
-        starflow: "氛围：星流",
-        custom: "氛围：自定义"
-      };
+      const visualLabel = (THEME_TOKENS[state.visualTheme] || THEME_TOKENS.paper).label;
       const asciiPill = document.getElementById("home-ascii-pill");
-      if (asciiPill) asciiPill.textContent = asciiLabels[state.asciiTheme] || "氛围：静默";
+      if (asciiPill) asciiPill.textContent = `主题：${visualLabel}`;
       document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "暖纸" : "暗夜";
     }
 
@@ -1880,7 +2179,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">文献库</span> <span class="panel-sub" id="lib-count-sub"></span></div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">✕</button>
+          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">${SVG_CLOSE}</button>
         </div>
         <div class="drawer-tools">
           <div class="search-box">
@@ -1935,7 +2234,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">收件箱</span> <span class="panel-sub">${list.length} 篇待分类</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">✕</button>
+          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
@@ -1968,7 +2267,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">书桌</span> <span class="panel-sub">${list.length} 篇在读</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">✕</button>
+          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
@@ -1995,7 +2294,7 @@
       return `
         <div class="panel-head">
           <div><span class="panel-title">托盘</span> <span class="panel-sub">上下文篮 (${list.length})</span></div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">✕</button>
+          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">${SVG_CLOSE}</button>
         </div>
         <div class="scroll-area">
           ${
@@ -2103,7 +2402,7 @@
             <div class="reading-top-right">
               ${state.readMode === "bilingual" ? `<button class="btn sm ${state.syncScroll ? "toggled" : ""}" onclick="state.syncScroll=!state.syncScroll; renderReadingView();">同步翻页</button>` : ""}
               ${["未读", "已读", "精读"].map((st) => `<button class="btn sm ${p.reading === st ? "primary" : ""}" onclick="setReadingStatus('${p.id}', '${st}')">${st}</button>`).join("")}
-              <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? "★" : "☆"}</button>
+              <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
               <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
               <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
               <button class="btn sm" onclick="state.exportScope='current'; switchView('export')">导出</button>
@@ -2134,7 +2433,7 @@
 
     function buildPdfPaneHtml(p, isMirror) {
       const pageCount = p.pages.length;
-      const curPage = Math.min(state.readPage, pageCount);
+      const curPage = Math.min(isMirror ? state.mirrorPage : state.origPage, pageCount);
       const sheetWidth = Math.round(700 * (state.readZoom / 100));
       const query = state.pdfSearch.trim();
       const selHighlight = !isMirror ? p.highlights.find((h) => h.id === state.selectedHighlightId) : null;
@@ -2143,10 +2442,10 @@
         <div class="pdf-stage">
           <div class="pdf-toolbar">
             <div style="display:flex; align-items:center; gap:5px;">
-              <button class="btn sm" onclick="jumpPdfPage(${Math.max(1, curPage - 1)})">‹</button>
-              <span style="font-size:12px; font-family:var(--font-mono); padding:0 4px;">${curPage} / ${pageCount}</span>
-              <button class="btn sm" onclick="jumpPdfPage(${Math.min(pageCount, curPage + 1)})">›</button>
-              <button class="btn sm" onclick="adjustZoom(-10)">−</button>
+              <button class="btn sm" onclick="stepPdfPage(-1, ${isMirror})" title="上一页">${SVG_LEFT}</button>
+              <span id="${isMirror ? "pdf-page-ind-mirror" : "pdf-page-ind-orig"}" style="font-size:12px; font-family:var(--font-mono); padding:0 4px;">${curPage} / ${pageCount}</span>
+              <button class="btn sm" onclick="stepPdfPage(1, ${isMirror})" title="下一页">${SVG_RIGHT}</button>
+              <button class="btn sm" onclick="adjustZoom(-10)">-</button>
               <button class="btn sm" onclick="state.readZoom=100; renderReadingView();">${state.readZoom}%</button>
               <button class="btn sm" onclick="adjustZoom(10)">+</button>
             </div>
@@ -2175,7 +2474,7 @@
                 <button class="btn sm" onclick="createHighlightFromSelection('rose')">粉</button>
                 <button class="btn sm" onclick="quoteSelectionToNote()">记入笔记</button>
                 <button class="btn sm accent" onclick="askAgentAboutSelection()">问 Agent</button>
-                <button class="icon-btn" style="width:22px;height:22px;" onclick="state.pendingSelection=null; renderReadingView();">✕</button>
+                <button class="icon-btn" style="width:22px;height:22px;" onclick="state.pendingSelection=null; renderReadingView();">${SVG_CLOSE}</button>
               </div>`
                 : ""
             }
@@ -2193,7 +2492,7 @@
                   <div style="display:flex; gap:4px;">
                     <button class="btn sm" onclick="copyText('${escapeAttr(selHighlight.quote)}')">复制</button>
                     <button class="btn sm danger" onclick="deleteHighlight('${selHighlight.id}')">取消高亮</button>
-                    <button class="icon-btn" style="width:24px;height:24px;" onclick="state.selectedHighlightId=null; renderReadingView();">✕</button>
+                    <button class="icon-btn" style="width:24px;height:24px;" onclick="state.selectedHighlightId=null; renderReadingView();">${SVG_CLOSE}</button>
                   </div>
                 </div>
                 <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">P${selHighlight.page} · "${escapeHtml(selHighlight.quote)}"</div>
@@ -2309,7 +2608,7 @@
                             <span style="width:8px;height:8px;border-radius:999px;background:${dotColor};flex-shrink:0;"></span>
                             <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">P${hl.page}</span>
                           </div>
-                          <button class="icon-btn" style="width:20px;height:20px;" onclick="event.stopPropagation(); deleteHighlight('${hl.id}')">✕</button>
+                          <button class="icon-btn" style="width:20px;height:20px;" onclick="event.stopPropagation(); deleteHighlight('${hl.id}')">${SVG_CLOSE}</button>
                         </div>
                         <div style="font-size:12px; line-height:1.5;">${escapeHtml(hl.quote)}</div>
                         ${hl.note ? `<div class="paper-item-quote" style="border-color:${dotColor};">${escapeHtml(hl.note)}</div>` : ""}
@@ -2335,24 +2634,85 @@
     function toggleStar(id) { const p = state.papers.find((x) => x.id === id); if (p) { p.starred = !p.starred; renderReadingView(); showToast(p.starred ? "已收藏" : "已取消收藏"); } }
     function adjustZoom(delta) { state.readZoom = Math.min(145, Math.max(75, state.readZoom + delta)); renderReadingView(); }
 
-    function jumpPdfPage(pageNum) {
-      state.readPage = pageNum;
-      const sc = document.getElementById("pdf-scroll-orig");
-      const target = sc && sc.querySelector(`[data-page="${pageNum}"]`);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-      renderReadingView();
+    let syncIgnoreUntil = 0;
+
+    function updatePdfPageCounters() {
+      const pageCount = currentPaper().pages.length;
+      const origEl = document.getElementById("pdf-page-ind-orig");
+      const mirrorEl = document.getElementById("pdf-page-ind-mirror");
+      if (origEl) origEl.textContent = `${state.origPage} / ${pageCount}`;
+      if (mirrorEl) mirrorEl.textContent = `${state.mirrorPage} / ${pageCount}`;
     }
 
-    let scrollSyncLock = false;
+    function stepPdfPage(delta, isMirror = false) {
+      const pageCount = currentPaper().pages.length;
+      const base = isMirror ? state.mirrorPage : state.origPage;
+      const next = Math.min(pageCount, Math.max(1, base + delta));
+      jumpPdfPage(next, isMirror);
+    }
+
+    function jumpPdfPage(pageNum, sourceIsMirror = false) {
+      const pageCount = currentPaper().pages.length;
+      const clamped = Math.min(pageCount, Math.max(1, pageNum));
+      syncIgnoreUntil = performance.now() + 420;
+      const origSc = document.getElementById("pdf-scroll-orig");
+      const mirrorSc = document.getElementById("pdf-scroll-mirror");
+
+      const scrollPaneToPage = (sc) => {
+        if (!sc) return;
+        const sheet = sc.querySelector(`[data-page="${clamped}"]`);
+        if (sheet) sc.scrollTo({ top: Math.max(0, sheet.offsetTop - 20), behavior: "smooth" });
+      };
+
+      if (state.syncScroll) {
+        state.origPage = clamped;
+        state.mirrorPage = clamped;
+        scrollPaneToPage(origSc);
+        scrollPaneToPage(mirrorSc);
+      } else if (sourceIsMirror) {
+        state.mirrorPage = clamped;
+        scrollPaneToPage(mirrorSc);
+      } else {
+        state.origPage = clamped;
+        scrollPaneToPage(origSc);
+      }
+      updatePdfPageCounters();
+    }
+
+    function findActiveSheetInfo(sc) {
+      const sheets = Array.from(sc.querySelectorAll("[data-page]"));
+      if (!sheets.length) return { page: 1, frac: 0 };
+      const top = sc.scrollTop;
+      let active = sheets[0];
+      for (const s of sheets) {
+        if (s.offsetTop - 32 <= top) active = s;
+        else break;
+      }
+      const page = Number(active.getAttribute("data-page") || "1");
+      const span = Math.max(1, active.offsetHeight + 18);
+      const frac = Math.min(1, Math.max(0, (top - (active.offsetTop - 20)) / span));
+      return { page, frac };
+    }
+
     function onPdfScroll(isMirror) {
-      if (!state.syncScroll || scrollSyncLock) return;
       const src = document.getElementById(isMirror ? "pdf-scroll-mirror" : "pdf-scroll-orig");
+      if (!src) return;
+      const info = findActiveSheetInfo(src);
+      if (isMirror) state.mirrorPage = info.page;
+      else state.origPage = info.page;
+      updatePdfPageCounters();
+
+      if (!state.syncScroll || performance.now() < syncIgnoreUntil) return;
       const dst = document.getElementById(isMirror ? "pdf-scroll-orig" : "pdf-scroll-mirror");
-      if (!src || !dst) return;
-      const ratio = src.scrollTop / Math.max(1, src.scrollHeight - src.clientHeight);
-      scrollSyncLock = true;
-      dst.scrollTop = ratio * Math.max(1, dst.scrollHeight - dst.clientHeight);
-      requestAnimationFrame(() => { scrollSyncLock = false; });
+      if (!dst) return;
+      const dstSheet = dst.querySelector(`[data-page="${info.page}"]`);
+      if (!dstSheet) return;
+      const targetTop = Math.max(0, (dstSheet.offsetTop - 20) + info.frac * (dstSheet.offsetHeight + 18));
+      syncIgnoreUntil = performance.now() + 60;
+      dst.scrollTop = targetTop;
+      if (isMirror) state.origPage = info.page;
+      else state.mirrorPage = info.page;
+      updatePdfPageCounters();
     }
 
     function handlePdfMouseUp(e) {
@@ -2499,14 +2859,92 @@
     }
 
     /* ==================== 3. FULL SETTINGS VIEW ==================== */
+    let draftAppearance = null;
+
+    function getAppliedAppearance() {
+      return {
+        theme: state.theme,
+        visualTheme: state.visualTheme,
+        asciiOpacity: state.asciiOpacity,
+        pdfWarmPaperInDark: state.pdfWarmPaperInDark,
+        latinFont: state.latinFont,
+        cjkFont: state.cjkFont,
+        uiSize: state.uiSize,
+        readLeading: state.readLeading,
+        panguSpacing: state.panguSpacing
+      };
+    }
+
+    function syncDraftFromApplied() {
+      draftAppearance = getAppliedAppearance();
+    }
+
+    function isAppearanceDirty() {
+      if (!draftAppearance) return false;
+      const cur = getAppliedAppearance();
+      return Object.keys(cur).some((k) => cur[k] !== draftAppearance[k]);
+    }
+
+    function resetAppearanceDraft() {
+      syncDraftFromApplied();
+      renderSettingsView();
+    }
+
+    function applyAppearanceDraft() {
+      if (!draftAppearance) return;
+      Object.assign(state, draftAppearance);
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      renderSettingsView();
+      showToast("外观与主题已应用到全局");
+    }
+
+    function refreshAppearancePreviewOnly() {
+      if (!draftAppearance) return;
+      const d = draftAppearance;
+      const opacityLabel = document.getElementById("draft-opacity-label");
+      const uiSizeLabel = document.getElementById("draft-uisize-label");
+      const leadingLabel = document.getElementById("draft-leading-label");
+      if (opacityLabel) opacityLabel.textContent = `背景动态强度：${Math.round(d.asciiOpacity * 100)}%`;
+      if (uiSizeLabel) uiSizeLabel.textContent = `界面字号：${d.uiSize} px`;
+      if (leadingLabel) leadingLabel.textContent = `正文行高：${d.readLeading.toFixed(2)}`;
+
+      const stage = document.getElementById("appearance-preview-stage");
+      const excerpt = document.getElementById("preview-paper-excerpt");
+      const dirtyPill = document.getElementById("appearance-dirty-pill");
+      const applyBtn = document.getElementById("appearance-apply-btn");
+      if (stage && excerpt) {
+        const pal = (THEME_TOKENS[d.visualTheme] || THEME_TOKENS.paper)[d.theme];
+        const fallback = d.latinFont === "Geist" && d.cjkFont === "Noto Sans SC" ? "sans-serif" : "serif";
+        const fontStack = `"${d.latinFont}", "${d.cjkFont}", ${fallback}`;
+        stage.style.fontFamily = fontStack;
+        excerpt.style.fontSize = `${d.uiSize}px`;
+        excerpt.style.lineHeight = String(d.readLeading);
+        if (pal) {
+          stage.style.background = pal.canvas;
+          stage.style.borderColor = pal.border;
+          stage.style.color = pal.ink;
+        }
+      }
+      const dirty = isAppearanceDirty();
+      if (dirtyPill) {
+        dirtyPill.textContent = dirty ? "未应用预览" : "已同步全局";
+        dirtyPill.className = dirty ? "pill accent" : "pill sage";
+      }
+      if (applyBtn) applyBtn.disabled = !dirty;
+      syncPreviewAscii();
+    }
+
     function renderSettingsView() {
+      if (!draftAppearance) syncDraftFromApplied();
       const el = document.getElementById("view-settings");
       const tabs = [
-        ["appearance", "外观与排版字体"],
+        ["appearance", "外观与排版"],
         ["ai", "Agent 接入与分类"],
-        ["connectors", "Zotero / 外部连接器"],
-        ["doctor", "工作区与存储体检"],
-        ["about", "关于与开源致谢"]
+        ["connectors", "Zotero / pdf2zh"],
+        ["doctor", "工作区体检"],
+        ["about", "关于"]
       ];
 
       el.innerHTML = `
@@ -2516,94 +2954,128 @@
               <button class="btn sm" onclick="switchView(state.prevView)">← 返回</button>
               <span style="font-size:15px; font-weight:600;">设置</span>
             </div>
-            <span class="pill">全部更改实时生效</span>
+            <span class="pill">${state.settingsTab === "appearance" ? "外观需点应用后生效" : "功能配置已启用"}</span>
           </header>
 
           <div class="settings-layout">
             <nav class="settings-nav">
-              ${tabs.map(([k, lbl]) => `<button class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" onclick="state.settingsTab='${k}'; renderSettingsView();">${lbl}</button>`).join("")}
+              ${tabs.map(([k, lbl]) => `<button class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" onclick="state.settingsTab='${k}'; renderSettingsView(); syncPreviewAscii();">${lbl}</button>`).join("")}
             </nav>
             <div class="settings-content">${buildSettingsTabBody()}</div>
           </div>
         </div>
       `;
+      syncPreviewAscii();
     }
 
     function buildSettingsTabBody() {
       if (state.settingsTab === "appearance") {
+        const d = draftAppearance || getAppliedAppearance();
+        const pal = (THEME_TOKENS[d.visualTheme] || THEME_TOKENS.paper)[d.theme];
+        const fallback = d.latinFont === "Geist" && d.cjkFont === "Noto Sans SC" ? "sans-serif" : "serif";
+        const previewFont = `"${d.latinFont}", "${d.cjkFont}", ${fallback}`;
+        const previewSheetBg = d.theme === "dark" && d.pdfWarmPaperInDark ? "#f7f4ec" : pal.sheet;
+        const previewSheetInk = d.theme === "dark" && d.pdfWarmPaperInDark ? "#1c1917" : pal.sheetInk;
+        const dirty = isAppearanceDirty();
+
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">主题与纸面氛围</div>
-            <div class="setting-row">
-              <div><div class="setting-label">色彩主题</div><div class="setting-desc">对齐 Incipit 的暖纸日间与墨砚夜间双主题</div></div>
-              <div style="display:flex; gap:6px;">
-                <button class="btn sm ${state.theme === "light" ? "primary" : ""}" onclick="setTheme('light'); renderSettingsView();">暖纸日间</button>
-                <button class="btn sm ${state.theme === "dark" ? "primary" : ""}" onclick="setTheme('dark'); renderSettingsView();">墨砚暗夜</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div><div class="setting-label">暗夜模式下保持 PDF 白纸底色</div><div class="setting-desc">夜间阅读仍保留传统学术纸张对比度</div></div>
-              <button class="switch ${state.pdfWarmPaperInDark ? "on" : ""}" onclick="state.pdfWarmPaperInDark=!state.pdfWarmPaperInDark; applyTypographyVars(); renderSettingsView();"></button>
-            </div>
-          </div>
-
-          <div class="card">
             <div class="card-head">
-              <div>
-                <div style="font-size:14px; font-weight:600;">首页 Living-ASCII 氛围主题槽位（基于 Route 1 原生 WebGL 预留）</div>
-                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">仅在静谧首页启用，进入 PDF 阅读工作台自动暂停渲染，保证阅读零干扰与低功耗；Tauri 2 版可直接原生运行 yusen-dev/living-ascii（MIT）Three.js/WebGL 着色器。</div>
+              <span style="font-size:13.5px; font-weight:600;">效果预览（应用前仅在此生效）</span>
+              <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "未应用预览" : "已同步全局"}</span>
+            </div>
+            <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};">
+              <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
+              <div class="preview-foreground">
+                <div class="preview-mini-bar" style="background:${pal.paper}; border:1px solid ${pal.border};">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <strong style="letter-spacing:0.14em; font-size:14px;">RLA</strong>
+                    <span style="font-size:11.5px; padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg};">文献库</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:11px; color:${pal.inkMuted};">${pal.rgb ? `${THEME_TOKENS[d.visualTheme].label} · ${d.theme === "dark" ? "暗夜" : "日间"}` : ""}</span>
+                    <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
+                  </div>
+                </div>
+                <div class="preview-mini-paper" style="background:${previewSheetBg}; color:${previewSheetInk}; border:1px solid ${pal.border};">
+                  <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latinFont)} + ${escapeHtml(d.cjkFont)}</div>
+                  <div id="preview-paper-excerpt" style="font-size:${d.uiSize}px; line-height:${d.readLeading};">
+                    Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
+                  </div>
+                </div>
               </div>
-              <span class="pill sage">阅读自动暂停</span>
-            </div>
-            <div class="ascii-slot-grid">
-              ${[
-                ["none", "静默暖纸（默认）", "关闭字符背景动画，保持纯粹 Incipit 留白纸感"],
-                ["bamboo", "竹影微风", "竖向轻摆芦苇/竹叶 ASCII 细流，适合暖纸日间"],
-                ["starflow", "星流脉动", "低对比度漂移光点与波纹字符流，适合墨砚暗夜"],
-                ["custom", "自定义 Living-ASCII 槽位", "预留接入 yusen-dev/living-ascii 本地帧/Shader 主题"]
-              ].map(([k, t, d]) => `
-                <button class="radio-card ${state.asciiTheme === k ? "active" : ""}" onclick="setAsciiTheme('${k}'); renderSettingsView();">
-                  <span style="font-size:13px; font-weight:600;">${t}</span>
-                  <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.5;">${d}</span>
-                </button>`).join("")}
-            </div>
-            <div class="setting-row">
-              <div><div class="setting-label">背景透明强度：${Math.round(state.asciiOpacity * 100)}%</div><div class="setting-desc">建议 14%–28%，中心「RLA」字标周围自动衰减以保障辨识度</div></div>
-              <input type="range" min="0.10" max="0.45" step="0.02" value="${state.asciiOpacity}" oninput="state.asciiOpacity=Number(this.value); syncLivingAscii(); renderSettingsView();" />
             </div>
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">排版字体栈（不使用操作系统默认字体）</div>
+            <div style="font-size:14px; font-weight:600;">全局主题与 Living-ASCII</div>
             <div class="setting-row">
-              <div><div class="setting-label">西文字体（SIL OFL-1.1）</div><div class="setting-desc">主标题、英文文献与正文衬线/无衬线选型</div></div>
+              <div class="setting-label">明暗极性</div>
               <div style="display:flex; gap:6px;">
-                <button class="btn sm ${state.latinFont === "Source Serif 4" ? "primary" : ""}" onclick="state.latinFont='Source Serif 4'; applyTypographyVars(); renderSettingsView();">Source Serif 4</button>
-                <button class="btn sm ${state.latinFont === "Geist" ? "primary" : ""}" onclick="state.latinFont='Geist'; applyTypographyVars(); renderSettingsView();">Geist</button>
+                <button class="btn sm ${d.theme === "light" ? "primary" : ""}" onclick="draftAppearance.theme='light'; renderSettingsView();">日间</button>
+                <button class="btn sm ${d.theme === "dark" ? "primary" : ""}" onclick="draftAppearance.theme='dark'; renderSettingsView();">暗夜</button>
+              </div>
+            </div>
+            <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+              <div class="setting-label">全局视觉主题</div>
+              <div class="ascii-slot-grid">
+                ${[
+                  ["paper", "静默暖纸", "无背景动画，暖陶土色板"],
+                  ["bamboo", "竹影微风", "青竹纸色 + 垂直摆动字符流"],
+                  ["starflow", "星流脉动", "冷靛蓝灰 + 漂移星流字符"],
+                  ["custom", "自定义 Living-ASCII", "琥珀铜棕 + WebGL 预留槽位"]
+                ].map(([k, t, desc]) => `
+                  <button class="radio-card ${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
+                    <span style="font-size:13px; font-weight:600;">${t}</span>
+                    <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
+                  </button>`).join("")}
               </div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">中文字体（SIL OFL-1.1）</div><div class="setting-desc">中文摘要、批注与双语译文配对字体</div></div>
+              <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.asciiOpacity * 100)}%</div>
+              <input type="range" min="0.08" max="0.40" step="0.02" value="${d.asciiOpacity}" oninput="draftAppearance.asciiOpacity=Number(this.value); refreshAppearancePreviewOnly();" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">暗夜模式下保持 PDF 白纸底色</div>
+              <button class="switch ${d.pdfWarmPaperInDark ? "on" : ""}" onclick="draftAppearance.pdfWarmPaperInDark=!draftAppearance.pdfWarmPaperInDark; renderSettingsView();"></button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">排版字体栈</div>
+            <div class="setting-row">
+              <div class="setting-label">西文字体</div>
               <div style="display:flex; gap:6px;">
-                <button class="btn sm ${state.cjkFont === "Noto Serif SC" ? "primary" : ""}" onclick="state.cjkFont='Noto Serif SC'; applyTypographyVars(); renderSettingsView();">思源宋体 Noto Serif SC</button>
-                <button class="btn sm ${state.cjkFont === "Noto Sans SC" ? "primary" : ""}" onclick="state.cjkFont='Noto Sans SC'; applyTypographyVars(); renderSettingsView();">思源黑体 Noto Sans SC</button>
+                <button class="btn sm ${d.latinFont === "Source Serif 4" ? "primary" : ""}" onclick="draftAppearance.latinFont='Source Serif 4'; renderSettingsView();">Source Serif 4</button>
+                <button class="btn sm ${d.latinFont === "Geist" ? "primary" : ""}" onclick="draftAppearance.latinFont='Geist'; renderSettingsView();">Geist</button>
               </div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">界面基准字号：${state.uiSize} px</div><div class="setting-desc">调节界面与阅读舒适度</div></div>
-              <input type="range" min="13" max="17" step="0.5" value="${state.uiSize}" oninput="state.uiSize=Number(this.value); applyTypographyVars(); renderSettingsView();" />
+              <div class="setting-label">中文字体</div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn sm ${d.cjkFont === "Noto Serif SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Serif SC'; renderSettingsView();">思源宋体</button>
+                <button class="btn sm ${d.cjkFont === "Noto Sans SC" ? "primary" : ""}" onclick="draftAppearance.cjkFont='Noto Sans SC'; renderSettingsView();">思源黑体</button>
+              </div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">正文行高：${state.readLeading.toFixed(2)}</div><div class="setting-desc">长篇学术论文与中文对照行距</div></div>
-              <input type="range" min="1.45" max="1.95" step="0.05" value="${state.readLeading}" oninput="state.readLeading=Number(this.value); applyTypographyVars(); renderSettingsView();" />
+              <div class="setting-label" id="draft-uisize-label">界面字号：${d.uiSize} px</div>
+              <input type="range" min="13" max="17" step="0.5" value="${d.uiSize}" oninput="draftAppearance.uiSize=Number(this.value); refreshAppearancePreviewOnly();" />
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">中英文混排自动留白</div><div class="setting-desc">参考 Incipit UAX #29 间距逻辑</div></div>
-              <button class="switch ${state.panguSpacing ? "on" : ""}" onclick="state.panguSpacing=!state.panguSpacing; renderSettingsView();"></button>
+              <div class="setting-label" id="draft-leading-label">正文行高：${d.readLeading.toFixed(2)}</div>
+              <input type="range" min="1.45" max="1.95" step="0.05" value="${d.readLeading}" oninput="draftAppearance.readLeading=Number(this.value); refreshAppearancePreviewOnly();" />
             </div>
-            <div class="typo-preview">
-              <div style="font-size:12px; color:var(--ink-faint); margin-bottom:6px; font-family:var(--font-mono);">${escapeHtml(state.latinFont)} + ${escapeHtml(state.cjkFont)} + JetBrains Mono</div>
-              <div>Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的中间体吸附能垒。</div>
+            <div class="setting-row">
+              <div class="setting-label">中西文混排自动留白</div>
+              <button class="switch ${d.panguSpacing ? "on" : ""}" onclick="draftAppearance.panguSpacing=!draftAppearance.panguSpacing; renderSettingsView();"></button>
+            </div>
+          </div>
+
+          <div class="apply-bar">
+            <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到主界面" : "当前配置已应用到全局"}</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn sm" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="resetAppearanceDraft()">重置</button>
+              <button class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="applyAppearanceDraft()">应用到全局</button>
             </div>
           </div>
         `;
@@ -2612,86 +3084,83 @@
       if (state.settingsTab === "ai") {
         const acpCmdMap = {
           dsh: "dsh --profile acp",
-          claude_acp: "claude-code-acp (via ACP stdio adapter)",
-          codex_acp: "codex-acp (via ACP stdio adapter)",
+          claude_acp: "claude-code-acp",
+          codex_acp: "codex-acp",
           custom_acp: "custom-agent --acp"
         };
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">第一层 · Agent 协议介入（默认推荐：ACP Client + RLA MCP Server）</div>
-            <div style="font-size:12px; color:var(--ink-muted); line-height:1.6;">
-              优先复用你本机已登录/已配置的外部 Agent，无需在 RLA 内重复买 API；所有改库动作仍严格通过只读证据 + <code>Proposal</code> + 写前 SHA-256 快照门禁收敛。
-            </div>
+            <div style="font-size:14px; font-weight:600;">Agent 协议接入</div>
             <div class="radio-grid">
               ${[
-                ["acp", "ACP 协议接入（推荐）", "通过标准 JSON-RPC stdio 启动本机 Agent；只生成可撤销提议"],
-                ["local_llm", "本地轻量模型", "Ollama / llama.cpp 本机推理，零网络外发"],
-                ["custom_api", "自定义兼容端点", "自备 OpenAI 兼容接口；策略锁定仅脱敏摘录"]
+                ["acp", "ACP 协议接入", "stdio 启动本机 Agent，仅生成提议"],
+                ["local_llm", "本地轻量模型", "Ollama / llama.cpp 离线推理"],
+                ["custom_api", "自定义兼容端点", "OpenAI 兼容接口，仅脱敏摘录"]
               ].map(([k, t, d]) => `
                 <button class="radio-card ${state.aiMode === k ? "active" : ""}" onclick="state.aiMode='${k}'; updateGlobalBadges(); renderSettingsView();">
                   <span style="font-size:13px; font-weight:600;">${t}</span>
-                  <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.5;">${d}</span>
+                  <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.45;">${d}</span>
                 </button>`).join("")}
             </div>
             <div class="setting-row">
               <div>
                 <div class="setting-label">ACP Client 接入端</div>
-                <div class="setting-desc">当前 stdio 命令：<code style="font-family:var(--font-mono); font-size:11.5px;">${escapeHtml(acpCmdMap[state.acpRunner] || acpCmdMap.dsh)}</code></div>
+                <div class="setting-desc" style="font-family:var(--font-mono);">${escapeHtml(acpCmdMap[state.acpRunner] || acpCmdMap.dsh)}</div>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 ${[
-                  ["dsh", "DSH (acp) · 本机已实测"],
+                  ["dsh", "DSH (acp)"],
                   ["claude_acp", "Claude Code"],
                   ["codex_acp", "Codex CLI"],
-                  ["custom_acp", "自定义 ACP 命令"]
+                  ["custom_acp", "自定义命令"]
                 ].map(([k, lbl]) => `<button class="btn sm ${state.acpRunner === k ? "primary" : ""}" onclick="state.acpRunner='${k}'; updateGlobalBadges(); renderSettingsView();">${lbl}</button>`).join("")}
               </div>
             </div>
             <div class="setting-row">
               <div>
-                <div class="setting-label">RLA 本地 MCP Server（反向接入模式）</div>
-                <div class="setting-desc">供 Lody / Claude / Codex 在各自外部会话中反调 RLA 只读文献工具；Lody 会话内角色工具不作为外部独立 ACP 服务端。</div>
+                <div class="setting-label">RLA 本地 MCP Server</div>
+                <div class="setting-desc">供外部 Lody / Claude / Codex 反调本地只读文献工具</div>
               </div>
               <button class="switch ${state.mcpServerEnabled ? "on" : ""}" onclick="state.mcpServerEnabled=!state.mcpServerEnabled; updateGlobalBadges(); renderSettingsView();"></button>
             </div>
-            <div style="display:flex; flex-wrap:wrap; gap:6px; padding-top:4px;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; padding-top:2px;">
               <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">search_library</span>
               <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">get_highlights</span>
               <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">get_paper_text</span>
-              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">propose_categories（仅生成提议）</span>
+              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">propose_categories</span>
             </div>
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">第二层 · 可选轻量模型配置（不开外部 Agent 时使用）</div>
+            <div style="font-size:14px; font-weight:600;">可选轻量模型与出站隔离</div>
             <div class="setting-row">
-              <div><div class="setting-label">本机推理端点（Ollama / llama.cpp）</div><div class="setting-desc">完全离线执行关键词提取、初步聚类与摘录问答</div></div>
+              <div class="setting-label">本机推理端点</div>
               <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.localModelName)}</span>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">自定义 OpenAI 兼容端点</div><div class="setting-desc">仅发送用户显式选中的白名单摘要片段，底层硬编码禁止私密资料外发</div></div>
+              <div class="setting-label">自定义 OpenAI 兼容端点</div>
               <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.customEndpointUrl)}</span>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">外发与所有权硬隔离</div><div class="setting-desc">无论选择 ACP、本地或自定义端点，均遵循同一出站物理拦截</div></div>
+              <div class="setting-label">出站隔离边界</div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <span class="pill">🔒 手写笔记禁止外发</span>
-                <span class="pill">🔒 原始 PDF 禁止外发</span>
-                <span class="pill sage">✓ 写前 SHA-256 快照</span>
+                <span class="pill">禁止外发：手写笔记</span>
+                <span class="pill">禁止外发：原始 PDF</span>
+                <span class="pill sage">写前 SHA-256 快照</span>
               </div>
             </div>
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">防碎片化联合分类规则</div>
+            <div style="font-size:14px; font-weight:600;">防碎片化分类规则</div>
             <div class="setting-row">
-              <div><div class="setting-label">新建专题最低聚类篇数门槛</div><div class="setting-desc">未达门槛的零散论文禁止新建主分类，先使用 #标签 过渡</div></div>
+              <div><div class="setting-label">新建专题最低聚类篇数</div><div class="setting-desc">未达门槛优先归入已有主分类 + #标签</div></div>
               <div style="display:flex; gap:6px; align-items:center;">
                 ${[2, 3, 4, 5].map((n) => `<button class="btn sm ${state.minCluster === n ? "primary" : ""}" onclick="state.minCluster=${n}; renderSettingsView();">${n} 篇</button>`).join("")}
               </div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">单篇论文允许归入的最大主分类数</div><div class="setting-desc">防止多标签膨胀导致专题边界失真</div></div>
+              <div class="setting-label">单篇最大主分类数</div>
               <div style="display:flex; gap:6px; align-items:center;">
                 ${[1, 2, 3].map((n) => `<button class="btn sm ${state.maxCategories === n ? "primary" : ""}" onclick="state.maxCategories=${n}; renderSettingsView();">${n} 个</button>`).join("")}
               </div>
@@ -2703,9 +3172,24 @@
       if (state.settingsTab === "connectors") {
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">Zotero 10 与插件接入</div>
+            <div style="font-size:14px; font-weight:600;">pdf2zh 独立译文（无需开启 Zotero）</div>
             <div class="setting-row">
-              <div><div class="setting-label">Zotero Local API 回环地址</div><div class="setting-desc">严禁直连读写 Zotero SQLite，仅通过 127.0.0.1 API 只读核对</div></div>
+              <div>
+                <div class="setting-label">自动配对本地译文 PDF</div>
+                <div class="setting-desc">独立扫描同目录 -mono.pdf / -dual.pdf / .zh-CN.mono.pdf，不依赖 Zotero 运行</div>
+              </div>
+              <button class="switch ${state.autoPdf2zh ? "on" : ""}" onclick="state.autoPdf2zh=!state.autoPdf2zh; renderSettingsView();"></button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">独立 CLI 命令示例</div>
+              <span class="pill" style="font-family:var(--font-mono);">pdf2zh paper.pdf</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接与元数据</div>
+            <div class="setting-row">
+              <div><div class="setting-label">Zotero Local API 回环地址</div><div class="setting-desc">仅通过 127.0.0.1 只读核对，不接触 SQLite</div></div>
               <div style="display:flex; gap:6px; align-items:center;">
                 <span class="pill" style="font-family:var(--font-mono);">127.0.0.1:${state.zoteroPort}</span>
                 <span class="pill ${state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroStatus}</span>
@@ -2713,28 +3197,24 @@
               </div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">打开 PDF 时自动提取首页与 Jasminum 元数据</div><div class="setting-desc">离线解析 DOI、标题、作者、期刊、关键词与摘要</div></div>
+              <div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div>
               <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderSettingsView();"></button>
-            </div>
-            <div class="setting-row">
-              <div><div class="setting-label">自动识别同目录 pdf2zh / pdf2cn 译文 PDF</div><div class="setting-desc">匹配 -mono.pdf / -dual.pdf / .zh-CN.mono.pdf 用于双语对照</div></div>
-              <button class="switch ${state.autoPdf2zh ? "on" : ""}" onclick="state.autoPdf2zh=!state.autoPdf2zh; renderSettingsView();"></button>
             </div>
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">Obsidian Vault 与 Notion 外发白名单</div>
+            <div style="font-size:14px; font-weight:600;">Obsidian 与 Notion 外发白名单</div>
             <div class="setting-row">
-              <div><div class="setting-label">Obsidian 派生笔记发布目录</div><div class="setting-desc">Handwritten/ 目录永久只读保护，不被自动任务覆盖</div></div>
+              <div><div class="setting-label">Obsidian 派生目录</div><div class="setting-desc">Handwritten/ 目录永久只读</div></div>
               <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.obsidianVault)}</span>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">Notion 外发字段白名单</div><div class="setting-desc">手写笔记正文与原始 PDF 在策略层永久禁止外发</div></div>
+              <div class="setting-label">Notion 外发白名单</div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <span class="pill sage">✓ 标题 / DOI / 期刊</span>
-                <span class="pill sage">✓ 已确认定量参数</span>
-                <span class="pill">🔒 手写笔记（禁止）</span>
-                <span class="pill">🔒 原始 PDF（禁止）</span>
+                <span class="pill sage">允许：标题 / DOI / 期刊</span>
+                <span class="pill sage">允许：定量参数</span>
+                <span class="pill">禁止：手写笔记</span>
+                <span class="pill">禁止：原始 PDF</span>
               </div>
             </div>
           </div>
@@ -2746,14 +3226,14 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <div style="font-size:14px; font-weight:600;">本地工作区与存储体检 (Doctor)</div>
-                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">目录：C:\\Users\\111\\AppData\\Local\\RLA\\workbench</div>
+                <div style="font-size:14px; font-weight:600;">工作区与存储体检</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono);">C:\\Users\\111\\AppData\\Local\\RLA\\workbench</div>
               </div>
               <button class="btn sm primary" onclick="showToast('存储体检通过：SQLite WAL + FTS5 · Schema v1 · integrity_ok = true')">运行体检</button>
             </div>
-            <div class="setting-row"><div class="setting-label">数据库引擎与版本</div><span class="pill sage">sqlite-wal-fts5 · Schema v1 · 正常</span></div>
-            <div class="setting-row"><div class="setting-label">文献与高亮 JSON 存储</div><span class="pill">${state.papers.length} 篇文献 · annotations/*.json 独立存储</span></div>
-            <div class="setting-row"><div class="setting-label">写前快照与操作审计日志</div><span class="pill">${state.historyLogs.length} 条记录 · logs/rla.jsonl</span></div>
+            <div class="setting-row"><div class="setting-label">数据库引擎</div><span class="pill sage">sqlite-wal-fts5 · Schema v1</span></div>
+            <div class="setting-row"><div class="setting-label">文献与标注存储</div><span class="pill">${state.papers.length} 篇 · annotations/*.json</span></div>
+            <div class="setting-row"><div class="setting-label">审计日志</div><span class="pill">${state.historyLogs.length} 条 · logs/rla.jsonl</span></div>
           </div>
         `;
       }
@@ -2762,18 +3242,10 @@
         <div class="card">
           <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
           <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
-            本地优先科研文献工作台，正式桌面端采用 <strong>Rust 无头 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位</strong>（保留 <code>apps/gpui-future</code> 作为纯原生 GPU 实验分支）。
-          </div>
-          <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
-            暖纸审美、居中留白主页与左右边缘「书桌 / 托盘」折叠交互借鉴自开源写作工作台
-            <strong>caelyreth/incipit</strong>（其源码为 AGPL-3.0，品牌及图标资产保留版权；RLA 未复制其源码与官方图形资产）。
-          </div>
-          <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
-            首页动态 ASCII 氛围主题槽位设计借鉴并预留接入 <strong>yusen-dev/living-ascii</strong>（MIT License，Three.js + 自定义 WebGL 着色器字符流引擎）。
+            Rust 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位。
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
-            <strong>内置字体（SIL OFL-1.1 开放许可）：</strong>
-            Source Serif 4 · Noto Serif SC（思源宋体）· Geist · Noto Sans SC（思源黑体）· JetBrains Mono。
+            致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>yusen-dev/living-ascii</strong>（MIT，动态 ASCII 主题方案）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
           </div>
         </div>
       `;
@@ -3053,44 +3525,35 @@
       showToast("已通过写前快照撤销操作");
     }
 
-    /* ==================== TYPOGRAPHY & THEME HELPERS ==================== */
-    function setTheme(theme) {
-      state.theme = theme;
-      document.documentElement.setAttribute("data-theme", theme);
-      applyTypographyVars();
+    /* ==================== TYPOGRAPHY & GLOBAL THEME ENGINE ==================== */
+    function toggleTheme() {
+      state.theme = state.theme === "light" ? "dark" : "light";
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
     }
 
-    function toggleTheme() { setTheme(state.theme === "light" ? "dark" : "light"); }
+    function cycleVisualTheme() {
+      const order = ["paper", "bamboo", "starflow", "custom"];
+      const next = order[(order.indexOf(state.visualTheme) + 1) % order.length];
+      state.visualTheme = next;
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      showToast(`全局主题已切换：${THEME_TOKENS[next].label}`);
+    }
 
-    /* ==================== LIVING-ASCII RESERVED HOME ENGINE ==================== */
     let asciiRafId = null;
     let asciiLastFrameMs = 0;
-
-    function setAsciiTheme(mode) {
-      state.asciiTheme = mode;
-      updateGlobalBadges();
-      syncLivingAscii();
-    }
-
-    function cycleAsciiTheme() {
-      const order = ["none", "bamboo", "starflow", "custom"];
-      const next = order[(order.indexOf(state.asciiTheme) + 1) % order.length];
-      setAsciiTheme(next);
-      const labelMap = {
-        none: "已切换至静默暖纸",
-        bamboo: "已启用 Living-ASCII 预留槽位：竹影微风",
-        starflow: "已启用 Living-ASCII 预留槽位：星流脉动",
-        custom: "已启用 Living-ASCII 预留槽位：自定义 WebGL 预览"
-      };
-      showToast(labelMap[next] || "已切换氛围主题");
-    }
+    let previewRafId = null;
+    let previewLastFrameMs = 0;
 
     function syncLivingAscii() {
       const canvas = document.getElementById("living-ascii-canvas");
       if (!canvas) return;
-      const shouldRun = state.view === "home" && state.asciiTheme !== "none";
+      const shouldRun = state.visualTheme !== "paper" && state.asciiOpacity > 0;
       if (!shouldRun) {
         if (asciiRafId !== null) {
           cancelAnimationFrame(asciiRafId);
@@ -3101,90 +3564,135 @@
         if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
         return;
       }
-      canvas.style.opacity = String(state.asciiOpacity);
+      const effOpacity = state.view === "home" ? state.asciiOpacity : state.asciiOpacity * 0.55;
+      canvas.style.opacity = String(effOpacity);
       if (asciiRafId === null) {
         asciiLastFrameMs = 0;
-        asciiRafId = requestAnimationFrame(renderLivingAsciiFrame);
+        asciiRafId = requestAnimationFrame(tickGlobalAscii);
       }
     }
 
-    function renderLivingAsciiFrame(ts) {
-      if (state.view !== "home" || state.asciiTheme === "none") {
+    function tickGlobalAscii(ts) {
+      if (state.visualTheme === "paper" || state.asciiOpacity <= 0) {
         asciiRafId = null;
         return;
       }
       if (ts - asciiLastFrameMs >= 42) {
         asciiLastFrameMs = ts;
         const canvas = document.getElementById("living-ascii-canvas");
+        renderAsciiCanvas(canvas, state.visualTheme, state.theme, ts, state.view === "home");
+      }
+      asciiRafId = requestAnimationFrame(tickGlobalAscii);
+    }
+
+    function syncPreviewAscii() {
+      const active = state.view === "settings" && state.settingsTab === "appearance";
+      const d = draftAppearance || getAppliedAppearance();
+      const canvas = document.getElementById("preview-ascii-canvas");
+      if (!active || !canvas || d.visualTheme === "paper" || d.asciiOpacity <= 0) {
+        if (previewRafId !== null) {
+          cancelAnimationFrame(previewRafId);
+          previewRafId = null;
+        }
         if (canvas) {
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = canvas.clientWidth || window.innerWidth;
-          const h = canvas.clientHeight || window.innerHeight;
-          if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-            canvas.width = Math.floor(w * dpr);
-            canvas.height = Math.floor(h * dpr);
-          }
+          canvas.style.opacity = "0";
           const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.save();
-            ctx.scale(dpr, dpr);
-            ctx.clearRect(0, 0, w, h);
-            const cell = 18;
-            const cols = Math.ceil(w / cell);
-            const rows = Math.ceil(h / cell);
-            const t = ts * 0.001;
-            const isDark = state.theme === "dark";
-            const baseRgb = state.asciiTheme === "bamboo"
-              ? (isDark ? "105, 169, 134" : "63, 118, 89")
-              : state.asciiTheme === "custom"
-                ? (isDark ? "216, 131, 90" : "169, 84, 46")
-                : (isDark ? "214, 198, 176" : "120, 102, 86");
-            ctx.font = '12px "JetBrains Mono", monospace';
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            const charsBamboo = ["|", "/", "\\", ".", ":", ";", "~"];
-            const charsStar = [".", "*", "+", "o", ":", "~", "`"];
-            const charsCustom = ["-", "~", "=", "*", "+", ":", "."];
-            const palette = state.asciiTheme === "bamboo" ? charsBamboo : state.asciiTheme === "starflow" ? charsStar : charsCustom;
-            const cx = w * 0.5;
-            const cy = h * 0.45;
-            for (let r = 0; r < rows; r++) {
-              const py = r * cell + cell * 0.5;
-              for (let c = 0; c < cols; c++) {
-                const px = c * cell + cell * 0.5;
-                const dx = (px - cx) / Math.max(w * 0.28, 180);
-                const dy = (py - cy) / Math.max(h * 0.22, 130);
-                const centerMask = Math.min(1, Math.max(0.08, (dx * dx + dy * dy - 0.35) * 0.85));
-                let wave = 0;
-                if (state.asciiTheme === "bamboo") {
-                  wave = Math.sin(c * 0.35 + t * 0.9 + Math.sin(r * 0.14 + t * 0.4));
-                  if (wave < 0.18) continue;
-                } else if (state.asciiTheme === "starflow") {
-                  wave = Math.sin(c * 0.24 - t * 1.1) * Math.cos(r * 0.22 + t * 0.7);
-                  if (wave < 0.26) continue;
-                } else {
-                  wave = Math.sin((c + r) * 0.22 - t * 1.2) + Math.cos((c - r) * 0.18 + t * 0.8);
-                  if (wave < 0.55) continue;
-                }
-                const chIdx = Math.abs(Math.floor((wave * 4 + c + r + t * 1.5))) % palette.length;
-                const alpha = Math.min(0.95, (0.28 + Math.abs(wave) * 0.55) * centerMask);
-                ctx.fillStyle = `rgba(${baseRgb}, ${alpha.toFixed(2)})`;
-                ctx.fillText(palette[chIdx], px, py);
-              }
-            }
-            ctx.restore();
+          if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        return;
+      }
+      canvas.style.opacity = String(d.asciiOpacity);
+      if (previewRafId === null) {
+        previewLastFrameMs = 0;
+        previewRafId = requestAnimationFrame(tickPreviewAscii);
+      }
+    }
+
+    function tickPreviewAscii(ts) {
+      const active = state.view === "settings" && state.settingsTab === "appearance";
+      const d = draftAppearance || getAppliedAppearance();
+      if (!active || d.visualTheme === "paper" || d.asciiOpacity <= 0) {
+        previewRafId = null;
+        return;
+      }
+      if (ts - previewLastFrameMs >= 45) {
+        previewLastFrameMs = ts;
+        const canvas = document.getElementById("preview-ascii-canvas");
+        renderAsciiCanvas(canvas, d.visualTheme, d.theme, ts, false);
+      }
+      previewRafId = requestAnimationFrame(tickPreviewAscii);
+    }
+
+    function renderAsciiCanvas(canvas, visualTheme, polarity, ts, maskCenter) {
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      if (w <= 0 || h <= 0) return;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+      const cell = 18;
+      const cols = Math.ceil(w / cell);
+      const rows = Math.ceil(h / cell);
+      const t = ts * 0.001;
+      const baseRgb = ((THEME_TOKENS[visualTheme] || THEME_TOKENS.bamboo)[polarity] || THEME_TOKENS.bamboo.light).rgb;
+      ctx.font = '12px "JetBrains Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const charsBamboo = ["|", "/", "\\", ".", ":", ";", "~"];
+      const charsStar = [".", "*", "+", "o", ":", "~", "`"];
+      const charsCustom = ["-", "~", "=", "*", "+", ":", "."];
+      const palette = visualTheme === "bamboo" ? charsBamboo : visualTheme === "starflow" ? charsStar : charsCustom;
+      const cx = w * 0.5;
+      const cy = h * 0.45;
+      for (let r = 0; r < rows; r++) {
+        const py = r * cell + cell * 0.5;
+        for (let c = 0; c < cols; c++) {
+          const px = c * cell + cell * 0.5;
+          let centerMask = 1;
+          if (maskCenter) {
+            const dx = (px - cx) / Math.max(w * 0.28, 180);
+            const dy = (py - cy) / Math.max(h * 0.22, 130);
+            centerMask = Math.min(1, Math.max(0.08, (dx * dx + dy * dy - 0.35) * 0.85));
           }
+          let wave = 0;
+          if (visualTheme === "bamboo") {
+            wave = Math.sin(c * 0.35 + t * 0.9 + Math.sin(r * 0.14 + t * 0.4));
+            if (wave < 0.18) continue;
+          } else if (visualTheme === "starflow") {
+            wave = Math.sin(c * 0.24 - t * 1.1) * Math.cos(r * 0.22 + t * 0.7);
+            if (wave < 0.26) continue;
+          } else {
+            wave = Math.sin((c + r) * 0.22 - t * 1.2) + Math.cos((c - r) * 0.18 + t * 0.8);
+            if (wave < 0.55) continue;
+          }
+          const chIdx = Math.abs(Math.floor(wave * 4 + c + r + t * 1.5)) % palette.length;
+          const alpha = Math.min(0.95, (0.28 + Math.abs(wave) * 0.55) * centerMask);
+          ctx.fillStyle = `rgba(${baseRgb}, ${alpha.toFixed(2)})`;
+          ctx.fillText(palette[chIdx], px, py);
         }
       }
-      asciiRafId = requestAnimationFrame(renderLivingAsciiFrame);
+      ctx.restore();
     }
 
     window.addEventListener("resize", () => {
-      if (state.view === "home" && state.asciiTheme !== "none") syncLivingAscii();
+      if (state.visualTheme !== "paper") syncLivingAscii();
+      if (state.view === "settings" && state.settingsTab === "appearance") syncPreviewAscii();
     });
 
-    function applyTypographyVars() {
+    function applyGlobalAppearanceVars() {
       const root = document.documentElement;
+      root.setAttribute("data-theme", state.theme);
+      root.setAttribute("data-visual-theme", state.visualTheme);
+      root.classList.toggle("has-global-ascii", state.visualTheme !== "paper");
+      root.classList.toggle("pdf-warm-paper", state.pdfWarmPaperInDark);
       const isSansLatin = state.latinFont === "Geist";
       const latinStack = `"${state.latinFont}"`;
       const cjkStack = `"${state.cjkFont}"`;
@@ -3193,7 +3701,6 @@
       root.style.setProperty("--font-display", `${latinStack}, ${cjkStack}, ${fallback}`);
       root.style.setProperty("--ui-size", `${state.uiSize}px`);
       root.style.setProperty("--read-leading", String(state.readLeading));
-      root.classList.toggle("pdf-warm-paper", state.pdfWarmPaperInDark);
     }
 
     let toastTimer = null;
@@ -3244,7 +3751,8 @@
       }
     });
 
-    applyTypographyVars();
+    applyGlobalAppearanceVars();
+    syncDraftFromApplied();
     updateGlobalBadges();
     syncLivingAscii();
   </script>

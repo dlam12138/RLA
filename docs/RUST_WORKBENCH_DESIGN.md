@@ -189,7 +189,7 @@ stateDiagram-v2
 1. **居中静谧首页**：正中偏上仅展示大写衬线 **`RLA`** 与斜体 **`Keep what you read.`**（含可点击计数细行）；左右边缘贴边收纳「`文献库` / `收件箱`」与「`书桌` / `托盘`」四个弹簧小窗；左下角设置「`设置` / `导出` / `历史` / `主题`」极简入口。
 2. **底部可收纳 Agent 对话台**：默认收纳为贴近底边的窄把手（`✦ Agent · 上下文 ▲`），零遮挡主舞台；点击把手、按 `/` 键或点击「整理 / 对比 / 问 Agent」后沿弹簧曲线向上展开完整输入台与对话抽屉，点击 `收纳 ↓` 或 `Esc` 可将整块 Agent 面板完全折回底边。
 3. **独立全屏阅读工作台**：点击任意文献即切换至独立阅读视图，支持 `原文 + 笔记`、`pdf2zh 双语对照`（左右同步滚动双 PDF）与 `专注阅读` 三模式，内置鼠标拖选零跳动浮动操作条、多色高亮点击 Popover（改色 / 写注释 / 取消高亮）、Jasminum 风格「文献信息」卡片（识别 + 导入 JSON）与手写笔记区。
-4. **完整设置中心**：提供 5 类分栏配置（外观与排版字体 / AI 三档隐私与防碎片化阈值 / Zotero Local API 与 Jasminum、`pdf2zh` 连接器 / 工作区 Doctor 体检 / 关于与许可），其中主题、字体、字号与行高可实时联动预览。
+4. **完整设置中心**：提供 5 类分栏配置（外观与排版字体 / Agent 接入与分类 / Zotero 与独立 `pdf2zh` 连接器 / 工作区体检 / 关于），其中**外观设置采用「草稿预览 → 显式点击应用到全局」模型**，改色、字号、行高与 Living-ASCII 强度先在独立预览卡片生效，确认后一键同步全应用。
 5. **导出中心与操作历史**：覆盖 4 种导出格式与双所有权过滤预览，以及含写前快照一键撤销的操作历史时间线。
 
 ### 10.2 非系统字体族与致谢边界
@@ -201,5 +201,7 @@ stateDiagram-v2
 ### 10.3 暖陶土配色、Living-ASCII 主题槽位与 ACP/MCP 接入规范
 
 - **暖陶土激活色板与抽屉避让（修复悬停黑底隐身）**：废弃原激活态使用的近黑底色 `var(--ink)`，全部 `.edge-tab.active`、`.btn.primary`、`.chip.active` 与 `.msg-user` 统一切换为暖陶土/暖 linen 语义令牌（`--tab-active-bg` / `--btn-primary-bg` / `--chip-active-bg` / `--msg-user-bg`），并确保 `.edge-rail.*.edge-tab.active:hover` 显式保持高亮对比文字与高亮边框；同时将左右抽屉停靠偏移从 `98px` 拓宽至 `124px`，消除展开抽屉遮挡边缘标签的问题。
-- **Living-ASCII 首页氛围主题槽位**：借鉴并致谢开源项目 [yusen-dev/living-ascii](https://github.com/yusen-dev/living-ascii)（MIT License），在首页底层预留全屏非交互式 `<canvas id="living-ascii-canvas">` 氛围层与 `静默暖纸` / `竹影微风` / `星流脉动` / `自定义 Living-ASCII 槽位` 四档切换及透明度滑块；仅在静谧首页运行，切换至 PDF 阅读工作台后立即暂停帧渲染以保持低功耗与零干扰。接入 `rust/apps/desktop`（Tauri 2）后，自定义槽位可直接承载 Three.js + WebGL 原生着色器资产包。
+- **Living-ASCII 全局视觉主题系统与草稿应用机制**：借鉴并致谢开源项目 [yusen-dev/living-ascii](https://github.com/yusen-dev/living-ascii)（MIT License），将 `静默暖纸 / 竹影微风 / 星流脉动 / 自定义 Living-ASCII` 从纯首页背景升级为**覆盖全应用各视图的全局配色与氛围体系**（配合全屏底层 `<canvas>`，并在阅读/子页面适当降低透明强度与使用半透明画布衬底确保正文锐利可读）。同时设置页外观项实行**先草稿预览、点击「应用到全局」才切换全局**（未应用改动仅反映在设置内独立预览卡与 Mini 字符画布，支持随时重置）。
+- **独立 `pdf2zh` 译文与页锚定同步翻页**：`pdf2zh`（`PDFMathTranslate`）支持纯本地 CLI 独立生成 `-mono.pdf` / `-dual.pdf` / `.zh-CN.mono.pdf`，**无需打开 Zotero** 即可直接配对用于双语对照；双语模式下支持**页锚定滚动同步**与左右工具栏翻页双向同步（关闭「同步翻页」则恢复两侧独立翻页），避免不等高双栏页面错位。
+- **界面零 Emoji 与极简文案原则**：全部关闭、收藏、翻页、安全状态与 Agent 标识均采用单色线性 SVG 或纯文本胶囊，去除不必要的功能说明性长句。
 - **Agent 介入设置重整**：设置中心移除令人困惑的「获准云端模型」默认卡片，改为**第一层 ACP Client（`dsh --profile acp` / Claude Code / Codex CLI 适配器）+ RLA 本地 MCP Server**，配合**第二层可选本地轻量模型（Ollama / llama.cpp）或自定义兼容端点**；Lody 会话内角色工具仅在外部 Lody 会话中经 RLA 本地 MCP Server 反调，不作为外部独立 ACP 服务端。
