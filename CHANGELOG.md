@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 落地独立 Rust 工作台 **M1 无头核心**：`rust/` 8 个 crate 实现内置 SQLite WAL + FTS5 存储、只读 Schema 守卫、写前 SHA-256 快照与一键撤销网关、防碎片化多篇联合分类、四格式排他导出、`tracing` JSONL 日志与 `rla-cli`（`init`/`doctor`/`search`/`organize-inbox`/`history`/`undo`/`export`）；Windows x64 `rustc 1.100.1` + MSVC `14.44.35207` 下 `cargo test --workspace --locked` 15/15 与 `clippy -D warnings` 通过。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 - 新增独立 Rust 桌面工作台工程设计与 `rust/` 8-crate 解耦骨架（`rla-domain`、`rla-storage`、`rla-gateway`、`rla-pdf`、`rla-ai`、`rla-connectors`、`rla-app`、`rla-cli`），确立 Tauri 2 + PDF.js 先行、后期升级 GPUI、防碎片化联合分类、前轻后重撤销网关与多格式笔记导出规范；现有 Python/Obsidian 入口原位保留（当前宿主机尚未安装 Rust 工具链，编译验证 `Not run`）。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 - `0.0.0.dev24` 增加在工作台更新已有 P2 合成书目和关联单份原文 PDF 或补充材料。计划绑定封存的候选、选中记录的修订和文件摘要。附件效果回执同时核验记录修订和附件包中的实际副本。 [操作与审阅](docs/WORKBENCH.md#更新书目与关联附件) · [回环接口](API.md#工作台导入接口)
 - `0.0.0.dev23` 增加工作台的 P2 合成书目导入。服务启动时绑定独立 P2 库，Obsidian 可选择 Inbox 文件或录入 DOI、比较候选证据、冻结计划并分别批准和执行。原键回执可只读查询，显式对账沿用 P2 网关。 [工作台导入](docs/WORKBENCH.md#导入合成书目) · [回环接口](API.md#工作台导入接口)

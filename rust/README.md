@@ -2,8 +2,8 @@
 
 本目录承载面向独立桌面文献工作台的 **Rust Cargo Workspace**，落实 [ADR-0021](../docs/adr/0021-standalone-rust-workbench.md) 与 [工程设计文档](../docs/RUST_WORKBENCH_DESIGN.md)。
 
-> [!IMPORTANT]
-> 当前宿主机尚未安装 `rustc` 与 `cargo` 工具链，因此本目录现阶段为**纯标准库零外部依赖的无头分层骨架与单元测试**；Rust 编译与测试验证状态为 `Not run`。安装 Rust 工具链后可在本目录直接运行 `cargo test --workspace`。
+> [!NOTE]
+> **M1 已验证（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心闭环，`cargo test --workspace --locked` 15 项全部通过（含 `rla-cli` 黑盒端到端测试），`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过。M2（Tauri 2 桌面端）至 M5（GPUI）待后续推进。
 
 ## 分层目录结构
 
@@ -30,10 +30,19 @@ rust/
 2. 所有文件或库变更经由 `rla-gateway` 完成快照、对账与 `op_log` 登记，支持一键撤销。
 3. 展示层（`apps/desktop` 或 `apps/gpui-future`）只能调用 `rla-app::WorkbenchApp::dispatch`，不得直接触碰 SQLite 或连接器。
 
-## 预期本地验证命令（安装 Rust 后）
+## 本地验证与 M1 CLI 命令
 
 ~~~powershell
 Set-Location E:\RLA\rust
-cargo test --workspace
-cargo run -p rla-cli -- doctor
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets -- -D warnings
+
+# CLI 实机流程示例（在独立临时目录演练）
+cargo run -p rla-cli -- init --workspace <DIR>
+cargo run -p rla-cli -- doctor --workspace <DIR>
+cargo run -p rla-cli -- search --workspace <DIR> --query '$in:inbox'
+cargo run -p rla-cli -- organize-inbox --workspace <DIR> --apply
+cargo run -p rla-cli -- history --workspace <DIR>
+cargo run -p rla-cli -- undo --workspace <DIR> --op-id <OP_ID>
+cargo run -p rla-cli -- export --workspace <DIR> --format markdown --ownership merged --output <NEW_FILE>
 ~~~

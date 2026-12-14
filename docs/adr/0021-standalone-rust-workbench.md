@@ -2,7 +2,7 @@
 
 ## 状态
 
-Accepted（架构选型与工程文档定稿；当前宿主机尚未安装 Rust 工具链，Rust 编译与测试验收状态为 `Not run`）
+Accepted（M0 架构定稿与 M1 无头 Rust 核心已在 Windows x64 `rustc 1.100.1` / MSVC `14.44.35207` 通过全量编译、测试与 Clippy 验收；M2 Tauri 2 桌面端至 M5 GPUI 演进待后续分阶段验收）
 
 ## 背景
 
@@ -54,7 +54,7 @@ RLA 在 P0–P5 阶段已通过纯标准库 Python 核心验证了本地清单�
 
 ### 成本与限制
 
-- 当前宿主机尚未安装 `rustc`、`cargo` 与 Tauri/WebView2 构建前置，现阶段先落实完整工程文档、`rust/` Workspace 骨架及纯离线 HTML v2 交互原型，待工具链就位后分阶段实现与验收。
+- M1 阶段已安装 `rustc 1.100.1`、`cargo 1.100.1`（`stable-x86_64-pc-windows-msvc`）与 VS 2022 C++ Build Tools（MSVC `14.44.35207`）并通过无头核心闭环；Tauri 2 前端打包（`pdfjs-dist` + `tauri-specta`）及后续连接器/GPUI 阶段待按 M2–M5 里程碑推进并分别验收。
 - Tauri 2 阶段仍需维护极简前端视图与 PDF.js 集成，需严格约束前端只做展示与状态订阅，防止业务逻辑泄漏到 TypeScript 层。
 
 ## 依据与参考

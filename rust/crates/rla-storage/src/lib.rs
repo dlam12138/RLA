@@ -1,41 +1,131 @@
-//! Storage abstraction, snapshot receipts, schema compatibility, and op_log.
-//!
-//! Future M1 milestone binds this trait to `rusqlite` (WAL + FTS5 + read-only schema check).
+//! Storage abstraction, bundled SQLite WAL + FTS5 persistence, snapshot integrity, and op_log.
 
-use rla_domain::{Category, ErrorCode, OpId, Paper, PaperId, RlaError};
+pub mod sqlite;
+
+use rla_domain::{compute_sha256_hex, Category, ErrorCode, OpId, Paper, PaperId, ReadingStatus, RlaError};
+use serde::{Deserialize, Serialize};
+pub use sqlite::SqliteStorage;
 
 pub const EXPECTED_SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
     pub snapshot_id: String,
+    pub created_at_utc: String,
+    pub payload_json: String,
+    pub payload_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotPayload {
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl WorkspaceSnapshot {
+    pub fn from_state(
+        snapshot_id: impl Into<String>,
+        created_at_utc: impl Into<String>,
+        categories: &[Category],
+        papers: &[Paper],
+    ) -> Result<Self, RlaError> {
+        let payload = SnapshotPayload {
+            categories: categories.to_vec(),
+            papers: papers.to_vec(),
+        };
+        let payload_json = serde_json::to_string(&payload).map_err(|e| {
+            RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!("failed to serialize snapshot: {e}"),
+                "Verify domain values are valid UTF-8 and JSON-serializable.",
+            )
+        })?;
+        let payload_sha256 = compute_sha256_hex(payload_json.as_bytes());
+        Ok(Self {
+            snapshot_id: snapshot_id.into(),
+            created_at_utc: created_at_utc.into(),
+            payload_json,
+            payload_sha256,
+        })
+    }
+
+    pub fn verify_and_decode(&self) -> Result<SnapshotPayload, RlaError> {
+        let actual_sha = compute_sha256_hex(self.payload_json.as_bytes());
+        if actual_sha != self.payload_sha256 {
+            return Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!(
+                    "snapshot {} integrity mismatch: expected {}, got {}",
+                    self.snapshot_id, self.payload_sha256, actual_sha
+                ),
+                "Snapshot data appears corrupted; do not restore automatically.",
+            ));
+        }
+        serde_json::from_str::<SnapshotPayload>(&self.payload_json).map_err(|e| {
+            RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!("snapshot {} decode error: {e}", self.snapshot_id),
+                "Inspect snapshot JSON structure.",
+            )
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OpStatus {
     Applied,
     Undone,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl OpStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Undone => "undone",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, RlaError> {
+        match s {
+            "applied" => Ok(Self::Applied),
+            "undone" => Ok(Self::Undone),
+            other => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!("unknown op_log status '{other}'"),
+                "Check op_log integrity.",
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpLogEntry {
     pub op_id: OpId,
     pub title: String,
     pub plan_digest_hex: String,
     pub diff_preview: String,
     pub status: OpStatus,
-    pub pre_snapshot: Option<WorkspaceSnapshot>,
+    pub snapshot_id: Option<String>,
+    pub created_at_utc: String,
+    pub undone_at_utc: Option<String>,
 }
 
 pub trait StoragePort {
+    fn backend_name(&self) -> &'static str;
     fn schema_version(&self) -> u32;
+    fn integrity_check(&self) -> Result<bool, RlaError>;
     fn list_categories(&self) -> Result<Vec<Category>, RlaError>;
     fn list_papers(&self) -> Result<Vec<Paper>, RlaError>;
     fn get_paper(&self, id: &PaperId) -> Result<Paper, RlaError>;
-    fn capture_snapshot(&self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError>;
-    fn restore_snapshot(&mut self, snapshot: &WorkspaceSnapshot) -> Result<(), RlaError>;
+    fn search_papers(&self, query: &str) -> Result<Vec<Paper>, RlaError>;
+    fn set_reading_status(
+        &mut self,
+        paper_id: &PaperId,
+        status: ReadingStatus,
+        confirmed_at: Option<String>,
+    ) -> Result<Paper, RlaError>;
+    fn capture_snapshot(&mut self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError>;
+    fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<(), RlaError>;
     fn save_categories_and_papers(
         &mut self,
         categories: Vec<Category>,
@@ -43,20 +133,82 @@ pub trait StoragePort {
     ) -> Result<(), RlaError>;
     fn append_op_log(&mut self, entry: OpLogEntry) -> Result<(), RlaError>;
     fn list_op_logs(&self) -> Result<Vec<OpLogEntry>, RlaError>;
-    fn mark_op_undone(&mut self, op_id: &OpId) -> Result<WorkspaceSnapshot, RlaError>;
+    fn mark_op_undone(&mut self, op_id: &OpId, undone_at_utc: &str) -> Result<String, RlaError>;
 }
 
-/// Deterministic in-memory storage used for headless tests and M0/M1 prototyping.
+/// Deterministic token filter shared across in-memory and FTS5 SQLite backends.
+pub(crate) fn matches_query_tokens(
+    paper: &Paper,
+    categories: &[Category],
+    tokens: &[&str],
+) -> bool {
+    for tok in tokens {
+        let low = tok.to_lowercase();
+        if let Some(val) = low.strip_prefix("$in:") {
+            let cat_hit = paper.categories.iter().any(|cid| {
+                let name_hit = categories
+                    .iter()
+                    .find(|c| &c.id == cid)
+                    .map(|c| c.name.to_lowercase().contains(val))
+                    .unwrap_or(false);
+                cid.0.to_lowercase().contains(val) || name_hit
+            });
+            if !cat_hit {
+                return false;
+            }
+        } else if let Some(val) = low.strip_prefix("$status:") {
+            let status_code = match paper.reading {
+                ReadingStatus::Unread => "unread",
+                ReadingStatus::Read => "read",
+                ReadingStatus::DeepRead => "deep",
+            };
+            if !paper.reading.label_zh().contains(val) && !status_code.contains(val) {
+                return false;
+            }
+        } else if let Some(tag_q) = low.strip_prefix('#') {
+            if !paper.tags.iter().any(|t| t.to_lowercase().contains(tag_q)) {
+                return false;
+            }
+        } else {
+            let blob = format!(
+                "{} {} {} {} {} {} {}",
+                paper.title,
+                paper.title_zh,
+                paper.authors,
+                paper.venue,
+                paper.doi,
+                paper.tags.join(" "),
+                paper.handwritten_note
+            )
+            .to_lowercase();
+            if !blob.contains(&low) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Deterministic in-memory storage used for fast unit tests.
 #[derive(Debug, Default, Clone)]
 pub struct InMemoryStorage {
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
+    pub snapshots: Vec<WorkspaceSnapshot>,
     pub logs: Vec<OpLogEntry>,
 }
 
 impl StoragePort for InMemoryStorage {
+    fn backend_name(&self) -> &'static str {
+        "in-memory"
+    }
+
     fn schema_version(&self) -> u32 {
         EXPECTED_SCHEMA_VERSION
+    }
+
+    fn integrity_check(&self) -> Result<bool, RlaError> {
+        Ok(true)
     }
 
     fn list_categories(&self) -> Result<Vec<Category>, RlaError> {
@@ -81,17 +233,68 @@ impl StoragePort for InMemoryStorage {
             })
     }
 
-    fn capture_snapshot(&self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError> {
-        Ok(WorkspaceSnapshot {
-            snapshot_id: snapshot_id.to_string(),
-            categories: self.categories.clone(),
-            papers: self.papers.clone(),
-        })
+    fn search_papers(&self, query: &str) -> Result<Vec<Paper>, RlaError> {
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Ok(self.papers.clone());
+        }
+        Ok(self
+            .papers
+            .iter()
+            .filter(|p| matches_query_tokens(p, &self.categories, &tokens))
+            .cloned()
+            .collect())
     }
 
-    fn restore_snapshot(&mut self, snapshot: &WorkspaceSnapshot) -> Result<(), RlaError> {
-        self.categories = snapshot.categories.clone();
-        self.papers = snapshot.papers.clone();
+    fn set_reading_status(
+        &mut self,
+        paper_id: &PaperId,
+        status: ReadingStatus,
+        confirmed_at: Option<String>,
+    ) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before setting status.",
+                )
+            })?;
+        paper.reading = status;
+        paper.reading_confirmed_at = confirmed_at;
+        Ok(paper.clone())
+    }
+
+    fn capture_snapshot(&mut self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError> {
+        let snap = WorkspaceSnapshot::from_state(
+            snapshot_id,
+            chrono::Utc::now().to_rfc3339(),
+            &self.categories,
+            &self.papers,
+        )?;
+        self.snapshots.push(snap.clone());
+        Ok(snap)
+    }
+
+    fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<(), RlaError> {
+        let snap = self
+            .snapshots
+            .iter()
+            .find(|s| s.snapshot_id == snapshot_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::UndoUnavailable,
+                    format!("snapshot {snapshot_id} not found"),
+                    "Cannot restore missing snapshot.",
+                )
+            })?
+            .clone();
+        let decoded = snap.verify_and_decode()?;
+        self.categories = decoded.categories;
+        self.papers = decoded.papers;
         Ok(())
     }
 
@@ -114,7 +317,7 @@ impl StoragePort for InMemoryStorage {
         Ok(self.logs.clone())
     }
 
-    fn mark_op_undone(&mut self, op_id: &OpId) -> Result<WorkspaceSnapshot, RlaError> {
+    fn mark_op_undone(&mut self, op_id: &OpId, undone_at_utc: &str) -> Result<String, RlaError> {
         let entry = self
             .logs
             .iter_mut()
@@ -133,7 +336,7 @@ impl StoragePort for InMemoryStorage {
                 "Select a still-applied operation to undo.",
             ));
         }
-        let snap = entry.pre_snapshot.clone().ok_or_else(|| {
+        let snap_id = entry.snapshot_id.clone().ok_or_else(|| {
             RlaError::new(
                 ErrorCode::UndoUnavailable,
                 "operation has no reversible snapshot",
@@ -141,6 +344,7 @@ impl StoragePort for InMemoryStorage {
             )
         })?;
         entry.status = OpStatus::Undone;
-        Ok(snap)
+        entry.undone_at_utc = Some(undone_at_utc.to_string());
+        Ok(snap_id)
     }
 }

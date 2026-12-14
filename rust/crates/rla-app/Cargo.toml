@@ -10,3 +10,8 @@ rla-gateway = { workspace = true }
 rla-pdf = { workspace = true }
 rla-ai = { workspace = true }
 rla-connectors = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

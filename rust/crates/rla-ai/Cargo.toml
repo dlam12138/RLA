@@ -3,7 +3,8 @@ name = "rla-ai"
 version.workspace = true
 edition.workspace = true
 
-# Security invariant: rla-ai ONLY depends on rla-domain.
+# Security invariant: rla-ai ONLY depends on rla-domain (+ serde_json for deterministic digests).
 # It cannot access rla-storage writers or rla-connectors writers at compile time.
 [dependencies]
 rla-domain = { workspace = true }
+serde_json = { workspace = true }

@@ -3,7 +3,7 @@
 本文档落实 [ADR-0021](adr/0021-standalone-rust-workbench.md) 的工程架构、目录整合规划、模块依赖边界、AI 联合分类机制、前轻后重写入网关、多格式笔记导出与排障规范，作为 `rust/` 工作区后续开发的唯一设计基准。
 
 > [!NOTE]
-> 当前宿主机尚未安装 `rustc` 与 `cargo`，`rust/` 目录现阶段提供无头分层骨架与接口契约，编译与 Cargo 测试状态为 `Not run`。现有 Python CLI 与 Obsidian 插件代码原位保留，不因本文档而删改未提交的 `dev24` 工作区或只读参考树。
+> **M1 无头 Rust 核心已通过 Windows x64 (`rustc 1.100.1` / `cargo 1.100.1` / MSVC `14.44.35207`) 验收**：`cargo test --workspace --locked`（15 项全绿，含端到端 `cli_e2e`）与 `cargo clippy --workspace --all-targets -- -D warnings` 均零警告零失败通过。M2（Tauri 2 桌面端）至 M5（GPUI）按后续阶段推进。现有 Python CLI 与 Obsidian 插件代码原位保留，不因本文档而删改未提交工作区之外的基线或只读参考树。
 
 ---
 
@@ -160,9 +160,9 @@ stateDiagram-v2
 
 | 里程碑 | 目标范围 | 验收标准与当前状态 |
 | --- | --- | --- |
-| **M0（当前已完成）** | 交互原型 v2 + ADR-0021 + 工程设计 + `rust/` 8-crate 解耦骨架 | 原型 v2 JS 校验通过；文档与 `rust/` 骨架落地；宿主机暂无 `rustc`，Cargo 编译 `Not run`。 |
-| **M1（Rust 基础闭环）** | 安装 Rust/Cargo；打通 `rla-domain`/`storage`/`gateway`/`cli` 与 SQLite 兼容性校验 | `cargo test --workspace` 全绿；支持 `rla doctor` 与本地合成库导入/撤销全流程回放。 |
-| **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/PDF.js 阅读器与导出中心 | 可真实打开本地 PDF、划词跳转证据、导出 MD/打印 HTML/BibTeX，零 localhost 端口暴露。 |
+| **M0（已完成）** | 交互原型 v2 + ADR-0021 + 工程设计 + `rust/` 8-crate 解耦骨架 | `Pass`：原型 v2 JS 校验通过；工程文档与 8-crate 骨架落地。 |
+| **M1（已完成）** | 安装 Rust MSVC + VS Build Tools；打通 `rla-domain`/`storage`（bundled SQLite WAL + FTS5 + 只读 Schema 校验）/`gateway`（SHA-256 快照与一键撤销、排他导出）/`ai`（防碎片化分类）/`connectors`/`pdf`/`app`/`cli`（JSONL `op_id` 日志与 `rla doctor`） | `Pass`（2026-12-14）：Windows x64 `rustc 1.100.1` + MSVC `14.44.35207` 编译通过；`cargo test --workspace --locked` 15/15 通过（含 `cli_e2e`）；`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过；`rla-cli` 实机冒烟通过。 |
+| **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/PDF.js 阅读器与导出中心 | `Not run`：可真实打开本地 PDF、划词跳转证据、导出 MD/打印 HTML/BibTeX，零 localhost 端口暴露。 |
 | **M3（连接器与 AI 联合整理）** | 接入 Zotero 10 Local API、Obsidian `Generated/` 发布、Notion 白名单同步及本地/ACP AI 分类 | 收件箱多篇联合分类通过测试集，满足 ≥3 篇聚类阈值；Notion 阻断手写笔记外发单测全绿。 |
 | **M4（P0–P5 契约等价与收口准备）** | Rust 端对齐现有 P2 检查点/保留、P3 双栏提取、P4 科研证据核对与 P5 就绪检查 | 复现全部既有 Golden Fixtures；经独立验收并获准后归档旧过渡入口。 |
 | **M5（GPUI 原生升级）** | `apps/gpui-future` 替换 WebView 展示层，实现纯 Rust GPU 渲染与 `pdfium-render` 阅读交互 | 核心 8 个 crate 零改动通过全量测试；桌面端实现零 WebView 独立分发。 |

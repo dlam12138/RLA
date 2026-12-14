@@ -7,3 +7,8 @@ edition.workspace = true
 rla-domain = { workspace = true }
 rla-storage = { workspace = true }
 rla-connectors = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

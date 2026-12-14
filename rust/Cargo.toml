@@ -12,9 +12,8 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.0"
+version = "0.1.0-alpha.1"
 edition = "2021"
-license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 rla-domain = { path = "crates/rla-domain" }
@@ -24,3 +23,13 @@ rla-pdf = { path = "crates/rla-pdf" }
 rla-ai = { path = "crates/rla-ai" }
 rla-connectors = { path = "crates/rla-connectors" }
 rla-app = { path = "crates/rla-app" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
+sha2 = "0.10"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "fmt"] }
+chrono = { version = "0.4", features = ["serde"] }
+tempfile = "3"

@@ -142,7 +142,7 @@ dev11 的插件适配通过本机合成结果核对及 P2 候选交接。实际�
 
 ## 独立 Rust 桌面工作台演进路线
 
-针对从 Obsidian 插件升级为独立工作台软件的目标，已定稿 [ADR-0021](adr/0021-standalone-rust-workbench.md)、[工程设计](RUST_WORKBENCH_DESIGN.md) 与 `rust/` 8-crate 解耦骨架（[rust/README.md](../rust/README.md)）。路线按 M0–M5 分阶段推进：Tauri 2 + PDF.js 先行落地并对接无头核心，后期平滑升级至 GPUI 原生界面；现有 Python/Obsidian 代码继续保留作为行为真值参考，待等价验收并取得单独迁移授权后再收口归档。当前宿主机尚未安装 Rust 工具链，Cargo 编译与测试状态为 `Not run`。
+针对从 Obsidian 插件升级为独立工作台软件的目标，已定稿 [ADR-0021](adr/0021-standalone-rust-workbench.md) 与 [工程设计](RUST_WORKBENCH_DESIGN.md)。2026-12-14 已完成 **M1 无头 Rust 核心闭环**（Windows x64 `rustc 1.100.1` + MSVC `14.44.35207`）：`rust/` 8 个 crate 落地了内置 SQLite WAL + FTS5、只读 Schema 守卫、SHA-256 快照与一键撤销网关、防碎片化联合分类、四格式排他导出、`tracing` JSONL 日志及 `rla-cli`，`cargo test --workspace --locked` 15/15 通过，`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过（[rust/README.md](../rust/README.md)）。M2（Tauri 2 + PDF.js 桌面端）至 M5（GPUI 原生升级）按阶段推进；现有 Python/Obsidian 代码继续保留，待等价验收并取得单独迁移授权后再收口归档。
 
 ## 阶段交付记录
 

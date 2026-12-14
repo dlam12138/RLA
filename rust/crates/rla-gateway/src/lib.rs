@@ -1,10 +1,17 @@
-//! Front-light / back-strong write gateway: snapshot -> apply -> verify -> op_log -> undo.
+//! Front-light / back-strong write gateway: snapshot -> apply -> readback verify -> op_log -> undo.
 
-use rla_connectors::OutboundAllowlist;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use chrono::Utc;
+use rla_connectors::{NoteExporter, OutboundAllowlist};
 use rla_domain::{
-    ErrorCode, OpId, Proposal, ProposalKind, RiskLevel, RlaError,
+    compute_sha256_hex, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper,
+    Proposal, ProposalKind, RiskLevel, RlaError,
 };
 use rla_storage::{OpLogEntry, OpStatus, StoragePort};
+use tracing::info;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionReceipt {
@@ -16,8 +23,8 @@ pub struct ExecutionReceipt {
 pub struct WriteGateway;
 
 impl WriteGateway {
-    /// Apply a frozen proposal through automatic pre-write snapshotting and op_log recording.
-    /// Outbound / explicit-review proposals require `explicit_outbound_confirmed = true`.
+    /// Apply a frozen proposal through automatic pre-write snapshotting, readback verification,
+    /// and op_log recording. Outbound / explicit-review proposals require confirmation.
     pub fn apply_proposal<S: StoragePort>(
         storage: &mut S,
         proposal: &Proposal,
@@ -31,8 +38,14 @@ impl WriteGateway {
             ));
         }
 
-        let op_id = OpId(format!("op-{}", proposal.id));
-        let pre_snapshot = storage.capture_snapshot(&format!("snap-{}", proposal.id))?;
+        let op_id = OpId(format!(
+            "op-{}-{}",
+            proposal.id,
+            Utc::now().timestamp_millis()
+        ));
+        let snap_id = format!("snap-{}", op_id.0);
+        let pre_snapshot = storage.capture_snapshot(&snap_id)?;
+
         let mut categories = storage.list_categories()?;
         let mut papers = storage.list_papers()?;
 
@@ -85,19 +98,48 @@ impl WriteGateway {
                 if allowlisted_fields.iter().any(|f| f == "handwritten_note") {
                     policy.allow_handwritten_note = true;
                 }
-                policy.validate()?;
+                if allowlisted_fields.iter().any(|f| f == "raw_pdf") {
+                    policy.allow_raw_pdf = true;
+                }
+                policy.validate().map_err(|e| e.with_op(op_id.clone()))?;
             }
         }
 
+        let expected_cat_count = categories.len();
+        let expected_paper_count = papers.len();
+
         storage.save_categories_and_papers(categories, papers)?;
+
+        // Post-write readback reconciliation
+        let observed_cats = storage.list_categories()?;
+        let observed_papers = storage.list_papers()?;
+        if observed_cats.len() != expected_cat_count || observed_papers.len() != expected_paper_count
+        {
+            return Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "post-write readback count mismatch",
+                "Restore from pre-write snapshot and inspect SQLite integrity.",
+            )
+            .with_op(op_id));
+        }
+
         storage.append_op_log(OpLogEntry {
             op_id: op_id.clone(),
             title: proposal.title.clone(),
             plan_digest_hex: proposal.plan_digest_hex.clone(),
             diff_preview: proposal.diff_preview.clone(),
             status: OpStatus::Applied,
-            pre_snapshot: Some(pre_snapshot),
+            snapshot_id: Some(pre_snapshot.snapshot_id),
+            created_at_utc: Utc::now().to_rfc3339(),
+            undone_at_utc: None,
         })?;
+
+        info!(
+            op_id = %op_id.0,
+            plan_sha256 = %proposal.plan_digest_hex,
+            paper_count = observed_papers.len(),
+            "proposal applied and reconciled"
+        );
 
         Ok(ExecutionReceipt {
             op_id,
@@ -107,50 +149,146 @@ impl WriteGateway {
     }
 
     pub fn undo_operation<S: StoragePort>(storage: &mut S, op_id: &OpId) -> Result<(), RlaError> {
-        let snapshot = storage.mark_op_undone(op_id)?;
-        storage.restore_snapshot(&snapshot)
+        let now = Utc::now().to_rfc3339();
+        let snap_id = storage.mark_op_undone(op_id, &now)?;
+        storage.restore_snapshot(&snap_id)?;
+        info!(op_id = %op_id.0, snapshot_id = %snap_id, "operation undone from verified snapshot");
+        Ok(())
+    }
+
+    /// Exclusively export notes to a new file on disk (never overwrites existing targets),
+    /// then read back bytes to verify SHA-256 parity.
+    pub fn export_to_new_file(
+        papers: &[Paper],
+        format: ExportFormat,
+        ownership: ExportOwnership,
+        obsidian_links: bool,
+        output_path: &Path,
+    ) -> Result<ExportReceipt, RlaError> {
+        let (rendered, mut receipt) =
+            NoteExporter::export_with_manifest(papers, format, ownership, obsidian_links)?;
+
+        if let Some(parent) = output_path.parent() {
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                return Err(RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("export parent directory does not exist: {}", parent.display()),
+                    "Create or select an existing local directory before exporting.",
+                ));
+            }
+        }
+
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output_path)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    RlaError::new(
+                        ErrorCode::TargetAlreadyExists,
+                        format!("export target already exists: {}", output_path.display()),
+                        "Choose a new output filename; RLA never silently overwrites existing files.",
+                    )
+                } else {
+                    RlaError::new(
+                        ErrorCode::IoError,
+                        format!("failed to create export file {}: {e}", output_path.display()),
+                        "Check path validity and filesystem permissions.",
+                    )
+                }
+            })?;
+
+        file.write_all(rendered.as_bytes()).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed writing export bytes: {e}"),
+                "Inspect disk space and choose a new filename before retrying.",
+            )
+        })?;
+        file.sync_all().map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed syncing export file: {e}"),
+                "Verify storage device health.",
+            )
+        })?;
+        drop(file);
+
+        let readback = fs::read(output_path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed post-export readback: {e}"),
+                "Verify exported file readability.",
+            )
+        })?;
+        let actual_sha = compute_sha256_hex(&readback);
+        if actual_sha != receipt.sha256_hex {
+            return Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!(
+                    "post-export SHA-256 mismatch: expected {}, got {}",
+                    receipt.sha256_hex, actual_sha
+                ),
+                "Discard the corrupted output file and export again.",
+            ));
+        }
+
+        receipt.output_path = Some(output_path.display().to_string());
+        info!(
+            path = %output_path.display(),
+            sha256 = %receipt.sha256_hex,
+            bytes = receipt.byte_len,
+            "exported notes exclusively and verified readback"
+        );
+        Ok(receipt)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rla_domain::{Category, CategoryId, Paper, PaperId, ReadingStatus};
-    use rla_storage::InMemoryStorage;
+    use rla_domain::{Category, CategoryId, PaperId, ReadingStatus};
+    use rla_storage::SqliteStorage;
+    use tempfile::TempDir;
 
     #[test]
-    fn apply_and_undo_restores_previous_categories() {
-        let mut storage = InMemoryStorage {
-            categories: vec![
-                Category {
-                    id: CategoryId("inbox".to_string()),
-                    name: "收件箱".to_string(),
-                    inclusion_rule: String::new(),
-                    exemplars: vec![],
-                },
-                Category {
-                    id: CategoryId("sac".to_string()),
-                    name: "SAC".to_string(),
-                    inclusion_rule: String::new(),
-                    exemplars: vec![],
-                },
-            ],
-            papers: vec![Paper {
-                id: PaperId("p05".to_string()),
-                title: "Fe-Co".to_string(),
-                title_zh: "Fe-Co".to_string(),
-                authors: "Y. Sun".to_string(),
-                venue: "Angew.".to_string(),
-                year: 2026,
-                doi: "10.1002/test".to_string(),
-                categories: vec![CategoryId("inbox".to_string())],
-                tags: vec![],
-                reading: ReadingStatus::Unread,
-                handwritten_note: String::new(),
-                evidence: vec![],
-            }],
-            logs: vec![],
-        };
+    fn sqlite_apply_readback_and_undo_restores_previous_categories() {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("rla.sqlite3");
+        let mut storage = SqliteStorage::init_new(&db, "ws-gw").unwrap();
+        storage
+            .save_categories_and_papers(
+                vec![
+                    Category {
+                        id: CategoryId("inbox".to_string()),
+                        name: "收件箱".to_string(),
+                        inclusion_rule: String::new(),
+                        exemplars: vec![],
+                    },
+                    Category {
+                        id: CategoryId("sac".to_string()),
+                        name: "SAC".to_string(),
+                        inclusion_rule: String::new(),
+                        exemplars: vec![],
+                    },
+                ],
+                vec![Paper {
+                    id: PaperId("p05".to_string()),
+                    title: "Fe-Co".to_string(),
+                    title_zh: "Fe-Co".to_string(),
+                    authors: "Y. Sun".to_string(),
+                    venue: "Angew.".to_string(),
+                    year: 2026,
+                    doi: "10.1002/test".to_string(),
+                    categories: vec![CategoryId("inbox".to_string())],
+                    tags: vec![],
+                    reading: ReadingStatus::Unread,
+                    reading_confirmed_at: None,
+                    handwritten_note: String::new(),
+                    evidence: vec![],
+                }],
+            )
+            .unwrap();
 
         let prop = Proposal {
             id: "test1".to_string(),
@@ -170,9 +308,67 @@ mod tests {
         };
 
         let receipt = WriteGateway::apply_proposal(&mut storage, &prop, false).unwrap();
-        assert_eq!(storage.papers[0].categories, vec![CategoryId("sac".to_string())]);
+        assert!(receipt.verified);
+        assert_eq!(
+            storage.list_papers().unwrap()[0].categories,
+            vec![CategoryId("sac".to_string())]
+        );
 
         WriteGateway::undo_operation(&mut storage, &receipt.op_id).unwrap();
-        assert_eq!(storage.papers[0].categories, vec![CategoryId("inbox".to_string())]);
+        assert_eq!(
+            storage.list_papers().unwrap()[0].categories,
+            vec![CategoryId("inbox".to_string())]
+        );
+        assert_eq!(storage.list_op_logs().unwrap()[0].status, OpStatus::Undone);
+    }
+
+    #[test]
+    fn outbound_requires_explicit_confirmation_and_exclusive_export_refuses_overwrite() {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("rla.sqlite3");
+        let mut storage = SqliteStorage::init_new(&db, "ws-out").unwrap();
+
+        let prop = Proposal {
+            id: "out1".to_string(),
+            title: "Notion sync".to_string(),
+            summary: "Cloud".to_string(),
+            target_description: "Notion".to_string(),
+            risk: RiskLevel::ExplicitReviewRequired,
+            plan_digest_hex: "def".to_string(),
+            diff_preview: "+ notion".to_string(),
+            kind: ProposalKind::SyncNotionOutbound {
+                paper_ids: vec![],
+                allowlisted_fields: vec!["title".to_string()],
+            },
+        };
+
+        assert_eq!(
+            WriteGateway::apply_proposal(&mut storage, &prop, false)
+                .unwrap_err()
+                .code,
+            ErrorCode::NotionOutboundBlocked
+        );
+        assert!(WriteGateway::apply_proposal(&mut storage, &prop, true).is_ok());
+
+        let out_file = dir.path().join("notes.md");
+        let receipt = WriteGateway::export_to_new_file(
+            &[],
+            ExportFormat::Markdown,
+            ExportOwnership::Merged,
+            true,
+            &out_file,
+        )
+        .unwrap();
+        assert_eq!(receipt.output_path.as_deref(), Some(out_file.to_string_lossy().as_ref()));
+
+        let err = WriteGateway::export_to_new_file(
+            &[],
+            ExportFormat::Markdown,
+            ExportOwnership::Merged,
+            true,
+            &out_file,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::TargetAlreadyExists);
     }
 }
