@@ -1,0 +1,168 @@
+# RLA 独立 Rust 科研文献工作台工程设计
+
+本文档落实 [ADR-0021](adr/0021-standalone-rust-workbench.md) 的工程架构、目录整合规划、模块依赖边界、AI 联合分类机制、前轻后重写入网关、多格式笔记导出与排障规范，作为 `rust/` 工作区后续开发的唯一设计基准。
+
+> [!NOTE]
+> 当前宿主机尚未安装 `rustc` 与 `cargo`，`rust/` 目录现阶段提供无头分层骨架与接口契约，编译与 Cargo 测试状态为 `Not run`。现有 Python CLI 与 Obsidian 插件代码原位保留，不因本文档而删改未提交的 `dev24` 工作区或只读参考树。
+
+---
+
+## 1. 目录整合与资产归属规划
+
+### 1.1 当前并行过渡布局（保留基线，零破坏）
+
+| 路径 | 当前定位 | 约束与边界 |
+| --- | --- | --- |
+| `E:\RLA\rust\` | **新建独立工作台核心与双阶段桌面端** | 8 个无头核心 crate + `apps/desktop`（Tauri 2）+ `apps/gpui-future`（GPUI 占位）。 |
+| `E:\RLA\src\rla\`、`tests\`、`scripts\` | 已有 P0–P5 纯标准库 Python 实现与 1,000+ 合成验收资产 | 原位保留作为行为真值参考与现行 CLI 运行端，不破坏 `dev24` 改动。 |
+| `E:\RLA\obsidian\rla-workbench\` | P1/P2 过渡期 Obsidian 插件 | 原位保留；停止新增宿主耦合功能，未来演进为 Rust 工作台的纯下游本地 Vault 目标。 |
+| `E:\RLA\Research-Library-Automation-Integrated\` | 历史只读参考树 | **永久禁止编辑、复制或提交**，保留 37 项 SHA-256 基线。 |
+
+### 1.2 达标收口整合方案（M5 等价验收通过后，需另行授权执行）
+
+待 Rust 工作台完成数据等价验收与用户显式迁移授权后，按以下路径收口根目录，避免双套实现长期分裂：
+
+1. 将旧 Python 原型模块与 Obsidian 插件源码统一归档至 `legacy/python-cli/` 与 `legacy/obsidian-plugin/`（保留完整 Git 历史与离线回放入口）。
+2. 将既有 `tests/fixtures/` 中的 CSL JSON、P3 页文本、P4 科研证据案卷及 P2 分类评测黄金真值抽离为仓库共享夹具，供 `cargo test` 直接回放比对，确保 P0–P5 安全契约在 Rust 端 100% 延续。
+3. 根目录保持整洁的 `rust/`、`docs/`、`schemas/` 与验证脚本入口。
+
+---
+
+## 2. Cargo Workspace 单向分层与防越权机制
+
+`rust/` 采用严格的有向无环依赖图（DAG），所有业务逻辑收口在无头核心，UI 壳层禁止包含业务状态机或文件写逻辑。
+
+~~~mermaid
+flowchart TD
+    ui_tauri["apps/desktop (Tauri 2 + PDF.js)"] --> app["rla-app (无头 Command/Event 门面)"]
+    ui_gpui["apps/gpui-future (Phase 2 GPUI)"] -. "未来平滑替换 UI 壳" .-> app
+    cli["rla-cli (诊断/离线回放 CLI)"] --> app
+
+    app --> gateway["rla-gateway (快照/校验/撤销网关)"]
+    app --> ai["rla-ai (多文献分类/伴读/防碎片化)"]
+    app --> pdf["rla-pdf (PDFium 渲染/双栏版面恢复)"]
+    app --> conn["rla-connectors (Zotero/Obsidian/Notion/导出)"]
+    app --> storage["rla-storage (SQLite WAL + FTS5 + op_log)"]
+
+    gateway --> storage
+    gateway --> conn
+    gateway --> domain["rla-domain (纯类型/错误码/策略契约)"]
+    ai --> domain
+    pdf --> domain
+    conn --> domain
+    storage --> domain
+~~~
+
+### 关键解耦约束
+
+1. **编译期防 AI 越权**：`rla-ai` 的 `Cargo.toml` **只能**声明依赖 `rla-domain`。AI 模块在编译层面完全不可见 `rla-storage` 写方法、`rla-gateway` 执行方法或任何网络/文件写入接口，只能返回只读分析或结构化 `Proposal`。
+2. **无头即测试**：`rla-app` 对外暴露统一的 `dispatch(AppCommand) -> Result<Vec<AppEvent>, RlaError>` 门面，桌面端和 `rla-cli` 调用完全同一套代码路径，所有复杂状态流转均可直接在 `cargo test` 中无窗口测试。
+3. **跨语言强类型契约**：Tauri 2 阶段通过 `tauri-specta` 从 Rust DTO 自动导出 TypeScript 绑定，前端与 Rust 之间不存在手写字段漂移。
+
+---
+
+## 3. 跨文献 AI 分类引擎（防止「一篇一类」碎片化）
+
+用户对 AI 分类的核心顾虑是「单篇看一篇建一类，最后变成几十个碎分类」。`rla-ai` 通过 **Closed Taxonomy + Exemplars + Cluster Threshold** 四重约束解决该问题：
+
+1. **全库联合上下文输入（`ClassificationBatchInput`）**：
+   每次分类必须把以下全局上下文一并交给模型或规则引擎：
+   - 现有全部主分类清单（`CategoryRule`：名称、纳入/排除边界说明、当前文献数）；
+   - 每个主分类的代表文献（`exemplars`，含标题与核心参数摘要）；
+   - 当前已存在的常用 `#标签` 词表；
+   - 本批待整理的文献（例如整个收件箱，而非单篇盲目独立推理）。
+2. **严格归类优先原则**：
+   - 每篇文献最多归入 `max_categories_per_paper = 2` 个已有主分类，尽量用 `#标签` 承接细分概念（如 `#MLIP`、`#ORR-双原子`、`#DFT核对清单`）。
+   - 若仅有 1–2 篇新方向的论文，**禁止新建主分类**，强制映射至最相近的上位主分类并打上候选 `#标签`。
+3. **新专题聚类门槛（`min_cluster_for_new_category = 3`）**：
+   - 只有当库内带有同一未建类主题 `#标签` 或高相似度嵌入聚类的文献达到 **≥ 3 篇** 时，`TaxonomyOrganizer` 才允许生成 `ProposalKind::CreateCategoryCluster` 提议，由用户决定是否拆出独立主分类。
+4. **周期性 Rebalance 整理**：
+   - 支持用户对全库发起一次只读盘点，识别「仅剩 1 篇的僵尸分类」或「内部超过 30 篇且明显分叉的大分类」，生成合并或拆分提议。
+
+---
+
+## 4. 前轻后重的写入网关与一键撤销模型
+
+将原本令普通用户望而生畏的「审批中心」下沉为后台自动运行的可靠底座，前台仅保留极简的「提议卡片 + 一键应用 + 随时撤销」体验。
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Proposed: "AI/导入/导出生成 Proposal"
+    Proposed --> Snapshotted: "普通写入: 用户点击「一键应用」"
+    Proposed --> OutboundReviewed: "高危/外发(Notion): 显式核对字段白名单"
+    OutboundReviewed --> Snapshotted: "用户确认外发"
+    Proposed --> Cancelled: "忽略或关闭卡片"
+    Snapshotted --> Executed: "创建 SQLite/文件写前快照"
+    Executed --> Verified: "排他落盘并读回 SHA-256 对账"
+    Verified --> Undone: "用户点击 Toast 或历史「一键撤销」"
+    Executed --> RolledBack: "对账失败自动回滚并保留错误 op_id"
+~~~
+
+### 操作历史与技术详情分层
+
+- **默认态（静默可靠）**：提议卡片只显示自然语言摘要、受影响文献数与目标位置；点击「一键应用」后，底部弹出带 **`[撤销]`** 按钮的轻提示。
+- **排障态（按需展开）**：主界面左栏底部设置低干扰入口「操作历史与撤销」，默认仅列时间与中文操作摘要；点开详情才展示 `op_id`、计划 `SHA-256`、逐行 Diff、备份快照路径与一键回滚按钮。
+
+---
+
+## 5. 对齐 Incipit 的笔记导出与双所有权边界
+
+工作台内置独立的 `NoteExporter`（位于 `rla-connectors`），在保留 RLA **手写区（`Handwritten/`）与派生区（`Generated/`）物理隔离** 的基础上，支持面向全场景的灵活导出：
+
+| 导出格式 | 目标用途 | 核心选项与安全约束 |
+| --- | --- | --- |
+| **Markdown（`.md`）** | 通用本地阅读、Obsidian Vault 增量同步 | 可选 YAML Frontmatter；可选 `[[双链]]` 或标准 Markdown 链接；三种内容模式：`合并（手写置顶 + 证据附录）` / `仅手写` / `仅派生`。 |
+| **排版打印 HTML / 另存 PDF（`.html`）** | 离线分享、导师汇报、直接打印成 PDF | 内置暖纸排版与 `@media print` 分页样式，包含双语摘录与 P4 参数核对表；无任何外链脚本或字体。 |
+| **BibTeX（`.bib`） / CSL JSON（`.json`）** | LaTeX 写作、回流 Zotero 或文献交换 | 从校验后的书目契约生成标准引文条目，保留 DOI 与原始指纹注释。 |
+
+---
+
+## 6. 外部连接器与 AI 三档隐私运行端
+
+1. **Zotero 10 Local API 适配器（`127.0.0.1`）**：
+   - 严禁直接打开或修改 Zotero SQLite 数据库；限定经本地回环接口拉取指定条目、集合及附件路径关系，经网关将 PDF/SI 副本排他导入 RLA 本地附件包并核对 SHA-256。
+2. **Obsidian 本地 Vault 适配器**：
+   - RLA 派生笔记仅排他写入用户选定 Vault 下的 `Generated/` 批次目录；`Handwritten/` 永不被覆盖，仅在导出「合并视图」到**用户新指定目标路径**时作为只读来源拼接。
+3. **Notion 云端适配器（外发白名单门禁）**：
+   - 强制实行字段级 `OutboundAllowlist`：默认仅允许外发题名、期刊、年份、DOI 与已确认的催化/DFT 参数；`handwritten_note` 与 `raw_pdf` 在策略层硬编码锁定禁止外发。
+4. **AI 运行端三档隔离（`PrivacyMode`）**：
+   - `Local`（本地模型，零网络外发）；
+   - `AcpBridge`（通过受限 JSON-RPC stdio 桥接本机受控代理，如 DSH）；
+   - `CloudAuthorized`（云端模型，发送前执行脱敏裁剪并展示外发字节上限，绝不整库静默上传）。
+
+---
+
+## 7. 双阶段 UI 演进与 PDF.js / PDFium 边界
+
+### 阶段一：Tauri 2 + 极简 Web 壳 + PDF.js
+
+- **进程边界**：Rust 后端承担 100% 核心计算、SQLite、文件读写与外部 HTTP 请求；前端 WebView 只订阅 Rust 推送的状态与渲染页面。
+- **通信安全**：全部指令走 Tauri Typed IPC（`tauri-specta` 生成），**禁止启动 localhost HTTP 服务器**，从根本上消除浏览器跨站访问与端口抢占问题。
+- **PDF 交互分工**：前端使用本地离线打包的 `PDF.js` 提供平滑缩放、文本划词选区、双击跳转与证据高亮；Rust 侧 `rla-pdf` 使用 `pdfium-render` + 继承自 [ADR-0019](adr/0019-offline-auto-paper-layout.md) 的整数几何双栏算法完成后台全文索引、页码锚定与缺口（`partial`）标记。
+
+### 阶段二：GPUI 纯原生升级
+
+- **零核心改动替换**：保持 `crates/rla-*` 全部 8 个 crate 原封不动，新增 `rust/apps/gpui-future` 实现 Incipit 级 GPU 原生窗口（暖纸/暗夜无缝渲染、零 WebView 内存占用），PDF 页面通过 `pdfium-render` 输出 GPU 纹理并叠加可交互选区与证据锚点框。
+
+---
+
+## 8. 工程可观测性与好排查规范
+
+1. **全链路 `op_id` 结构化日志**：每次 UI 动作或 CLI 调用分配唯一 `OpId`（如 `op-20261214-a1b2c3d4`），通过 `tracing` + `tracing-appender` 以 JSONL 滚动写入本机工作区 `logs/`，任何报错均附带该 `op_id`。
+2. **强类型 `ErrorCode` 与用户动作建议**：`rla-domain::RlaError` 统一携带机器可检索错误码（如 `ZoteroLocalApiOffline`、`HandwrittenOwnershipProtected`、`NotionOutboundBlocked`、`TaxonomyThresholdNotMet`、`StorageSchemaMismatch`）、简明中文原因与下一步处理建议。
+3. **外部接口 Trait 录制/回放**：`Zotero`、`Notion`、`AiProvider` 均为纯异步/同步 Trait，开启排障录制可将脱敏请求与响应体存入本地 Golden Fixture，线下即可在 `cargo test` 中 100% 复现线上的异常返回。
+4. **SQLite 显式状态机与崩溃恢复**：开启 WAL 模式、启动只读结构校验（沿用现行不自动迁移策略），长任务（PDF 分栏提取、批量 AI 整理、批量同步）以 `Queued -> Running -> ReadyToApply -> Applied / Undone / Failed` 持久化，意外退出重启后自动对账恢复，绝不留下半截脏状态。
+5. **内置 `rla doctor` 自检入口**：提供一键环境与数据体检（校验 SQLite `PRAGMA integrity_check`、Schema 版本、PDFium 动态库可达性、Zotero 本地端口连通性、最近 20 条异常 `op_id`），并支持导出已自动脱敏（剥离 Token 与手写笔记正文）的诊断包。
+
+---
+
+## 9. 分阶段实施路线与验收门禁
+
+| 里程碑 | 目标范围 | 验收标准与当前状态 |
+| --- | --- | --- |
+| **M0（当前已完成）** | 交互原型 v2 + ADR-0021 + 工程设计 + `rust/` 8-crate 解耦骨架 | 原型 v2 JS 校验通过；文档与 `rust/` 骨架落地；宿主机暂无 `rustc`，Cargo 编译 `Not run`。 |
+| **M1（Rust 基础闭环）** | 安装 Rust/Cargo；打通 `rla-domain`/`storage`/`gateway`/`cli` 与 SQLite 兼容性校验 | `cargo test --workspace` 全绿；支持 `rla doctor` 与本地合成库导入/撤销全流程回放。 |
+| **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/PDF.js 阅读器与导出中心 | 可真实打开本地 PDF、划词跳转证据、导出 MD/打印 HTML/BibTeX，零 localhost 端口暴露。 |
+| **M3（连接器与 AI 联合整理）** | 接入 Zotero 10 Local API、Obsidian `Generated/` 发布、Notion 白名单同步及本地/ACP AI 分类 | 收件箱多篇联合分类通过测试集，满足 ≥3 篇聚类阈值；Notion 阻断手写笔记外发单测全绿。 |
+| **M4（P0–P5 契约等价与收口准备）** | Rust 端对齐现有 P2 检查点/保留、P3 双栏提取、P4 科研证据核对与 P5 就绪检查 | 复现全部既有 Golden Fixtures；经独立验收并获准后归档旧过渡入口。 |
+| **M5（GPUI 原生升级）** | `apps/gpui-future` 替换 WebView 展示层，实现纯 Rust GPU 渲染与 `pdfium-render` 阅读交互 | 核心 8 个 crate 零改动通过全量测试；桌面端实现零 WebView 独立分发。 |

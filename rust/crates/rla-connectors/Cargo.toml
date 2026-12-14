@@ -1,0 +1,7 @@
+[package]
+name = "rla-connectors"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rla-domain = { workspace = true }

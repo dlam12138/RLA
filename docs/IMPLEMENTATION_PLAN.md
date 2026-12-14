@@ -140,6 +140,10 @@ dev11 的插件适配通过本机合成结果核对及 P2 候选交接。实际�
 
 2026-11-27 初始化 `research_review` 实际观测台账，币种为 CNY，门槛待定。北京时间观测窗口为 2026-11-28 至 2026-12-11，最早 12-12 封账。安装版 `report` 和 `verify` 均退出 `1`，报告为 `partial`，候选核验为 `matched`。初始台账有 14 个未结算日和零条人工记录。 [初始化记录](../.tools/b-workflow-observation-2026-11-28-918a6d1e/initial-summary.json) · [观测手册](WORKFLOW_OBSERVATION.md)
 
+## 独立 Rust 桌面工作台演进路线
+
+针对从 Obsidian 插件升级为独立工作台软件的目标，已定稿 [ADR-0021](adr/0021-standalone-rust-workbench.md)、[工程设计](RUST_WORKBENCH_DESIGN.md) 与 `rust/` 8-crate 解耦骨架（[rust/README.md](../rust/README.md)）。路线按 M0–M5 分阶段推进：Tauri 2 + PDF.js 先行落地并对接无头核心，后期平滑升级至 GPUI 原生界面；现有 Python/Obsidian 代码继续保留作为行为真值参考，待等价验收并取得单独迁移授权后再收口归档。当前宿主机尚未安装 Rust 工具链，Cargo 编译与测试状态为 `Not run`。
+
 ## 阶段交付记录
 
 各阶段记录交付变更、使用版本、输入范围、实际验证与证据、用户资料是否发生变更、剩余风险和恢复方式。验收状态使用 `Pass`、`Partial`、`Fail`、`Blocked` 和 `Not run`。尚未执行的项填写 `Not run`。用例注明合成演练或真实环境。真实写入、权限变更、部署及高成本操作按具体范围取得授权。 [项目指令](../AGENTS.md#必须遵守的数据与安全约束) · [交付要求](../CONTRIBUTING.md#报告要求)

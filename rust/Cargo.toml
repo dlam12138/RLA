@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rla-domain",
+    "crates/rla-storage",
+    "crates/rla-gateway",
+    "crates/rla-pdf",
+    "crates/rla-ai",
+    "crates/rla-connectors",
+    "crates/rla-app",
+    "crates/rla-cli",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+rla-domain = { path = "crates/rla-domain" }
+rla-storage = { path = "crates/rla-storage" }
+rla-gateway = { path = "crates/rla-gateway" }
+rla-pdf = { path = "crates/rla-pdf" }
+rla-ai = { path = "crates/rla-ai" }
+rla-connectors = { path = "crates/rla-connectors" }
+rla-app = { path = "crates/rla-app" }

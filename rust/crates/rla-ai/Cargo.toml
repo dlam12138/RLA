@@ -1,0 +1,9 @@
+[package]
+name = "rla-ai"
+version.workspace = true
+edition.workspace = true
+
+# Security invariant: rla-ai ONLY depends on rla-domain.
+# It cannot access rla-storage writers or rla-connectors writers at compile time.
+[dependencies]
+rla-domain = { workspace = true }

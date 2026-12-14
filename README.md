@@ -24,6 +24,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - `0.0.0.dev5` 提供 Vault 外的生成笔记和只读字节核验，已通过 Windows x64 本地离线验收。 [本机复验 wheel](dist/dev5-3ae5749d/rla-0.0.0.dev5-py3-none-any.whl) · [验收记录](docs/P0_PLAN.md#vault-外生成笔记与只读核验)
 - `0.0.0.dev5` 已在本机获批导入一份 Zotero 个人库 PDF，独立核验三份副本，并生成和核验带包核对单及笔记。用户确认书目与该 PDF 对应。 [单附件试用](docs/P0_PLAN.md#个人库单附件试用)
 - Obsidian 1.15.1 Linux x64 已在隔离合成 Vault 中验证笔记渲染、内链和已有页的外部变更回读，另有独立的排他写入与备份恢复演练。 [应用验收](docs/P0_PLAN.md#obsidian-合成-vault-演练)
+- 独立桌面演进路线：已在 `rust/` 建立无头 8-crate Cargo Workspace 骨架，规划 Tauri 2 + PDF.js 先行、后期升级 GPUI 原生界面，连接 Zotero、Obsidian、Notion 与多模式 AI，并提供统一笔记导出；现有 Python/Obsidian 代码原位保留（宿主机暂无 Rust 工具链，编译验收 `Not run`）。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 
 ## 从项目根开始
 
@@ -108,6 +109,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - [P5 工作流观测](docs/WORKFLOW_OBSERVATION.md)：14 天台账、缺口处理、评估规则和合成核验步骤
 - [P5 跨存储恢复就绪检查](docs/RECOVERY_READINESS.md)：显式组件选择、跨库关系、固定状态与候选字节核验
 - [P2 多代检查点保留](docs/CHECKPOINT_RETENTION.md)：选择单 v1、累计计量、保留策略和 PowerShell 合成演练
+- [独立 Rust 工作台工程设计](docs/RUST_WORKBENCH_DESIGN.md)：独立软件演进、8-crate 解耦、防碎片化 AI 分类、前轻后重网关与笔记导出（[ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [rust/README.md](rust/README.md)）
 - [Agent 兼容性](docs/AGENT_COMPATIBILITY.md)：指令文件与 Skill 的官方机制、本机版本和未验证项
 - [ADR 索引](docs/adr/README.md)：根项目决策记录
 - [CHANGELOG](CHANGELOG.md)：根项目变更

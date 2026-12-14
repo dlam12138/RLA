@@ -1,0 +1,9 @@
+[package]
+name = "rla-gateway"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rla-domain = { workspace = true }
+rla-storage = { workspace = true }
+rla-connectors = { workspace = true }

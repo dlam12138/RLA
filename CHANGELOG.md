@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 新增独立 Rust 桌面工作台工程设计与 `rust/` 8-crate 解耦骨架（`rla-domain`、`rla-storage`、`rla-gateway`、`rla-pdf`、`rla-ai`、`rla-connectors`、`rla-app`、`rla-cli`），确立 Tauri 2 + PDF.js 先行、后期升级 GPUI、防碎片化联合分类、前轻后重撤销网关与多格式笔记导出规范；现有 Python/Obsidian 入口原位保留（当前宿主机尚未安装 Rust 工具链，编译验证 `Not run`）。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 - `0.0.0.dev24` 增加在工作台更新已有 P2 合成书目和关联单份原文 PDF 或补充材料。计划绑定封存的候选、选中记录的修订和文件摘要。附件效果回执同时核验记录修订和附件包中的实际副本。 [操作与审阅](docs/WORKBENCH.md#更新书目与关联附件) · [回环接口](API.md#工作台导入接口)
 - `0.0.0.dev23` 增加工作台的 P2 合成书目导入。服务启动时绑定独立 P2 库，Obsidian 可选择 Inbox 文件或录入 DOI、比较候选证据、冻结计划并分别批准和执行。原键回执可只读查询，显式对账沿用 P2 网关。 [工作台导入](docs/WORKBENCH.md#导入合成书目) · [回环接口](API.md#工作台导入接口)
 - `0.0.0.dev22` 增加 P2 `intake category-eval report|verify`。用独立合成标注集评估离线分类规则，输出候选、误差、整数基点指标和门禁结果。核验重建报告并逐字节比较候选，报告与回执固定要求人工复核。 [命令契约](docs/INTAKE_CATEGORY_EVAL.md) · [ADR-0020](docs/adr/0020-offline-intake-category-evaluation.md)

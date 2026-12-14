@@ -34,5 +34,6 @@ ADR（架构决策记录）记录正式项目根 `E:\RLA` 的重要边界和架�
 | [0018 P1 受限工作台桥接器](0018-restricted-workbench-bridge.md) | 经批准的单篇审计计划、固定 stdio worker、租约监督和排他结果写入 | Accepted（限 P1 合成工作区与固定 worker） |
 | [0019 P3 离线自动版面检测](0019-offline-auto-paper-layout.md) | 独立 PDF 工具环境中的纯标准库几何分类、选页提取与证据核验 | Accepted（限 P3 工程脚本和已验证版面） |
 | [0020 P2 离线分类候选评估](0020-offline-intake-category-evaluation.md) | 独立合成标注、规则打分、门禁和报告字节核验 | Accepted（限本机只读评估，要求人工复核） |
+| [0021 独立 Rust 科研文献工作台](0021-standalone-rust-workbench.md) | 独立桌面工作台、Tauri 2→GPUI 演进、8-crate 解耦、防碎片化 AI 分类、前轻后重网关与多格式笔记导出 | Accepted（工程文档与骨架定稿；Rust 工具链尚未安装，编译验证 `Not run`） |
 
 首验工程环境已验收，合成核对 v1 契约已审定。各应用组合的支持范围及数据存储、可执行 Schema、插件和部署方案仍待决定。 [隔离导出证据](../P0_PLAN.md#隔离-zotero-导出验收)

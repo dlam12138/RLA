@@ -1,0 +1,12 @@
+[package]
+name = "rla-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rla-domain = { workspace = true }
+rla-storage = { workspace = true }
+rla-gateway = { workspace = true }
+rla-pdf = { workspace = true }
+rla-ai = { workspace = true }
+rla-connectors = { workspace = true }
