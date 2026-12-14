@@ -743,4 +743,20 @@ mod tests {
         assert_eq!(reopened.app.storage.list_papers().unwrap().len(), 8);
         assert!(ws.join("logs").join("rla.jsonl").exists());
     }
+
+    #[test]
+    fn embedded_frontend_assets_and_zero_dev_url_configured() {
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        assert!(
+            ctx.config().build.dev_url.is_none(),
+            "desktop binary must not depend on a localhost dev server"
+        );
+        let index = ctx
+            .assets()
+            .get(&"index.html".into())
+            .expect("index.html must be embedded from ../dist");
+        let html = String::from_utf8_lossy(index.as_ref());
+        assert!(html.contains("RLA."));
+        assert!(!html.contains("http://localhost"));
+    }
 }

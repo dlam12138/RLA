@@ -1,7 +1,7 @@
 # Phase 1 Desktop Shell (`rust/apps/desktop`) — Tauri 2 + PDF.js
 
 > [!NOTE]
-> **M2 构建与核心验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）已完成 `rla-desktop` 桌面构建与端到端控制器测试：`npx tsc --noEmit` 与 `npm run build`（离线打包 `pdfjs-dist 6.5.438` + `vite 8.4.3`，`dist/index.html` 零外部 HTTP/HTTPS 引用）通过；`src-tauri` 下 `cargo test`（`desktop_controller_e2e_init_pdf_notes_classify_undo_export_and_doctor` 1/1 通过）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生可执行文件 `src-tauri/target/debug/rla-desktop.exe`。交互式 GUI 窗口实机点击与 PDF 视觉检查待用户双击或命令行启动 `rla-desktop.exe` 目视核验。
+> **M2 构建与核心验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）已完成 `rla-desktop` 桌面构建与端到端控制器测试：`npx tsc --noEmit` 与 `npm run build`（离线打包 `pdfjs-dist 6.5.438` + `vite 8.4.3`，`dist/index.html` 零外部 HTTP/HTTPS 引用）通过；`src-tauri` 下 `cargo test` 2/2 通过（`desktop_controller_e2e_init_pdf_notes_classify_undo_export_and_doctor` 与 `embedded_frontend_assets_and_zero_dev_url_configured`，确认零 `devUrl` 并直接在 debug/release 产物中内嵌 `../dist`）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生可执行文件 `src-tauri/target/debug/rla-desktop.exe`。交互式 GUI 窗口实机点击与 PDF 视觉检查待用户双击或命令行启动 `rla-desktop.exe` 目视核验。
 
 阶段一桌面展示壳采用 **Tauri 2（`tauri 2.13.1` + `tauri-plugin-dialog 2.9.0`）+ 极简 WebView2 前端 + 本地离线打包 `pdfjs-dist 6.5.438`**，实现 [独立 Rust 架构设计](../../../docs/RUST_WORKBENCH_DESIGN.md#7-双阶段-ui-演进与-pdfjs-pdfium-边界) 中规定的前后端边界。
 

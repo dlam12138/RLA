@@ -24,7 +24,7 @@ RLA 旨在帮助研究者在人类控制下整理文献、附件、笔记和研�
 - `0.0.0.dev5` 提供 Vault 外的生成笔记和只读字节核验，已通过 Windows x64 本地离线验收。 [本机复验 wheel](dist/dev5-3ae5749d/rla-0.0.0.dev5-py3-none-any.whl) · [验收记录](docs/P0_PLAN.md#vault-外生成笔记与只读核验)
 - `0.0.0.dev5` 已在本机获批导入一份 Zotero 个人库 PDF，独立核验三份副本，并生成和核验带包核对单及笔记。用户确认书目与该 PDF 对应。 [单附件试用](docs/P0_PLAN.md#个人库单附件试用)
 - Obsidian 1.15.1 Linux x64 已在隔离合成 Vault 中验证笔记渲染、内链和已有页的外部变更回读，另有独立的排他写入与备份恢复演练。 [应用验收](docs/P0_PLAN.md#obsidian-合成-vault-演练)
-- 独立桌面演进路线：已在 `rust/` 完成 **M1 无头 8-crate 核心**与 **M2 Tauri 2 + 离线 PDF.js 桌面端构建**（无头测试 17/17 通过，桌面端采用零端口 Typed IPC、`tauri 2.13.1`、`pdfjs-dist 6.5.438` 与原生文件对话框，完成 `tsc`、`vite build`、桌面端到端测试 1/1、双端 `clippy -D warnings` 零警告并产出 `rla-desktop.exe`）；交互式 GUI 窗口待实机启动目视核验，M3–M5（外部同步连接器至 GPUI 原生阶段）按阶段推进，现有 Python/Obsidian 代码原位保留。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md) · [桌面端说明](rust/apps/desktop/README.md)
+- 独立桌面演进路线：已在 `rust/` 完成 **M1 无头 8-crate 核心**与 **M2 Tauri 2 + 离线 PDF.js 桌面端构建**（无头测试 17/17 通过，桌面端采用零端口 Typed IPC、`tauri 2.13.1`、`pdfjs-dist 6.5.438` 与原生文件对话框，完成 `tsc`、`vite build`、桌面测试 2/2 含内嵌离线 `dist/` 回归检查、双端 `clippy -D warnings` 零警告并产出 `rla-desktop.exe`）；交互式 GUI 窗口待实机启动目视核验，M3–M5（外部同步连接器至 GPUI 原生阶段）按阶段推进，现有 Python/Obsidian 代码原位保留。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md) · [桌面端说明](rust/apps/desktop/README.md)
 
 ## 从项目根开始
 

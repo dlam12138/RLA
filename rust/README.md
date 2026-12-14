@@ -3,7 +3,7 @@
 本目录承载面向独立桌面文献工作台的 **Rust Cargo Workspace**，落实 [ADR-0021](../docs/adr/0021-standalone-rust-workbench.md) 与 [工程设计文档](../docs/RUST_WORKBENCH_DESIGN.md)。
 
 > [!NOTE]
-> **M1 与 M2 构建/核心验收已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心与 M2 Tauri 2 桌面端构建验证：无头工作区 `cargo test --workspace --locked` 17 项全部通过（含 `cli_e2e`、`handwritten_note_fts_starred_and_pdf_path_persist` 与 `sample_pdf_generation_bounded_read_and_local_qa_work`），`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`apps/desktop` 完成 `npx tsc --noEmit`、`npm run build`（离线 `pdfjs-dist 6.5.438`）、`src-tauri` `cargo test`（1/1）、`cargo clippy --all-targets -- -D warnings` 零警告，并产出 `rla-desktop.exe`。GUI 窗口交互视觉检查待用户实机运行核验；M3（外部适配器与真 PDF 解析）至 M5（GPUI）待后续推进。
+> **M1 与 M2 构建/核心验收已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心与 M2 Tauri 2 桌面端构建验证：无头工作区 `cargo test --workspace --locked` 17 项全部通过（含 `cli_e2e`、`handwritten_note_fts_starred_and_pdf_path_persist` 与 `sample_pdf_generation_bounded_read_and_local_qa_work`），`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`apps/desktop` 完成 `npx tsc --noEmit`、`npm run build`（离线 `pdfjs-dist 6.5.438`）、`src-tauri` `cargo test`（2/2，含离线前端资产内嵌与零 `devUrl` 回归测试）、`cargo clippy --all-targets -- -D warnings` 零警告，并产出 `rla-desktop.exe`。GUI 窗口交互视觉检查待用户实机运行核验；M3（外部适配器与真 PDF 解析）至 M5（GPUI）待后续推进。
 
 ## 分层目录结构
 

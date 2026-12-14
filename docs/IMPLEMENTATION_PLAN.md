@@ -142,7 +142,7 @@ dev11 的插件适配通过本机合成结果核对及 P2 候选交接。实际�
 
 ## 独立 Rust 桌面工作台演进路线
 
-针对从 Obsidian 插件升级为独立工作台软件的目标，已定稿 [ADR-0021](adr/0021-standalone-rust-workbench.md) 与 [工程设计](RUST_WORKBENCH_DESIGN.md)。2026-12-14 已连续完成 **M1 无头 Rust 核心闭环**与 **M2 Tauri 2 + 离线 PDF.js 桌面端构建验证**（Windows x64 `rustc 1.100.1` + MSVC `14.44.35207`）：`rust/` 无头工作区 8 个 crate 通过 `cargo test --workspace --locked`（17/17）与 `cargo clippy --workspace --all-targets -- -D warnings`；`rust/apps/desktop` 落地零 localhost 端口的 Typed IPC 桌面壳、`tauri-plugin-dialog` 原生打开/保存、离线 `pdfjs-dist 6.5.438` 阅读器、手写笔记/收藏持久化与本地证据问答，通过 `tsc --noEmit`、`vite build`、桌面控制器端到端测试（1/1）及 `clippy -D warnings`，并已构建 `rla-desktop.exe`（[桌面端说明](../rust/apps/desktop/README.md) · [rust/README.md](../rust/README.md)）。交互式窗口渲染待实机启动目视核验；M3（外部真实同步连接器与真 PDF 解析）至 M5（GPUI 原生升级）按阶段推进，现有 Python/Obsidian 代码继续保留，待等价验收并取得单独迁移授权后再收口归档。
+针对从 Obsidian 插件升级为独立工作台软件的目标，已定稿 [ADR-0021](adr/0021-standalone-rust-workbench.md) 与 [工程设计](RUST_WORKBENCH_DESIGN.md)。2026-12-14 已连续完成 **M1 无头 Rust 核心闭环**与 **M2 Tauri 2 + 离线 PDF.js 桌面端构建验证**（Windows x64 `rustc 1.100.1` + MSVC `14.44.35207`）：`rust/` 无头工作区 8 个 crate 通过 `cargo test --workspace --locked`（17/17）与 `cargo clippy --workspace --all-targets -- -D warnings`；`rust/apps/desktop` 落地零 localhost 端口的 Typed IPC 桌面壳、`tauri-plugin-dialog` 原生打开/保存、离线 `pdfjs-dist 6.5.438` 阅读器、手写笔记/收藏持久化与本地证据问答，通过 `tsc --noEmit`、`vite build`、桌面测试（2/2，含离线前端内嵌与零 `devUrl` 回归检查）及 `clippy -D warnings`，并已构建内嵌离线前端资源的 `rla-desktop.exe`（[桌面端说明](../rust/apps/desktop/README.md) · [rust/README.md](../rust/README.md)）。交互式窗口渲染待实机启动目视核验；M3（外部真实同步连接器与真 PDF 解析）至 M5（GPUI 原生升级）按阶段推进，现有 Python/Obsidian 代码继续保留，待等价验收并取得单独迁移授权后再收口归档。
 
 ## 阶段交付记录
 
