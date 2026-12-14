@@ -59,6 +59,22 @@ fn build_interpreter_settings() -> InterpreterSettings {
     }
 }
 
+/// Normalized `(0.0..=1.0)` page point with top-left origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NormPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Resolved drag selection on a single PDF page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSelection {
+    pub quote: String,
+    pub copy_text: String,
+    pub occurrence: usize,
+    pub rects: Vec<NormRect>,
+}
+
 /// Normalized `(0.0..=1.0)` page rectangle with top-left origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NormRect {
@@ -324,9 +340,13 @@ impl PageText {
 
     /// Reconstructs readable page text by inferring gaps and line breaks.
     pub fn text(&self) -> String {
+        Self::join_runs(&self.runs, true)
+    }
+
+    fn join_runs(runs: &[GlyphCell], newlines: bool) -> String {
         let mut out = String::new();
         let mut prev: Option<&GlyphCell> = None;
-        for run in &self.runs {
+        for run in runs {
             if let Some(p) = prev
                 && run.text != " "
                 && p.text != " "
@@ -334,9 +354,13 @@ impl PageText {
                 let line_h = run.rect.h.max(p.rect.h).max(0.001);
                 let new_line = (run.rect.center_y() - p.rect.center_y()).abs() > line_h * 0.65;
                 let gap = run.rect.x - p.rect.right() > line_h * 0.45;
-                if new_line {
-                    out.push('\n');
-                } else if gap && !out.ends_with(char::is_whitespace) {
+                if newlines {
+                    if new_line {
+                        out.push('\n');
+                    } else if gap && !out.ends_with(char::is_whitespace) {
+                        out.push(' ');
+                    }
+                } else if (new_line || gap) && !out.ends_with(char::is_whitespace) {
                     out.push(' ');
                 }
             }
@@ -344,6 +368,41 @@ impl PageText {
             prev = Some(run);
         }
         out
+    }
+
+    /// Segments page text into readable paragraphs split on large vertical gaps.
+    pub fn paragraphs(&self) -> Vec<String> {
+        let mut paragraphs = Vec::new();
+        let mut current = String::new();
+        let mut prev: Option<&GlyphCell> = None;
+
+        for run in &self.runs {
+            if let Some(p) = prev
+                && run.text != " "
+                && p.text != " "
+            {
+                let line_h = run.rect.h.max(p.rect.h).max(0.004);
+                let dy = run.rect.center_y() - p.rect.center_y();
+                if dy.abs() > line_h * 1.45 {
+                    let trimmed = current.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !trimmed.is_empty() {
+                        paragraphs.push(trimmed);
+                    }
+                    current.clear();
+                } else if (dy.abs() > line_h * 0.65 || run.rect.x - p.rect.right() > line_h * 0.45)
+                    && !current.ends_with(char::is_whitespace)
+                {
+                    current.push(' ');
+                }
+            }
+            current.push_str(&run.text);
+            prev = Some(run);
+        }
+        let tail = current.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !tail.is_empty() {
+            paragraphs.push(tail);
+        }
+        paragraphs
     }
 
     /// Finds every non-overlapping match of `needle` (whitespace- and case-insensitive)
@@ -364,6 +423,83 @@ impl PageText {
             from = end;
         }
         rects
+    }
+
+    /// Locates the `occurrence`-th (0-based) match of `needle` as one rect per spanned line.
+    pub fn locate(&self, needle: &str, occurrence: usize) -> Vec<NormRect> {
+        let key = Self::normalize_key(needle);
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let mut from = 0;
+        let mut hit = None;
+        for _ in 0..=occurrence {
+            match self.letters[from..].find(&key) {
+                Some(rel) => {
+                    let start = from + rel;
+                    hit = Some(start);
+                    from = start + 1;
+                }
+                None => {
+                    hit = None;
+                    break;
+                }
+            }
+        }
+        let Some(start) = hit else {
+            return Vec::new();
+        };
+        let end = start + key.len();
+        let mut run_ids = self.owner[start..end].to_vec();
+        run_ids.dedup();
+        self.merge_line_rects(&run_ids)
+    }
+
+    fn nearest_run(&self, p: NormPoint) -> Option<usize> {
+        self.runs
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| dist2(p, a.rect).total_cmp(&dist2(p, b.rect)))
+            .map(|(i, _)| i)
+    }
+
+    fn occurrence_at(&self, lo: usize, quote: &str) -> usize {
+        let key = Self::normalize_key(quote);
+        if key.is_empty() {
+            return 0;
+        }
+        let start = self.owner.iter().position(|&r| r == lo).unwrap_or(0);
+        self.letters
+            .get(..start)
+            .map_or(0, |s| s.matches(&key).count())
+    }
+
+    /// Resolves a normalized drag between `from` and `to` into copyable text + highlight boxes.
+    pub fn select(&self, from: NormPoint, to: NormPoint) -> Option<TextSelection> {
+        let i0 = self.nearest_run(from)?;
+        let i1 = self.nearest_run(to)?;
+        let (lo, hi) = (i0.min(i1), i0.max(i1));
+        let quote = Self::join_runs(&self.runs[lo..=hi], false)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if quote.trim().is_empty() {
+            return None;
+        }
+        let copy_text = Self::join_runs(&self.runs[lo..=hi], true)
+            .lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let occurrence = self.occurrence_at(lo, &quote);
+        let ids: Vec<usize> = (lo..=hi).collect();
+        let rects = self.merge_line_rects(&ids);
+        Some(TextSelection {
+            quote,
+            copy_text,
+            occurrence,
+            rects,
+        })
     }
 
     fn merge_line_rects(&self, run_ids: &[usize]) -> Vec<NormRect> {
@@ -393,6 +529,12 @@ impl PageText {
         }
         merged
     }
+}
+
+fn dist2(p: NormPoint, r: NormRect) -> f32 {
+    let dx = (r.x - p.x).max(p.x - r.right()).max(0.0);
+    let dy = (r.y - p.y).max(p.y - r.bottom()).max(0.0);
+    dx * dx + dy * dy
 }
 
 /// Extracts searchable normalized text + glyph bounds from `page_idx`.
@@ -526,5 +668,44 @@ mod tests {
                 snippet
             );
         }
+    }
+
+    #[test]
+    fn select_locate_occurrence_and_paragraphs_work() {
+        let dir = TempDir::new().unwrap();
+        let pdf_path = dir.path().join("sample-select.pdf");
+        write_sample_demo_pdf(&pdf_path).unwrap();
+        let bytes = read_bounded_pdf_bytes(&pdf_path).unwrap();
+        let doc = PdfDocument::from_bytes(bytes).unwrap();
+
+        let page0 = extract_page_text(&doc, 0).unwrap();
+        let paragraphs = page0.paragraphs();
+        assert!(
+            paragraphs.len() >= 3,
+            "expected >= 3 segmented paragraphs on page 0, got {}",
+            paragraphs.len()
+        );
+
+        let line_hits = page0.locate("Atomically Dispersed Ni-N4", 0);
+        assert!(!line_hits.is_empty());
+        let first = line_hits[0];
+        let sel = page0
+            .select(
+                NormPoint {
+                    x: first.x,
+                    y: first.center_y(),
+                },
+                NormPoint {
+                    x: first.right(),
+                    y: first.center_y(),
+                },
+            )
+            .expect("drag across heading should select text");
+        assert!(sel.quote.contains("Ni-N4"));
+        assert!(!sel.copy_text.is_empty());
+        assert!(!sel.rects.is_empty());
+
+        let relocated = page0.locate(&sel.quote, sel.occurrence);
+        assert!(!relocated.is_empty(), "stored quote+occurrence must re-locate");
     }
 }

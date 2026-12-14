@@ -6118,6 +6118,7 @@ dependencies = [
 name = "rla-gpui"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "chrono",
  "gpui-kit",
  "hayro",
  "image",
@@ -6126,6 +6127,8 @@ dependencies = [
  "rla-domain",
  "rla-gateway",
  "rla-storage",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",

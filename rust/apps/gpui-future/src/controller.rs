@@ -3,11 +3,13 @@
 //! Contains zero GPUI / UI types so every database, gateway, AI, and export path
 //! stays 100% unit-testable without opening a window.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use chrono::Utc;
 use rla_app::{
     AppCommand, AppEvent, WorkbenchApp, read_bounded_pdf_bytes, write_sample_demo_pdf,
 };
@@ -17,6 +19,7 @@ use rla_domain::{
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
+use serde::{Deserialize, Serialize};
 use tracing::info;
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -140,6 +143,64 @@ pub struct AiAnswer {
 pub struct ExportPreview {
     pub content: String,
     pub receipt: ExportReceipt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HighlightColor {
+    Amber,
+    Sage,
+    Sky,
+    Rose,
+}
+
+impl HighlightColor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Amber => "琥珀黄",
+            Self::Sage => "鼠尾草绿",
+            Self::Sky => "晴空蓝",
+            Self::Rose => "珊瑚红",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfHighlight {
+    pub id: String,
+    pub page_idx: usize,
+    pub quote: String,
+    pub occurrence: usize,
+    pub color: HighlightColor,
+    pub note: String,
+    pub created_at_utc: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperAnnotations {
+    #[serde(default)]
+    pub highlights: Vec<PdfHighlight>,
+    /// 0-based page index -> Chinese translation / bilingual study note.
+    #[serde(default)]
+    pub bilingual_pages: BTreeMap<usize, String>,
+}
+
+pub fn make_highlight(
+    page_idx: usize,
+    quote: String,
+    occurrence: usize,
+    color: HighlightColor,
+) -> PdfHighlight {
+    let now = Utc::now().to_rfc3339();
+    let id = format!("hl-{}-{}", Utc::now().timestamp_millis(), quote.len());
+    PdfHighlight {
+        id,
+        page_idx,
+        quote,
+        occurrence,
+        color,
+        note: String::new(),
+        created_at_utc: now,
+    }
 }
 
 /// Stateful controller backed by `WorkbenchApp<SqliteStorage>`.
@@ -458,6 +519,143 @@ impl GpuiController {
             )),
         }
     }
+
+    pub fn annotations_path(&self, paper_id: &PaperId) -> PathBuf {
+        let safe_id: String = paper_id
+            .0
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.workspace_dir
+            .join("annotations")
+            .join(format!("{safe_id}.json"))
+    }
+
+    pub fn load_annotations(&self, paper_id: &PaperId) -> Result<PaperAnnotations, RlaError> {
+        let path = self.annotations_path(paper_id);
+        if !path.exists() {
+            return Ok(PaperAnnotations::default());
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed reading annotations {}: {e}", path.display()),
+                "Check file permissions.",
+            )
+        })?;
+        serde_json::from_str(&raw).map_err(|e| {
+            RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                format!("invalid annotations JSON {}: {e}", path.display()),
+                "Repair or remove the malformed JSON file.",
+            )
+        })
+    }
+
+    pub fn save_annotations(
+        &self,
+        paper_id: &PaperId,
+        annotations: &PaperAnnotations,
+    ) -> Result<(), RlaError> {
+        let path = self.annotations_path(paper_id);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("failed creating annotations dir {}: {e}", parent.display()),
+                    "Check workspace permissions.",
+                )
+            })?;
+        }
+        let json = serde_json::to_string_pretty(annotations).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed serializing annotations: {e}"),
+                "Verify annotation text is valid UTF-8.",
+            )
+        })?;
+        fs::write(&path, json).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed writing annotations {}: {e}", path.display()),
+                "Verify disk space and write permissions.",
+            )
+        })
+    }
+
+    /// Parses offline P3 translation JSON or Markdown/TXT page sections into 0-based bilingual pages.
+    pub fn import_bilingual_file(path: &Path) -> Result<BTreeMap<usize, String>, RlaError> {
+        let raw = fs::read_to_string(path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed reading bilingual file {}: {e}", path.display()),
+                "Select a readable UTF-8 .json, .md, or .txt file.",
+            )
+        })?;
+        let mut out = BTreeMap::new();
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::InvalidInput,
+                    format!("invalid JSON translation file: {e}"),
+                    "Provide a valid JSON array or object with pages[].",
+                )
+            })?;
+            let entries = val
+                .get("pages")
+                .and_then(|p| p.as_array())
+                .or_else(|| val.as_array());
+            if let Some(items) = entries {
+                for (fallback_idx, item) in items.iter().enumerate() {
+                    let page_idx = item
+                        .get("page_number")
+                        .or_else(|| item.get("page"))
+                        .and_then(|n| n.as_u64())
+                        .map(|n| n.saturating_sub(1) as usize)
+                        .unwrap_or(fallback_idx);
+                    let text = item
+                        .get("translated_text")
+                        .or_else(|| item.get("translation"))
+                        .or_else(|| item.get("zh"))
+                        .or_else(|| item.get("text"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !text.is_empty() {
+                        out.insert(page_idx, text);
+                    }
+                }
+            }
+            if !out.is_empty() {
+                return Ok(out);
+            }
+        }
+
+        // Markdown / plain text fallback: split on "---" page dividers or put on page 0.
+        let sections: Vec<&str> = raw
+            .split("\n---\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        for (idx, sec) in sections.into_iter().enumerate() {
+            out.insert(idx, sec.to_string());
+        }
+        if out.is_empty() && !raw.trim().is_empty() {
+            out.insert(0, raw.trim().to_string());
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -541,5 +739,45 @@ mod tests {
         let doctor = ctrl.run_doctor().unwrap();
         assert!(doctor.integrity_ok);
         assert!(ws.join("logs").join("rla.jsonl").exists());
+    }
+
+    #[test]
+    fn annotations_highlights_and_bilingual_pages_persist_without_touching_sqlite_schema() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("gpui-ann-ws");
+        let mut ctrl = GpuiController::open_or_init_dir(ws).unwrap();
+
+        let pid = PaperId("p01".to_string());
+        let mut ann = ctrl.load_annotations(&pid).unwrap();
+        assert!(ann.highlights.is_empty());
+
+        ann.highlights.push(make_highlight(
+            0,
+            "Dynamic Axial Ligand Switching".to_string(),
+            0,
+            HighlightColor::Amber,
+        ));
+        ann.bilingual_pages
+            .insert(0, "第 1 页中文译文：动态轴向配体调控单原子 Ni-N4 位点。".to_string());
+        ctrl.save_annotations(&pid, &ann).unwrap();
+
+        let reloaded = ctrl.load_annotations(&pid).unwrap();
+        assert_eq!(reloaded.highlights.len(), 1);
+        assert_eq!(reloaded.highlights[0].color, HighlightColor::Amber);
+        assert!(reloaded.bilingual_pages[&0].contains("动态轴向配体"));
+
+        let tr_json = dir.path().join("p3-translation.json");
+        fs::write(
+            &tr_json,
+            r#"{"pages":[{"page_number":1,"translated_text":"P3第一页译文"},{"page_number":2,"translated_text":"P3第二页译文"}]}"#,
+        )
+        .unwrap();
+        let imported = GpuiController::import_bilingual_file(&tr_json).unwrap();
+        assert_eq!(imported.get(&0).map(String::as_str), Some("P3第一页译文"));
+        assert_eq!(imported.get(&1).map(String::as_str), Some("P3第二页译文"));
+
+        let doctor = ctrl.run_doctor().unwrap();
+        assert!(doctor.integrity_ok);
+        assert_eq!(doctor.schema_version, 1);
     }
 }
