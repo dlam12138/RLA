@@ -1,7 +1,7 @@
 # Phase 2 Native GPU Shell (`rust/apps/gpui-future`) — GPUI + hayro 0.10
 
 > [!NOTE]
-> **纯原生 GPUI 首版构建与核心/PDF 引擎验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）在不改动 `rust/crates/*` 任何无头核心的前提下，完成 `rla-gpui` 桌面构建与双项单元测试：`cargo test` 2/2 通过（`gpui_controller_e2e_workflow` 与 `renders_sample_demo_pdf_to_nonempty_bgra_and_extracts_text_highlights`）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生 Direct3D11 GPU 可执行文件 `target/debug/rla-gpui.exe`（通过 `windows_subsystem = "windows"` 消除黑框，零 WebView / 零 Node / 零 localhost 端口）。交互式 GPU 窗口渲染、中文 IME 输入体验与外源复杂 PDF 目视核验待用户启动 `rla-gpui.exe` 实机检查。
+> **纯原生 GPUI 首版构建与核心/PDF 引擎验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）已完成 `rla-gpui` 桌面构建与三项单元测试：`cargo test` 3/3 通过（`gpui_controller_e2e_workflow`、`renders_sample_demo_pdf_to_nonempty_bgra_and_extracts_text_highlights` 与本机 4 份公开学术 PDF 实测）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生 Direct3D11 GPU 可执行文件 `target/debug/rla-gpui.exe`（通过 `windows_subsystem = "windows"` 消除黑框，含 Windows 系统 CJK 字体回退，零 WebView / 零 Node / 零 localhost 端口）。交互式 GPU 窗口渲染、中文 IME 输入体验与外源复杂 PDF 目视核验待用户启动 `rla-gpui.exe` 实机检查。
 
 ## 1B + 1A 融合架构
 

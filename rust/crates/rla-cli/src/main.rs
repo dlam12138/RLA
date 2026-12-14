@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use rla_app::{AppCommand, AppEvent, WorkbenchApp};
-use rla_domain::{ErrorCode, ExportFormat, ExportOwnership, OpId, RlaError};
+use rla_domain::{ErrorCode, ExportFormat, ExportOwnership, OpId, PaperId, RlaError};
 use rla_storage::SqliteStorage;
 use tracing::{error, info};
 use tracing_subscriber::fmt::writer::MakeWriter;
@@ -128,6 +128,7 @@ fn main() -> ExitCode {
         "history" => run_history(&db_path),
         "undo" => run_undo(&db_path, rest),
         "export" => run_export(&db_path, rest),
+        "attach-pdf" => run_attach_pdf(&db_path, rest),
         _ => {
             eprintln!("usage_error: unknown subcommand '{subcmd}'");
             return ExitCode::from(2);
@@ -295,6 +296,41 @@ fn run_export(db_path: &Path, args: &[String]) -> Result<ExitCode, RlaError> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn run_attach_pdf(db_path: &Path, args: &[String]) -> Result<ExitCode, RlaError> {
+    let paper_id = match take_required_flag(args, "--paper-id") {
+        Ok(v) => PaperId(v),
+        Err(msg) => {
+            eprintln!("usage_error: {msg}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let pdf_path = match take_required_flag(args, "--pdf") {
+        Ok(v) => PathBuf::from(v),
+        Err(msg) => {
+            eprintln!("usage_error: {msg}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+
+    let storage = SqliteStorage::open_existing(db_path)?;
+    let mut app = WorkbenchApp::new(storage);
+    let events = app.dispatch(AppCommand::AttachLocalPdf {
+        paper_id: paper_id.clone(),
+        pdf_path: pdf_path.clone(),
+    })?;
+
+    if let Some(AppEvent::PaperUpdated(paper)) = events.into_iter().next() {
+        let out = serde_json::json!({
+            "status": "attached",
+            "paper_id": paper.id.0,
+            "pdf_path": paper.pdf_path,
+        });
+        info!(paper_id = %paper.id.0, pdf_path = %pdf_path.display(), "attached local pdf");
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn take_required_flag(args: &[String], flag: &str) -> Result<String, String> {
     take_optional_flag(args, flag).ok_or_else(|| format!("missing required flag {flag}"))
 }
@@ -324,6 +360,7 @@ fn print_usage() {
            organize-inbox --workspace <DIR> [--apply]\n\
            history --workspace <DIR>\n\
            undo --workspace <DIR> --op-id <OP_ID>\n\
-           export --workspace <DIR> --format markdown|html|bibtex|csl [--ownership merged|handwritten|generated] [--output <NEW_FILE>]"
+           export --workspace <DIR> --format markdown|html|bibtex|csl [--ownership merged|handwritten|generated] [--output <NEW_FILE>]\n\
+           attach-pdf --workspace <DIR> --paper-id <ID> --pdf <LOCAL_PDF_PATH>"
     );
 }

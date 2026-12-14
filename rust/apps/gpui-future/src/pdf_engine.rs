@@ -4,11 +4,12 @@
 //! text layer (for in-PDF search & quote-anchored evidence highlights) without
 //! any C/C++ native `.dll` or WebView runtime.
 
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::RenderImage;
-use hayro::hayro_interpret::font::Glyph;
-use hayro::hayro_interpret::hayro_cmap::BfString;
+use hayro::hayro_interpret::font::{FontData, FontQuery, Glyph};
+use hayro::hayro_interpret::hayro_cmap::{BfString, CidFamily};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image as PdfImage,
@@ -19,6 +20,44 @@ use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::{BezPath, Point, Rect, Shape};
 use hayro::{RenderSettings, render_pdf};
 use image::{Frame, RgbaImage};
+
+fn windows_cjk_font() -> Option<&'static FontData> {
+    static CJK_FONT: OnceLock<Option<FontData>> = OnceLock::new();
+    CJK_FONT
+        .get_or_init(|| {
+            let candidates = [
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\simsun.ttc",
+                r"C:\Windows\Fonts\simhei.ttf",
+            ];
+            for candidate in candidates {
+                if let Ok(bytes) = std::fs::read(Path::new(candidate)) {
+                    let data: FontData = Arc::new(bytes);
+                    return Some(data);
+                }
+            }
+            None
+        })
+        .as_ref()
+}
+
+fn build_interpreter_settings() -> InterpreterSettings {
+    InterpreterSettings {
+        font_resolver: Arc::new(|query| match query {
+            FontQuery::Standard(s) => Some(s.get_font_data()),
+            FontQuery::Fallback(f) => {
+                if let Some(cc) = &f.character_collection
+                    && matches!(cc.family, CidFamily::AdobeGB1 | CidFamily::AdobeCNS1)
+                    && let Some(data) = windows_cjk_font()
+                {
+                    return Some((Arc::clone(data), 0));
+                }
+                Some(f.pick_standard_font().get_font_data())
+            }
+        }),
+        ..Default::default()
+    }
+}
 
 /// Normalized `(0.0..=1.0)` page rectangle with top-left origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,7 +139,7 @@ pub fn render_page_bgra(
     let pixmaps = render_pdf(
         &doc.pdf,
         scale,
-        InterpreterSettings::default(),
+        build_interpreter_settings(),
         &RenderSettings::default(),
         Some(page_idx..=page_idx),
     )
@@ -367,7 +406,7 @@ pub fn extract_page_text(doc: &PdfDocument, page_idx: usize) -> Option<PageText>
         Rect::new(0.0, 0.0, page_w as f64, page_h as f64),
         &cache,
         page.xref(),
-        InterpreterSettings::default(),
+        build_interpreter_settings(),
     );
     let mut collector = TextCollector {
         runs: Vec::new(),
@@ -439,5 +478,53 @@ mod tests {
         let page1_text = extract_page_text(&doc, 1).unwrap();
         let hits1 = page1_text.find_matches("VASPsol solvation");
         assert!(!hits1.is_empty(), "expected highlight rects on page 1");
+    }
+
+    #[test]
+    fn verify_optional_local_public_pdfs_when_present() {
+        let samples = [
+            r"E:\RLA\.tools\p3-p4-public-source-research-e3f00e4a53a5\d2ma01076c-lsbu.pdf",
+            r"E:\RLA\.tools\b-p3-p4-auto-handoff-107f4e02\paper.pdf",
+            r"E:\RLA\.tools\jasminum-ncpssd-e2e-20261127\assets\10.11968-tsyqb.1003-6938.2026039.pdf",
+            r"E:\RLA\.tools\p3-native-tester-20261125T014804Z-107ed13b\samples\controlled-6page.pdf",
+        ];
+
+        for path_str in samples {
+            let path = Path::new(path_str);
+            if !path.is_file() {
+                continue;
+            }
+            let bytes = read_bounded_pdf_bytes(path).unwrap();
+            let doc = PdfDocument::from_bytes(bytes).unwrap();
+            assert!(doc.page_count() >= 1, "{path_str} should have pages");
+
+            let rendered = render_page_bgra(&doc, 0, 1.0).unwrap();
+            assert!(rendered.width > 0 && rendered.height > 0);
+            let has_dark_ink = rendered
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] < 160 && p[1] < 160 && p[2] < 160 && p[3] == 255);
+            assert!(has_dark_ink, "{path_str} page 0 rendered blank");
+
+            let text = extract_page_text(&doc, 0).unwrap();
+            let extracted = text.text();
+            let char_count = extracted.chars().count();
+            let snippet: String = extracted
+                .split_whitespace()
+                .take(18)
+                .collect::<Vec<_>>()
+                .join(" ");
+            eprintln!(
+                "REAL_PDF_OK: {} | pages={} | page0={}x{} | chars={} | snippet={}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                doc.page_count(),
+                rendered.width,
+                rendered.height,
+                char_count,
+                snippet
+            );
+        }
     }
 }
