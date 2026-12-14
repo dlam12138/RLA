@@ -6,6 +6,7 @@
 
 ### 新增
 
+- `0.0.0.dev24` 增加在工作台更新已有 P2 合成书目和关联单份原文 PDF 或补充材料。计划绑定封存的候选、选中记录的修订和文件摘要。附件效果回执同时核验记录修订和附件包中的实际副本。 [操作与审阅](docs/WORKBENCH.md#更新书目与关联附件) · [回环接口](API.md#工作台导入接口)
 - `0.0.0.dev23` 增加工作台的 P2 合成书目导入。服务启动时绑定独立 P2 库，Obsidian 可选择 Inbox 文件或录入 DOI、比较候选证据、冻结计划并分别批准和执行。原键回执可只读查询，显式对账沿用 P2 网关。 [工作台导入](docs/WORKBENCH.md#导入合成书目) · [回环接口](API.md#工作台导入接口)
 - `0.0.0.dev22` 增加 P2 `intake category-eval report|verify`。用独立合成标注集评估离线分类规则，输出候选、误差、整数基点指标和门禁结果。核验重建报告并逐字节比较候选，报告与回执固定要求人工复核。 [命令契约](docs/INTAKE_CATEGORY_EVAL.md) · [ADR-0020](docs/adr/0020-offline-intake-category-evaluation.md)
 - `0.0.0.dev21` 为 P3 PDF 补验脚本新增 `--auto-layout` 与受限 `--page-range`。独立标准库几何模块判定可核验的单栏/双栏页，输出仍遵循 `rla-paper-pages-v1`，stderr 增加版面分类、区域、几何指标与按交付前缀核验的摘要；旧默认和显式 `--layout` 保持兼容。PDF/OCR 第三方库仍留在独立工具 venv。 [P3 用法](docs/PAPER_TEXT.md) · [ADR-0019](docs/adr/0019-offline-auto-paper-layout.md)

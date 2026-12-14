@@ -285,6 +285,35 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
                 return self._allowed(
                     method, "GET", "intake_inputs", intake_id
                 )
+            if len(segments) == 4 and resource == "records":
+                return self._allowed(
+                    method, "GET", "intake_records", intake_id
+                )
+            if (
+                len(segments) == 6
+                and resource == "records"
+                and segments[4] == "after"
+                and _HEX32_RE.fullmatch(segments[5]) is not None
+            ):
+                return self._allowed(
+                    method,
+                    "GET",
+                    "intake_records_after",
+                    intake_id,
+                    segments[5],
+                )
+            if (
+                len(segments) == 5
+                and resource == "records"
+                and _HEX32_RE.fullmatch(segments[4]) is not None
+            ):
+                return self._allowed(
+                    method,
+                    "GET",
+                    "intake_record",
+                    intake_id,
+                    segments[4],
+                )
             if len(segments) == 4 and resource == "scan":
                 return self._allowed(
                     method, "POST", "intake_scan", intake_id

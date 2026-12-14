@@ -1843,6 +1843,31 @@
     overflow: visible;
   }
 
+  .rla-wb-intake-record,
+  .rla-wb-intake-update-controls,
+  .rla-wb-intake-attachment-controls,
+  .rla-wb-intake-source {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rla-wb-intake-select {
+    display: block;
+    max-width: 100%;
+  }
+
+  .rla-wb-intake-plan-actions,
+  .rla-wb-intake-attachment-controls .rla-wb-button-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rla-wb-intake-plan-actions > .rla-wb-button,
+  .rla-wb-intake-attachment-controls .rla-wb-button-row > .rla-wb-button {
+    width: 100%;
+    white-space: normal;
+  }
+
   .rla-wb-table {
     display: block;
     width: 100%;

@@ -1945,9 +1945,21 @@ class IntakeGateway:
         }
         if kind == "plan":
             expected_keys.add("candidate_id")
+            full_plan_keys = expected_keys | {
+                "operation",
+                "plan_sha256",
+                "target_record_id",
+                "revision_before",
+                "record_sha256_before",
+            }
         if (
             not isinstance(value, dict)
-            or set(value) != expected_keys
+            or (
+                set(value) != expected_keys
+                and not (
+                    kind == "plan" and set(value) == full_plan_keys
+                )
+            )
             or value.get("kind") != kind
             or value.get("identifier") != identifier
             or value.get("workspace_id") != meta["workspace_id"]
@@ -1956,7 +1968,18 @@ class IntakeGateway:
         ):
             raise GatewayError("state_mismatch")
         if kind == "plan":
-            _hex64(value.get("candidate_id"), "state_mismatch")
+            if "operation" in value:
+                _text(value.get("operation"), "state_mismatch", limit=32)
+                _hex64(value.get("plan_sha256"), "state_mismatch")
+                if value.get("candidate_id") is not None:
+                    _hex64(value.get("candidate_id"), "state_mismatch")
+                if value.get("target_record_id") is not None:
+                    _hex32(value.get("target_record_id"), "state_mismatch")
+                _uint(value.get("revision_before"), "state_mismatch")
+                if value.get("record_sha256_before") is not None:
+                    _hex64(value.get("record_sha256_before"), "state_mismatch")
+            else:
+                _hex64(value.get("candidate_id"), "state_mismatch")
         return value
 
     def mark_workbench_http_admission(
@@ -1967,6 +1990,7 @@ class IntakeGateway:
         meta: dict[str, Any],
         *,
         candidate_id: str | None = None,
+        plan_result: dict[str, Any] | None = None,
     ) -> None:
         self._assert_catalog_workspace(meta)
         key = self._http_admission_key(kind, identifier)
@@ -1978,15 +2002,53 @@ class IntakeGateway:
                 "catalog_workspace_id": self._expected_catalog_workspace_id,
             }
         else:
-            if candidate_id is None:
-                raise GatewayError("state_mismatch")
-            value = {
-                "kind": kind,
-                "identifier": _hex64(identifier, "state_mismatch"),
-                "workspace_id": meta["workspace_id"],
-                "catalog_workspace_id": self._expected_catalog_workspace_id,
-                "candidate_id": _hex64(candidate_id, "state_mismatch"),
-            }
+            if plan_result is None:
+                if candidate_id is None:
+                    raise GatewayError("state_mismatch")
+                value = {
+                    "kind": kind,
+                    "identifier": _hex64(identifier, "state_mismatch"),
+                    "workspace_id": meta["workspace_id"],
+                    "catalog_workspace_id": self._expected_catalog_workspace_id,
+                    "candidate_id": _hex64(candidate_id, "state_mismatch"),
+                }
+            else:
+                if not isinstance(plan_result, dict):
+                    raise GatewayError("state_mismatch")
+                plan = plan_result.get("plan")
+                if not isinstance(plan, dict):
+                    raise GatewayError("state_mismatch")
+                record = plan.get("record")
+                if not isinstance(record, dict):
+                    raise GatewayError("state_mismatch")
+                value = {
+                    "kind": kind,
+                    "identifier": _hex64(identifier, "state_mismatch"),
+                    "workspace_id": meta["workspace_id"],
+                    "catalog_workspace_id": self._expected_catalog_workspace_id,
+                    "candidate_id": (
+                        None
+                        if plan.get("candidate_id") is None
+                        else _hex64(plan["candidate_id"], "state_mismatch")
+                    ),
+                    "operation": _text(
+                        plan.get("operation"), "state_mismatch", limit=32
+                    ),
+                    "plan_sha256": _hex64(
+                        plan_result.get("plan_sha256"), "state_mismatch"
+                    ),
+                    "target_record_id": _hex32(
+                        record.get("record_id"), "state_mismatch"
+                    ),
+                    "revision_before": _uint(
+                        record.get("revision_before"), "state_mismatch"
+                    ),
+                    "record_sha256_before": (
+                        None
+                        if plan.get("target_digest") is None
+                        else _hex64(plan["target_digest"], "state_mismatch")
+                    ),
+                }
         text = _compact(value).decode("utf-8")
         existing = conn.execute(
             "SELECT value FROM meta WHERE key = ?", (key,)
@@ -2048,6 +2110,20 @@ class IntakeGateway:
             candidate, recheck_sources=recheck_sources
         )
 
+    def workbench_http_candidate_admitted(
+        self,
+        conn: sqlite3.Connection,
+        candidate_id: str,
+        meta: dict[str, Any],
+    ) -> bool:
+        try:
+            self._http_admission(conn, "candidate", candidate_id, meta)
+        except GatewayError as exc:
+            if exc.code == "candidate_not_http_admitted":
+                return False
+            raise
+        return True
+
     def require_workbench_http_plan(
         self,
         conn: sqlite3.Connection,
@@ -2055,9 +2131,44 @@ class IntakeGateway:
         meta: dict[str, Any],
     ) -> dict[str, Any]:
         admission = self._http_admission(conn, "plan", plan_id, meta)
-        self._http_admission(
-            conn, "candidate", admission["candidate_id"], meta
-        )
+        row, plan, plan_sha = self._fetch_plan(conn, plan_id)
+        self._validate_plan(plan, row, meta)
+        if admission.get("candidate_id") != plan.get("candidate_id"):
+            raise GatewayError("state_mismatch")
+        if plan.get("candidate_id") is not None:
+            self._http_admission(conn, "candidate", plan["candidate_id"], meta)
+            candidate = self._fetch_candidate(conn, plan["candidate_id"])
+            if (
+                _candidate_identity(candidate)
+                != plan["candidate_identity_sha256"]
+                or _candidate_evidence(candidate)
+                != plan["candidate_evidence_sha256"]
+            ):
+                raise GatewayError("candidate_changed")
+        if "operation" in admission:
+            record = plan["record"]
+            if (
+                admission.get("operation") != plan["operation"]
+                or admission.get("plan_sha256") != plan_sha
+                or admission.get("target_record_id") != record["record_id"]
+                or admission.get("revision_before")
+                != record["revision_before"]
+                or admission.get("record_sha256_before")
+                != plan["target_digest"]
+            ):
+                raise GatewayError("state_mismatch")
+        elif plan["operation"] != "create":
+            raise GatewayError("state_mismatch")
+        if plan["operation"] == "link-attachment":
+            source = plan.get("source")
+            if (
+                not isinstance(source, dict)
+                or source.get("path") is None
+                or os.path.normcase(os.path.dirname(source["path"]))
+                != os.path.normcase(os.path.abspath(_join(self._root, INBOX_DIR)))
+                or _basename(source["path"]) != source.get("name")
+            ):
+                raise GatewayError("state_mismatch")
         return admission
 
     def claim_workbench_http_request(
@@ -2088,6 +2199,16 @@ class IntakeGateway:
         _hex32(request.get("workspace_id"), "usage_error")
         _hex32(request.get("intake_id"), "usage_error")
         _text(request.get("operation"), "usage_error", limit=64)
+        if request["operation"] not in {
+            "scan",
+            "plan.create",
+            "plan.update",
+            "plan.link-attachment",
+            "approve",
+            "apply",
+            "reconcile",
+        }:
+            raise GatewayError("usage_error")
         if request.get("plan_id") is not None:
             _hex64(request["plan_id"], "usage_error")
         if request.get("plan_sha256") is not None:
@@ -2105,6 +2226,17 @@ class IntakeGateway:
             with self._write_transaction(conn):
                 self._require_writable(meta)
                 self._resolve_workbench_http_verifications(conn, meta)
+                if request["operation"] in {"approve", "apply", "reconcile"}:
+                    if request.get("plan_id") is None:
+                        raise GatewayError("usage_error")
+                    self.require_workbench_http_plan(
+                        conn, request["plan_id"], meta
+                    )
+                    _plan_row, selected_plan, _plan_sha = self._fetch_plan(
+                        conn, request["plan_id"]
+                    )
+                    if not selected_plan["changed"]:
+                        raise GatewayError("no_changes")
                 row = conn.execute(
                     "SELECT value FROM meta WHERE key = ?", (meta_key,)
                 ).fetchone()
@@ -2263,7 +2395,13 @@ class IntakeGateway:
     def abort_workbench_http_request(self, request: dict[str, Any]) -> None:
         """Release a failed request whose business path is transaction-only."""
 
-        if request.get("operation") not in {"scan", "plan.create", "approve"}:
+        if request.get("operation") not in {
+            "scan",
+            "plan.create",
+            "plan.update",
+            "plan.link-attachment",
+            "approve",
+        }:
             raise GatewayError("state_mismatch")
         key = request.get("key")
         if not isinstance(key, str):
@@ -2379,7 +2517,7 @@ class IntakeGateway:
         expected_sha = _hex64(plan_sha256, "state_mismatch")
         self.require_workbench_http_plan(conn, plan_id, meta)
         _row, plan, current_sha = self._fetch_plan(conn, plan_id)
-        if current_sha != expected_sha or plan["operation"] != "create":
+        if current_sha != expected_sha:
             return None
         intent = self._fetch_intent(conn, plan_id)
         if (
@@ -2518,18 +2656,14 @@ class IntakeGateway:
         *,
         intent_key: str | None = None,
     ) -> bool:
-        """Read-only proof of one committed create effect and its files."""
+        """Read-only proof of one committed HTTP plan effect and its files."""
 
         try:
             plan_sha = _hex64(plan_sha256, "state_mismatch")
             self.require_workbench_http_plan(conn, plan_id, meta)
             plan_row, plan, stored_sha = self._fetch_plan(conn, plan_id)
             self._validate_plan(plan, plan_row, meta)
-            if (
-                stored_sha != plan_sha
-                or plan_row["status"] != "applied"
-                or plan["operation"] != "create"
-            ):
+            if stored_sha != plan_sha or plan_row["status"] != "applied":
                 return False
             intent = self._fetch_intent(conn, plan_id)
             if (
@@ -2569,7 +2703,7 @@ class IntakeGateway:
                 intent_result.get("status") not in {"applied", "complete"}
                 or intent_result.get("plan_id") != plan_id
                 or intent_result.get("plan_sha256") != plan_sha
-                or intent_result.get("operation") != "create"
+                or intent_result.get("operation") != plan["operation"]
                 or intent_result.get("record_id") != record_id
                 or intent_result.get("revision_after") != revision
                 or intent_result.get("record_sha256") != after_digest
@@ -2615,9 +2749,119 @@ class IntakeGateway:
                 pointer["digest"],
             ):
                 return False
+            if not self._workbench_http_packages_proven(conn, meta, plan):
+                return False
+            if plan["operation"] == "link-attachment":
+                member = plan["attachment"]
+                subplan = plan.get("attachment_plan")
+                package = intent_result.get("package")
+                adopted_reconcile = (
+                    intent_result.get("status") == "complete"
+                    and intent_result.get("adopted") is True
+                    and intent_result.get("attachment") is None
+                    and package is None
+                )
+                if not adopted_reconcile and (
+                    intent_result.get("attachment") != member
+                    or not isinstance(subplan, dict)
+                    or not isinstance(package, dict)
+                    or package.get("name") != member["package"]
+                    or package.get("plan_sha256")
+                    != subplan.get("plan_sha256")
+                    or package.get("source_sha256") != member["sha256"]
+                    or package.get("bytes") != member["bytes"]
+                ):
+                    return False
+            elif (
+                intent_result.get("attachment") is not None
+                or intent_result.get("package") is not None
+            ):
+                return False
             return True
         except (GatewayError, KeyError, TypeError, ValueError):
             return False
+
+    def _workbench_http_packages_proven(
+        self,
+        conn: sqlite3.Connection,
+        meta: dict[str, Any],
+        plan: dict[str, Any],
+    ) -> bool:
+        expected: dict[str, tuple[int, str]] = {}
+        for entry in plan["package_evidence"]:
+            expected[entry["attachment_id"]] = (
+                entry["revision"], entry["plan_sha256"]
+            )
+        if plan["operation"] == "link-attachment":
+            subplan = plan.get("attachment_plan")
+            if not isinstance(subplan, dict):
+                return False
+            member = plan["attachment"]
+            if member["attachment_id"] in expected:
+                return False
+            expected[member["attachment_id"]] = (
+                plan["record"]["revision_after"],
+                _hex64(subplan.get("plan_sha256"), "state_mismatch"),
+            )
+        members = {
+            member["attachment_id"]: member
+            for member in plan["after"]["attachments"]
+        }
+        if set(expected) != set(members):
+            return False
+        for attachment_id, (revision, expected_sha) in expected.items():
+            projection = _verify_package(
+                _packages_root(self._root),
+                member=members[attachment_id],
+                record_id=plan["record"]["record_id"],
+                item_version=revision,
+                code="package_unverified",
+            )
+            if projection.get("plan_sha256") != expected_sha:
+                return False
+        return True
+
+    def _workbench_http_project_path(self, value: str) -> str:
+        if not isinstance(value, str):
+            raise GatewayError("state_mismatch")
+        root = os.path.normcase(os.path.abspath(self._root))
+        absolute = os.path.normcase(os.path.abspath(value))
+        try:
+            if os.path.commonpath((root, absolute)) != root:
+                raise GatewayError("state_mismatch")
+            relative = os.path.relpath(absolute, root)
+        except ValueError:
+            raise GatewayError("state_mismatch") from None
+        parts = relative.replace("\\", "/").split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise GatewayError("state_mismatch")
+        return "/".join(parts)
+
+    def _workbench_http_project_execution(
+        self, value: dict[str, Any]
+    ) -> dict[str, Any]:
+        result = copy.deepcopy(value)
+        if "record_path" in result:
+            result["record_path"] = self._workbench_http_project_path(
+                result["record_path"]
+            )
+        backup = result.get("backup")
+        if isinstance(backup, dict):
+            for name in ("directory", "before", "source", "evidence"):
+                if backup.get(name) is not None:
+                    backup[name] = self._workbench_http_project_path(
+                        backup[name]
+                    )
+            if isinstance(backup.get("restore"), list):
+                backup["restore"] = [
+                    self._workbench_http_project_path(path)
+                    for path in backup["restore"]
+                ]
+        if isinstance(result.get("result"), dict):
+            result["result"] = self._workbench_http_project_execution(
+                result["result"]
+            )
+        return result
 
     def _workbench_http_request_effect_proven(
         self,
@@ -2643,7 +2887,7 @@ class IntakeGateway:
             or request.get("intake_id") != self._expected_intake_workspace_id
             or request.get("path")
             != f"/v1/intake/{request.get('intake_id')}/plans/{plan_id}/{request.get('operation')}"
-            or type(request.get("http_status")) is not int
+            or request.get("http_status") != 200
             or not isinstance(request.get("result"), dict)
         ):
             return False
@@ -2662,23 +2906,128 @@ class IntakeGateway:
             or result.get("intake_id") != request["intake_id"]
             or result.get("plan_id") != plan_id
             or result.get("plan_sha256") != plan_sha
-            or result.get("operation") != "create"
             or result.get("status") not in {"applied", "complete"}
         ):
             return False
-        proof_result = result
-        if (
-            result.get("record_sha256") is None
-            and isinstance(result.get("result"), dict)
-        ):
-            proof_result = result["result"]
-        if (
-            proof_result.get("plan_id") != plan_id
-            or proof_result.get("plan_sha256") != plan_sha
-            or proof_result.get("operation") != "create"
-            or proof_result.get("record_sha256") is None
-            or proof_result.get("revision_after") is None
-        ):
+        try:
+            _row, plan, current_sha = self._fetch_plan(conn, plan_id)
+            if current_sha != plan_sha or result.get("operation") != plan["operation"]:
+                return False
+            intent = self._fetch_intent(conn, plan_id)
+            if intent is None or intent["state"] != "complete":
+                return False
+            intent_result = self._load_result(
+                intent["result_json"], "state_mismatch"
+            )
+            expected = self._workbench_http_project_execution(intent_result)
+            if request["operation"] == "apply":
+                expected["request_key"] = key
+            expected.update(
+                {
+                    "workspace_id": request["workspace_id"],
+                    "intake_id": request["intake_id"],
+                }
+            )
+            view = None
+            frozen = None
+            if plan["operation"] != "create":
+                view = self._workbench_http_plan_view(conn, meta, plan_id)
+                frozen_names = (
+                    "changed",
+                    "no_op",
+                    "fields_before",
+                    "fields_after",
+                    "category_before",
+                    "record_sha256_before",
+                    "record_sha256_after",
+                    "candidate_evidence_sha256",
+                    "sources",
+                    "attachment",
+                )
+                frozen = {name: view[name] for name in frozen_names}
+                expected.update(frozen)
+                if plan["operation"] == "link-attachment":
+                    expected["link_effect"] = {
+                        "payload_sha256": plan["attachment"]["sha256"],
+                        "package_path": view["attachment"]["package_path"],
+                    }
+            if request["operation"] == "apply":
+                if (
+                    intent["request_key"] != key
+                    or result.get("request_key") != key
+                ):
+                    return False
+            if result.get("replayed") not in (True, False):
+                return False
+            expected["replayed"] = result["replayed"]
+            nested_result = result.get("result")
+            if request["operation"] == "reconcile" and isinstance(
+                nested_result, dict
+            ):
+                expected_nested = self._workbench_http_project_execution(
+                    intent_result
+                )
+                if nested_result.get("replayed") not in (True, False):
+                    return False
+                expected_nested["replayed"] = nested_result["replayed"]
+                if frozen is not None:
+                    expected_nested.update(frozen)
+                    if plan["operation"] == "link-attachment":
+                        expected_nested["link_effect"] = {
+                            "payload_sha256": plan["attachment"]["sha256"],
+                            "package_path": view["attachment"]["package_path"],
+                        }
+                if nested_result != expected_nested:
+                    return False
+                pointer = conn.execute(
+                    "SELECT revision FROM pointers WHERE record_id = ?",
+                    (plan["record"]["record_id"],),
+                ).fetchone()
+                if pointer is None:
+                    return False
+                superseded_snapshot = result.get("superseded")
+                if type(superseded_snapshot) is not bool:
+                    return False
+                if (
+                    superseded_snapshot
+                    and pointer["revision"]
+                    <= plan["record"]["revision_after"]
+                ):
+                    return False
+                expected_outer = {
+                    "status": "complete",
+                    "plan_id": plan_id,
+                    "plan_sha256": plan_sha,
+                    "operation": plan["operation"],
+                    "record_id": plan["record"]["record_id"],
+                    "revision_after": plan["record"]["revision_after"],
+                    # This is the result recorded when reconciliation ran.
+                    # The current pointer may have advanced since then; the
+                    # full revision chain is verified below by the P2 effect
+                    # proof, but cannot reconstruct this historical snapshot.
+                    "superseded": superseded_snapshot,
+                    "result": expected_nested,
+                    "replayed": True,
+                    "adopted": False,
+                    "workspace_id": request["workspace_id"],
+                    "intake_id": request["intake_id"],
+                }
+                if frozen is not None:
+                    expected_outer.update(frozen)
+                if plan["operation"] == "link-attachment" and result.get(
+                    "link_effect"
+                ) is None:
+                    return False
+                if plan["operation"] == "link-attachment":
+                    expected_outer["link_effect"] = {
+                        "payload_sha256": plan["attachment"]["sha256"],
+                        "package_path": view["attachment"]["package_path"],
+                    }
+                if result != expected_outer:
+                    return False
+            elif result != expected:
+                return False
+        except (GatewayError, KeyError, TypeError, ValueError):
             return False
         expected_intent_key = key if request["operation"] == "apply" else None
         if not self._workbench_http_p2_effect_proven(
@@ -2687,11 +3036,6 @@ class IntakeGateway:
             plan_id,
             plan_sha,
             intent_key=expected_intent_key,
-        ):
-            return False
-        if (
-            request["operation"] == "apply"
-            and result.get("request_key") != key
         ):
             return False
         return True
@@ -2804,6 +3148,7 @@ class IntakeGateway:
             reasons.append("source_missing")
         if not _candidate_has_content(candidate):
             reasons.append("candidate_invalid")
+        update_reasons = list(dict.fromkeys(reasons))
         conflicts = _identity_conflicts(
             candidate, self._load_active_records(conn, meta)
         )
@@ -2813,6 +3158,13 @@ class IntakeGateway:
             "candidate": copy.deepcopy(candidate),
             "can_freeze": not reasons,
             "blocking_reasons": list(dict.fromkeys(reasons)),
+            "can_update": bool(require_admitted and not update_reasons),
+            "update_blocking_reasons": update_reasons,
+            "candidate_evidence_sha256": (
+                _candidate_evidence(candidate)
+                if require_admitted and not update_reasons
+                else None
+            ),
             "identity_conflicts": conflicts,
         }
 
@@ -2821,6 +3173,7 @@ class IntakeGateway:
             return {
                 "intake_id": meta["workspace_id"],
                 "categories": list(meta["categories"]),
+                "plan_operations": list(OPERATIONS),
                 "paused": meta["paused"],
                 "restore_state": meta["restore_state"],
             }
@@ -2842,6 +3195,90 @@ class IntakeGateway:
                 conn, meta, candidate
             )
 
+    def workbench_http_records(
+        self, *, after: str | None = None, limit: int = 100
+    ) -> dict[str, Any]:
+        if after is not None:
+            after = _hex32(after, "usage_error")
+        _uint(limit, "usage_error")
+        if not 1 <= limit <= 100:
+            raise GatewayError("usage_error")
+        with self._workbench_http_read() as (conn, meta):
+            if after is None:
+                rows = conn.execute(
+                    "SELECT record_id FROM pointers "
+                    "ORDER BY record_id LIMIT ?",
+                    (limit + 1,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT record_id FROM pointers WHERE record_id > ? "
+                    "ORDER BY record_id LIMIT ?",
+                    (after, limit + 1),
+                ).fetchall()
+            truncated = len(rows) > limit
+            rows = rows[:limit]
+            records = []
+            for row in rows:
+                record = self._load_active_record(
+                    conn, meta, row["record_id"]
+                )
+                if record is None:
+                    raise GatewayError("record_unverified")
+                records.append(self._workbench_http_record_row(record))
+            return {
+                "records": records,
+                "next_after": (
+                    records[-1]["record_id"]
+                    if truncated and records
+                    else None
+                ),
+            }
+
+    def workbench_http_record(self, record_id: str) -> dict[str, Any]:
+        record_id = _hex32(record_id, "usage_error")
+        with self._workbench_http_read() as (conn, meta):
+            record = self._load_active_record(conn, meta, record_id)
+            if record is None:
+                raise GatewayError("record_missing")
+            attachments = []
+            for member in record["attachments"]:
+                attachments.append(
+                    {
+                        "attachment_id": member["attachment_id"],
+                        "role": member["role"],
+                        "source_name": member["source_name"],
+                        "bytes": member["bytes"],
+                        "sha256": member["sha256"],
+                        "package_path": "/".join(
+                            (
+                                LIBRARY_DIR,
+                                PACKAGES_DIR,
+                                _safe_child(member["package"], "state_invalid"),
+                            )
+                        ),
+                    }
+                )
+            return {
+                **self._workbench_http_record_row(record),
+                "fields": copy.deepcopy(record["fields"]),
+                "version": copy.deepcopy(record["version"]),
+                "attachments": attachments,
+            }
+
+    @staticmethod
+    def _workbench_http_record_row(record: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "record_id": record["record_id"],
+            "revision": record["revision"],
+            "record_sha256": _digest(_pretty(record)),
+            "title": record["fields"].get("title"),
+            "doi": record["fields"].get("DOI") or record["doi_key"],
+            "category": record["category"],
+            "version": copy.deepcopy(record["version"]),
+            "attachment_count": len(record["attachments"]),
+        }
+
     def _workbench_http_plan_view(
         self,
         conn: sqlite3.Connection,
@@ -2851,6 +3288,43 @@ class IntakeGateway:
         self.require_workbench_http_plan(conn, plan_id, meta)
         row, plan, plan_sha = self._fetch_plan(conn, plan_id)
         self._validate_plan(plan, row, meta)
+        before = plan["before"]
+        candidate_sources = None
+        if plan["candidate_id"] is not None:
+            candidate = self._fetch_candidate(conn, plan["candidate_id"])
+            candidate_sources = [
+                {
+                    "kind": source["kind"],
+                    "name": _basename(source["path"]),
+                    "bytes": source["bytes"],
+                    "sha256": source["sha256"],
+                    "status": source["status"],
+                }
+                for source in candidate["sources"]
+            ]
+        attachment = None
+        if plan["operation"] == "link-attachment":
+            member = plan["attachment"]
+            subplan = plan.get("attachment_plan")
+            attachment = {
+                "attachment_id": member["attachment_id"],
+                "role": member["role"],
+                "name": member["source_name"],
+                "bytes": member["bytes"],
+                "sha256": member["sha256"],
+                "package_path": "/".join(
+                    (
+                        LIBRARY_DIR,
+                        PACKAGES_DIR,
+                        _safe_child(member["package"], "plan_invalid"),
+                    )
+                ),
+                "plan_sha256": (
+                    subplan.get("plan_sha256")
+                    if isinstance(subplan, dict)
+                    else None
+                ),
+            }
         approval_row = self._fetch_approval(conn, plan_id)
         approval = (
             None
@@ -2873,19 +3347,28 @@ class IntakeGateway:
             execution = self._load_result(
                 intent["result_json"], "state_mismatch"
             )
+        effect_proven = False
         if (
             intent is not None
             and intent["state"] == "complete"
             and row["status"] == "applied"
-            and not self._workbench_http_p2_effect_proven(
+        ):
+            effect_proven = self._workbench_http_p2_effect_proven(
                 conn, meta, plan_id, plan_sha
             )
-        ):
-            execution = {
-                "status": "verification_pending",
-                "plan_sha256": plan_sha,
-                "generation": intent["lease_generation"],
-            }
+            if not effect_proven:
+                execution = {
+                    "status": "verification_pending",
+                    "plan_sha256": plan_sha,
+                    "generation": intent["lease_generation"],
+                }
+            elif plan["operation"] == "link-attachment":
+                member = plan["attachment"]
+                execution = copy.deepcopy(execution)
+                execution["link_effect"] = {
+                    "payload_sha256": member["sha256"],
+                    "package_path": attachment["package_path"],
+                }
         return {
             "plan_id": plan_id,
             "plan_sha256": plan_sha,
@@ -2895,7 +3378,32 @@ class IntakeGateway:
             "revision_before": plan["record"]["revision_before"],
             "revision_after": plan["record"]["revision_after"],
             "category": plan["category"],
+            "category_before": (
+                None if before is None else before["category"]
+            ),
+            "fields_before": (
+                None if before is None else copy.deepcopy(before["fields"])
+            ),
             "fields_after": copy.deepcopy(plan["after"]["fields"]),
+            "record_sha256_before": plan["target_digest"],
+            "record_sha256_after": plan["after_digest"],
+            "candidate_evidence_sha256": plan[
+                "candidate_evidence_sha256"
+            ],
+            "sources": candidate_sources,
+            "attachment": attachment,
+            "changed": plan["changed"],
+            "no_op": plan.get("no_op")
+            or (
+                "unchanged"
+                if not plan["changed"] and plan["operation"] == "update"
+                else (
+                    "already_linked"
+                    if not plan["changed"]
+                    and plan["operation"] == "link-attachment"
+                    else None
+                )
+            ),
             "changes": copy.deepcopy(plan["changes"]),
             "target_path": plan["record"]["path"],
             "backup_path": plan["backup"]["directory"],
@@ -3430,6 +3938,9 @@ class IntakeGateway:
         category: Any = None,
         file: Any = None,
         role: Any = None,
+        expected_revision: Any = None,
+        expected_record_sha256: Any = None,
+        expected_candidate_evidence_sha256: Any = None,
         _http_commit: Callable[
             [sqlite3.Connection, dict[str, Any], dict[str, Any]], None
         ]
@@ -3443,6 +3954,9 @@ class IntakeGateway:
         category_value: str | None = None
         file_value: str | None = None
         role_value: str | None = None
+        expected_revision_value: int | None = None
+        expected_record_sha_value: str | None = None
+        expected_candidate_evidence_value: str | None = None
         if op in ("create", "update"):
             cid = _hex64(candidate_id, "usage_error")
             if op == "create":
@@ -3452,6 +3966,18 @@ class IntakeGateway:
                 if file is not None or role is not None:
                     raise GatewayError("usage_error")
                 target_value = _hex32(target, "usage_error")
+                if expected_revision is not None:
+                    expected_revision_value = _uint(
+                        expected_revision, "usage_error"
+                    )
+                if expected_record_sha256 is not None:
+                    expected_record_sha_value = _hex64(
+                        expected_record_sha256, "usage_error"
+                    )
+                if expected_candidate_evidence_sha256 is not None:
+                    expected_candidate_evidence_value = _hex64(
+                        expected_candidate_evidence_sha256, "usage_error"
+                    )
             if category is not None:
                 category_value = _text(category, "usage_error", limit=MAX_NAME_CHARS)
         else:
@@ -3469,25 +3995,88 @@ class IntakeGateway:
             if role_value is None:
                 raise GatewayError("usage_error")
             file_value = _path_argument(file, "usage_error")
+            if expected_revision is not None:
+                expected_revision_value = _uint(
+                    expected_revision, "usage_error"
+                )
+            if expected_record_sha256 is not None:
+                expected_record_sha_value = _hex64(
+                    expected_record_sha256, "usage_error"
+                )
+
+        if _http_commit is not None:
+            if op == "create":
+                if any(
+                    value is not None
+                    for value in (
+                        expected_revision_value,
+                        expected_record_sha_value,
+                        expected_candidate_evidence_value,
+                    )
+                ):
+                    raise GatewayError("usage_error")
+            else:
+                if (
+                    expected_revision_value is None
+                    or expected_revision_value < 1
+                    or expected_record_sha_value is None
+                ):
+                    raise GatewayError("usage_error")
+                if op == "update" and expected_candidate_evidence_value is None:
+                    raise GatewayError("usage_error")
+                if op == "link-attachment" and (
+                    expected_candidate_evidence_value is not None
+                ):
+                    raise GatewayError("usage_error")
 
         with self._open() as (conn, meta):
             self._require_writable(meta)
             now = self._now()
             now_text = _iso(now)
             if _http_commit is not None:
-                if op != "create" or cid is None:
-                    raise GatewayError("usage_error")
                 with self._write_transaction(conn):
-                    candidate = self._fetch_candidate(conn, cid)
-                    self.require_workbench_http_candidate(
-                        conn,
-                        candidate,
-                        meta,
-                        recheck_sources=True,
-                    )
-                    plan_doc = self._build_create_plan(
-                        conn, meta, cid, category_value, now_text
-                    )
+                    if op in ("create", "update"):
+                        candidate = self._fetch_candidate(conn, cid)
+                        self.require_workbench_http_candidate(
+                            conn,
+                            candidate,
+                            meta,
+                            recheck_sources=True,
+                        )
+                        if (
+                            op == "update"
+                            and _candidate_evidence(candidate)
+                            != expected_candidate_evidence_value
+                        ):
+                            raise GatewayError("candidate_changed")
+                    if op in ("update", "link-attachment"):
+                        selected = self._load_active_record(
+                            conn, meta, target_value
+                        )
+                        if (
+                            selected is None
+                            or selected["revision"] != expected_revision_value
+                            or _digest(_pretty(selected))
+                            != expected_record_sha_value
+                        ):
+                            raise GatewayError("target_changed")
+                    if op == "create":
+                        plan_doc = self._build_create_plan(
+                            conn, meta, cid, category_value, now_text
+                        )
+                    elif op == "update":
+                        plan_doc = self._build_update_plan(
+                            conn, meta, cid, target_value, category_value, now_text
+                        )
+                    else:
+                        plan_doc = self._build_link_plan(
+                            conn,
+                            meta,
+                            target_value,
+                            file_value,
+                            role_value,
+                            now_text,
+                        )
                     return self._store_plan(
                         conn, plan_doc, _http_commit=_http_commit, meta=meta
                     )
@@ -3781,7 +4370,7 @@ class IntakeGateway:
             changed=changed,
             created_at=now,
             package_evidence=evidence,
-            extra={},
+            extra={"no_op": "unchanged"} if not changed else {},
         )
 
     def _build_link_plan(
@@ -4137,24 +4726,48 @@ class IntakeGateway:
             if _http_commit is not None:
                 if meta is None:
                     raise GatewayError("state_mismatch")
-                self._http_admission(
-                    conn,
-                    "candidate",
-                    plan["candidate_id"],
-                    meta,
-                )
+                if plan["candidate_id"] is not None:
+                    self._http_admission(
+                        conn,
+                        "candidate",
+                        plan["candidate_id"],
+                        meta,
+                    )
             row = conn.execute(
                 "SELECT * FROM plans WHERE plan_id = ?", (plan_id,)
             ).fetchone()
             if row is not None:
-                if (
-                    row["plan_sha256"] != plan_sha256
-                    or row["plan_json"] != text
-                    or row["seed_sha256"] != seed_digest
-                ):
+                if _http_commit is not None:
+                    try:
+                        self._http_admission(conn, "plan", plan_id, meta)
+                    except GatewayError as exc:
+                        if exc.code == "plan_not_http_admitted":
+                            raise GatewayError("plan_not_http_admitted") from None
+                        raise
+                if row["seed_sha256"] != seed_digest:
                     raise GatewayError("plan_conflict")
-                stored_plan = plan
-                stored_sha = plan_sha256
+                if row["plan_sha256"] == plan_sha256 and row["plan_json"] == text:
+                    stored_plan = plan
+                    stored_sha = plan_sha256
+                elif not plan["changed"]:
+                    _existing_row, existing_plan, existing_sha = self._fetch_plan(
+                        conn, plan_id
+                    )
+                    current_semantic = copy.deepcopy(plan)
+                    existing_semantic = copy.deepcopy(existing_plan)
+                    for value in (current_semantic, existing_semantic):
+                        value.pop("created_at", None)
+                        value.pop("no_op", None)
+                    if (
+                        existing_plan.get("changed") is not False
+                        or existing_plan.get("operation") != plan["operation"]
+                        or current_semantic != existing_semantic
+                    ):
+                        raise GatewayError("plan_conflict")
+                    stored_plan = existing_plan
+                    stored_sha = existing_sha
+                else:
+                    raise GatewayError("plan_conflict")
                 status = row["status"]
             else:
                 status = (
@@ -4860,12 +5473,13 @@ class IntakeGateway:
                 raise GatewayError("plan_mismatch")
             if require_http_admission:
                 self.require_workbench_http_plan(conn, plan_id, meta)
-                self.require_workbench_http_candidate(
-                    conn,
-                    self._fetch_candidate(conn, plan["candidate_id"]),
-                    meta,
-                    recheck_sources=False,
-                )
+                if plan["candidate_id"] is not None:
+                    self.require_workbench_http_candidate(
+                        conn,
+                        self._fetch_candidate(conn, plan["candidate_id"]),
+                        meta,
+                        recheck_sources=False,
+                    )
             approval = self._fetch_approval(conn, plan_id)
             if approval is None or approval["plan_sha256"] != plan_sha:
                 raise GatewayError("approval_missing")
@@ -5298,7 +5912,17 @@ class IntakeGateway:
         if plan["operation"] == "link-attachment":
             source = plan["source"]
             p0_source = plan["attachment_plan"]["plan"]["source"]
-            source_backup = _join(attempt, source["name"])
+            source_dir = _join(attempt, "source")
+            try:
+                os.mkdir(source_dir)
+                _attachment_import._verify_directory(
+                    source_dir, "write_failed"
+                )
+            except (OSError, ValueError):
+                raise GatewayError("write_failed") from None
+            except _attachment_import.ImportFailure:
+                raise GatewayError("write_failed") from None
+            source_backup = _join(source_dir, source["name"])
             try:
                 _attachment_import._copy_new(
                     source["path"],
@@ -5448,12 +6072,13 @@ class IntakeGateway:
         with self._write_transaction(conn):
             if _http_commit is not None:
                 self.require_workbench_http_plan(conn, plan_id, meta)
-                self.require_workbench_http_candidate(
-                    conn,
-                    self._fetch_candidate(conn, plan["candidate_id"]),
-                    meta,
-                    recheck_sources=False,
-                )
+                if plan["candidate_id"] is not None:
+                    self.require_workbench_http_candidate(
+                        conn,
+                        self._fetch_candidate(conn, plan["candidate_id"]),
+                        meta,
+                        recheck_sources=False,
+                    )
             backup = self._write_backup(meta, plan, generation)
             self._hook("after_backup")
             self._fence_apply(
@@ -6473,12 +7098,13 @@ class IntakeGateway:
                 raise GatewayError("plan_mismatch")
             if require_http_admission:
                 self.require_workbench_http_plan(conn, plan_id, meta)
-                self.require_workbench_http_candidate(
-                    conn,
-                    self._fetch_candidate(conn, plan["candidate_id"]),
-                    meta,
-                    recheck_sources=False,
-                )
+                if plan["candidate_id"] is not None:
+                    self.require_workbench_http_candidate(
+                        conn,
+                        self._fetch_candidate(conn, plan["candidate_id"]),
+                        meta,
+                        recheck_sources=False,
+                    )
             return self._acquire_lease(conn, now, plan_id)
 
     def _release_recovery_lease(

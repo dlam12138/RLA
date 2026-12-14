@@ -98,6 +98,8 @@ const {
 const SHA_A = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
 const SHA_C = 'c'.repeat(64);
+const SHA_D = 'd'.repeat(64);
+const INTAKE_RECORD_ID = '1'.repeat(32);
 const BATCH_ID = 'd'.repeat(32);
 const DASHBOARD_BYTES = Buffer.from('synthetic generated Dashboard', 'utf8');
 const DASHBOARD_SHA256 = crypto.createHash('sha256').update(DASHBOARD_BYTES).digest('hex');
@@ -247,13 +249,19 @@ function makeIntake(overrides = {}) {
     workspaceId: 'workspace-1',
     intakeId: 'intake-1',
     categories: ['合成分类'],
+    planOperations: ['create'],
     paused: false,
     restoreState: 'none',
     inputs: {
       pdfNames: ['来源.pdf'],
       cslNames: ['书目快照.json'],
+      attachmentNames: ['来源.pdf'],
       truncated: false,
     },
+    records: [],
+    recordsNextAfter: null,
+    recordsError: null,
+    selectedRecord: null,
     plans: [],
     plansTruncated: false,
     planDetails: new Map(),
@@ -261,7 +269,13 @@ function makeIntake(overrides = {}) {
     error: null,
     refreshedAt: null,
     ...overrides,
-    inputs: { pdfNames: ['来源.pdf'], cslNames: ['书目快照.json'], truncated: false, ...(overrides.inputs || {}) },
+    inputs: {
+      pdfNames: ['来源.pdf'],
+      cslNames: ['书目快照.json'],
+      attachmentNames: ['来源.pdf'],
+      truncated: false,
+      ...(overrides.inputs || {}),
+    },
   };
 }
 
@@ -269,6 +283,132 @@ function bindIntake(plugin, overrides = {}) {
   plugin.intake = makeIntake(overrides);
   plugin.session.intakeId = plugin.intake.intakeId;
   return plugin.intake;
+}
+
+function makeIntakeRecord(overrides = {}) {
+  return {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    record_id: INTAKE_RECORD_ID,
+    revision: 2,
+    record_sha256: SHA_C,
+    title: '已有合成论文',
+    doi: '10.5555/same-paper',
+    category: '合成分类',
+    attachment_count: 1,
+    version: { kind: 'published', edition: null },
+    fields: { title: '已有合成论文', DOI: '10.5555/same-paper' },
+    attachments: [
+      {
+        attachment_id: '2'.repeat(32),
+        role: 'si',
+        source_name: 'existing-data.xlsx',
+        bytes: 17,
+        sha256: SHA_B,
+        package_path: 'Library/Packages/existing/r2/attachment/existing-data.xlsx',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeIntakePlan(operation, overrides = {}) {
+  const isUpdate = operation === 'update';
+  const isLink = operation === 'link-attachment';
+  return {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: '3'.repeat(64),
+    plan_sha256: SHA_A,
+    operation,
+    candidate_id: isLink ? null : SHA_B,
+    record_id: INTAKE_RECORD_ID,
+    revision_before: 2,
+    revision_after: isLink ? 3 : 3,
+    category: '合成分类',
+    category_before: '合成分类',
+    fields_before: { title: '已有合成论文', DOI: '10.5555/same-paper' },
+    fields_after: isUpdate
+      ? { title: '已更新合成论文', DOI: '10.5555/same-paper' }
+      : { title: '已有合成论文', DOI: '10.5555/same-paper' },
+    record_sha256_before: SHA_C,
+    record_sha256_after: SHA_D,
+    ...(isUpdate ? {
+      candidate_evidence_sha256: SHA_D,
+      sources: [{
+        kind: 'pdf',
+        name: 'source.pdf',
+        bytes: 17,
+        sha256: SHA_B,
+        status: 'verified',
+      }],
+    } : { candidate_evidence_sha256: null, sources: null }),
+    ...(isLink ? {
+      attachment: {
+        role: 'si',
+        name: 'supplement.xlsx',
+        bytes: 17,
+        sha256: SHA_B,
+        package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        plan_sha256: SHA_C,
+      },
+    } : { attachment: null }),
+    changed: true,
+    no_op: null,
+    changes: isUpdate
+      ? [{ field: 'title', before: '已有合成论文', after: '已更新合成论文' }]
+      : [],
+    target: `Library/Records/${INTAKE_RECORD_ID}/r3.json`,
+    backup: `Plans/Backups/${'3'.repeat(64)}`,
+    status: 'planned',
+    approval: null,
+    execution: null,
+    ...overrides,
+  };
+}
+
+function intakePlanRequest(operation) {
+  if (operation === 'create') {
+    return {
+      workspace_id: 'workspace-1',
+      operation,
+      candidate_id: SHA_B,
+      category: '合成分类',
+    };
+  }
+  if (operation === 'update') {
+    return {
+      workspace_id: 'workspace-1',
+      operation,
+      candidate_id: SHA_B,
+      candidate_evidence_sha256: SHA_D,
+      category: '合成分类',
+      record_id: INTAKE_RECORD_ID,
+      expected_revision: 2,
+      expected_record_sha256: SHA_C,
+    };
+  }
+  return {
+    workspace_id: 'workspace-1',
+    operation,
+    record_id: INTAKE_RECORD_ID,
+    expected_revision: 2,
+    expected_record_sha256: SHA_C,
+    file_name: 'supplement.xlsx',
+    role: 'si',
+  };
+}
+
+function normalizeIntakePlanForTest(plugin, operation, overrides = {}, bodyOverrides = {}) {
+  const body = { ...intakePlanRequest(operation), ...bodyOverrides };
+  const value = plugin.intakeMutationValue(
+    makeIntakePlan(operation, overrides),
+    operation,
+    'workspace-1',
+    'intake-1',
+    { body },
+  );
+  return value;
 }
 
 function rememberPendingRun(plugin, task) {
@@ -1986,6 +2126,616 @@ test('P2 writes allow completed recovery and block pause, active restore, unknow
   const busyView = new pluginModule.RlaWorkbenchView({}, busyPlugin);
   busyView.renderIntakeCandidate(busyView.contentEl, busyIntake, busyCandidate);
   assert.equal(domNodesByAttribute(busyView.contentEl, 'data-intake-control', 'create-plan')[0].disabled, true);
+});
+
+test('P2 update and attachment controls bind to a read-back record and filter Inbox files by role', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, {
+    planOperations: ['create', 'update', 'link-attachment'],
+    inputs: {
+      pdfNames: ['source.pdf'],
+      cslNames: [],
+      attachmentNames: ['source.pdf', 'supplement.xlsx', 'notes.txt'],
+    },
+  });
+  const row = makeIntakeRecord({ attachments: undefined });
+  const { attachments: ignoredAttachments, fields: ignoredFields, ...recordRow } = row;
+  plugin.intakeGetJson = async (path) => {
+    if (path === '/v1/intake/intake-1/records') {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        records: [recordRow],
+        next_after: null,
+      };
+    }
+    if (path === `/v1/intake/intake-1/records/${INTAKE_RECORD_ID}`) {
+      return makeIntakeRecord();
+    }
+    throw new Error(`Unexpected intake GET ${path}`);
+  };
+  await plugin.readIntakeRecordsPageInternal(plugin.session, intake.intakeId);
+  assert.equal(plugin.intake.records[0].version.kind, 'published');
+  assert.equal(plugin.intake.records[0].attachmentCount, 1);
+  await plugin.selectIntakeRecord(INTAKE_RECORD_ID);
+  assert.equal(plugin.intake.selectedRecord.detail.displayComplete, true);
+  assert.equal(plugin.intake.selectedRecord.detail.attachments[0].package_path,
+    'Library/Packages/existing/r2/attachment/existing-data.xlsx');
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakeRecordSelection(view.contentEl, plugin.intake);
+  const control = (name) => domNodesByAttribute(view.contentEl, 'data-intake-control', name)[0];
+  const recordSelect = control('record');
+  const roleSelect = control('attachment-role');
+  const fileSelect = control('attachment-file');
+  const linkButton = control('link-attachment-plan');
+  assert.ok(recordSelect && roleSelect && fileSelect && linkButton);
+  assert.equal(recordSelect.value, INTAKE_RECORD_ID);
+  assert.equal(control('records-refresh').disabled, false);
+  assert.equal(control('record-refresh').disabled, false);
+  assert.deepEqual(fileSelect.children.map((option) => option.value), ['', 'source.pdf']);
+  assert.equal(linkButton.disabled, true, 'a role needs an explicitly selected file');
+  roleSelect.value = 'si';
+  roleSelect.dispatch('change');
+  assert.deepEqual(fileSelect.children.map((option) => option.value), [
+    '', 'source.pdf', 'supplement.xlsx', 'notes.txt',
+  ]);
+  fileSelect.value = 'supplement.xlsx';
+  fileSelect.dispatch('change');
+  assert.equal(linkButton.disabled, false, 'SI accepts a current non-PDF Inbox file');
+
+  let posted = null;
+  plugin.postIntakeJson = async (...args) => { posted = args; return null; };
+  await plugin.linkIntakeAttachmentPlan(INTAKE_RECORD_ID, 'supplement.xlsx', 'si');
+  assert.equal(posted[1].operation, 'link-attachment');
+  assert.equal(posted[1].record_id, INTAKE_RECORD_ID);
+  assert.equal(posted[1].expected_revision, 2);
+  assert.equal(posted[1].expected_record_sha256, SHA_C);
+  assert.equal(posted[1].file_name, 'supplement.xlsx');
+  assert.equal(posted[1].role, 'si');
+
+  const candidate = plugin.intakeMutationValue({
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    candidate_id: SHA_B,
+    status: 'needs_review',
+    fields: { title: '候选同 DOI 修订', DOI: '10.5555/same-paper' },
+    field_differences: [],
+    duplicate_candidates: [],
+    category_candidates: [{ name: '合成分类' }],
+    review_reasons: [],
+    blocking_reasons: ['duplicate_conflict'],
+    review_projection: {
+      status: 'needs_review',
+      duplicate_candidates: [{ record_id: INTAKE_RECORD_ID, reason: 'same_doi' }],
+      category_candidates: [],
+      review_reasons: ['与所选当前记录 DOI 一致'],
+      blocking_reasons: ['duplicate_conflict'],
+    },
+    update_blocking_reasons: [],
+    sources: [{ kind: 'pdf', name: 'source.pdf', bytes: 17, sha256: SHA_B, status: 'verified' }],
+    can_freeze: false,
+    can_update: true,
+    candidate_evidence_sha256: SHA_D,
+  }, 'scan', 'workspace-1', 'intake-1', {
+    body: { workspace_id: 'workspace-1', pdf_name: 'source.pdf' },
+  });
+  assert.equal(candidate.canUpdate, true);
+  assert.equal(candidate.candidateEvidenceSha256, SHA_D);
+  assert.deepEqual(candidate.duplicateCandidates, []);
+  assert.equal(candidate.categoryCandidates[0].name, '合成分类');
+  assert.equal(candidate.reviewProjection.duplicateCandidates[0].record_id, INTAKE_RECORD_ID);
+  plugin.intake.candidate = candidate;
+  view.contentEl.empty();
+  view.renderIntakeCandidate(view.contentEl, plugin.intake, candidate);
+  assert.ok(domTextNodes(view.contentEl).some((text) =>
+    text.includes('本次复扫复核线索（不属于已准入候选摘要）')));
+  const updateButton = control('update-plan');
+  assert.ok(control('update-category') && updateButton);
+  assert.equal(updateButton.disabled, false,
+    'the server-admitted same-DOI candidate remains available for the selected target');
+  assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', 'create-plan').length === 0,
+    'the update-only candidate does not expose a create action');
+
+  plugin.intake.records[0] = { ...plugin.intake.records[0], revision: 3, recordSha256: SHA_D };
+  await assert.rejects(
+    () => plugin.updateIntakePlan(candidate.candidateId),
+    (error) => error.code === 'record_selection_stale',
+  );
+  plugin.intake.records[0] = plugin.intake.selectedRecord.row;
+  await plugin.updateIntakePlan(candidate.candidateId);
+  assert.equal(posted[1].operation, 'update');
+  assert.equal(posted[1].candidate_id, candidate.candidateId);
+  assert.equal(posted[1].candidate_evidence_sha256, SHA_D);
+  assert.equal(posted[1].record_id, INTAKE_RECORD_ID);
+  assert.equal(posted[1].expected_revision, 2);
+  assert.equal(posted[1].expected_record_sha256, SHA_C);
+  assert.throws(
+    () => plugin.intakeMutationValue(
+      makeIntakePlan('update', { candidate_evidence_sha256: SHA_C }),
+      'update',
+      'workspace-1',
+      'intake-1',
+      { body: intakePlanRequest('update') },
+    ),
+    (error) => error.code === 'invalid_response',
+    'the frozen response must preserve the same HTTP-admitted candidate digest',
+  );
+});
+
+test('P2 update and attachment previews require the complete frozen evidence and separate confirmations', async () => {
+  for (const operation of ['update', 'link-attachment']) {
+    const plugin = makePlugin();
+    const intake = bindIntake(plugin, {
+      restoreState: 'complete',
+      planOperations: ['create', 'update', 'link-attachment'],
+    });
+    const plan = normalizeIntakePlanForTest(plugin, operation);
+    assert.equal(plan.displayComplete, true, `${operation} uses the current server projection`);
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    assert.equal(view.intakePlanSummary(plan).complete, true);
+    if (operation === 'update') {
+      assert.equal(plan.candidateEvidenceSha256, SHA_D);
+      assert.equal(plan.sources[0].name, 'source.pdf');
+      assert.equal(plan.recordSha256Before, SHA_C);
+    } else {
+      assert.deepEqual(plan.attachment, {
+        role: 'si',
+        name: 'supplement.xlsx',
+        bytes: 17,
+        sha256: SHA_B,
+        packagePath: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        planSha256: SHA_C,
+      });
+    }
+    intake.plans = [plan];
+    intake.planDetails.set(plan.planId, plan);
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    let approvals = 0;
+    let applications = 0;
+    plugin.approveIntakePlan = async (planId, planSha256) => {
+      approvals += 1;
+      assert.equal(planId, plan.planId);
+      assert.equal(planSha256, SHA_A);
+    };
+    plugin.applyIntakePlan = async (planId, planSha256) => {
+      applications += 1;
+      assert.equal(planId, plan.planId);
+      assert.equal(planSha256, SHA_A);
+    };
+
+    view.renderIntakePlans(view.contentEl, intake);
+    const approve = domNodesByAttribute(view.contentEl, 'data-intake-control', `approve:${plan.planId}`)[0];
+    assert.ok(approve);
+    approve.click();
+    assert.equal(approvals, 0, `${operation} approval waits for its own confirmation`);
+    assert.match(confirmation.details, /"plan_sha256"/);
+    if (operation === 'update') {
+      assert.match(confirmation.details, /"candidate_evidence_sha256"/);
+      assert.match(confirmation.details, /source\.pdf/);
+    } else {
+      assert.match(confirmation.details, /"role": "si"/);
+      assert.match(confirmation.details, /supplement\.xlsx/);
+      assert.match(confirmation.details, /"plan_sha256"/);
+    }
+    await confirmation.onConfirm();
+    assert.equal(approvals, 1);
+
+    plan.status = 'approved';
+    plan.approval = { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' };
+    view.contentEl.empty();
+    view.renderIntakePlans(view.contentEl, intake);
+    const apply = domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${plan.planId}`)[0];
+    assert.ok(apply);
+    confirmation = null;
+    apply.click();
+    assert.equal(applications, 0, `${operation} execution needs a separate confirmation`);
+    assert.equal(confirmation.confirmText, '执行此计划');
+    assert.match(confirmation.details, /"plan_sha256"/);
+    if (operation === 'update') {
+      assert.match(confirmation.message, /已有书目写入新修订/);
+      assert.doesNotMatch(confirmation.message, /新建书目|不会关联附件/);
+    } else {
+      assert.match(confirmation.message, /SI 补充材料“supplement\.xlsx”/);
+      assert.doesNotMatch(confirmation.message, /新建书目|不会关联附件/);
+    }
+    await confirmation.onConfirm();
+    assert.equal(applications, 1);
+  }
+});
+
+test('P2 incomplete update or attachment evidence disables approval and execution', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, { planOperations: ['update', 'link-attachment'] });
+  const incompletePlans = [
+    normalizeIntakePlanForTest(plugin, 'update', {
+      sources: [{ name: '../source.pdf', bytes: 17, sha256: SHA_B, status: 'verified' }],
+    }),
+    normalizeIntakePlanForTest(plugin, 'link-attachment', {
+      attachment: {
+        role: 'si',
+        name: 'supplement.xlsx',
+        bytes: 17,
+        sha256: SHA_B,
+        package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        plan_sha256: null,
+      },
+    }),
+  ];
+  for (const plan of incompletePlans) {
+    assert.equal(plan.displayComplete, false);
+    intake.plans = [plan];
+    intake.planDetails = new Map([[plan.planId, plan]]);
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.renderIntakePlans(view.contentEl, intake);
+    const approve = domNodesByAttribute(view.contentEl, 'data-intake-control', `approve:${plan.planId}`)[0];
+    assert.ok(approve);
+    assert.equal(approve.disabled, true);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `apply:${plan.planId}`).length, 0);
+    assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `reconcile:${plan.planId}`).length, 0);
+  }
+
+  const corruptEffect = normalizeIntakePlanForTest(plugin, 'link-attachment', {
+    status: 'applied',
+    approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+    execution: {
+      status: 'applied',
+      reconcile: {
+        status: 'applied',
+        link_effect: {
+          payload_sha256: SHA_D,
+          package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        },
+      },
+    },
+  });
+  assert.equal(corruptEffect.displayComplete, true);
+  const effectView = new pluginModule.RlaWorkbenchView({}, plugin);
+  assert.equal(effectView.intakePlanSummary(corruptEffect).complete, false,
+    'a successful receipt with a payload digest that differs from the frozen source is not actionable');
+  intake.plans = [corruptEffect];
+  intake.planDetails = new Map([[corruptEffect.planId, corruptEffect]]);
+  await assert.rejects(
+    () => plugin.approveIntakePlan(corruptEffect.planId, SHA_A),
+    (error) => error.code === 'plan_incomplete',
+  );
+
+  const verifiedPlanDetail = normalizeIntakePlanForTest(plugin, 'link-attachment', {
+    status: 'applied',
+    approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+    execution: {
+      status: 'applied',
+      link_effect: {
+        payload_sha256: SHA_B,
+        package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+      },
+    },
+  });
+  assert.equal(verifiedPlanDetail.displayComplete, true);
+  assert.equal(new pluginModule.RlaWorkbenchView({}, plugin)
+    .intakePlanSummary(verifiedPlanDetail).complete, true,
+  'a plan GET with gateway verified link_effect is consumable');
+});
+
+test('P2 no-op update and attachment plans stay readable but never allow writes', async () => {
+  for (const operation of ['update', 'link-attachment']) {
+    const plugin = makePlugin();
+    const intake = bindIntake(plugin, {
+      restoreState: 'complete',
+      planOperations: [operation],
+    });
+    const plan = normalizeIntakePlanForTest(plugin, operation, {
+      revision_after: 2,
+      fields_after: { title: '已有合成论文', DOI: '10.5555/same-paper' },
+      ...(operation === 'link-attachment' ? {
+        attachment: {
+          role: 'si',
+          name: 'supplement.xlsx',
+          bytes: 17,
+          sha256: SHA_B,
+          package_path: 'Library/Packages/record/r2/attachment/supplement.xlsx',
+          plan_sha256: null,
+        },
+        target: `Library/Records/${INTAKE_RECORD_ID}/r2.json`,
+        no_op: 'already_linked',
+      } : { no_op: 'unchanged' }),
+      changed: false,
+      changes: [],
+      status: 'unchanged',
+    });
+    assert.equal(plan.displayComplete, true);
+    intake.plans = [plan];
+    intake.planDetails.set(plan.planId, plan);
+    let posts = 0;
+    plugin.postIntakeJson = async () => { posts += 1; };
+    plugin.intakeGetJson = async () => assert.fail('a no-op action must fail before issuing a GET');
+    const view = new pluginModule.RlaWorkbenchView({}, plugin);
+    view.renderIntakePlans(view.contentEl, intake);
+    assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-plan-id', plan.planId)[0]);
+    const reason = operation === 'update' ? 'unchanged' : 'already_linked';
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes(`changed:false / ${reason}`)));
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('记录状态')));
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('完整计划 SHA-256')));
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('冻结后的完整书目值')));
+    assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('已有合成论文')));
+    assert.ok(domNodesByAttribute(view.contentEl, 'data-intake-control', `read-plan:${plan.planId}`)[0],
+      'a complete no-op stays refreshable');
+    if (operation === 'link-attachment') {
+      assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('supplement.xlsx')));
+      assert.ok(domTextNodes(view.contentEl).some((text) => text.includes('Library/Packages/record/r2/attachment/supplement.xlsx')));
+    }
+    let confirmation = null;
+    view.openConfirm = (options) => { confirmation = options; };
+    view.openIntakeApprove(plan);
+    view.openIntakeApply({
+      ...plan,
+      approval: { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' },
+    });
+    view.openIntakeReconcile(plan);
+    assert.equal(confirmation, null, 'no-op plans cannot open any write confirmation');
+    for (const action of ['approveIntakePlan', 'applyIntakePlan', 'reconcileIntakePlan']) {
+      await assert.rejects(
+        () => plugin[action](plan.planId, SHA_A),
+        (error) => error.code === 'no_changes',
+      );
+    }
+    assert.equal(posts, 0);
+    for (const control of ['approve', 'apply', 'reconcile']) {
+      assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', `${control}:${plan.planId}`).length, 0);
+    }
+  }
+});
+
+test('P2 binding without plan_operations keeps the dev23 create contract and hides record controls', async () => {
+  const plugin = makePlugin();
+  const gets = [];
+  const legacyCreatePlan = {
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    plan_id: '4'.repeat(64),
+    plan_sha256: SHA_A,
+    operation: 'create',
+    candidate_id: SHA_B,
+    record_id: INTAKE_RECORD_ID,
+    revision_before: 0,
+    revision_after: 1,
+    fields_after: { title: 'dev23 合成论文' },
+    category: '合成分类',
+    changes: [{ field: 'title', before: null, after: 'dev23 合成论文' }],
+    target: `Library/Records/${INTAKE_RECORD_ID}/r1.json`,
+    backup: `Plans/Backups/${'4'.repeat(64)}`,
+    status: 'planned',
+    approval: null,
+    execution: null,
+  };
+  plugin.intakeGetJson = async (path) => {
+    gets.push(path);
+    if (path === '/v1/intake') {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        categories: ['合成分类'],
+        paused: false,
+        restore_state: 'none',
+      };
+    }
+    if (path === '/v1/intake/intake-1/inputs') {
+      return {
+        workspace_id: 'workspace-1', intake_id: 'intake-1',
+        pdf_names: ['source.pdf'], csl_names: [], truncated: false,
+      };
+    }
+    if (path === '/v1/intake/intake-1/plans') {
+      return { workspace_id: 'workspace-1', intake_id: 'intake-1', plans: [], truncated: false };
+    }
+    throw new Error(`Unexpected legacy service GET ${path}`);
+  };
+  await plugin.loadIntake(plugin.session);
+  assert.deepEqual(plugin.intake.planOperations, ['create']);
+  assert.deepEqual(gets, ['/v1/intake', '/v1/intake/intake-1/inputs', '/v1/intake/intake-1/plans']);
+
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  view.renderIntakeRecordSelection(view.contentEl, plugin.intake);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', 'record').length, 0);
+  assert.equal(domNodesByAttribute(view.contentEl, 'data-intake-control', 'records-refresh').length, 0);
+
+  const candidate = plugin.intakeMutationValue({
+    workspace_id: 'workspace-1',
+    intake_id: 'intake-1',
+    candidate_id: SHA_B,
+    status: 'ready',
+    fields: { title: 'dev23 合成论文' },
+    field_differences: [],
+    duplicate_candidates: [],
+    category_candidates: [],
+    review_reasons: [],
+    blocking_reasons: [],
+    sources: [],
+    can_freeze: true,
+  }, 'scan', 'workspace-1', 'intake-1', { body: { workspace_id: 'workspace-1' } });
+  assert.equal(candidate.canFreeze, true);
+  assert.equal(candidate.canUpdate, false);
+  assert.equal(candidate.candidateEvidenceSha256, null);
+  plugin.intake.candidate = candidate;
+  let posted = null;
+  plugin.postIntakeJson = async (path, body) => {
+    posted = { path, body };
+    return plugin.intakeMutationValue(
+      legacyCreatePlan,
+      'create',
+      'workspace-1',
+      'intake-1',
+      { body },
+    );
+  };
+  const plan = await plugin.createIntakePlan(candidate.candidateId, null);
+  assert.deepEqual(posted, {
+    path: '/v1/intake/intake-1/plans',
+    body: {
+      workspace_id: 'workspace-1',
+      operation: 'create',
+      candidate_id: SHA_B,
+      category: null,
+    },
+  });
+  assert.equal(plan.displayComplete, true, 'the older complete create projection remains actionable');
+  assert.equal(plan.sources, null);
+  assert.equal(plan.attachment, null);
+
+  const modernCreate = normalizeIntakePlanForTest(plugin, 'create', {
+    fields_before: null,
+    category_before: null,
+    record_sha256_before: null,
+    candidate_evidence_sha256: null,
+    sources: null,
+    attachment: null,
+    changed: true,
+    no_op: null,
+  });
+  assert.equal(modernCreate.displayComplete, true,
+    'the full dev24 create projection accepts explicit null before fields');
+  assert.equal(modernCreate.fieldsBeforeProvided, true);
+  assert.equal(modernCreate.fieldsBefore, null);
+  assert.equal(modernCreate.categoryBeforeProvided, true);
+  assert.equal(modernCreate.recordSha256BeforeProvided, true);
+  assert.equal(modernCreate.attachmentProvided, true);
+  const malformedCreate = normalizeIntakePlanForTest(plugin, 'create', {
+    fields_before: ['not', 'a', 'book-field object'],
+  });
+  assert.equal(malformedCreate.displayComplete, false,
+    'a malformed non-null before projection remains blocked');
+
+  modernCreate.approval = { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' };
+  const createView = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  createView.openConfirm = (options) => { confirmation = options; };
+  createView.openIntakeApply(modernCreate);
+  assert.ok(confirmation);
+  assert.match(confirmation.message, /P2 合成库新建书目/);
+  assert.match(confirmation.message, /PDF 仅作为来源证据；不会关联附件/);
+});
+
+test('P2 PDF attachment execution confirmation names its role and source', () => {
+  const plugin = makePlugin();
+  bindIntake(plugin, { restoreState: 'complete' });
+  const plan = normalizeIntakePlanForTest(plugin, 'link-attachment', {
+    attachment: {
+      role: 'pdf',
+      name: 'article.pdf',
+      bytes: 17,
+      sha256: SHA_B,
+      package_path: 'Library/Packages/record/r3/attachment/article.pdf',
+      plan_sha256: SHA_C,
+    },
+  }, { file_name: 'article.pdf', role: 'pdf' });
+  plan.approval = { planSha256: SHA_A, approvedAt: '2026-12-01T00:00:00Z' };
+  const view = new pluginModule.RlaWorkbenchView({}, plugin);
+  let confirmation = null;
+  view.openConfirm = (options) => { confirmation = options; };
+  view.openIntakeApply(plan);
+  assert.ok(confirmation);
+  assert.match(confirmation.message, /PDF 原文“article\.pdf”/);
+  assert.doesNotMatch(confirmation.message, /新建书目|不会关联附件/);
+});
+
+test('P2 lost link apply response is recovered by GET of the original key and retains nested package proof', async () => {
+  const plugin = makePlugin();
+  const intake = bindIntake(plugin, {
+    planOperations: ['link-attachment'],
+  });
+  const link = makeIntakePlan('link-attachment', {
+    status: 'applied',
+    approval: { plan_sha256: SHA_A, approved_at: '2026-12-01T00:00:00Z' },
+    execution: {
+      status: 'applied',
+      reconcile: {
+        status: 'applied',
+        link_effect: {
+          payload_sha256: SHA_B,
+          package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        },
+      },
+    },
+  });
+  const key = 'original-link-apply-key';
+  const signature = 'pending-link-apply';
+  const record = {
+    signature,
+    key,
+    path: `/v1/intake/intake-1/plans/${link.plan_id}/apply`,
+    body: { workspace_id: 'workspace-1', plan_sha256: SHA_A },
+    action: 'apply',
+    label: '执行附件关联计划',
+    planId: link.plan_id,
+    workspaceId: 'workspace-1',
+    intakeId: 'intake-1',
+    requestStatus: 'unqueried',
+    recoveryAction: null,
+    planStatus: null,
+    result: null,
+  };
+  plugin.intakePending.set(signature, record);
+  const rawPlan = {
+    ...link,
+    execution: {
+      status: 'applied',
+      reconcile: {
+        status: 'applied',
+        link_effect: {
+          payload_sha256: SHA_B,
+          package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+        },
+      },
+    },
+  };
+  const gets = [];
+  plugin.intakeGetJson = async (path) => {
+    gets.push(path);
+    if (path === `/v1/intake/intake-1/requests/${key}`) {
+      return {
+        workspace_id: 'workspace-1',
+        intake_id: 'intake-1',
+        request_status: 'recorded',
+        operation: 'apply',
+        plan_id: link.plan_id,
+        result: {
+          workspace_id: 'workspace-1',
+          intake_id: 'intake-1',
+          plan_id: link.plan_id,
+          plan_sha256: SHA_A,
+          status: 'applied',
+          execution: {
+            status: 'applied',
+            reconcile: {
+              status: 'applied',
+              link_effect: {
+                payload_sha256: SHA_B,
+                package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+              },
+            },
+          },
+        },
+      };
+    }
+    if (path === `/v1/intake/intake-1/plans/${link.plan_id}`) return rawPlan;
+    throw new Error(`Unexpected recovery GET ${path}`);
+  };
+  plugin.postIntakeJson = async () => assert.fail('a recorded apply receipt must never be recovered by POST');
+
+  const receipt = await plugin.queryIntakeReceiptInternal(record);
+  assert.equal(receipt.requestStatus, 'recorded');
+  assert.deepEqual(gets, [
+    `/v1/intake/intake-1/requests/${key}`,
+    `/v1/intake/intake-1/plans/${link.plan_id}`,
+  ]);
+  assert.equal(plugin.intakePending.has(signature), false);
+  const recovered = plugin.intake.planDetails.get(link.plan_id);
+  assert.equal(recovered.displayComplete, true);
+  assert.deepEqual(recovered.execution.reconcile.link_effect, {
+    payload_sha256: SHA_B,
+    package_path: 'Library/Packages/record/r3/attachment/supplement.xlsx',
+  });
 });
 
 test('P2 redraw preserves draft values, expanded plans, and keyboard focus in the same library', () => {
@@ -7607,6 +8357,8 @@ test('narrow-leaf styles query the outer view and keep dashboard text wrap-ready
   assert.ok(contentQuery);
   assert.doesNotMatch(contentQuery[1], /\.rla-wb-main\s*\{/);
   assert.match(css, /@container rla-view \(max-width: 480px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@container rla-view \(max-width: 480px\)[\s\S]*?\.rla-wb-intake-plan-actions,[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.rla-wb-intake-plan-actions\s*>\s*\.rla-wb-button,[\s\S]*?width:\s*100%;[\s\S]*?white-space:\s*normal;/);
   assert.match(css, /@container rla-view \(max-width: 340px\)[\s\S]*?\.rla-wb-summary-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(css, /@container rla-view \(max-width: 480px\)[\s\S]*?\.rla-wb-table-wrap\s*\{\s*overflow: visible;/);
   assert.match(css, /\.rla-wb-table tbody td:first-child\s*\{[^}]*grid-column: 1 \/ -1;/s);

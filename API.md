@@ -125,16 +125,26 @@ worker 请求上限 64 KiB、stdout/stderr 各 4 KiB、HTTP 响应 4 MiB、HTTP 
 
 | 方法和路径 | 请求与结果 |
 | --- | --- |
-| `GET /v1/intake` | 查询双库身份、分类、暂停和恢复状态。 |
-| `GET /inputs` | 列出 Inbox 直属普通 PDF 和 CSL JSON 的 `pdf_names`、`csl_names`，超出显示上限时返回 `truncated`。 |
-| `POST /scan` | `pdf_name` 与 `doi` 二选一。`csl_name` 与从 0 开始的 `index` 成对出现。可提供 `version`、`edition`、`category_hints`。结果含候选 ID、字段、出处、差异、重复与分类线索、阻断原因和 `can_freeze`。 |
-| `POST /plans` | `operation` 为 `create`，提供 `candidate_id` 和 `category`。返回冻结计划、计划摘要、目标记录、修订和变更字段。`target` 和 `backup` 给出相对于绑定 P2 库的目标文件与备份目录。 |
+| `GET /v1/intake` | 查询双库身份、分类、暂停和恢复状态。`plan_operations` 列出可用计划类型。缺少此字段的旧服务支持新建。 |
+| `GET /inputs` | 列出 Inbox 直属普通文件的 `pdf_names`、`csl_names` 与 `attachment_names`，超出显示上限时返回 `truncated`。 |
+| `GET /records`、`GET /records/after/{record_id}` | 按记录 ID 升序读取活动书目，每页至多 100 条。`records` 每行含 `record_id`、`revision`、`record_sha256`、`title`、`doi`、`version`、`category` 与 `attachment_count`。`next_after` 为本页最后一条记录的 ID，下一页从该 ID 之后开始，末页为 `null`。 |
+| `GET /records/{record_id}` | 核对一条记录的当前修订，附完整书目字段及附件关系。 |
+| `POST /scan` | `pdf_name` 与 `doi` 二选一。`csl_name` 与从 0 开始的 `index` 成对出现。可提供 `version`、`edition`、`category_hints`。结果含字段、出处、差异、重复与分类线索、`can_freeze` 与 `blocking_reasons`。`can_update` 和 `update_blocking_reasons` 说明候选是否可用于更新。已准入且可更新的候选含 `candidate_evidence_sha256`。 |
+| `POST /plans`，`operation: "create"` | 提供 `candidate_id` 和 `category`，冻结新建书目计划。 |
+| `POST /plans`，`operation: "update"` | 提供 `record_id`、`expected_revision`、`expected_record_sha256`、`candidate_id`、`candidate_evidence_sha256` 和 `category`。`category: null` 保留当前分类。 |
+| `POST /plans`，`operation: "link-attachment"` | 提供 `record_id`、`expected_revision`、`expected_record_sha256`、`file_name` 和 `role`。角色为 `pdf` 或 `si`，原文角色使用 `.pdf` 文件名。 |
 | `GET /plans`、`GET /plans/{plan_id}` | 读取绑定库的计划列表或详情，分别提供冻结、批准及执行状态。 |
 | `POST /plans/{plan_id}/approve`、`POST /plans/{plan_id}/apply` | 各自提交 `plan_sha256`，分别记录批准和执行。执行使用该请求的原键，回执记录结果与目标修订。 |
 | `GET /requests/{key}` | 按原键查看 `request_status` 与已记录的操作和结果。仍在处理时可返回 `recovery_action` 与 `plan_status`。 |
 | `POST /plans/{plan_id}/reconcile` | 提交 `plan_sha256`，调用 P2 对账。恢复时可能补写修订。 |
 
-GET 查询只读。执行结果不确定时先查询原键。成功回执须由绑定的执行意图、冻结计划、目标修订和实际文件摘要共同证明。`verify_effect` 表示提交后的效果还待核验，继续查询原键可复查。收到 `unknown` 或 `retry_same_request` 后，可另行确认以原键、原路径及原请求体重试。`reconcile_plan` 指向可单独确认的对账操作。`inspect_plan` 表示可读取计划证据，确切回执仍以原键查询为准。`409 intent_key_mismatch` 表示该计划的执行意图已绑定另一请求键，其结果可经原键查询。新建计划接受由工作台导入接口准入的候选。后续附件关联或书目修订有各自的计划。 [工作台操作](docs/WORKBENCH.md#导入合成书目) · [P2 网关决定](docs/adr/0011-recoverable-intake.md)
+三个冻结入口返回完整计划摘要、目标记录、修订和字段变更。`target` 与 `backup` 是绑定库内的相对路径。已有记录计划附 `fields_before`、`category_before`、`record_sha256_before`。更新附候选证据摘要及来源。附件计划附 `attachment`，含角色、文件名、字节数、源 SHA-256、`package_path` 和子计划 `plan_sha256`。冻结回执的 `operation` 分别为 `plan.create`、`plan.update` 和 `plan.link-attachment`，计划自身的 `operation` 省略 `plan.` 前缀。
+
+已有记录的 `expected_revision` 为正整数，`expected_record_sha256` 为 64 位小写十六进制。计划冻结时核对所选活动记录和实际文件，目标已推进或变更返回 `409 target_changed`。新建与更新使用导入接口准入的持久候选。复扫时准入摘要仍绑定已保存的候选证据，`review_projection` 提供本次的状态、重复与分类线索、复核理由和阻断原因。更新允许选中相同身份的记录，仍检查与其他记录的冲突。重复关联相同角色和内容，或更新没有字段变更，返回 `changed: false` 和 `no_op`。无变更计划可读取完整详情，批准、执行和对账均禁用。
+
+命令行已保存的候选可通过显式 `POST /scan` 取得工作台准入。该次扫描需按绑定库的 Inbox 文件或离线 DOI 重新生成一致的候选和完整证据。准入与原键回执在同一事务提交，后续计划按当前记录版本另行冻结。旧命令行计划仍由命令行处理。
+
+GET 查询只读。执行结果不确定时先查询原键。成功回执须由绑定的执行意图、冻结计划、目标修订和实际文件摘要共同证明。附件关联经实读核验后，回执及计划详情的 `execution` 提供 `link_effect.payload_sha256` 与 `link_effect.package_path`。原键回执可在后续修订后复查，前提是修订链和对应附件包仍可核验。`verify_effect` 表示提交后的效果还待核验，继续查询原键可复查。收到 `unknown` 或 `retry_same_request` 后，可另行确认以原键、原路径及原请求体重试。`reconcile_plan` 指向可单独确认的对账操作。`inspect_plan` 表示可读取计划证据，确切回执仍以原键查询为准。`409 intent_key_mismatch` 表示该计划的执行意图已绑定另一请求键，其结果可经原键查询。 [工作台操作](docs/WORKBENCH.md#导入合成书目) · [P2 网关决定](docs/adr/0011-recoverable-intake.md)
 
 ## P2 可恢复导入
 

@@ -150,12 +150,26 @@ class WorkbenchIntake:
             return {
                 **self._identity(),
                 "categories": state["categories"],
+                "plan_operations": state["plan_operations"],
                 "paused": state["paused"],
                 "restore_state": state["restore_state"],
             }
         self._route_intake(route[1])
         if kind == "intake_inputs":
             return {**self._identity(), **self._list_inputs()}
+        if kind == "intake_records":
+            return {**self._identity(), **self._list_records()}
+        if kind == "intake_records_after":
+            return {
+                **self._identity(),
+                **self._list_records(after=route[2]),
+            }
+        if kind == "intake_record":
+            try:
+                record = self.gateway.workbench_http_record(route[2])
+            except _intake_gateway.GatewayError as exc:
+                raise _request_code(exc) from None
+            return {**self._identity(), **record}
         if kind == "intake_plans":
             return {**self._identity(), **self._list_plans()}
         if kind == "intake_plan":
@@ -190,9 +204,13 @@ class WorkbenchIntake:
                 request, lambda commit: self._scan(body, commit)
             )
         if operation == "intake_plans_create":
-            self._create_plan_arguments(body)
+            arguments = self._plan_arguments(body)
             request = self._request_record(
-                key, path, raw_body, "plan.create", None
+                key,
+                path,
+                raw_body,
+                "plan." + arguments["operation"],
+                None,
             )
             return self._execute_claimed(
                 request, lambda commit: self._create_plan(body, commit)
@@ -304,7 +322,13 @@ class WorkbenchIntake:
             result = self._verified_request_result(request["key"], saved)
             if result is not None:
                 return result
-            if request["operation"] in {"scan", "plan.create", "approve"}:
+            if request["operation"] in {
+                "scan",
+                "plan.create",
+                "plan.update",
+                "plan.link-attachment",
+                "approve",
+            }:
                 try:
                     self.gateway.abort_workbench_http_request(request)
                 except _intake_gateway.GatewayError:
@@ -336,7 +360,13 @@ class WorkbenchIntake:
             result = self._verified_request_result(request["key"], saved)
             if result is not None:
                 return result
-            if request["operation"] in {"scan", "plan.create", "approve"}:
+            if request["operation"] in {
+                "scan",
+                "plan.create",
+                "plan.update",
+                "plan.link-attachment",
+                "approve",
+            }:
                 try:
                     self.gateway.abort_workbench_http_request(request)
                 except _intake_gateway.GatewayError:
@@ -519,51 +549,87 @@ class WorkbenchIntake:
                 categories=context["categories"],
                 records=context["records"],
             )
+            committed_response: dict[str, Any] = {}
             stored = self.gateway.store_candidate(
                 candidate,
-                _http_commit=lambda conn, value, meta: self._commit_candidate(
-                    conn, value, meta, commit
+                _http_commit=lambda conn, value, meta: committed_response.update(
+                    self._commit_candidate(conn, value, meta, commit)
                 ),
             )
         except _intake_gateway.GatewayError as exc:
             raise _request_code(exc) from None
         except (OSError, ValueError):
             _fail(400, "invalid_input")
+        if committed_response:
+            return committed_response
         return self._candidate_response(stored)
 
-    def _commit_candidate(self, conn, candidate, meta, commit) -> None:
+    def _commit_candidate(self, conn, candidate, meta, commit) -> dict[str, Any]:
         review_projection = candidate.get("http_review_projection") is True
-        if not review_projection:
+        admitted = self.gateway.workbench_http_candidate_admitted(
+            conn, candidate["candidate_id"], meta
+        )
+        if not review_projection and not admitted:
+            # store_candidate marks this result as a review projection when
+            # its fresh scan differs from the immutable row. A non-projection
+            # therefore proves that this authenticated Inbox selection
+            # matches the persisted CLI candidate, including its evidence.
             self.gateway.mark_workbench_http_admission(
                 conn,
                 "candidate",
                 candidate["candidate_id"],
                 meta,
             )
+            admitted = True
+        persistent_candidate = self.gateway._fetch_candidate(
+            conn, candidate["candidate_id"]
+        )
         gate = self.gateway._workbench_http_candidate_gate(
             conn,
             meta,
-            candidate,
-            require_admitted=not review_projection,
+            persistent_candidate,
+            require_admitted=admitted,
         )
         reasons = gate["blocking_reasons"]
-        response_candidate = gate["candidate"]
+        response_candidate = copy.deepcopy(persistent_candidate)
+        current_review = None
         if review_projection:
-            response_candidate = copy.deepcopy(gate["candidate"])
-            review_reasons = list(response_candidate["review_reasons"])
-            reason = (
-                "候选标识已存在；本次只返回更新的复核证据，保留原候选"
-            )
-            if reason not in review_reasons:
-                review_reasons.append(reason)
-            response_candidate["review_reasons"] = review_reasons
+            current_review = {
+                "status": candidate["status"],
+                "duplicate_candidates": copy.deepcopy(
+                    candidate["duplicate_candidates"]
+                ),
+                "category_candidates": copy.deepcopy(
+                    candidate["category_candidates"]
+                ),
+                "review_reasons": copy.deepcopy(
+                    candidate["review_reasons"]
+                ),
+                "blocking_reasons": copy.deepcopy(
+                    candidate.get("blocking_reasons", [])
+                ),
+            }
+        if not admitted:
+            reasons = list(reasons)
+            if (
+                review_projection
+                and "candidate_review_evidence_changed" not in reasons
+            ):
+                reasons.append("candidate_review_evidence_changed")
+            if "candidate_not_http_admitted" not in reasons:
+                reasons.append("candidate_not_http_admitted")
         response = self._candidate_response(
             response_candidate,
-            can_freeze=(False if review_projection else gate["can_freeze"]),
+            can_freeze=(False if not admitted else gate["can_freeze"]),
             blocking_reasons=reasons,
+            can_update=gate["can_update"],
+            update_blocking_reasons=gate["update_blocking_reasons"],
+            candidate_evidence_sha256=gate["candidate_evidence_sha256"],
+            review_projection=current_review,
         )
         response.update(self._identity())
         commit(conn, response, meta)
+        return response
 
     def _candidate_response(
         self,
@@ -571,8 +637,17 @@ class WorkbenchIntake:
         *,
         can_freeze: bool | None = None,
         blocking_reasons: list[str] | None = None,
+        can_update: bool | None = None,
+        update_blocking_reasons: list[str] | None = None,
+        candidate_evidence_sha256: str | None = None,
+        review_projection: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if can_freeze is None or blocking_reasons is None:
+        if (
+            can_freeze is None
+            or blocking_reasons is None
+            or can_update is None
+            or update_blocking_reasons is None
+        ):
             try:
                 gate = self.gateway.workbench_http_candidate(
                     candidate["candidate_id"]
@@ -582,7 +657,12 @@ class WorkbenchIntake:
             candidate = gate["candidate"]
             can_freeze = gate["can_freeze"]
             blocking_reasons = gate["blocking_reasons"]
-        return {
+            can_update = gate["can_update"]
+            update_blocking_reasons = gate["update_blocking_reasons"]
+            candidate_evidence_sha256 = gate[
+                "candidate_evidence_sha256"
+            ]
+        response = {
             "candidate_id": candidate["candidate_id"],
             "status": candidate["status"],
             "fields": candidate["fields"],
@@ -602,7 +682,13 @@ class WorkbenchIntake:
                 for source in candidate["sources"]
             ],
             "can_freeze": bool(can_freeze),
+            "can_update": bool(can_update),
+            "update_blocking_reasons": list(update_blocking_reasons),
+            "candidate_evidence_sha256": candidate_evidence_sha256,
         }
+        if review_projection is not None:
+            response["review_projection"] = copy.deepcopy(review_projection)
+        return response
 
     def _create_plan_arguments(
         self, body: dict[str, Any]
@@ -635,8 +721,114 @@ class WorkbenchIntake:
                 _fail(400, "invalid_request")
         return candidate_id, category
 
+    def _plan_arguments(self, body: dict[str, Any]) -> dict[str, Any]:
+        operation = body.get("operation")
+        if operation == "create":
+            candidate_id, category = self._create_plan_arguments(body)
+            return {
+                "operation": "create",
+                "candidate_id": candidate_id,
+                "category": category,
+            }
+        if operation == "update":
+            required = {
+                "workspace_id",
+                "operation",
+                "candidate_id",
+                "category",
+                "record_id",
+                "expected_revision",
+                "expected_record_sha256",
+                "candidate_evidence_sha256",
+            }
+            if set(body) != required:
+                _fail(400, "invalid_request")
+            candidate_id = body["candidate_id"]
+            record_id = body["record_id"]
+            try:
+                _intake_gateway._hex64(candidate_id, "usage_error")
+                _intake_gateway._hex32(record_id, "usage_error")
+                revision = _intake_gateway._uint(
+                    body["expected_revision"], "usage_error"
+                )
+                evidence_sha = _intake_gateway._hex64(
+                    body["candidate_evidence_sha256"], "usage_error"
+                )
+                record_sha = _intake_gateway._hex64(
+                    body["expected_record_sha256"], "usage_error"
+                )
+            except _intake_gateway.GatewayError:
+                _fail(400, "invalid_request")
+            if revision < 1:
+                _fail(400, "invalid_request")
+            category = body["category"]
+            if category is not None:
+                if not isinstance(category, str):
+                    _fail(400, "invalid_request")
+                try:
+                    _intake_gateway._text(
+                        category,
+                        "usage_error",
+                        limit=_intake_gateway.MAX_NAME_CHARS,
+                    )
+                except _intake_gateway.GatewayError:
+                    _fail(400, "invalid_request")
+            return {
+                "operation": "update",
+                "candidate_id": candidate_id,
+                "category": category,
+                "record_id": record_id,
+                "expected_revision": revision,
+                "expected_record_sha256": record_sha,
+                "candidate_evidence_sha256": evidence_sha,
+            }
+        if operation == "link-attachment":
+            required = {
+                "workspace_id",
+                "operation",
+                "record_id",
+                "expected_revision",
+                "expected_record_sha256",
+                "file_name",
+                "role",
+            }
+            if set(body) != required:
+                _fail(400, "invalid_request")
+            try:
+                record_id = _intake_gateway._hex32(
+                    body["record_id"], "usage_error"
+                )
+                revision = _intake_gateway._uint(
+                    body["expected_revision"], "usage_error"
+                )
+                record_sha = _intake_gateway._hex64(
+                    body["expected_record_sha256"], "usage_error"
+                )
+            except _intake_gateway.GatewayError:
+                _fail(400, "invalid_request")
+            role = body["role"]
+            if (
+                revision < 1
+                or not isinstance(role, str)
+                or role not in _intake_gateway._attachment_import.ROLES
+            ):
+                _fail(400, "invalid_request")
+            name = self._input_name(
+                body["file_name"], ".pdf" if role == "pdf" else None
+            )
+            return {
+                "operation": "link-attachment",
+                "record_id": record_id,
+                "expected_revision": revision,
+                "expected_record_sha256": record_sha,
+                "file_name": name,
+                "role": role,
+            }
+        _fail(400, "invalid_request")
+
     def _create_plan(self, body: dict[str, Any], commit) -> dict[str, Any]:
-        candidate_id, category = self._create_plan_arguments(body)
+        arguments = self._plan_arguments(body)
+        operation = arguments["operation"]
 
         def finish(conn, result, meta):
             self.gateway.mark_workbench_http_admission(
@@ -644,7 +836,7 @@ class WorkbenchIntake:
                 "plan",
                 result["plan_id"],
                 meta,
-                candidate_id=candidate_id,
+                plan_result=result,
             )
             view = self.gateway._workbench_http_plan_view(
                 conn, meta, result["plan_id"]
@@ -654,12 +846,44 @@ class WorkbenchIntake:
             commit(conn, response, meta, plan_id=result["plan_id"])
 
         try:
-            result = self.gateway.plan(
-                "create",
-                candidate_id=candidate_id,
-                category=category,
-                _http_commit=finish,
-            )
+            if operation == "create":
+                result = self.gateway.plan(
+                    "create",
+                    candidate_id=arguments["candidate_id"],
+                    category=arguments["category"],
+                    _http_commit=finish,
+                )
+            elif operation == "update":
+                result = self.gateway.plan(
+                    "update",
+                    candidate_id=arguments["candidate_id"],
+                    target=arguments["record_id"],
+                    category=arguments["category"],
+                    expected_revision=arguments["expected_revision"],
+                    expected_record_sha256=arguments[
+                        "expected_record_sha256"
+                    ],
+                    expected_candidate_evidence_sha256=arguments[
+                        "candidate_evidence_sha256"
+                    ],
+                    _http_commit=finish,
+                )
+            else:
+                result = self.gateway.plan(
+                    "link-attachment",
+                    target=arguments["record_id"],
+                    file=(
+                        self.intake_root
+                        / _intake_gateway.INBOX_DIR
+                        / arguments["file_name"]
+                    ),
+                    role=arguments["role"],
+                    expected_revision=arguments["expected_revision"],
+                    expected_record_sha256=arguments[
+                        "expected_record_sha256"
+                    ],
+                    _http_commit=finish,
+                )
         except _intake_gateway.GatewayError as exc:
             raise _request_code(exc) from None
         return result
@@ -681,21 +905,45 @@ class WorkbenchIntake:
         plan_sha = self._plan_action_arguments(body)
 
         def finish_approval(conn, result, meta):
-            response = {
-                **self._identity(),
-                "plan_id": plan_id,
-                "plan_sha256": result["plan_sha256"],
-                "status": result["status"],
-                "approval": {
+            _row, frozen_plan, _sha = self.gateway._fetch_plan(conn, plan_id)
+            if frozen_plan["operation"] == "create":
+                response = {
+                    **self._identity(),
+                    "plan_id": plan_id,
                     "plan_sha256": result["plan_sha256"],
-                    "approved_at": result["approved_at"],
-                },
-            }
+                    "status": result["status"],
+                    "approval": {
+                        "plan_sha256": result["plan_sha256"],
+                        "approved_at": result["approved_at"],
+                    },
+                }
+            else:
+                view = self.gateway._workbench_http_plan_view(
+                    conn, meta, plan_id
+                )
+                response = self._project_plan(view)
+                response.update(
+                    {
+                        **self._identity(),
+                        "status": result["status"],
+                        "approval": {
+                            "plan_sha256": result["plan_sha256"],
+                            "approved_at": result["approved_at"],
+                        },
+                    }
+                )
             commit(conn, response, meta)
 
         def finish_execution(conn, result, meta):
             response = self._project_execution(result)
             response.update(self._identity())
+            _row, frozen_plan, _sha = self.gateway._fetch_plan(conn, plan_id)
+            frozen_view = None
+            if frozen_plan["operation"] != "create":
+                frozen_view = self.gateway._workbench_http_plan_view(
+                    conn, meta, plan_id
+                )
+                self._decorate_execution(response, frozen_view)
             if (
                 operation == "intake_reconcile"
                 and result.get("status") == "complete"
@@ -709,6 +957,8 @@ class WorkbenchIntake:
                     apply_response = self._project_execution(original_result)
                     apply_response["request_key"] = original_request["key"]
                     apply_response.update(self._identity())
+                    if frozen_view is not None:
+                        self._decorate_execution(apply_response, frozen_view)
                     self.gateway.finish_workbench_http_request(
                         conn,
                         original_request,
@@ -732,16 +982,33 @@ class WorkbenchIntake:
                 result = self.gateway.approve(
                     plan_id, plan_sha, _http_commit=finish_approval
                 )
-                return {
-                    **self._identity(),
-                    "plan_id": result["plan_id"],
-                    "plan_sha256": result["plan_sha256"],
-                    "status": result["status"],
-                    "approval": {
+                try:
+                    current = self.gateway.workbench_http_plan(plan_id)
+                except _intake_gateway.GatewayError as exc:
+                    raise _request_code(exc) from None
+                if current["operation"] == "create":
+                    return {
+                        **self._identity(),
+                        "plan_id": result["plan_id"],
                         "plan_sha256": result["plan_sha256"],
-                        "approved_at": result["approved_at"],
-                    },
-                }
+                        "status": result["status"],
+                        "approval": {
+                            "plan_sha256": result["plan_sha256"],
+                            "approved_at": result["approved_at"],
+                        },
+                    }
+                response = self._project_plan(current)
+                response.update(
+                    {
+                        **self._identity(),
+                        "status": result["status"],
+                        "approval": {
+                            "plan_sha256": result["plan_sha256"],
+                            "approved_at": result["approved_at"],
+                        },
+                    }
+                )
+                return response
             if operation == "intake_apply":
                 result = self.gateway.apply(
                     plan_id,
@@ -761,6 +1028,40 @@ class WorkbenchIntake:
         response.update(self._identity())
         return response
 
+    @staticmethod
+    def _frozen_projection(plan: dict[str, Any]) -> dict[str, Any]:
+        return {
+            name: copy.deepcopy(plan[name])
+            for name in (
+                "changed",
+                "no_op",
+                "fields_before",
+                "fields_after",
+                "category_before",
+                "record_sha256_before",
+                "record_sha256_after",
+                "candidate_evidence_sha256",
+                "sources",
+                "attachment",
+            )
+        }
+
+    def _decorate_execution(
+        self, result: dict[str, Any], plan: dict[str, Any]
+    ) -> None:
+        result.update(self._frozen_projection(plan))
+        if (
+            plan["operation"] == "link-attachment"
+            and result.get("status") in {"applied", "complete"}
+        ):
+            result["link_effect"] = {
+                "payload_sha256": plan["attachment"]["sha256"],
+                "package_path": plan["attachment"]["package_path"],
+            }
+        nested = result.get("result")
+        if isinstance(nested, dict):
+            self._decorate_execution(nested, plan)
+
     def _get_intake_state(self) -> dict[str, Any]:
         return self._snapshot()
 
@@ -775,10 +1076,11 @@ class WorkbenchIntake:
             _fail(409, "inputs_unavailable")
         if first != second:
             _fail(409, "inputs_changed")
-        pdf_entries, csl_entries = second
+        pdf_entries, csl_entries, attachment_entries = second
         truncated = (
             len(pdf_entries) > MAX_INPUT_NAMES
             or len(csl_entries) > MAX_INPUT_NAMES
+            or len(attachment_entries) > MAX_INPUT_NAMES
         )
         return {
             "pdf_names": [
@@ -787,13 +1089,19 @@ class WorkbenchIntake:
             "csl_names": [
                 entry[0] for entry in csl_entries[:MAX_INPUT_NAMES]
             ],
+            "attachment_names": [
+                entry[0] for entry in attachment_entries[:MAX_INPUT_NAMES]
+            ],
             "truncated": truncated,
         }
 
     @staticmethod
-    def _input_snapshot(inbox: Path) -> tuple[list[tuple], list[tuple]]:
+    def _input_snapshot(
+        inbox: Path,
+    ) -> tuple[list[tuple], list[tuple], list[tuple]]:
         found_pdf: list[tuple] = []
         found_csl: list[tuple] = []
+        found_attachment: list[tuple] = []
         count = 0
         with os.scandir(inbox) as entries:
             for entry in entries:
@@ -802,12 +1110,14 @@ class WorkbenchIntake:
                     raise ValueError("too many Inbox entries")
                 name = entry.name
                 folded = name.casefold()
-                if not (folded.endswith(".pdf") or folded.endswith(".json")):
-                    continue
                 try:
                     info = os.lstat(entry.path)
                     _workbench_catalog._plain_file_stat(info)
                 except (OSError, ValueError):
+                    continue
+                try:
+                    WorkbenchIntake._input_name(name, None)
+                except WorkbenchIntakeError:
                     continue
                 signature = (
                     name,
@@ -816,22 +1126,25 @@ class WorkbenchIntake:
                     int(info.st_size),
                     int(info.st_mtime_ns),
                 )
-                (found_pdf if folded.endswith(".pdf") else found_csl).append(
-                    signature
-                )
+                found_attachment.append(signature)
+                if folded.endswith(".pdf"):
+                    found_pdf.append(signature)
+                if folded.endswith(".json"):
+                    found_csl.append(signature)
         found_pdf.sort(key=lambda item: (item[0].casefold(), item[0]))
         found_csl.sort(key=lambda item: (item[0].casefold(), item[0]))
-        return found_pdf, found_csl
+        found_attachment.sort(key=lambda item: (item[0].casefold(), item[0]))
+        return found_pdf, found_csl, found_attachment
 
     @staticmethod
-    def _input_name(value: Any, suffix: str) -> str:
+    def _input_name(value: Any, suffix: str | None) -> str:
         if (
             not isinstance(value, str)
             or not 1 <= len(value) <= _intake_gateway.MAX_NAME_CHARS
             or value in {".", ".."}
             or any(character in value for character in "/\\:")
             or any(ord(character) < 32 or ord(character) == 127 for character in value)
-            or not value.casefold().endswith(suffix)
+            or (suffix is not None and not value.casefold().endswith(suffix))
         ):
             _fail(400, "invalid_request")
         try:
@@ -839,6 +1152,12 @@ class WorkbenchIntake:
         except _intake_gateway.GatewayError:
             _fail(400, "invalid_request")
         return value
+
+    def _list_records(self, *, after: str | None = None) -> dict[str, Any]:
+        try:
+            return self.gateway.workbench_http_records(after=after, limit=100)
+        except _intake_gateway.GatewayError as exc:
+            raise _request_code(exc) from None
 
     def _list_plans(self) -> dict[str, Any]:
         try:
@@ -886,7 +1205,18 @@ class WorkbenchIntake:
             "revision_before": plan["revision_before"],
             "revision_after": plan["revision_after"],
             "category": plan["category"],
+            "category_before": plan["category_before"],
+            "fields_before": plan["fields_before"],
             "fields_after": plan["fields_after"],
+            "record_sha256_before": plan["record_sha256_before"],
+            "record_sha256_after": plan["record_sha256_after"],
+            "candidate_evidence_sha256": plan[
+                "candidate_evidence_sha256"
+            ],
+            "sources": plan["sources"],
+            "attachment": plan["attachment"],
+            "changed": plan["changed"],
+            "no_op": plan["no_op"],
             "changes": plan["changes"],
             "target": self._relative_path(plan["target_path"]),
             "backup": self._relative_path(plan["backup_path"]),
