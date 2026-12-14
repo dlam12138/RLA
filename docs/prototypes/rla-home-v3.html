@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light" data-font-latin="Source Serif 4" data-font-cjk="Noto Serif SC">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,59 +15,66 @@
     :root {
       --bg-canvas: #f7f5f0;
       --bg-paper: #fcfbf8;
+      --bg-pdf-desk: #ebe6dc;
+      --bg-sheet: #ffffff;
       --bg-subtle: #efebe2;
-      --bg-hover: #e8e3d8;
+      --bg-hover: #e6e0d4;
       --ink: #1d1a16;
-      --ink-muted: #6f675e;
-      --ink-faint: #9e958a;
-      --border: #e2dcd0;
-      --border-strong: #cfc6b6;
+      --ink-muted: #6c645b;
+      --ink-faint: #9b9287;
+      --border: #e1dbd0;
+      --border-strong: #ccc3b2;
       --accent: #b55d35;
-      --accent-soft: rgba(181, 93, 53, 0.11);
+      --accent-soft: rgba(181, 93, 53, 0.12);
       --sage: #3f7659;
-      --sage-soft: rgba(63, 118, 89, 0.12);
-      --hl-amber: rgba(235, 179, 45, 0.28);
-      --shadow-float: 0 20px 50px -16px rgba(32, 26, 18, 0.14), 0 4px 16px -4px rgba(32, 26, 18, 0.06);
-      --shadow-dock: 0 18px 42px -12px rgba(29, 26, 22, 0.16), 0 2px 10px rgba(29, 26, 22, 0.05);
+      --sage-soft: rgba(63, 118, 89, 0.13);
 
-      --font-display: "Source Serif 4", "Noto Serif SC", serif;
-      --font-ui: "Source Serif 4", "Noto Serif SC", serif;
+      --hl-amber: rgba(240, 186, 48, 0.32);
+      --hl-amber-bd: rgba(201, 143, 12, 0.72);
+      --hl-sage: rgba(74, 160, 114, 0.28);
+      --hl-sage-bd: rgba(54, 130, 88, 0.68);
+      --hl-sky: rgba(72, 152, 232, 0.27);
+      --hl-sky-bd: rgba(45, 118, 198, 0.68);
+      --hl-rose: rgba(226, 98, 126, 0.27);
+      --hl-rose-bd: rgba(190, 66, 95, 0.68);
+
+      --shadow-float: 0 22px 54px -16px rgba(32, 26, 18, 0.15), 0 4px 16px -4px rgba(32, 26, 18, 0.06);
+      --shadow-dock: 0 18px 44px -12px rgba(29, 26, 22, 0.18), 0 2px 10px rgba(29, 26, 22, 0.05);
+      --shadow-sheet: 0 12px 32px -10px rgba(29, 26, 22, 0.12), 0 1px 4px rgba(29, 26, 22, 0.06);
+
+      --font-latin: "Source Serif 4";
+      --font-cjk: "Noto Serif SC";
+      --font-ui: var(--font-latin), var(--font-cjk), serif;
+      --font-display: var(--font-latin), var(--font-cjk), serif;
       --font-mono: "JetBrains Mono", monospace;
+      --ui-size: 14px;
+      --read-leading: 1.72;
       --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     html[data-theme="dark"] {
       --bg-canvas: #171512;
       --bg-paper: #1f1c18;
-      --bg-subtle: #28241e;
-      --bg-hover: #322d26;
+      --bg-pdf-desk: #141210;
+      --bg-sheet: #1d1a17;
+      --bg-subtle: #29241e;
+      --bg-hover: #332d25;
       --ink: #ede7dc;
       --ink-muted: #a69c8e;
       --ink-faint: #756c60;
-      --border: #332e27;
+      --border: #322d26;
       --border-strong: #474036;
       --accent: #d8835a;
       --accent-soft: rgba(216, 131, 90, 0.16);
       --sage: #69a986;
       --sage-soft: rgba(105, 169, 134, 0.16);
-      --hl-amber: rgba(235, 179, 45, 0.22);
-      --shadow-float: 0 24px 60px -14px rgba(0, 0, 0, 0.55), 0 4px 18px rgba(0, 0, 0, 0.35);
-      --shadow-dock: 0 20px 48px -12px rgba(0, 0, 0, 0.6), 0 2px 12px rgba(0, 0, 0, 0.35);
+      --shadow-float: 0 24px 60px -14px rgba(0, 0, 0, 0.56), 0 4px 18px rgba(0, 0, 0, 0.35);
+      --shadow-dock: 0 22px 50px -12px rgba(0, 0, 0, 0.62), 0 2px 12px rgba(0, 0, 0, 0.35);
+      --shadow-sheet: 0 14px 36px -10px rgba(0, 0, 0, 0.45);
     }
 
-    html[data-font="editorial"] {
-      --font-display: "Source Serif 4", "Noto Serif SC", serif;
-      --font-ui: "Source Serif 4", "Noto Serif SC", serif;
-    }
-
-    html[data-font="humanist"] {
-      --font-display: "Source Serif 4", "Noto Serif SC", serif;
-      --font-ui: "Geist", "Noto Sans SC", sans-serif;
-    }
-
-    html[data-font="sans"] {
-      --font-display: "Geist", "Noto Sans SC", sans-serif;
-      --font-ui: "Geist", "Noto Sans SC", sans-serif;
+    html[data-theme="dark"].pdf-warm-paper {
+      --bg-sheet: #f7f4ec;
     }
 
     * {
@@ -78,19 +85,21 @@
 
     html,
     body {
-      height: 100%;
       width: 100%;
+      height: 100%;
       overflow: hidden;
       background: var(--bg-canvas);
       color: var(--ink);
       font-family: var(--font-ui);
+      font-size: var(--ui-size);
       -webkit-font-smoothing: antialiased;
-      transition: background-color 280ms ease, color 280ms ease;
+      transition: background-color 260ms ease, color 260ms ease;
     }
 
     button,
     input,
-    textarea {
+    textarea,
+    select {
       font: inherit;
       color: inherit;
       border: none;
@@ -102,33 +111,55 @@
       cursor: pointer;
     }
 
-    /* Subtle warm studio atmosphere */
-    .studio-canvas {
+    /* Views stack */
+    .app-shell {
       position: relative;
       width: 100vw;
       height: 100vh;
       overflow: hidden;
+    }
+
+    .view {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: opacity 280ms ease, transform 360ms var(--ease-spring);
+    }
+
+    .view.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    /* ================= HOME VIEW ================= */
+    .home-stage {
       background:
         radial-gradient(circle at 50% 34%, var(--accent-soft) 0%, transparent 48%),
         var(--bg-canvas);
     }
 
-    /* Center serene hero matching user sketch */
-    .hero-stage {
+    .hero-wrap {
       position: absolute;
       inset: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding-bottom: 130px;
+      padding-bottom: 52px;
       pointer-events: none;
-      transition: transform 460ms var(--ease-spring), opacity 380ms ease;
+      transition: transform 460ms var(--ease-spring), opacity 340ms ease;
     }
 
-    body.agent-open .hero-stage {
-      transform: translateY(-122px) scale(0.92);
-      opacity: 0.72;
+    body.agent-dock-open .view-home.active .hero-wrap {
+      transform: translateY(-70px) scale(0.95);
+    }
+
+    body.agent-chat-open .view-home.active .hero-wrap {
+      transform: translateY(-145px) scale(0.9);
+      opacity: 0.65;
     }
 
     .hero-inner {
@@ -139,12 +170,11 @@
 
     .hero-wordmark {
       font-family: var(--font-display);
-      font-size: clamp(3.3rem, 5.6vw, 4.7rem);
+      font-size: clamp(3.4rem, 5.8vw, 4.8rem);
       font-weight: 500;
       letter-spacing: 0.22em;
       padding-left: 0.22em;
       line-height: 1.05;
-      color: var(--ink);
     }
 
     .hero-tagline {
@@ -160,13 +190,13 @@
       margin-top: 22px;
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       padding: 5px 14px;
       border-radius: 999px;
-      border: 1px solid transparent;
       font-size: 12.5px;
       color: var(--ink-faint);
-      transition: border-color 220ms ease, background-color 220ms ease, color 220ms ease;
+      border: 1px solid transparent;
+      transition: border-color 200ms ease, background-color 200ms ease, color 200ms ease;
     }
 
     .hero-whisper:hover {
@@ -176,18 +206,18 @@
     }
 
     .whisper-link {
+      padding: 1px 5px;
+      border-radius: 5px;
       color: inherit;
-      padding: 1px 4px;
-      border-radius: 4px;
-      transition: color 180ms ease, background-color 180ms ease;
+      transition: background-color 150ms ease, color 150ms ease;
     }
 
     .whisper-link:hover {
-      color: var(--ink);
       background: var(--bg-subtle);
+      color: var(--ink);
     }
 
-    /* Edge-docked tabs (2 on left, 2 on right — Incipit Desk & Tray rhythm) */
+    /* Edge rails on Home */
     .edge-rail {
       position: fixed;
       top: 50%;
@@ -195,18 +225,18 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
-      z-index: 24;
+      z-index: 25;
+      transition: opacity 220ms ease, transform 300ms var(--ease-spring);
     }
 
-    .edge-rail.left {
-      left: 0;
-      align-items: flex-start;
+    .view-home:not(.active) .edge-rail,
+    .view-home:not(.active) .drawer-window {
+      opacity: 0 !important;
+      pointer-events: none !important;
     }
 
-    .edge-rail.right {
-      right: 0;
-      align-items: flex-end;
-    }
+    .edge-rail.left { left: 0; align-items: flex-start; }
+    .edge-rail.right { right: 0; align-items: flex-end; }
 
     .edge-tab {
       display: flex;
@@ -220,7 +250,6 @@
       font-weight: 500;
       box-shadow: 0 6px 20px -8px rgba(29, 26, 22, 0.14);
       transition:
-        transform 280ms var(--ease-spring),
         padding 240ms var(--ease-spring),
         color 180ms ease,
         border-color 180ms ease,
@@ -230,7 +259,6 @@
     .edge-rail.left .edge-tab {
       border-left: none;
       border-radius: 0 12px 12px 0;
-      padding-left: 14px;
       padding-right: 16px;
     }
 
@@ -243,7 +271,6 @@
     .edge-rail.right .edge-tab {
       border-right: none;
       border-radius: 12px 0 0 12px;
-      padding-right: 14px;
       padding-left: 16px;
       flex-direction: row-reverse;
     }
@@ -260,15 +287,7 @@
       border-color: var(--ink);
     }
 
-    .edge-tab.active:hover {
-      color: var(--bg-paper);
-    }
-
-    .edge-tab svg {
-      width: 15px;
-      height: 15px;
-      flex-shrink: 0;
-    }
+    .edge-tab svg { width: 15px; height: 15px; flex-shrink: 0; }
 
     .tab-badge {
       font-family: var(--font-mono);
@@ -280,22 +299,21 @@
       color: var(--ink-muted);
     }
 
-    .edge-tab.active .tab-badge {
-      background: rgba(255, 255, 255, 0.18);
-      color: var(--bg-paper);
-    }
-
     .tab-badge.accent {
       background: var(--accent-soft);
       color: var(--accent);
     }
 
-    /* Animated expandable edge mini-windows */
+    .edge-tab.active .tab-badge {
+      background: rgba(255, 255, 255, 0.2);
+      color: var(--bg-paper);
+    }
+
     .drawer-window {
       position: fixed;
       top: 50%;
-      width: min(374px, calc(100vw - 110px));
-      height: min(560px, calc(100vh - 180px));
+      width: min(378px, calc(100vw - 110px));
+      height: min(560px, calc(100vh - 160px));
       background: var(--bg-paper);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -306,37 +324,17 @@
       z-index: 30;
       opacity: 0;
       pointer-events: none;
-      transition:
-        transform 420ms var(--ease-spring),
-        opacity 260ms ease;
+      transition: transform 420ms var(--ease-spring), opacity 240ms ease;
     }
 
-    .drawer-window.left {
-      left: 98px;
-      transform: translate(-28px, -50%) scale(0.96);
-    }
+    .drawer-window.left { left: 98px; transform: translate(-28px, -50%) scale(0.96); }
+    .drawer-window.left.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
+    .drawer-window.right { right: 98px; transform: translate(28px, -50%) scale(0.96); }
+    .drawer-window.right.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
 
-    .drawer-window.left.open {
-      left: 98px;
-      transform: translate(0, -50%) scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .drawer-window.right {
-      right: 98px;
-      transform: translate(28px, -50%) scale(0.96);
-    }
-
-    .drawer-window.right.open {
-      right: 98px;
-      transform: translate(0, -50%) scale(1);
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .drawer-head {
-      padding: 14px 16px 12px;
+    /* Shared UI primitives */
+    .panel-head {
+      padding: 13px 16px 11px;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
@@ -344,27 +342,13 @@
       gap: 10px;
     }
 
-    .drawer-title-group {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-    }
-
-    .drawer-title {
-      font-size: 14.5px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-
-    .drawer-sub {
-      font-size: 11.5px;
-      color: var(--ink-faint);
-    }
+    .panel-title { font-size: 14px; font-weight: 600; color: var(--ink); }
+    .panel-sub { font-size: 11.5px; color: var(--ink-faint); }
 
     .icon-btn {
-      width: 26px;
-      height: 26px;
-      border-radius: 7px;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -372,13 +356,72 @@
       transition: background-color 150ms ease, color 150ms ease;
     }
 
-    .icon-btn:hover {
+    .icon-btn:hover { background: var(--bg-subtle); color: var(--ink); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg-paper);
+      color: var(--ink-muted);
+      transition: all 150ms ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--bg-subtle); }
+    .btn.primary { background: var(--ink); color: var(--bg-paper); border-color: var(--ink); }
+    .btn.primary:hover { opacity: 0.9; }
+    .btn.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn.accent:hover { filter: brightness(1.06); }
+    .btn.danger { color: #c04a4a; border-color: rgba(192, 74, 74, 0.35); }
+    .btn.danger:hover { background: rgba(192, 74, 74, 0.12); }
+    .btn.toggled { background: var(--accent-soft); color: var(--accent); border-color: rgba(181, 93, 53, 0.35); }
+    .btn.sm { padding: 3px 8px; font-size: 11.5px; border-radius: 7px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
       background: var(--bg-subtle);
-      color: var(--ink);
+      color: var(--ink-muted);
+    }
+
+    .pill.sage { background: var(--sage-soft); color: var(--sage); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent); }
+
+    .scroll-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .scroll-area::-webkit-scrollbar,
+    .pdf-scroll::-webkit-scrollbar,
+    .agent-feed::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .scroll-area::-webkit-scrollbar-thumb,
+    .pdf-scroll::-webkit-scrollbar-thumb,
+    .agent-feed::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 999px;
     }
 
     .drawer-tools {
-      padding: 10px 14px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
@@ -396,19 +439,10 @@
       font-size: 12.5px;
     }
 
-    .search-box:focus-within {
-      border-color: var(--accent);
-    }
+    .search-box:focus-within { border-color: var(--accent); }
+    .search-box input { width: 100%; }
 
-    .search-box input {
-      width: 100%;
-    }
-
-    .chip-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-    }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
 
     .chip {
       font-size: 11px;
@@ -417,40 +451,11 @@
       background: var(--bg-subtle);
       color: var(--ink-muted);
       border: 1px solid transparent;
-      transition: all 160ms ease;
+      transition: all 150ms ease;
     }
 
-    .chip:hover {
-      color: var(--ink);
-      border-color: var(--border-strong);
-    }
-
-    .chip.active {
-      background: var(--ink);
-      color: var(--bg-paper);
-    }
-
-    .drawer-body {
-      flex: 1;
-      overflow-y: auto;
-      padding: 10px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .drawer-body::-webkit-scrollbar,
-    .agent-feed::-webkit-scrollbar,
-    .modal-body::-webkit-scrollbar {
-      width: 5px;
-    }
-
-    .drawer-body::-webkit-scrollbar-thumb,
-    .agent-feed::-webkit-scrollbar-thumb,
-    .modal-body::-webkit-scrollbar-thumb {
-      background: var(--border-strong);
-      border-radius: 999px;
-    }
+    .chip:hover { color: var(--ink); border-color: var(--border-strong); }
+    .chip.active { background: var(--ink); color: var(--bg-paper); }
 
     .drawer-foot {
       padding: 10px 14px;
@@ -470,130 +475,566 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
-      transition: border-color 180ms ease, transform 200ms var(--ease-spring), background-color 180ms ease;
+      transition: border-color 180ms ease, transform 200ms var(--ease-spring);
     }
 
-    .paper-item:hover {
-      border-color: var(--border-strong);
-      transform: translateY(-1px);
-    }
+    .paper-item:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .paper-item-title { font-size: 13px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+    .paper-item-title:hover { color: var(--accent); }
+    .paper-item-meta { font-size: 11.5px; color: var(--ink-muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .paper-item-quote { font-size: 11.5px; color: var(--ink-muted); padding-left: 8px; border-left: 2px solid var(--accent); line-height: 1.45; }
+    .paper-item-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
 
-    .paper-item-title {
-      font-size: 13px;
-      font-weight: 600;
-      line-height: 1.4;
-      color: var(--ink);
-      cursor: pointer;
-    }
-
-    .paper-item-title:hover {
-      color: var(--accent);
-    }
-
-    .paper-item-meta {
-      font-size: 11.5px;
-      color: var(--ink-muted);
+    /* Bottom-left discreet utility pills on Home */
+    .home-corner-nav {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      z-index: 32;
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
       align-items: center;
+      gap: 6px;
+      transition: opacity 200ms ease;
     }
 
-    .paper-item-quote {
-      font-size: 11.5px;
+    .view-home:not(.active) .home-corner-nav { opacity: 0; pointer-events: none; }
+
+    .corner-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
       color: var(--ink-muted);
-      padding-left: 8px;
-      border-left: 2px solid var(--accent);
-      line-height: 1.45;
+      font-size: 12px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+      transition: all 150ms ease;
     }
 
-    .paper-item-actions {
+    .corner-pill:hover { color: var(--ink); border-color: var(--border-strong); }
+
+    /* ================= FULL-SCREEN READING WORKBENCH ================= */
+    .reading-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-canvas);
+    }
+
+    .reading-topbar {
+      height: 52px;
+      padding: 0 16px;
+      background: var(--bg-paper);
+      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      margin-top: 2px;
+      gap: 12px;
+      flex-shrink: 0;
     }
 
-    .mini-btn-group {
-      display: inline-flex;
-      gap: 5px;
-      flex-wrap: wrap;
-    }
-
-    .btn {
-      display: inline-flex;
+    .reading-top-left {
+      display: flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      font-size: 11.5px;
-      font-weight: 500;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .reading-doc-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 420px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--bg-subtle);
       border: 1px solid var(--border);
-      background: var(--bg-paper);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      padding: 4px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
       color: var(--ink-muted);
       transition: all 160ms ease;
     }
 
-    .btn:hover {
+    .seg-btn.active {
+      background: var(--bg-paper);
       color: var(--ink);
-      border-color: var(--border-strong);
-      background: var(--bg-subtle);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
     }
 
-    .btn.primary {
-      background: var(--ink);
-      color: var(--bg-paper);
-      border-color: var(--ink);
-    }
-
-    .btn.primary:hover {
-      opacity: 0.9;
-    }
-
-    .btn.accent {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-    }
-
-    .btn.accent:hover {
-      filter: brightness(1.06);
-    }
-
-    .btn.toggled {
-      background: var(--accent-soft);
-      color: var(--accent);
-      border-color: rgba(181, 93, 53, 0.35);
-    }
-
-    .pill {
-      display: inline-flex;
+    .reading-top-right {
+      display: flex;
       align-items: center;
-      gap: 4px;
-      padding: 2px 7px;
-      border-radius: 6px;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .reading-workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 12px;
+      padding: 12px;
+    }
+
+    .pdf-stage {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--bg-paper);
+    }
+
+    .pdf-toolbar {
+      padding: 7px 12px;
+      background: var(--bg-paper);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .pdf-viewport-wrap {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      background: var(--bg-pdf-desk);
+    }
+
+    .pdf-scroll {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      padding: 20px 18px 68px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .pdf-page-sheet {
+      width: min(100%, 700px);
+      background: var(--bg-sheet);
+      color: #1c1917;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      box-shadow: var(--shadow-sheet);
+      padding: 40px 44px 36px;
+      position: relative;
+      transition: width 200ms ease;
+    }
+
+    html[data-theme="dark"]:not(.pdf-warm-paper) .pdf-page-sheet {
+      color: #e6dfd5;
+    }
+
+    .pdf-page-badge {
+      position: absolute;
+      right: 12px;
+      bottom: 10px;
+      font-family: var(--font-mono);
       font-size: 10.5px;
-      background: var(--bg-subtle);
-      color: var(--ink-muted);
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(29, 26, 22, 0.56);
+      color: #fff;
+      user-select: none;
     }
 
-    .pill.sage {
-      background: var(--sage-soft);
-      color: var(--sage);
+    .pdf-paper-header {
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(120, 110, 95, 0.22);
     }
 
-    /* Bottom-center Agent dock + upward conversation sheet */
-    .agent-dock-wrap {
-      position: fixed;
+    .pdf-journal-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: #7c6f62;
+      margin-bottom: 6px;
+    }
+
+    .pdf-paper-h1 {
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.38;
+      margin-bottom: 8px;
+    }
+
+    .pdf-paper-authors {
+      font-size: 12.5px;
+      color: #6b6156;
+    }
+
+    .pdf-sec-h2 {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 16px 0 6px;
+    }
+
+    .pdf-p {
+      font-size: 13.5px;
+      line-height: var(--read-leading);
+      margin-bottom: 10px;
+      text-align: justify;
+      user-select: text;
+      cursor: text;
+    }
+
+    .pdf-margin-gutter {
+      /* Shows blank margin explicitly stays non-selectable */
+      user-select: none;
+      cursor: default;
+    }
+
+    .hl-mark {
+      border-radius: 3px;
+      padding: 1px 2px;
+      cursor: pointer;
+      border-bottom: 1.5px solid transparent;
+      transition: filter 140ms ease, outline 140ms ease;
+    }
+
+    .hl-mark:hover { filter: brightness(0.95); }
+    .hl-mark.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .hl-mark[data-color="amber"] { background: var(--hl-amber); border-bottom-color: var(--hl-amber-bd); }
+    .hl-mark[data-color="sage"] { background: var(--hl-sage); border-bottom-color: var(--hl-sage-bd); }
+    .hl-mark[data-color="sky"] { background: var(--hl-sky); border-bottom-color: var(--hl-sky-bd); }
+    .hl-mark[data-color="rose"] { background: var(--hl-rose); border-bottom-color: var(--hl-rose-bd); }
+
+    .hl-note-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+      vertical-align: super;
+      margin-left: 2px;
+    }
+
+    /* Zero-jump floating overlays inside pdf-viewport-wrap */
+    .float-overlay {
+      position: absolute;
+      top: 12px;
       left: 50%;
-      bottom: 24px;
       transform: translateX(-50%);
-      width: min(680px, calc(100vw - 220px));
-      z-index: 35;
+      z-index: 20;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      box-shadow: var(--shadow-float);
+      animation: overlay-pop 200ms var(--ease-spring);
+    }
+
+    @keyframes overlay-pop {
+      from { opacity: 0; transform: translate(-50%, -6px) scale(0.97); }
+      to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    }
+
+    .sel-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 8px;
+      white-space: nowrap;
+    }
+
+    .hl-popover {
+      width: min(440px, calc(100% - 24px));
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Right Reading Sidebar */
+    .reading-sidebar {
+      width: 376px;
+      height: 100%;
+      overflow-y: auto;
       display: flex;
       flex-direction: column;
       gap: 10px;
+      padding-right: 2px;
+      flex-shrink: 0;
+    }
+
+    .card {
+      padding: 13px 14px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .note-area {
+      width: 100%;
+      min-height: 185px;
+      padding: 10px 11px;
+      border-radius: 9px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      line-height: 1.65;
+      resize: vertical;
+    }
+
+    .note-area:focus { border-color: var(--accent); }
+
+    /* ================= SETTINGS VIEW ================= */
+    .subpage-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-canvas);
+    }
+
+    .subpage-header {
+      height: 54px;
+      padding: 0 20px;
+      background: var(--bg-paper);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .settings-layout {
+      flex: 1;
+      min-height: 0;
+      max-width: 1060px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 24px 20px 80px;
+      display: grid;
+      grid-template-columns: 210px 1fr;
+      gap: 24px;
+    }
+
+    .settings-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .settings-nav-btn {
+      text-align: left;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      transition: all 150ms ease;
+    }
+
+    .settings-nav-btn:hover { background: var(--bg-subtle); color: var(--ink); }
+    .settings-nav-btn.active { background: var(--bg-paper); color: var(--ink); border: 1px solid var(--border); }
+
+    .settings-content {
+      overflow-y: auto;
+      padding-right: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .setting-label { font-size: 13.5px; font-weight: 500; }
+    .setting-desc { font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
+
+    .switch {
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      position: relative;
+      transition: background-color 180ms ease;
+      flex-shrink: 0;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--ink-muted);
+      transition: transform 220ms var(--ease-spring), background-color 180ms ease;
+    }
+
+    .switch.on {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .switch.on::after {
+      transform: translateX(16px);
+      background: #fff;
+    }
+
+    .radio-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .radio-card {
+      text-align: left;
+      padding: 12px;
+      border-radius: 10px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: all 150ms ease;
+    }
+
+    .radio-card.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .typo-preview {
+      padding: 16px 18px;
+      border-radius: 10px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      line-height: var(--read-leading);
+    }
+
+    /* ================= EXPORT & HISTORY ================= */
+    .subpage-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 20px 80px;
+    }
+
+    .subpage-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .code-preview {
+      padding: 14px;
+      border-radius: 10px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    /* ================= COLLAPSIBLE BOTTOM AGENT FLAP + DOCK ================= */
+    .agent-flap-wrap {
+      position: fixed;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      width: min(700px, calc(100vw - 180px));
+    }
+
+    /* Compact resting flap (when dock is folded away!) */
+    .agent-flap {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 18px 9px;
+      border-radius: 14px 14px 0 0;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      border-bottom: none;
+      color: var(--ink-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: 0 -4px 18px rgba(29, 26, 22, 0.08);
+      transition: transform 320ms var(--ease-spring), opacity 220ms ease, padding 220ms var(--ease-spring), color 150ms ease;
+    }
+
+    .agent-flap:hover {
+      padding-bottom: 12px;
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    body.agent-dock-open .agent-flap {
+      transform: translateY(100%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .agent-panel-tray {
+      width: 100%;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 18px;
+      transform: translateY(calc(100% + 24px));
+      opacity: 0;
+      transition: transform 420ms var(--ease-spring), opacity 240ms ease;
+    }
+
+    body.agent-dock-open .agent-panel-tray {
+      pointer-events: auto;
+      transform: translateY(0);
+      opacity: 1;
     }
 
     .agent-sheet {
@@ -606,23 +1047,20 @@
       overflow: hidden;
       max-height: 0;
       opacity: 0;
-      transform: translateY(14px) scale(0.985);
+      transform: translateY(10px) scale(0.985);
       pointer-events: none;
-      transition:
-        max-height 440ms var(--ease-spring),
-        opacity 260ms ease,
-        transform 420ms var(--ease-spring);
+      transition: max-height 400ms var(--ease-spring), opacity 240ms ease, transform 380ms var(--ease-spring);
     }
 
     .agent-sheet.open {
-      max-height: min(44vh, 380px);
+      max-height: min(42vh, 360px);
       opacity: 1;
       transform: translateY(0) scale(1);
       pointer-events: auto;
     }
 
     .agent-sheet-head {
-      padding: 10px 14px;
+      padding: 9px 14px;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
@@ -637,24 +1075,6 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
-    }
-
-    .msg {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      animation: msg-rise 280ms var(--ease-spring);
-    }
-
-    @keyframes msg-rise {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
     }
 
     .msg-user {
@@ -690,21 +1110,6 @@
       gap: 7px;
     }
 
-    .proposal-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-    }
-
-    .cite-row {
-      margin-top: 8px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
     .agent-dock {
       background: var(--bg-paper);
       border: 1px solid var(--border);
@@ -714,11 +1119,6 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      transition: border-color 180ms ease;
-    }
-
-    .agent-dock:focus-within {
-      border-color: var(--border-strong);
     }
 
     .dock-meta {
@@ -736,23 +1136,6 @@
       flex-wrap: wrap;
     }
 
-    .scope-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-weight: 500;
-      transition: transform 150ms ease;
-    }
-
-    .scope-btn:hover {
-      transform: translateY(-1px);
-    }
-
     .dock-input-row {
       display: flex;
       align-items: center;
@@ -763,193 +1146,14 @@
       flex: 1;
       font-size: 13.5px;
       padding: 4px 4px;
-      color: var(--ink);
     }
 
-    .dock-input::placeholder {
-      color: var(--ink-faint);
-    }
-
-    .send-btn {
-      padding: 7px 14px;
-      border-radius: 10px;
-      background: var(--ink);
-      color: var(--bg-paper);
-      font-size: 12.5px;
-      font-weight: 500;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: opacity 150ms ease, transform 150ms ease;
-    }
-
-    .send-btn:hover {
-      opacity: 0.9;
-      transform: translateY(-1px);
-    }
-
-    /* Bottom-left quiet font/theme gear */
-    .corner-settings {
-      position: fixed;
-      left: 18px;
-      bottom: 24px;
-      z-index: 40;
-    }
-
-    .gear-trigger {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 7px 11px;
-      border-radius: 999px;
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
-      color: var(--ink-muted);
-      font-size: 12px;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
-      transition: color 150ms ease, border-color 150ms ease;
-    }
-
-    .gear-trigger:hover {
-      color: var(--ink);
-      border-color: var(--border-strong);
-    }
-
-    .gear-popover {
-      position: absolute;
-      left: 0;
-      bottom: 42px;
-      width: 276px;
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
-      border-radius: 13px;
-      box-shadow: var(--shadow-float);
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      opacity: 0;
-      transform: translateY(8px) scale(0.97);
-      pointer-events: none;
-      transition: all 240ms var(--ease-spring);
-    }
-
-    .gear-popover.open {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-      pointer-events: auto;
-    }
-
-    .gear-label {
-      font-size: 11px;
-      color: var(--ink-faint);
-      font-weight: 600;
-      letter-spacing: 0.04em;
-    }
-
-    .font-opt {
-      text-align: left;
-      padding: 7px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg-canvas);
-      font-size: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .font-opt.active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-    }
-
-    .font-opt small {
-      font-size: 10.5px;
-      color: var(--ink-muted);
-    }
-
-    /* Modal for inspecting a paper (Jasminum metadata + Dual pdf2zh peek) */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(20, 17, 13, 0.34);
-      backdrop-filter: blur(4px);
-      z-index: 60;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 220ms ease;
-    }
-
-    .modal-backdrop.open {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .modal-card {
-      width: min(860px, calc(100vw - 40px));
-      height: min(620px, calc(100vh - 48px));
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      box-shadow: var(--shadow-float);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      transform: translateY(12px) scale(0.97);
-      transition: transform 320ms var(--ease-spring);
-    }
-
-    .modal-backdrop.open .modal-card {
-      transform: translateY(0) scale(1);
-    }
-
-    .modal-head {
-      padding: 13px 18px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .modal-body {
-      flex: 1;
-      overflow-y: auto;
-      padding: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .bilingual-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-    }
-
-    .pdf-pane {
-      background: var(--bg-canvas);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      font-size: 13px;
-      line-height: 1.75;
-    }
-
-    .pdf-hl {
-      background: var(--hl-amber);
-      padding: 1px 3px;
-      border-radius: 3px;
-    }
+    .dock-input::placeholder { color: var(--ink-faint); }
 
     /* Toast */
     .toast {
       position: fixed;
-      top: 18px;
+      top: 16px;
       left: 50%;
       transform: translate(-50%, -18px);
       padding: 8px 14px;
@@ -961,197 +1165,205 @@
       align-items: center;
       gap: 10px;
       box-shadow: var(--shadow-dock);
-      z-index: 80;
+      z-index: 90;
       opacity: 0;
       pointer-events: none;
-      transition: all 280ms var(--ease-spring);
+      transition: all 260ms var(--ease-spring);
     }
 
-    .toast.show {
-      opacity: 1;
-      transform: translate(-50%, 0);
-      pointer-events: auto;
-    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
-    @media (max-width: 820px) {
-      .agent-dock-wrap {
-        width: calc(100vw - 32px);
-        bottom: 14px;
-      }
-      .drawer-window.left.open,
-      .drawer-window.right.open {
-        left: 16px;
-        right: 16px;
-        width: auto;
-      }
-      .corner-settings {
-        top: 14px;
-        bottom: auto;
-      }
-      .bilingual-grid {
-        grid-template-columns: 1fr;
-      }
+    @media (max-width: 900px) {
+      .reading-workspace { flex-direction: column; }
+      .reading-sidebar { width: 100%; height: 280px; }
+      .settings-layout { grid-template-columns: 1fr; }
+      .radio-grid { grid-template-columns: 1fr; }
+      .agent-flap-wrap { width: calc(100vw - 24px); }
     }
   </style>
 </head>
 <body>
-  <main class="studio-canvas">
-    <!-- Quiet Center Hero -->
-    <section class="hero-stage" aria-label="RLA 主舞台">
-      <div class="hero-inner">
-        <h1 class="hero-wordmark">RLA</h1>
-        <p class="hero-tagline">Keep what you read.</p>
-        <div class="hero-whisper" id="hero-whisper"></div>
-      </div>
-    </section>
-
-    <!-- Left Edge Rail: Library & Inbox -->
-    <aside class="edge-rail left" aria-label="左侧边窗入口">
-      <button class="edge-tab" id="tab-library" onclick="toggleDrawer('left', 'library')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-        </svg>
-        <span>文献库</span>
-        <span class="tab-badge" id="badge-library">8</span>
-      </button>
-      <button class="edge-tab" id="tab-inbox" onclick="toggleDrawer('left', 'inbox')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-          <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-        </svg>
-        <span>收件箱</span>
-        <span class="tab-badge accent" id="badge-inbox">3</span>
-      </button>
-    </aside>
-
-    <!-- Right Edge Rail: Desk & Tray (Incipit pattern) -->
-    <aside class="edge-rail right" aria-label="右侧边窗入口">
-      <button class="edge-tab" id="tab-desk" onclick="toggleDrawer('right', 'desk')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
-        </svg>
-        <span>书桌</span>
-        <span class="tab-badge" id="badge-desk">2</span>
-      </button>
-      <button class="edge-tab" id="tab-tray" onclick="toggleDrawer('right', 'tray')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="12 2 2 7 12 12 22 7 12 2" />
-          <polyline points="2 17 12 22 22 17" />
-          <polyline points="2 12 12 17 22 12" />
-        </svg>
-        <span>托盘</span>
-        <span class="tab-badge" id="badge-tray">2</span>
-      </button>
-    </aside>
-
-    <!-- Left Expandable Floating Window -->
-    <section class="drawer-window left" id="drawer-left" aria-label="左侧小窗口"></section>
-
-    <!-- Right Expandable Floating Window -->
-    <section class="drawer-window right" id="drawer-right" aria-label="右侧小窗口"></section>
-
-    <!-- Bottom-Left Typography & Theme Control -->
-    <div class="corner-settings">
-      <div class="gear-popover" id="gear-popover">
-        <div class="gear-label">字体（无系统默认字体）</div>
-        <button class="font-opt active" data-font="editorial" onclick="setFontPreset('editorial')">
-          <span>Source Serif 4 + 思源宋体</span>
-          <small>Incipit 同款文学衬线与中文宋体配对</small>
-        </button>
-        <button class="font-opt" data-font="humanist" onclick="setFontPreset('humanist')">
-          <span>Geist + 思源黑体</span>
-          <small>衬线展示标题 + 极简无衬线阅读界面</small>
-        </button>
-        <button class="font-opt" data-font="sans" onclick="setFontPreset('sans')">
-          <span>全无衬线（Geist + 思源黑体）</span>
-          <small>紧凑参数与多列表场景</small>
-        </button>
-        <div class="gear-label" style="margin-top: 2px;">纸面色调</div>
-        <div style="display: flex; gap: 6px;">
-          <button class="btn primary" id="theme-light-btn" style="flex:1; justify-content:center;" onclick="setTheme('light')">暖纸</button>
-          <button class="btn" id="theme-dark-btn" style="flex:1; justify-content:center;" onclick="setTheme('dark')">暗夜</button>
-        </div>
-      </div>
-      <button class="gear-trigger" onclick="toggleGearPopover()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 7V4h16v3" /><path d="M9 20h6" /><path d="M12 4v16" />
-        </svg>
-        <span>字体与外观</span>
-      </button>
-    </div>
-
-    <!-- Bottom-Center Agent Conversation Dock -->
-    <section class="agent-dock-wrap" aria-label="Agent 对话与整理台">
-      <div class="agent-sheet" id="agent-sheet">
-        <div class="agent-sheet-head">
-          <span id="agent-sheet-status">RLA 本地助手</span>
-          <div style="display:flex; gap:6px; align-items:center;">
-            <button class="btn" style="padding:2px 8px;" onclick="clearChat()">清空</button>
-            <button class="btn" style="padding:2px 8px;" onclick="closeAgentSheet()">收起</button>
+  <div class="app-shell">
+    <!-- ==================== 1. HOME VIEW ==================== -->
+    <section class="view view-home active" id="view-home" aria-label="首页">
+      <div class="studio-canvas" style="width:100%;height:100%;position:relative;">
+        <div class="hero-wrap">
+          <div class="hero-inner">
+            <h1 class="hero-wordmark">RLA</h1>
+            <p class="hero-tagline">Keep what you read.</p>
+            <div class="hero-whisper" id="hero-whisper"></div>
           </div>
         </div>
-        <div class="agent-feed" id="agent-feed"></div>
-      </div>
 
-      <div class="agent-dock">
-        <div class="dock-meta">
-          <div class="dock-chips">
-            <button class="scope-btn" id="scope-toggle" onclick="toggleScope()" title="点击切换托盘精选或全库上下文">
-              <span>上下文：托盘 2 篇</span>
-            </button>
-            <span class="pill sage">本地检索 · 零外发</span>
-          </div>
-          <div class="dock-chips">
-            <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
-            <button class="chip" onclick="triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">对比托盘</button>
-            <button class="chip" onclick="triggerPrompt('总结过电位与反应能垒证据')">查关键证据</button>
-          </div>
-        </div>
-        <div class="dock-input-row">
-          <input
-            type="text"
-            class="dock-input"
-            id="agent-input"
-            placeholder="对选中托盘或文献库提问、对比机制、或让 Agent 联合整理分类..."
-            onkeydown="if(event.key==='Enter'){submitPrompt();}"
-          />
-          <button class="send-btn" onclick="submitPrompt()">
-            <span>发送</span>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m5 12 7-7 7 7" /><path d="M12 19V5" />
-            </svg>
+        <aside class="edge-rail left">
+          <button class="edge-tab" id="tab-library" onclick="toggleDrawer('left', 'library')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>文献库</span>
+            <span class="tab-badge" id="badge-library">8</span>
           </button>
+          <button class="edge-tab" id="tab-inbox" onclick="toggleDrawer('left', 'inbox')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <span>收件箱</span>
+            <span class="tab-badge accent" id="badge-inbox">3</span>
+          </button>
+        </aside>
+
+        <aside class="edge-rail right">
+          <button class="edge-tab" id="tab-desk" onclick="toggleDrawer('right', 'desk')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+            <span>书桌</span>
+            <span class="tab-badge" id="badge-desk">2</span>
+          </button>
+          <button class="edge-tab" id="tab-tray" onclick="toggleDrawer('right', 'tray')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>托盘</span>
+            <span class="tab-badge" id="badge-tray">2</span>
+          </button>
+        </aside>
+
+        <section class="drawer-window left" id="drawer-left"></section>
+        <section class="drawer-window right" id="drawer-right"></section>
+
+        <!-- Bottom-left discreet links to Settings / Export / History / Theme -->
+        <div class="home-corner-nav">
+          <button class="corner-pill" onclick="switchView('settings')">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
+          <button class="corner-pill" onclick="switchView('export')">导出</button>
+          <button class="corner-pill" onclick="switchView('history')">历史</button>
+          <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
         </div>
       </div>
     </section>
 
-    <!-- Paper Peek Modal (Jasminum Info + pdf2zh Dual View) -->
-    <div class="modal-backdrop" id="paper-modal" onclick="if(event.target===this) closePaperModal()">
-      <div class="modal-card" id="paper-modal-card"></div>
+    <!-- ==================== 2. FULL-SCREEN READING WORKBENCH ==================== -->
+    <section class="view view-reading" id="view-reading" aria-label="文献阅读工作台"></section>
+
+    <!-- ==================== 3. SETTINGS VIEW ==================== -->
+    <section class="view view-settings" id="view-settings" aria-label="设置"></section>
+
+    <!-- ==================== 4. EXPORT STUDIO VIEW ==================== -->
+    <section class="view view-export" id="view-export" aria-label="导出中心"></section>
+
+    <!-- ==================== 5. HISTORY & UNDO VIEW ==================== -->
+    <section class="view view-history" id="view-history" aria-label="操作历史"></section>
+
+    <!-- ==================== COLLAPSIBLE BOTTOM-CENTER AGENT FLAP & DOCK ==================== -->
+    <div class="agent-flap-wrap" aria-label="可收纳 Agent 对话台">
+      <div class="agent-panel-tray" id="agent-panel-tray">
+        <div class="agent-sheet" id="agent-sheet">
+          <div class="agent-sheet-head">
+            <span id="agent-sheet-status">RLA 助手</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn sm" onclick="clearChat()">清空对话</button>
+              <button class="btn sm" onclick="closeAgentChatOnly()">仅收起对话</button>
+            </div>
+          </div>
+          <div class="agent-feed" id="agent-feed"></div>
+        </div>
+
+        <div class="agent-dock">
+          <div class="dock-meta">
+            <div class="dock-chips">
+              <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：托盘 2 篇</button>
+              <span class="pill sage" id="dock-privacy-badge">本地模型 · 零外发</span>
+            </div>
+            <div class="dock-chips">
+              <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
+              <button class="chip" onclick="triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">对比文献</button>
+              <button class="chip" onclick="triggerPrompt('总结过电位与反应能垒证据')">查关键证据</button>
+              <button class="btn sm" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">收纳 ↓</button>
+            </div>
+          </div>
+          <div class="dock-input-row">
+            <input
+              type="text"
+              class="dock-input"
+              id="agent-input"
+              placeholder="向本地证据库提问、对比托盘文献、或让 Agent 联合整理..."
+              onkeydown="if(event.key==='Enter'){submitPrompt();}"
+            />
+            <button class="btn primary" onclick="submitPrompt()">发送 ↑</button>
+          </div>
+        </div>
+      </div>
+
+      <button class="agent-flap" id="agent-flap" onclick="expandAgentDock()" title="展开 Agent 对话台 (快捷键 /)">
+        <span>✦ Agent</span>
+        <span class="tab-badge" id="flap-ctx-badge">托盘 2 篇</span>
+        <span style="font-size:10px; opacity:0.75;">▲</span>
+      </button>
     </div>
 
-    <!-- Undo Toast -->
     <div class="toast" id="toast"></div>
-  </main>
+  </div>
 
   <script>
     const INITIAL_PAPERS = [
       {
         id: "p02",
         title: "3D printed SrNbO2N photocatalyst for degradation of organic pollutants in water",
-        authors: "Antonio Iborra-Torres, Kiem Nguyen et al.",
+        authors: "Antonio Iborra-Torres, Asif Huq, Kiem Nguyen et al.",
         venue: "Materials Advances",
         year: 2023,
         doi: "10.1039/d2ma01076c",
         category: "光催化与半导体",
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["SrNbO2N", "3D printing", "Photocatalysis", "Oxynitride"],
+        reading: "精读",
+        starred: true,
         desk: true,
         tray: true,
-        progress: "P2 / 12 · 精读",
-        abstract: "Perovskite oxynitride SrNbO2N photocatalysts were fabricated via polymeric precursor synthesis and 3D-printed monoliths, showing a twenty-fold dye degradation enhancement with CoOx co-catalyst.",
-        highlight: "The solution was then heated at 120 °C for 90 minutes to allow the complete evaporation of the methanol.",
-        note: "甲醇挥发温度控制前驱体树脂成膜，可对比水层限域条件。",
-        translatedSample: "随后将溶液在 120 °C 下加热 90 分钟，使甲醇完全挥发并形成透明树脂；加入 CoOx 助催化剂后，3 小时降解率较纯相提升 20 倍。"
+        progress: "P2 / 12",
+        translatedPdfName: "d2ma01076c-lsbu.zh-CN.mono.pdf",
+        abstract: "Perovskite oxynitride SrNbO2N photocatalysts were fabricated via polymeric precursor synthesis and 3D-printed monoliths, showing a twenty-fold dye degradation enhancement after decorating with CoOx co-catalysts.",
+        note: "甲醇挥发温度控制前驱体树脂成膜；后续对照 CoOx 助催化剂负载前后的过电位与表观降解速率。",
+        highlights: [
+          {
+            id: "hl-1",
+            page: 2,
+            color: "amber",
+            quote: "Perovskite metal oxynitride SrNbO2N was synthesised by ammonolysis of its respective oxide precursor.",
+            note: "氮氧化合物氨解合成路线"
+          },
+          {
+            id: "hl-2",
+            page: 2,
+            color: "sky",
+            quote: "The solution was then heated at 120 °C for 90 minutes to allow the complete evaporation of the methanol, resulting in formation of a transparent resin.",
+            note: "前驱体热解成膜关键温区"
+          }
+        ],
+        pages: [
+          {
+            enHeading: "1 Introduction",
+            enParas: [
+              "Solar-driven photocatalysis using oxynitride semiconductors offers an attractive route for degrading persistent organic pollutants in wastewater.",
+              "Perovskite-type SrNbO2N features a narrow band gap (~1.9 eV) capable of absorbing visible light up to 650 nm, yet powder recovery limits practical reactor deployment."
+            ],
+            zhHeading: "1 引言",
+            zhParas: [
+              "利用氮氧化物半导体开展太阳光驱动光催化，为降解废水中难降解有机污染物提供了一条极具潜力的技术路线。",
+              "钙钛矿型 SrNbO2N 具备约 1.9 eV 的窄带隙，可响应波长延伸至 650 nm 的可见光，但粉末光催化剂的分离回收仍制约工程放大应用。"
+            ]
+          },
+          {
+            enHeading: "2 Materials and methods · 2.1 Synthesis of SrNbO2N",
+            enParas: [
+              "Perovskite metal oxynitride SrNbO2N was synthesised by ammonolysis of its respective oxide precursor. The oxide precursor was prepared via the polymeric precursor method using NbCl5, SrCO3, citric acid, and propylene glycol.",
+              "The solution was then heated at 120 °C for 90 minutes to allow the complete evaporation of the methanol, resulting in formation of a transparent resin. The gel containing metal cations was calcined sequentially at 350 °C, 650 °C, and 800 °C.",
+              "Although pristine oxynitride samples degraded only 1.5% of methylene blue after 3 hours, decorating SrNbO2N with cobalt oxide co-catalyst particles lifted degradation to 25% — a nearly twenty-fold improvement."
+            ],
+            zhHeading: "2 实验与方法 · 2.1 SrNbO2N 合成",
+            zhParas: [
+              "钙钛矿金属氮氧化物 SrNbO2N 通过相应氧化物前驱体的高温氨解制备。氧化物前驱体采用聚合前驱体法（PPM），以五氯化铌、碳酸锶、柠檬酸及丙二醇为原料配制。",
+              "随后将溶液在 120 °C 下加热 90 分钟使甲醇完全挥发并形成透明树脂；所得含金属阳离子的凝胶依次在 350 °C、650 °C 与 800 °C 下分段煅烧。",
+              "未修饰的纯相 SrNbO2N 在 3 小时内仅降解 1.5% 染料，而负载氧化钴助催化剂后降解率跃升至 25%，性能提升接近 20 倍。"
+            ]
+          }
+        ]
       },
       {
         id: "p03",
@@ -1162,13 +1374,39 @@
         doi: "10.1038/s41467-024-50706-1",
         category: "单原子与电催化",
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["Hydrogen spillover", "MOF", "Proton relay", "Catalysis"],
+        reading: "精读",
+        starred: true,
         desk: true,
         tray: true,
-        progress: "P4 / 10 · 精读",
+        progress: "P1 / 10",
+        translatedPdfName: "nat-commun-2024-spillover.zh-CN.mono.pdf",
         abstract: "Bridging solvated proton-transfer chains inside nonreducible MOFs unlocks room-temperature hydrogen spillover across inert frameworks for selective hydrogenation.",
-        highlight: "Long-distance hydrogen spillover across nonreducible Zr-oxo clusters proceeds via solvent-assisted proton relays.",
-        note: "溶剂桥接质子传递降低能垒 0.38 eV，注意核对 AIMD 轨迹步长。",
-        translatedSample: "非还原性 Zr-氧簇间的长程氢溢流依赖溶剂分子构成的质子中继链完成迁移，从而显著降低表观活化能垒。"
+        note: "溶剂桥接质子传递降低能垒 0.38 eV，注意核对 AIMD 轨迹步长与 Pd 纳米粒子间距。",
+        highlights: [
+          {
+            id: "hl-3",
+            page: 1,
+            color: "sage",
+            quote: "Long-distance hydrogen spillover across nonreducible Zr-oxo clusters proceeds via solvent-assisted proton relays.",
+            note: "惰性载体上的溶剂桥接机制"
+          }
+        ],
+        pages: [
+          {
+            enHeading: "Abstract & Main Finding",
+            enParas: [
+              "Hydrogen spillover—the migration of active hydrogen species from metal nanoparticles onto adjacent supports—has historically been restricted to reducible oxide supports.",
+              "Long-distance hydrogen spillover across nonreducible Zr-oxo clusters proceeds via solvent-assisted proton relays. Combined operando spectroscopy and AIMD reveal a 0.38 eV barrier reduction when trace protic solvent chains span adjacent linkers."
+            ],
+            zhHeading: "摘要与核心机制",
+            zhParas: [
+              "氢溢流是指活性氢物种由金属纳米颗粒向邻近载体迁移的现象，长期以来通常局限于可还原性金属氧化物载体。",
+              "非还原性 Zr-氧簇间的长程氢溢流可通过溶剂辅助的质子中继链高效进行。原位谱学与从头算分子动力学表明，微量质子溶剂桥连可将迁移活化能垒降低 0.38 eV。"
+            ]
+          }
+        ]
       },
       {
         id: "p04",
@@ -1179,13 +1417,38 @@
         doi: "10.11968/tsyqb.1003-6938.2026039",
         category: "智能体与知识工作",
         source: "Jasminum / Zotero",
+        language: "zh-CN",
+        keywords: ["人工智能", "智能体", "情报工作", "认知挑战", "系统性差距"],
+        reading: "已读",
+        starred: false,
         desk: false,
         tray: false,
-        progress: "P1 / 11 · 已读",
-        abstract: "文章从技术方法、认知思维与工作体系三个维度分析了智能体对情报工作形成的多重挑战，并提出深化基础研究、构建治理体系等推进方向。",
-        highlight: "认知闭环层面的完整性问题、认知交互层面的深度性问题以及认知主体层面的能动性问题。",
+        progress: "P1 / 11",
+        translatedPdfName: "",
+        abstract: "文章从技术方法、认知思维与工作体系三个维度分析了智能体对情报工作形成的多重挑战，指出认知闭环完整性、交互深度与认知主体能动性三大结构性落差，并提出深化基础研究与治理体系建设等方向。",
         note: "可对照 RLA 自身「只读推理自由、落盘写前快照」的人机闭环设计。",
-        translatedSample: "本文作为中文核心期刊原件，可直接提取规范元数据与关键词，用于科研证据链整理。"
+        highlights: [
+          {
+            id: "hl-4",
+            page: 1,
+            color: "rose",
+            quote: "集中表现为认知闭环层面的完整性问题、认知交互层面的深度性问题以及认知主体层面的能动性问题。",
+            note: "可用于工作台人机边界章节引用"
+          }
+        ],
+        pages: [
+          {
+            enHeading: "引言与问题提出",
+            enParas: [
+              "智能体技术在情报工作中的应用已引起学界的广泛关注，然而现有研究对其所带来的深层影响尚缺乏系统性审视。",
+              "集中表现为认知闭环层面的完整性问题、认知交互层面的深度性问题以及认知主体层面的能动性问题。为此，必须在自动化流程中保留明确的人类裁定锚点与可追溯证据链。"
+            ],
+            zhHeading: "原文即简体中文（无需双语译文）",
+            zhParas: [
+              "该篇为中文核心期刊原件；可通过右键/选区高亮直接提取证据并导入 Jasminum / CSL JSON 规范元数据。"
+            ]
+          }
+        ]
       },
       {
         id: "p01",
@@ -1196,13 +1459,39 @@
         doi: "10.1021/jacs.5c01821",
         category: "单原子与电催化",
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["Ni-N4", "Axial ligand", "VASPsol", "CO2RR"],
+        reading: "已读",
+        starred: false,
         desk: false,
         tray: false,
-        progress: "P1 / 2 · 已读",
+        progress: "P1 / 2",
+        translatedPdfName: "p01.zh-CN.mono.pdf",
         abstract: "Operando XAS and VASPsol implicit solvation DFT reveal dynamic *OH axial coordination lowering the CO2RR overpotential.",
-        highlight: "Dynamic axial ligand coordination reduces ΔG(*COOH) by 0.34 eV at -0.68 V vs. RHE.",
         note: "过电位 -0.68 V vs. RHE 与轴向配位双稳态值得后续跟踪。",
-        translatedSample: "原位 XAS 与 VASPsol 隐式溶剂化计算表明，动态轴向 *OH 配位可在 -0.68 V vs. RHE 下将 *COOH 形成自由能降低 0.34 eV。"
+        highlights: [
+          {
+            id: "hl-5",
+            page: 1,
+            color: "amber",
+            quote: "Dynamic axial ligand coordination reduces ΔG(*COOH) by 0.34 eV at -0.68 V vs. RHE.",
+            note: "核心自由能定量依据"
+          }
+        ],
+        pages: [
+          {
+            enHeading: "1 Electrochemical Mechanism",
+            enParas: [
+              "Atomically dispersed Ni-N4 sites exhibit near-unity CO selectivity in aqueous CO2 electroreduction.",
+              "Dynamic axial ligand coordination reduces ΔG(*COOH) by 0.34 eV at -0.68 V vs. RHE under VASPsol implicit solvation."
+            ],
+            zhHeading: "1 电催化机制",
+            zhParas: [
+              "原子级分散的 Ni-N4 位点在水相 CO2 电还原中展现出接近 100% 的 CO 选择性。",
+              "在 VASPsol 隐式溶剂化模型下，动态轴向配位可在 -0.68 V vs. RHE 下将 *COOH 形成自由能降低 0.34 eV。"
+            ]
+          }
+        ]
       },
       {
         id: "p05",
@@ -1213,13 +1502,29 @@
         doi: "10.1038/s43588-025-00412-y",
         category: "理论计算与机器学习势",
         source: "Jasminum / Zotero",
+        language: "en",
+        keywords: ["MLIP", "EDL", "AIMD"],
+        reading: "未读",
+        starred: false,
         desk: false,
         tray: false,
-        progress: "P3 / 9 · 未读",
+        progress: "P1 / 9",
+        translatedPdfName: "",
         abstract: "Equivariant MLIP trained on constant-potential DFT snapshots captures nanosecond EDL capacitance fluctuations.",
-        highlight: "Constant-potential active learning cuts AIMD force error below 28 meV/Å.",
-        note: "训练恒电势 MLIP 时关注电容波动收敛性。",
-        translatedSample: "基于恒电势 DFT 快照训练的等变机器学习势函数，可将固液双电层模拟推至纳秒尺度且力误差低于 28 meV/Å。"
+        note: "",
+        highlights: [],
+        pages: [
+          {
+            enHeading: "1 Equivariant Potential Formulation",
+            enParas: [
+              "Constant-potential active learning cuts AIMD force error below 28 meV/Å across electrified water/metal interfaces."
+            ],
+            zhHeading: "1 等变势能面构建",
+            zhParas: [
+              "恒电势主动学习将带电固液界面 AIMD 力预测误差收敛至 28 meV/Å 以下。"
+            ]
+          }
+        ]
       },
       {
         id: "p06",
@@ -1230,13 +1535,29 @@
         doi: "10.1021/acscatal.6c00912",
         category: null,
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["PCET", "Water layer", "Cu(100)"],
+        reading: "未读",
+        starred: false,
         desk: false,
         tray: false,
         progress: "待整理",
+        translatedPdfName: "sample-1-page.no_watermark.zh-CN.mono.pdf",
         abstract: "Explicit 48-water AIMD reveals hydrogen-bond reorganization governs *OOH transition-state barriers on Cu(100).",
-        highlight: "Interfacial water wire lowers *OCCO dimerization barrier to 0.41 eV.",
         note: "",
-        translatedSample: "显式 48 水分子从头算分子动力学模拟显示，界面水网重构可将 *OCCO 二聚化能垒降至 0.41 eV。"
+        highlights: [],
+        pages: [
+          {
+            enHeading: "1 Solvation Dynamics on Cu(100)",
+            enParas: [
+              "Interfacial water wire lowers *OCCO dimerization barrier to 0.41 eV in explicit 48-H2O AIMD trajectories."
+            ],
+            zhHeading: "1 Cu(100) 界面水层动力学",
+            zhParas: [
+              "显式 48 水分子 AIMD 轨迹显示，界面氢键水链可将 *OCCO 二聚化能垒降至 0.41 eV。"
+            ]
+          }
+        ]
       },
       {
         id: "p07",
@@ -1247,13 +1568,29 @@
         doi: "10.1021/acs.jctc.5c00443",
         category: null,
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["Active learning", "Force field", "Proton transfer"],
+        reading: "未读",
+        starred: false,
         desk: false,
         tray: false,
         progress: "待整理",
+        translatedPdfName: "",
         abstract: "Committee uncertainty sampling constructs transferable reactive MLIP for proton-transfer across oxide interfaces.",
-        highlight: "Committee disagreement guides DFT labeling with 94% trajectory stability.",
         note: "",
-        translatedSample: "集成不确定度主动学习策略使氧化物/水界面质子迁移反应力场的长时程稳定性提升至 94%。"
+        highlights: [],
+        pages: [
+          {
+            enHeading: "1 Committee Uncertainty Loop",
+            enParas: [
+              "Committee disagreement guides DFT labeling with 94% trajectory stability across 5 ns oxide/water runs."
+            ],
+            zhHeading: "1 集成不确定度采样",
+            zhParas: [
+              "委员会模型不确定度采样引导 DFT 标注，在 5 ns 氧化物/水体系模拟中达到 94% 轨迹稳定性。"
+            ]
+          }
+        ]
       },
       {
         id: "p08",
@@ -1264,43 +1601,123 @@
         doi: "10.5334/jors.512",
         category: null,
         source: "Jasminum / Zotero",
+        language: "en",
+        keywords: ["Zotero", "Local API", "Provenance"],
+        reading: "未读",
+        starred: false,
         desk: false,
         tray: false,
         progress: "待整理",
+        translatedPdfName: "",
         abstract: "Read-only local API inspection paired with pre-write SHA-256 checkpoints prevents silent metadata corruption.",
-        highlight: "Pre-write snapshots enable deterministic rollback without locking upstream reference tools.",
         note: "",
-        translatedSample: "将只读本地 API 核对与写前 SHA-256 快照结合，可在不侵入上游文献库的前提下实现确定性回滚。"
+        highlights: [],
+        pages: [
+          {
+            enHeading: "1 Recoverable Intake Contract",
+            enParas: [
+              "Pre-write snapshots enable deterministic rollback without locking or modifying upstream Zotero SQLite databases."
+            ],
+            zhHeading: "1 可恢复文献导入契约",
+            zhParas: [
+              "写前快照与核验机制支持确定性回滚，全程只读交互而不锁死或直接修改上游 Zotero SQLite 数据库。"
+            ]
+          }
+        ]
       }
     ];
 
     const state = {
+      view: "home", // home | reading | settings | export | history
+      prevView: "home",
       papers: JSON.parse(JSON.stringify(INITIAL_PAPERS)),
+      activePaperId: "p02",
+      readMode: "notes", // notes | bilingual | focus
+      readZoom: 100,
+      readPage: 1,
+      syncScroll: true,
+      absExpanded: false,
+      pdfSearch: "",
+      pendingSelection: null, // { page, quote }
+      selectedHighlightId: null,
+
       leftTab: null,
       rightTab: null,
       libQuery: "",
       libCategory: "全部",
-      scope: "tray", // "tray" | "all"
-      agentOpen: false,
+
+      agentDockOpen: false,
+      agentChatOpen: false,
+      scope: "tray", // tray | paper | all
       messages: [],
-      lastUndoSnapshot: null,
-      font: "editorial",
+      historyLogs: [
+        {
+          id: "op-20261214-8a1f",
+          title: "关联本地 PDF 与初始化工作区",
+          detail: "p02 (d2ma01076c-lsbu.pdf), p03 (paper.pdf), p04 (10.11968.pdf)",
+          status: "已应用",
+          time: "20:07",
+          canUndo: false
+        }
+      ],
+
+      // Live customizable settings
+      settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
-      modalPaperId: null,
-      modalMode: "bilingual" // "info" | "bilingual"
+      latinFont: "Source Serif 4",
+      cjkFont: "Noto Serif SC",
+      uiSize: 14,
+      readLeading: 1.72,
+      panguSpacing: true,
+      pdfWarmPaperInDark: false,
+
+      aiMode: "local", // local | acp | cloud
+      minCluster: 3,
+      maxCategories: 2,
+      zoteroPort: "23119",
+      zoteroStatus: "未探测",
+      autoJasminum: true,
+      autoPdf2zh: true,
+      obsidianVault: "E:\\Research\\Vault\\Generated",
+      notionFields: { title: true, doi: true, venue: true, params: true },
+
+      exportScope: "tray", // current | tray | all
+      exportFormat: "md", // md | html | bib | csl
+      exportOwnership: "merged", // merged | handwritten | generated
+      exportWikiLinks: true
     };
 
-    function inboxPapers() {
-      return state.papers.filter((p) => !p.category);
-    }
-    function deskPapers() {
-      return state.papers.filter((p) => p.desk);
-    }
-    function trayPapers() {
-      return state.papers.filter((p) => p.tray);
+    const inboxPapers = () => state.papers.filter((p) => !p.category);
+    const deskPapers = () => state.papers.filter((p) => p.desk);
+    const trayPapers = () => state.papers.filter((p) => p.tray);
+    const currentPaper = () => state.papers.find((p) => p.id === state.activePaperId) || state.papers[0];
+
+    /* ==================== NAVIGATION & TOP LEVEL ==================== */
+    function switchView(next) {
+      if (next !== state.view) {
+        if (state.view === "home" || state.view === "reading") state.prevView = state.view;
+        state.view = next;
+      }
+      document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+      document.getElementById(`view-${next}`).classList.add("active");
+      if (next === "reading") renderReadingView();
+      else if (next === "settings") renderSettingsView();
+      else if (next === "export") renderExportView();
+      else if (next === "history") renderHistoryView();
+      updateGlobalBadges();
     }
 
-    function updateCounters() {
+    function openPaperInReader(id, mode = "notes") {
+      state.activePaperId = id;
+      state.readMode = mode;
+      state.readPage = 1;
+      state.pendingSelection = null;
+      state.selectedHighlightId = null;
+      state.absExpanded = false;
+      switchView("reading");
+    }
+
+    function updateGlobalBadges() {
       const total = state.papers.length;
       const desk = deskPapers().length;
       const tray = trayPapers().length;
@@ -1322,20 +1739,28 @@
         <button class="whisper-link" onclick="openSpecificDrawer('left','inbox')">${inbox} 篇待整理</button>
       `;
 
-      const scopeBtn = document.getElementById("scope-toggle");
-      if (state.scope === "tray") {
-        scopeBtn.textContent = `上下文：托盘 ${tray} 篇`;
-      } else {
-        scopeBtn.textContent = `上下文：全库 ${total} 篇`;
-      }
+      const scopeText =
+        state.scope === "paper"
+          ? `当前：${currentPaper().id.toUpperCase()}`
+          : state.scope === "tray"
+            ? `托盘 ${tray} 篇`
+            : `全库 ${total} 篇`;
+      document.getElementById("scope-toggle").textContent = `上下文：${scopeText}`;
+      document.getElementById("flap-ctx-badge").textContent = scopeText;
+
+      const privMap = {
+        local: "本地模型 · 零外发",
+        acp: "ACP 桥接 · 本机代理",
+        cloud: "获准云端 · 已脱敏"
+      };
+      document.getElementById("dock-privacy-badge").textContent = privMap[state.aiMode];
+      document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "暖纸" : "暗夜";
     }
 
+    /* ==================== HOME DRAWERS ==================== */
     function toggleDrawer(side, tab) {
-      if (side === "left") {
-        state.leftTab = state.leftTab === tab ? null : tab;
-      } else {
-        state.rightTab = state.rightTab === tab ? null : tab;
-      }
+      if (side === "left") state.leftTab = state.leftTab === tab ? null : tab;
+      else state.rightTab = state.rightTab === tab ? null : tab;
       renderDrawers();
     }
 
@@ -1346,7 +1771,6 @@
     }
 
     function renderDrawers() {
-      // Update rail active pills
       document.getElementById("tab-library").classList.toggle("active", state.leftTab === "library");
       document.getElementById("tab-inbox").classList.toggle("active", state.leftTab === "inbox");
       document.getElementById("tab-desk").classList.toggle("active", state.rightTab === "desk");
@@ -1363,38 +1787,27 @@
 
       const rightEl = document.getElementById("drawer-right");
       rightEl.classList.toggle("open", !!state.rightTab);
-      if (state.rightTab === "desk") {
-        rightEl.innerHTML = buildDeskDrawerHtml();
-      } else if (state.rightTab === "tray") {
-        rightEl.innerHTML = buildTrayDrawerHtml();
-      }
+      if (state.rightTab === "desk") rightEl.innerHTML = buildDeskDrawerHtml();
+      else if (state.rightTab === "tray") rightEl.innerHTML = buildTrayDrawerHtml();
     }
 
     function buildLibraryDrawerHtml() {
       const cats = ["全部", ...new Set(state.papers.map((p) => p.category).filter(Boolean))];
       return `
-        <div class="drawer-head">
-          <div class="drawer-title-group">
-            <span class="drawer-title">文献库</span>
-            <span class="drawer-sub" id="lib-count-sub"></span>
-          </div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)" title="收起">✕</button>
+        <div class="panel-head">
+          <div><span class="panel-title">文献库</span> <span class="panel-sub" id="lib-count-sub"></span></div>
+          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">✕</button>
         </div>
         <div class="drawer-tools">
           <div class="search-box">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <input id="lib-search-input" type="text" placeholder="搜索标题、作者、期刊、DOI..." value="${escapeAttr(state.libQuery)}" oninput="state.libQuery=this.value; updateLibraryListOnly();" />
+            <input type="text" placeholder="搜索标题、作者、期刊、DOI..." value="${escapeAttr(state.libQuery)}" oninput="state.libQuery=this.value; updateLibraryListOnly();" />
           </div>
-          <div class="chip-row" id="lib-chips">
-            ${cats
-              .map(
-                (c) =>
-                  `<button class="chip ${state.libCategory === c ? "active" : ""}" onclick="state.libCategory='${escapeAttr(c)}'; renderDrawers();">${escapeHtml(c)}</button>`
-              )
-              .join("")}
+          <div class="chip-row">
+            ${cats.map((c) => `<button class="chip ${state.libCategory === c ? "active" : ""}" onclick="state.libCategory='${escapeAttr(c)}'; renderDrawers();">${escapeHtml(c)}</button>`).join("")}
           </div>
         </div>
-        <div class="drawer-body" id="lib-list-body"></div>
+        <div class="scroll-area" id="lib-list-body"></div>
       `;
     }
 
@@ -1413,50 +1826,55 @@
           p.doi.toLowerCase().includes(q);
         return catOk && qOk;
       });
-      sub.textContent = `${list.length} / ${state.papers.length} 篇`;
+      sub.textContent = `${list.length} / ${state.papers.length}`;
       body.innerHTML =
-        list.map((p) => paperCardHtml(p, true)).join("") ||
-        `<div style="padding:20px; text-align:center; font-size:12px; color:var(--ink-faint);">没有匹配的文献</div>`;
+        list.map((p) => `
+          <div class="paper-item">
+            <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
+            <div class="paper-item-meta">
+              <span>${escapeHtml(p.venue)} · ${p.year}</span>
+              <span class="pill">${escapeHtml(p.category || "收件箱")}</span>
+            </div>
+            <div class="paper-item-actions">
+              <div style="display:flex; gap:5px;">
+                <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
+                <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+              </div>
+              <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">打开阅读</button>
+            </div>
+          </div>
+        `).join("") || `<div style="padding:20px; text-align:center; font-size:12px; color:var(--ink-faint);">没有匹配的文献</div>`;
     }
 
     function buildInboxDrawerHtml() {
       const list = inboxPapers();
       return `
-        <div class="drawer-head">
-          <div class="drawer-title-group">
-            <span class="drawer-title">收件箱</span>
-            <span class="drawer-sub">${list.length} 篇待分类</span>
-          </div>
-          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)" title="收起">✕</button>
+        <div class="panel-head">
+          <div><span class="panel-title">收件箱</span> <span class="panel-sub">${list.length} 篇待分类</span></div>
+          <button class="icon-btn" onclick="toggleDrawer('left', state.leftTab)">✕</button>
         </div>
-        <div class="drawer-body">
+        <div class="scroll-area">
           ${
             list.length === 0
-              ? `<div style="padding:28px 16px; text-align:center; font-size:12.5px; color:var(--ink-muted);">收件箱已全部归类。<br/><br/><button class="btn" onclick="addDemoInboxPaper()">导入一篇模拟新文献</button></div>`
-              : list
-                  .map(
-                    (p) => `
+              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-muted);">收件箱已全部整理完毕。<br/><br/><button class="btn sm" onclick="addDemoInboxPaper()">导入一篇模拟 PDF</button></div>`
+              : list.map((p) => `
                 <div class="paper-item">
-                  <div class="paper-item-title" onclick="openPaperModal('${p.id}')">${escapeHtml(p.title)}</div>
-                  <div class="paper-item-meta">
-                    <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                    <span class="pill sage">${escapeHtml(p.source)}</span>
-                  </div>
+                  <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
+                  <div class="paper-item-meta"><span>${escapeHtml(p.venue)} · ${p.year}</span><span class="pill sage">${escapeHtml(p.source)}</span></div>
                   <div class="paper-item-actions">
                     <span class="pill">未归类</span>
-                    <div class="mini-btn-group">
-                      <button class="btn" onclick="togglePin('${p.id}', 'tray')">${p.tray ? "移出托盘" : "+ 托盘"}</button>
-                      <button class="btn primary" onclick="openPaperModal('${p.id}')">查看</button>
+                    <div style="display:flex; gap:5px;">
+                      <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+                      <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">打开</button>
                     </div>
                   </div>
-                </div>`
-                  )
-                  .join("")
+                </div>
+              `).join("")
           }
         </div>
         <div class="drawer-foot">
-          <button class="btn" onclick="addDemoInboxPaper()">+ 模拟导入 PDF</button>
-          <button class="btn accent" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">交给 Agent 联合分类</button>
+          <button class="btn sm" onclick="addDemoInboxPaper()">+ 导入 PDF</button>
+          <button class="btn sm accent" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">交给 Agent 整理</button>
         </div>
       `;
     }
@@ -1464,34 +1882,25 @@
     function buildDeskDrawerHtml() {
       const list = deskPapers();
       return `
-        <div class="drawer-head">
-          <div class="drawer-title-group">
-            <span class="drawer-title">书桌</span>
-            <span class="drawer-sub">当前桌面在读 (${list.length})</span>
-          </div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)" title="收起">✕</button>
+        <div class="panel-head">
+          <div><span class="panel-title">书桌</span> <span class="panel-sub">${list.length} 篇在读</span></div>
+          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">✕</button>
         </div>
-        <div class="drawer-body">
+        <div class="scroll-area">
           ${
             list.length === 0
-              ? `<div style="padding:28px 16px; text-align:center; font-size:12.5px; color:var(--ink-faint);">书桌暂时清空，从「文献库」把常用文献放到这里。</div>`
-              : list
-                  .map(
-                    (p) => `
+              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">书桌暂时清空，从「文献库」把常用文献放在手边。</div>`
+              : list.map((p) => `
                 <div class="paper-item">
-                  <div class="paper-item-title" onclick="openPaperModal('${p.id}')">${escapeHtml(p.title)}</div>
-                  <div class="paper-item-meta">
-                    <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                    <span class="pill">${escapeHtml(p.progress)}</span>
-                  </div>
+                  <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
+                  <div class="paper-item-meta"><span>${escapeHtml(p.venue)} · ${p.year}</span><span class="pill">${escapeHtml(p.progress)}</span></div>
                   ${p.note ? `<div class="paper-item-quote">${escapeHtml(p.note)}</div>` : ""}
                   <div class="paper-item-actions">
-                    <button class="btn" onclick="togglePin('${p.id}', 'desk')">移出书桌</button>
-                    <button class="btn primary" onclick="openPaperModal('${p.id}')">继续阅读</button>
+                    <button class="btn sm" onclick="togglePin('${p.id}', 'desk')">移出书桌</button>
+                    <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">继续阅读</button>
                   </div>
-                </div>`
-                  )
-                  .join("")
+                </div>
+              `).join("")
           }
         </div>
       `;
@@ -1500,57 +1909,29 @@
     function buildTrayDrawerHtml() {
       const list = trayPapers();
       return `
-        <div class="drawer-head">
-          <div class="drawer-title-group">
-            <span class="drawer-title">托盘</span>
-            <span class="drawer-sub">Agent 上下文篮 (${list.length})</span>
-          </div>
-          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)" title="收起">✕</button>
+        <div class="panel-head">
+          <div><span class="panel-title">托盘</span> <span class="panel-sub">上下文篮 (${list.length})</span></div>
+          <button class="icon-btn" onclick="toggleDrawer('right', state.rightTab)">✕</button>
         </div>
-        <div class="drawer-body">
+        <div class="scroll-area">
           ${
             list.length === 0
-              ? `<div style="padding:28px 16px; text-align:center; font-size:12.5px; color:var(--ink-faint);">托盘为空。点击任意文献的「+ 托盘」，底部 Agent 即可直接联合对比分析。</div>`
-              : list
-                  .map(
-                    (p) => `
+              ? `<div style="padding:28px 14px; text-align:center; font-size:12.5px; color:var(--ink-faint);">托盘为空。加入文献后可展开底部 Agent 直接联合对比或导出。</div>`
+              : list.map((p) => `
                 <div class="paper-item">
-                  <div class="paper-item-title" onclick="openPaperModal('${p.id}')">${escapeHtml(p.title)}</div>
-                  <div class="paper-item-meta">
-                    <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                    <span class="pill">${escapeHtml(p.category || "待分类")}</span>
-                  </div>
+                  <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
+                  <div class="paper-item-meta"><span>${escapeHtml(p.venue)} · ${p.year}</span><span class="pill">${escapeHtml(p.category || "待分类")}</span></div>
                   <div class="paper-item-actions">
-                    <button class="btn" onclick="togglePin('${p.id}', 'tray')">移出</button>
-                    <button class="btn primary" onclick="openPaperModal('${p.id}')">对照</button>
+                    <button class="btn sm" onclick="togglePin('${p.id}', 'tray')">移出</button>
+                    <button class="btn sm primary" onclick="openPaperInReader('${p.id}', 'bilingual')">双语阅读</button>
                   </div>
-                </div>`
-                  )
-                  .join("")
+                </div>
+              `).join("")
           }
         </div>
         <div class="drawer-foot">
-          <button class="btn" onclick="previewTrayExport()">导出笔记 (.md)</button>
-          <button class="btn accent" onclick="state.scope='tray'; updateCounters(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
-        </div>
-      `;
-    }
-
-    function paperCardHtml(p) {
-      return `
-        <div class="paper-item">
-          <div class="paper-item-title" onclick="openPaperModal('${p.id}')">${escapeHtml(p.title)}</div>
-          <div class="paper-item-meta">
-            <span>${escapeHtml(p.venue)} · ${p.year}</span>
-            <span class="pill">${escapeHtml(p.category || "收件箱")}</span>
-          </div>
-          <div class="paper-item-actions">
-            <div class="mini-btn-group">
-              <button class="btn ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
-              <button class="btn ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
-            </div>
-            <button class="btn primary" onclick="openPaperModal('${p.id}')">打开</button>
-          </div>
+          <button class="btn sm" onclick="state.exportScope='tray'; switchView('export')">导出 (${list.length})</button>
+          <button class="btn sm accent" onclick="state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
         </div>
       `;
     }
@@ -1559,63 +1940,835 @@
       const p = state.papers.find((x) => x.id === id);
       if (!p) return;
       p[kind] = !p[kind];
-      updateCounters();
-      renderDrawers();
-      showToast(
-        p[kind]
-          ? `已加入${kind === "desk" ? "书桌" : "托盘"}`
-          : `已从${kind === "desk" ? "书桌" : "托盘"}移出`
-      );
+      updateGlobalBadges();
+      if (state.view === "home") renderDrawers();
+      if (state.view === "reading") renderReadingView();
+      showToast(p[kind] ? `已加入${kind === "desk" ? "书桌" : "托盘"}` : `已从${kind === "desk" ? "书桌" : "托盘"}移出`);
     }
 
     function addDemoInboxPaper() {
-      const nextNum = state.papers.length + 1;
+      const n = state.papers.length + 1;
       state.papers.unshift({
-        id: `p0${nextNum}`,
-        title: `Operando Vibrational Spectroscopy of Interfacial Water on Pt(${nextNum})`,
+        id: `p0${n}`,
+        title: `Operando Vibrational Spectroscopy of Interfacial Water on Pt(${n})`,
         authors: "M. Chen, Y. Zhou",
         venue: "Nature Chemistry",
         year: 2026,
-        doi: `10.1038/s41557-026-000${nextNum}`,
+        doi: `10.1038/s41557-026-000${n}`,
         category: null,
         source: "PDF 自动识别",
+        language: "en",
+        keywords: ["SFG", "Interfacial water", "HER"],
+        reading: "未读",
+        starred: false,
         desk: false,
         tray: false,
         progress: "待整理",
+        translatedPdfName: `pt-${n}.zh-CN.mono.pdf`,
         abstract: "In situ SFG spectroscopy tracks interfacial H-bond stiffness across the potential of zero charge.",
-        highlight: "Weakly H-bonded water correlates directly with accelerated HER kinetics.",
         note: "",
-        translatedSample: "原位和频振动光谱表明，零电荷电位附近的弱氢键界面水可直接加速析氢动力学。"
+        highlights: [],
+        pages: [
+          {
+            enHeading: "1 Main Finding",
+            enParas: ["Weakly H-bonded water correlates directly with accelerated HER kinetics near the potential of zero charge."],
+            zhHeading: "1 核心发现",
+            zhParas: ["零电荷电位附近的弱氢键界面水与析氢反应动力学加速呈显著正相关。"]
+          }
+        ]
       });
-      updateCounters();
+      state.historyLogs.unshift({
+        id: `op-import-${n}`,
+        title: `导入文献 p0${n} 至收件箱`,
+        detail: `Nature Chemistry (2026)`,
+        status: "已应用",
+        time: nowClock(),
+        canUndo: false
+      });
+      updateGlobalBadges();
       renderDrawers();
       showToast("已导入 1 篇新文献至收件箱");
     }
 
-    function toggleScope() {
-      state.scope = state.scope === "tray" ? "all" : "tray";
-      updateCounters();
+    /* ==================== 2. FULL-SCREEN READING VIEW ==================== */
+    function renderReadingView() {
+      const prevOrigTop = document.getElementById("pdf-scroll-orig")?.scrollTop ?? 0;
+      const prevMirrorTop = document.getElementById("pdf-scroll-mirror")?.scrollTop ?? 0;
+      const prevSidebarTop = document.querySelector(".reading-sidebar")?.scrollTop ?? 0;
+      const p = currentPaper();
+      const el = document.getElementById("view-reading");
+      const deskSwitcher = deskPapers()
+        .map((dp) => `<button class="btn sm ${dp.id === p.id ? "toggled" : ""}" onclick="openPaperInReader('${dp.id}', state.readMode)">${escapeHtml(dp.id.toUpperCase())}</button>`)
+        .join("");
+
+      el.innerHTML = `
+        <div class="reading-shell">
+          <header class="reading-topbar">
+            <div class="reading-top-left">
+              <button class="btn sm" onclick="switchView('home')">← 首页</button>
+              <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
+              ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">书桌:</span>${deskSwitcher}</div>` : ""}
+            </div>
+
+            <div class="segmented" role="tablist">
+              <button class="seg-btn ${state.readMode === "notes" ? "active" : ""}" onclick="setReadMode('notes')">原文 + 笔记</button>
+              <button class="seg-btn ${state.readMode === "bilingual" ? "active" : ""}" onclick="setReadMode('bilingual')">pdf2zh 双语对照</button>
+              <button class="seg-btn ${state.readMode === "focus" ? "active" : ""}" onclick="setReadMode('focus')">专注阅读</button>
+            </div>
+
+            <div class="reading-top-right">
+              ${state.readMode === "bilingual" ? `<button class="btn sm ${state.syncScroll ? "toggled" : ""}" onclick="state.syncScroll=!state.syncScroll; renderReadingView();">同步翻页</button>` : ""}
+              ${["未读", "已读", "精读"].map((st) => `<button class="btn sm ${p.reading === st ? "primary" : ""}" onclick="setReadingStatus('${p.id}', '${st}')">${st}</button>`).join("")}
+              <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? "★" : "☆"}</button>
+              <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
+              <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+              <button class="btn sm" onclick="state.exportScope='current'; switchView('export')">导出</button>
+              <button class="btn sm" onclick="switchView('settings')">设置</button>
+            </div>
+          </header>
+
+          <div class="reading-workspace">
+            ${buildPdfPaneHtml(p, false)}
+            ${
+              state.readMode === "bilingual"
+                ? buildPdfPaneHtml(p, true)
+                : state.readMode === "notes"
+                  ? buildReadingSidebarHtml(p)
+                  : ""
+            }
+          </div>
+        </div>
+      `;
+
+      const nextOrig = document.getElementById("pdf-scroll-orig");
+      const nextMirror = document.getElementById("pdf-scroll-mirror");
+      const nextSidebar = document.querySelector(".reading-sidebar");
+      if (nextOrig) nextOrig.scrollTop = prevOrigTop;
+      if (nextMirror) nextMirror.scrollTop = prevMirrorTop;
+      if (nextSidebar) nextSidebar.scrollTop = prevSidebarTop;
     }
 
-    function openAgentSheet() {
-      state.agentOpen = true;
-      document.body.classList.add("agent-open");
+    function buildPdfPaneHtml(p, isMirror) {
+      const pageCount = p.pages.length;
+      const curPage = Math.min(state.readPage, pageCount);
+      const sheetWidth = Math.round(700 * (state.readZoom / 100));
+      const query = state.pdfSearch.trim();
+      const selHighlight = !isMirror ? p.highlights.find((h) => h.id === state.selectedHighlightId) : null;
+
+      return `
+        <div class="pdf-stage">
+          <div class="pdf-toolbar">
+            <div style="display:flex; align-items:center; gap:5px;">
+              <button class="btn sm" onclick="jumpPdfPage(${Math.max(1, curPage - 1)})">‹</button>
+              <span style="font-size:12px; font-family:var(--font-mono); padding:0 4px;">${curPage} / ${pageCount}</span>
+              <button class="btn sm" onclick="jumpPdfPage(${Math.min(pageCount, curPage + 1)})">›</button>
+              <button class="btn sm" onclick="adjustZoom(-10)">−</button>
+              <button class="btn sm" onclick="state.readZoom=100; renderReadingView();">${state.readZoom}%</button>
+              <button class="btn sm" onclick="adjustZoom(10)">+</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              ${
+                isMirror
+                  ? `<span style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">${escapeHtml(p.translatedPdfName || "未关联译文")}</span>
+                     <button class="btn sm" onclick="attachTranslatedPdf('${p.id}')">选择译文 PDF</button>`
+                  : `<div class="search-box" style="padding:3px 8px; width:165px;">
+                       <input type="text" placeholder="页内搜索..." value="${escapeAttr(state.pdfSearch)}" oninput="state.pdfSearch=this.value; refreshPdfSearchOnly();" />
+                     </div>
+                     <button class="btn sm" onclick="showToast('本地 PDF 校验正常（纯离线只读加载）')">关联 PDF</button>`
+              }
+            </div>
+          </div>
+
+          <div class="pdf-viewport-wrap">
+            ${
+              !isMirror && state.pendingSelection
+                ? `
+              <div class="float-overlay sel-bar" onmousedown="event.stopPropagation()">
+                <button class="btn sm primary" onclick="copyPendingSelection()">复制</button>
+                <button class="btn sm" onclick="createHighlightFromSelection('amber')">黄</button>
+                <button class="btn sm" onclick="createHighlightFromSelection('sage')">绿</button>
+                <button class="btn sm" onclick="createHighlightFromSelection('sky')">蓝</button>
+                <button class="btn sm" onclick="createHighlightFromSelection('rose')">粉</button>
+                <button class="btn sm" onclick="quoteSelectionToNote()">记入笔记</button>
+                <button class="btn sm accent" onclick="askAgentAboutSelection()">问 Agent</button>
+                <button class="icon-btn" style="width:22px;height:22px;" onclick="state.pendingSelection=null; renderReadingView();">✕</button>
+              </div>`
+                : ""
+            }
+            ${
+              !isMirror && selHighlight
+                ? `
+              <div class="float-overlay hl-popover" onmousedown="event.stopPropagation()">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                  <div style="display:flex; gap:4px;">
+                    ${["amber", "sage", "sky", "rose"].map((c) => {
+                      const names = { amber: "黄", sage: "绿", sky: "蓝", rose: "粉" };
+                      return `<button class="btn sm ${selHighlight.color === c ? "primary" : ""}" onclick="recolorHighlight('${selHighlight.id}', '${c}')">${names[c]}</button>`;
+                    }).join("")}
+                  </div>
+                  <div style="display:flex; gap:4px;">
+                    <button class="btn sm" onclick="copyText('${escapeAttr(selHighlight.quote)}')">复制</button>
+                    <button class="btn sm danger" onclick="deleteHighlight('${selHighlight.id}')">取消高亮</button>
+                    <button class="icon-btn" style="width:24px;height:24px;" onclick="state.selectedHighlightId=null; renderReadingView();">✕</button>
+                  </div>
+                </div>
+                <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">P${selHighlight.page} · "${escapeHtml(selHighlight.quote)}"</div>
+                <div style="display:flex; gap:6px;">
+                  <input id="hl-note-input" type="text" class="search-box" style="flex:1; padding:5px 8px;" placeholder="为这段高亮写注释..." value="${escapeAttr(selHighlight.note || "")}" onkeydown="if(event.key==='Enter'){saveHighlightNote('${selHighlight.id}');}" />
+                  <button class="btn sm primary" onclick="saveHighlightNote('${selHighlight.id}')">保存注释</button>
+                </div>
+              </div>`
+                : ""
+            }
+
+            <div class="pdf-scroll" id="${isMirror ? "pdf-scroll-mirror" : "pdf-scroll-orig"}" onscroll="onPdfScroll(${isMirror})" onmouseup="${isMirror ? "" : "handlePdfMouseUp(event)"}">
+              ${p.pages.map((pg, idx) => {
+                const pageNum = idx + 1;
+                const heading = isMirror ? pg.zhHeading : pg.enHeading;
+                const paras = isMirror ? pg.zhParas : pg.enParas;
+                return `
+                  <article class="pdf-page-sheet" data-page="${pageNum}" style="width:min(100%, ${sheetWidth}px);">
+                    ${
+                      idx === 0
+                        ? `<div class="pdf-paper-header pdf-margin-gutter">
+                             <div class="pdf-journal-tag">${isMirror ? "pdf2zh 保持原版式对照译文 · " : ""}${escapeHtml(p.venue)} · ${p.year} · ${escapeHtml(p.doi)}</div>
+                             <div class="pdf-paper-h1">${escapeHtml(p.title)}</div>
+                             <div class="pdf-paper-authors">${escapeHtml(p.authors)}</div>
+                           </div>`
+                        : ""
+                    }
+                    <h2 class="pdf-sec-h2">${escapeHtml(heading)}</h2>
+                    <div id="${isMirror ? `mirror-paras-${pageNum}` : `orig-paras-${pageNum}`}">
+                      ${paras.map((para) => `<p class="pdf-p">${isMirror ? escapeHtml(para) : decorateParagraph(para, p.highlights, pageNum, query)}</p>`).join("")}
+                    </div>
+                    <span class="pdf-page-badge">P${pageNum}</span>
+                  </article>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function decorateParagraph(text, highlights, pageNum, query) {
+      let safe = escapeHtml(text);
+      highlights
+        .filter((h) => h.page === pageNum)
+        .forEach((h) => {
+          const target = escapeHtml(h.quote);
+          if (safe.includes(target)) {
+            const cls = `hl-mark ${state.selectedHighlightId === h.id ? "selected" : ""}`;
+            const dot = h.note ? `<span class="hl-note-dot" title="${escapeAttr(h.note)}"></span>` : "";
+            safe = safe.replace(target, `<mark class="${cls}" data-color="${h.color}" onclick="event.stopPropagation(); selectHighlight('${h.id}')">${target}${dot}</mark>`);
+          }
+        });
+      if (query) {
+        const qSafe = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        safe = safe.replace(new RegExp(`(${qSafe})`, "gi"), `<span style="background:rgba(216,131,90,0.42);border-radius:2px;">$1</span>`);
+      }
+      return safe;
+    }
+
+    function refreshPdfSearchOnly() {
+      const p = currentPaper();
+      const query = state.pdfSearch.trim();
+      p.pages.forEach((pg, idx) => {
+        const num = idx + 1;
+        const container = document.getElementById(`orig-paras-${num}`);
+        if (container) {
+          container.innerHTML = pg.enParas.map((para) => `<p class="pdf-p">${decorateParagraph(para, p.highlights, num, query)}</p>`).join("");
+        }
+      });
+    }
+
+    function buildReadingSidebarHtml(p) {
+      const absPreview = p.abstract.length > 130 && !state.absExpanded ? p.abstract.slice(0, 130) + "…" : p.abstract;
+      return `
+        <aside class="reading-sidebar">
+          <!-- Jasminum-style Paper Info Card -->
+          <div class="card">
+            <div class="card-head">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span style="font-size:12.5px; font-weight:600;">文献信息</span>
+                <span class="pill sage">${escapeHtml(p.source)}</span>
+              </div>
+              <div style="display:flex; gap:5px;">
+                <button class="btn sm" onclick="simulateMetadataDetect('${p.id}')">识别</button>
+                <button class="btn sm" onclick="simulateJasminumImport('${p.id}')">导入</button>
+              </div>
+            </div>
+            <div style="font-size:13.5px; font-weight:600; line-height:1.4;">${escapeHtml(p.title)}</div>
+            <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(p.authors)}</div>
+            <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(p.venue)} · ${p.year}</div>
+            <div style="font-size:12px; color:var(--accent); font-family:var(--font-mono);">DOI: ${escapeHtml(p.doi)}</div>
+            <div class="chip-row">${p.keywords.map((k) => `<span class="pill">${escapeHtml(k)}</span>`).join("")}</div>
+            <div style="padding:8px 10px; border-radius:8px; background:var(--bg-canvas); font-size:12px; line-height:1.6; color:var(--ink-muted);">
+              ${escapeHtml(absPreview)}
+              ${p.abstract.length > 130 ? `<div style="text-align:right;margin-top:4px;"><button class="btn sm" onclick="state.absExpanded=!state.absExpanded; renderReadingView();">${state.absExpanded ? "收起" : "展开摘要"}</button></div>` : ""}
+            </div>
+          </div>
+
+          <!-- Highlights List with Notes -->
+          <div class="card">
+            <div class="card-head">
+              <span style="font-size:12.5px; font-weight:600;">高亮 (${p.highlights.length})</span>
+            </div>
+            ${
+              p.highlights.length === 0
+                ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 正文上拖拽划词可添加多色高亮</div>`
+                : p.highlights.map((hl) => {
+                    const dotColor = { amber: "#e5a918", sage: "#3f9366", sky: "#3b82d6", rose: "#d65173" }[hl.color];
+                    return `
+                      <div class="paper-item" style="cursor:pointer;" onclick="selectHighlight('${hl.id}')">
+                        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:6px;">
+                          <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="width:8px;height:8px;border-radius:999px;background:${dotColor};flex-shrink:0;"></span>
+                            <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">P${hl.page}</span>
+                          </div>
+                          <button class="icon-btn" style="width:20px;height:20px;" onclick="event.stopPropagation(); deleteHighlight('${hl.id}')">✕</button>
+                        </div>
+                        <div style="font-size:12px; line-height:1.5;">${escapeHtml(hl.quote)}</div>
+                        ${hl.note ? `<div class="paper-item-quote" style="border-color:${dotColor};">${escapeHtml(hl.note)}</div>` : ""}
+                      </div>`;
+                  }).join("")
+            }
+          </div>
+
+          <!-- Clean Handwritten Notes Card -->
+          <div class="card">
+            <div class="card-head">
+              <span style="font-size:12.5px; font-weight:600;">笔记</span>
+              <button class="btn sm primary" onclick="savePaperNote('${p.id}')">保存</button>
+            </div>
+            <textarea class="note-area" id="reading-note-textarea" placeholder="记录你的思考、推导与关键结论...">${escapeHtml(p.note)}</textarea>
+          </div>
+        </aside>
+      `;
+    }
+
+    function setReadMode(mode) { state.readMode = mode; renderReadingView(); }
+    function setReadingStatus(id, st) { const p = state.papers.find((x) => x.id === id); if (p) { p.reading = st; renderReadingView(); showToast(`状态：${st}`); } }
+    function toggleStar(id) { const p = state.papers.find((x) => x.id === id); if (p) { p.starred = !p.starred; renderReadingView(); showToast(p.starred ? "已收藏" : "已取消收藏"); } }
+    function adjustZoom(delta) { state.readZoom = Math.min(145, Math.max(75, state.readZoom + delta)); renderReadingView(); }
+
+    function jumpPdfPage(pageNum) {
+      state.readPage = pageNum;
+      const sc = document.getElementById("pdf-scroll-orig");
+      const target = sc && sc.querySelector(`[data-page="${pageNum}"]`);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      renderReadingView();
+    }
+
+    let scrollSyncLock = false;
+    function onPdfScroll(isMirror) {
+      if (!state.syncScroll || scrollSyncLock) return;
+      const src = document.getElementById(isMirror ? "pdf-scroll-mirror" : "pdf-scroll-orig");
+      const dst = document.getElementById(isMirror ? "pdf-scroll-orig" : "pdf-scroll-mirror");
+      if (!src || !dst) return;
+      const ratio = src.scrollTop / Math.max(1, src.scrollHeight - src.clientHeight);
+      scrollSyncLock = true;
+      dst.scrollTop = ratio * Math.max(1, dst.scrollHeight - dst.clientHeight);
+      requestAnimationFrame(() => { scrollSyncLock = false; });
+    }
+
+    function handlePdfMouseUp(e) {
+      if (e.target && e.target.closest && e.target.closest(".hl-mark")) {
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        if (state.pendingSelection || state.selectedHighlightId) {
+          state.pendingSelection = null;
+          state.selectedHighlightId = null;
+          renderReadingView();
+        }
+        return;
+      }
+      const quote = sel.toString().replace(/\s+/g, " ").trim();
+      if (quote.length < 4) return;
+      const anchorNode = sel.anchorNode;
+      const pEl = anchorNode && (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement);
+      const sheet = pEl && pEl.closest(".pdf-page-sheet");
+      if (!sheet) return;
+      const page = Number(sheet.getAttribute("data-page") || "1");
+      state.selectedHighlightId = null;
+      state.pendingSelection = { page, quote };
+      renderReadingView();
+    }
+
+    function copyPendingSelection() {
+      if (!state.pendingSelection) return;
+      copyText(state.pendingSelection.quote);
+    }
+
+    function createHighlightFromSelection(color) {
+      if (!state.pendingSelection) return;
+      const p = currentPaper();
+      p.highlights.push({
+        id: `hl-${Date.now()}`,
+        page: state.pendingSelection.page,
+        color,
+        quote: state.pendingSelection.quote,
+        note: ""
+      });
+      state.pendingSelection = null;
+      window.getSelection()?.removeAllRanges();
+      renderReadingView();
+      showToast("已高亮");
+    }
+
+    function quoteSelectionToNote() {
+      if (!state.pendingSelection) return;
+      const p = currentPaper();
+      const snippet = `> "${state.pendingSelection.quote}" (P${state.pendingSelection.page})`;
+      p.note = p.note ? `${p.note.trim()}\n\n${snippet}` : snippet;
+      state.pendingSelection = null;
+      window.getSelection()?.removeAllRanges();
+      renderReadingView();
+      showToast("已引用至笔记");
+    }
+
+    function askAgentAboutSelection() {
+      if (!state.pendingSelection) return;
+      const q = `结合当前文献，解读这段表述："${state.pendingSelection.quote.slice(0, 90)}"`;
+      state.pendingSelection = null;
+      state.scope = "paper";
+      window.getSelection()?.removeAllRanges();
+      renderReadingView();
+      updateGlobalBadges();
+      triggerPrompt(q);
+    }
+
+    function selectHighlight(hlId) {
+      state.pendingSelection = null;
+      state.selectedHighlightId = hlId;
+      renderReadingView();
+    }
+
+    function recolorHighlight(hlId, color) {
+      const hl = currentPaper().highlights.find((h) => h.id === hlId);
+      if (hl) {
+        hl.color = color;
+        renderReadingView();
+        showToast("已更改高亮颜色");
+      }
+    }
+
+    function saveHighlightNote(hlId) {
+      const input = document.getElementById("hl-note-input");
+      const hl = currentPaper().highlights.find((h) => h.id === hlId);
+      if (hl && input) {
+        hl.note = input.value.trim();
+        state.selectedHighlightId = null;
+        renderReadingView();
+        showToast("已保存高亮注释");
+      }
+    }
+
+    function deleteHighlight(hlId) {
+      const p = currentPaper();
+      p.highlights = p.highlights.filter((h) => h.id !== hlId);
+      if (state.selectedHighlightId === hlId) state.selectedHighlightId = null;
+      renderReadingView();
+      showToast("已取消高亮");
+    }
+
+    function savePaperNote(id) {
+      const ta = document.getElementById("reading-note-textarea");
+      const p = state.papers.find((x) => x.id === id);
+      if (p && ta) {
+        p.note = ta.value;
+        state.historyLogs.unshift({
+          id: `op-note-${Date.now().toString().slice(-4)}`,
+          title: `保存笔记 · ${p.id.toUpperCase()}`,
+          detail: p.title.slice(0, 48),
+          status: "已应用",
+          time: nowClock(),
+          canUndo: false
+        });
+        showToast("笔记已保存");
+      }
+    }
+
+    function attachTranslatedPdf(id) {
+      const p = state.papers.find((x) => x.id === id);
+      if (p) {
+        p.translatedPdfName = `${p.id}.zh-CN.mono.pdf`;
+        renderReadingView();
+        showToast(`已关联译文 PDF：${p.translatedPdfName}`);
+      }
+    }
+
+    function simulateMetadataDetect(id) {
+      const p = state.papers.find((x) => x.id === id);
+      if (p) { p.source = "PDF 自动识别"; renderReadingView(); showToast("已自动重新识别首页文献信息"); }
+    }
+
+    function simulateJasminumImport(id) {
+      const p = state.papers.find((x) => x.id === id);
+      if (p) { p.source = "Jasminum / Zotero"; renderReadingView(); showToast("已导入 Jasminum / CSL 元数据"); }
+    }
+
+    function copyText(t) {
+      navigator.clipboard?.writeText(t).catch(() => {});
+      showToast("已复制到剪贴板");
+    }
+
+    /* ==================== 3. FULL SETTINGS VIEW ==================== */
+    function renderSettingsView() {
+      const el = document.getElementById("view-settings");
+      const tabs = [
+        ["appearance", "外观与排版字体"],
+        ["ai", "AI 与防碎片化"],
+        ["connectors", "Zotero / 外部连接器"],
+        ["doctor", "工作区与存储体检"],
+        ["about", "关于与开源致谢"]
+      ];
+
+      el.innerHTML = `
+        <div class="subpage-shell">
+          <header class="subpage-header">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <button class="btn sm" onclick="switchView(state.prevView)">← 返回</button>
+              <span style="font-size:15px; font-weight:600;">设置</span>
+            </div>
+            <span class="pill">全部更改实时生效</span>
+          </header>
+
+          <div class="settings-layout">
+            <nav class="settings-nav">
+              ${tabs.map(([k, lbl]) => `<button class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" onclick="state.settingsTab='${k}'; renderSettingsView();">${lbl}</button>`).join("")}
+            </nav>
+            <div class="settings-content">${buildSettingsTabBody()}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildSettingsTabBody() {
+      if (state.settingsTab === "appearance") {
+        return `
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">主题与纸面氛围</div>
+            <div class="setting-row">
+              <div><div class="setting-label">色彩主题</div><div class="setting-desc">对齐 Incipit 的暖纸日间与墨砚夜间双主题</div></div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn sm ${state.theme === "light" ? "primary" : ""}" onclick="setTheme('light'); renderSettingsView();">暖纸日间</button>
+                <button class="btn sm ${state.theme === "dark" ? "primary" : ""}" onclick="setTheme('dark'); renderSettingsView();">墨砚暗夜</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">暗夜模式下保持 PDF 白纸底色</div><div class="setting-desc">夜间阅读仍保留传统学术纸张对比度</div></div>
+              <button class="switch ${state.pdfWarmPaperInDark ? "on" : ""}" onclick="state.pdfWarmPaperInDark=!state.pdfWarmPaperInDark; applyTypographyVars(); renderSettingsView();"></button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">排版字体栈（不使用操作系统默认字体）</div>
+            <div class="setting-row">
+              <div><div class="setting-label">西文字体（SIL OFL-1.1）</div><div class="setting-desc">主标题、英文文献与正文衬线/无衬线选型</div></div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn sm ${state.latinFont === "Source Serif 4" ? "primary" : ""}" onclick="state.latinFont='Source Serif 4'; applyTypographyVars(); renderSettingsView();">Source Serif 4</button>
+                <button class="btn sm ${state.latinFont === "Geist" ? "primary" : ""}" onclick="state.latinFont='Geist'; applyTypographyVars(); renderSettingsView();">Geist</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">中文字体（SIL OFL-1.1）</div><div class="setting-desc">中文摘要、批注与双语译文配对字体</div></div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn sm ${state.cjkFont === "Noto Serif SC" ? "primary" : ""}" onclick="state.cjkFont='Noto Serif SC'; applyTypographyVars(); renderSettingsView();">思源宋体 Noto Serif SC</button>
+                <button class="btn sm ${state.cjkFont === "Noto Sans SC" ? "primary" : ""}" onclick="state.cjkFont='Noto Sans SC'; applyTypographyVars(); renderSettingsView();">思源黑体 Noto Sans SC</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">界面基准字号：${state.uiSize} px</div><div class="setting-desc">调节界面与阅读舒适度</div></div>
+              <input type="range" min="13" max="17" step="0.5" value="${state.uiSize}" oninput="state.uiSize=Number(this.value); applyTypographyVars(); renderSettingsView();" />
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">正文行高：${state.readLeading.toFixed(2)}</div><div class="setting-desc">长篇学术论文与中文对照行距</div></div>
+              <input type="range" min="1.45" max="1.95" step="0.05" value="${state.readLeading}" oninput="state.readLeading=Number(this.value); applyTypographyVars(); renderSettingsView();" />
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">中英文混排自动留白</div><div class="setting-desc">参考 Incipit UAX #29 间距逻辑</div></div>
+              <button class="switch ${state.panguSpacing ? "on" : ""}" onclick="state.panguSpacing=!state.panguSpacing; renderSettingsView();"></button>
+            </div>
+            <div class="typo-preview">
+              <div style="font-size:12px; color:var(--ink-faint); margin-bottom:6px; font-family:var(--font-mono);">${escapeHtml(state.latinFont)} + ${escapeHtml(state.cjkFont)} + JetBrains Mono</div>
+              <div>Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的中间体吸附能垒。</div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.settingsTab === "ai") {
+        return `
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">AI 隐私运行模式（三档隔离）</div>
+            <div class="radio-grid">
+              ${[
+                ["local", "本地模型（推荐）", "Ollama / llama.cpp 本机推理，零网络外发"],
+                ["acp", "ACP 代理桥接", "经受控 JSON-RPC stdio 桥接本机 Agent"],
+                ["cloud", "获准云端模型", "仅外发白名单摘录，严禁静默上传原文或笔记"]
+              ].map(([k, t, d]) => `
+                <button class="radio-card ${state.aiMode === k ? "active" : ""}" onclick="state.aiMode='${k}'; updateGlobalBadges(); renderSettingsView();">
+                  <span style="font-size:13px; font-weight:600;">${t}</span>
+                  <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.5;">${d}</span>
+                </button>`).join("")}
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">防碎片化联合分类规则</div>
+            <div class="setting-row">
+              <div><div class="setting-label">新建专题最低聚类篇数门槛</div><div class="setting-desc">未达门槛的零散论文禁止新建主分类，先使用 #标签 过渡</div></div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                ${[2, 3, 4, 5].map((n) => `<button class="btn sm ${state.minCluster === n ? "primary" : ""}" onclick="state.minCluster=${n}; renderSettingsView();">${n} 篇</button>`).join("")}
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">单篇论文允许归入的最大主分类数</div><div class="setting-desc">防止多标签膨胀导致专题边界失真</div></div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                ${[1, 2, 3].map((n) => `<button class="btn sm ${state.maxCategories === n ? "primary" : ""}" onclick="state.maxCategories=${n}; renderSettingsView();">${n} 个</button>`).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.settingsTab === "connectors") {
+        return `
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">Zotero 10 与插件接入</div>
+            <div class="setting-row">
+              <div><div class="setting-label">Zotero Local API 回环地址</div><div class="setting-desc">严禁直连读写 Zotero SQLite，仅通过 127.0.0.1 API 只读核对</div></div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span class="pill" style="font-family:var(--font-mono);">127.0.0.1:${state.zoteroPort}</span>
+                <span class="pill ${state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroStatus}</span>
+                <button class="btn sm" onclick="state.zoteroStatus='已连通 (v10)'; renderSettingsView(); showToast('Zotero Local API 探测成功');">测试连接</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">打开 PDF 时自动提取首页与 Jasminum 元数据</div><div class="setting-desc">离线解析 DOI、标题、作者、期刊、关键词与摘要</div></div>
+              <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderSettingsView();"></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">自动识别同目录 pdf2zh / pdf2cn 译文 PDF</div><div class="setting-desc">匹配 -mono.pdf / -dual.pdf / .zh-CN.mono.pdf 用于双语对照</div></div>
+              <button class="switch ${state.autoPdf2zh ? "on" : ""}" onclick="state.autoPdf2zh=!state.autoPdf2zh; renderSettingsView();"></button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">Obsidian Vault 与 Notion 外发白名单</div>
+            <div class="setting-row">
+              <div><div class="setting-label">Obsidian 派生笔记发布目录</div><div class="setting-desc">Handwritten/ 目录永久只读保护，不被自动任务覆盖</div></div>
+              <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.obsidianVault)}</span>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">Notion 外发字段白名单</div><div class="setting-desc">手写笔记正文与原始 PDF 在策略层永久禁止外发</div></div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <span class="pill sage">✓ 标题 / DOI / 期刊</span>
+                <span class="pill sage">✓ 已确认定量参数</span>
+                <span class="pill">🔒 手写笔记（禁止）</span>
+                <span class="pill">🔒 原始 PDF（禁止）</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.settingsTab === "doctor") {
+        return `
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:14px; font-weight:600;">本地工作区与存储体检 (Doctor)</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">目录：C:\\Users\\111\\AppData\\Local\\RLA\\workbench</div>
+              </div>
+              <button class="btn sm primary" onclick="showToast('存储体检通过：SQLite WAL + FTS5 · Schema v1 · integrity_ok = true')">运行体检</button>
+            </div>
+            <div class="setting-row"><div class="setting-label">数据库引擎与版本</div><span class="pill sage">sqlite-wal-fts5 · Schema v1 · 正常</span></div>
+            <div class="setting-row"><div class="setting-label">文献与高亮 JSON 存储</div><span class="pill">${state.papers.length} 篇文献 · annotations/*.json 独立存储</span></div>
+            <div class="setting-row"><div class="setting-label">写前快照与操作审计日志</div><span class="pill">${state.historyLogs.length} 条记录 · logs/rla.jsonl</span></div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="card">
+          <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
+          <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
+            本地优先科研文献工作台。暖纸审美、居中留白主页与左右边缘「书桌 / 托盘」折叠交互借鉴自开源写作工作台
+            <strong>caelyreth/incipit</strong>（其源码为 AGPL-3.0，品牌及图标资产保留版权；RLA 未复制其源码与官方图形资产）。
+          </div>
+          <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+            <strong>内置字体（SIL OFL-1.1 开放许可）：</strong>
+            Source Serif 4 · Noto Serif SC（思源宋体）· Geist · Noto Sans SC（思源黑体）· JetBrains Mono。
+          </div>
+        </div>
+      `;
+    }
+
+    /* ==================== 4. EXPORT STUDIO VIEW ==================== */
+    function renderExportView() {
+      const el = document.getElementById("view-export");
+      const targetPapers =
+        state.exportScope === "current"
+          ? [currentPaper()]
+          : state.exportScope === "tray" && trayPapers().length > 0
+            ? trayPapers()
+            : state.papers;
+      const preview = buildExportPreviewText(targetPapers);
+
+      el.innerHTML = `
+        <div class="subpage-shell">
+          <header class="subpage-header">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <button class="btn sm" onclick="switchView(state.prevView)">← 返回</button>
+              <span style="font-size:15px; font-weight:600;">导出笔记与书目</span>
+            </div>
+            <button class="btn sm primary" onclick="showToast('已安全导出新文件（不覆盖已有文件 · SHA-256 已校验）')">导出新文件...</button>
+          </header>
+
+          <div class="subpage-container">
+            <div class="subpage-inner">
+              <div class="card">
+                <div class="setting-row">
+                  <div class="setting-label">导出范围</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn sm ${state.exportScope === "current" ? "primary" : ""}" onclick="state.exportScope='current'; renderExportView();">当前文献 (${currentPaper().id.toUpperCase()})</button>
+                    <button class="btn sm ${state.exportScope === "tray" ? "primary" : ""}" onclick="state.exportScope='tray'; renderExportView();">托盘 (${trayPapers().length})</button>
+                    <button class="btn sm ${state.exportScope === "all" ? "primary" : ""}" onclick="state.exportScope='all'; renderExportView();">全库 (${state.papers.length})</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">目标格式</div>
+                  <div style="display:flex; gap:6px;">
+                    ${[["md", "Markdown (.md)"], ["html", "打印排版 (.html)"], ["bib", "BibTeX (.bib)"], ["csl", "CSL JSON (.json)"]].map(([k, l]) => `<button class="btn sm ${state.exportFormat === k ? "primary" : ""}" onclick="state.exportFormat='${k}'; renderExportView();">${l}</button>`).join("")}
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">所有权过滤</div>
+                  <div style="display:flex; gap:6px;">
+                    ${[["merged", "全部合并（笔记置顶）"], ["handwritten", "仅手写笔记"], ["generated", "仅自动整理与高亮"]].map(([k, l]) => `<button class="btn sm ${state.exportOwnership === k ? "primary" : ""}" onclick="state.exportOwnership='${k}'; renderExportView();">${l}</button>`).join("")}
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">使用 Obsidian [[双链]] 格式</div>
+                  <button class="switch ${state.exportWikiLinks ? "on" : ""}" onclick="state.exportWikiLinks=!state.exportWikiLinks; renderExportView();"></button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <span style="font-size:13px; font-weight:600;">实时预览（${targetPapers.length} 篇）</span>
+                  <button class="btn sm" onclick="copyText(buildExportPreviewText(${state.exportScope === "current" ? "[currentPaper()]" : state.exportScope === "tray" ? "trayPapers()" : "state.papers"}))">复制预览</button>
+                </div>
+                <pre class="code-preview">${escapeHtml(preview)}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildExportPreviewText(list) {
+      if (state.exportFormat === "bib") {
+        return list.map((p) => `@article{${p.id},\n  title = {${p.title}},\n  author = {${p.authors}},\n  journal = {${p.venue}},\n  year = {${p.year}},\n  doi = {${p.doi}}\n}`).join("\n\n");
+      }
+      if (state.exportFormat === "csl") {
+        return JSON.stringify(list.map((p) => ({ id: p.id, type: "article-journal", title: p.title, "container-title": p.venue, DOI: p.doi, issued: { "date-parts": [[p.year]] } })), null, 2);
+      }
+      if (state.exportFormat === "html") {
+        return `<!-- 离线可打印 HTML（内置暖纸 @media print 样式，无外链字体与脚本） -->\n<article>\n  <h1>${list[0]?.title || ""}</h1>\n  <p>${list[0]?.note || "（手写笔记）"}</p>\n</article>`;
+      }
+      return list.map((p) => {
+        const tag = p.category ? (state.exportWikiLinks ? `[[${p.category}]]` : p.category) : "收件箱";
+        const parts = [`# ${p.title}\n- 来源：${p.venue} (${p.year}) · DOI: ${p.doi}\n- 专题：${tag}`];
+        if (state.exportOwnership !== "generated" && p.note) parts.push(`## 笔记\n${p.note}`);
+        if (state.exportOwnership !== "handwritten" && p.highlights.length) {
+          parts.push(`## 高亮摘录\n` + p.highlights.map((h) => `- P${h.page}: "${h.quote}"${h.note ? ` — *${h.note}*` : ""}`).join("\n"));
+        }
+        return parts.join("\n\n");
+      }).join("\n\n---\n\n");
+    }
+
+    /* ==================== 5. HISTORY & UNDO VIEW ==================== */
+    function renderHistoryView() {
+      const el = document.getElementById("view-history");
+      el.innerHTML = `
+        <div class="subpage-shell">
+          <header class="subpage-header">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <button class="btn sm" onclick="switchView(state.prevView)">← 返回</button>
+              <span style="font-size:15px; font-weight:600;">操作历史与撤销</span>
+            </div>
+            <span class="pill">写前 SHA-256 快照可随时回滚</span>
+          </header>
+          <div class="subpage-container">
+            <div class="subpage-inner">
+              ${state.historyLogs.map((log, i) => `
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <span style="font-size:13.5px; font-weight:600;">${escapeHtml(log.title)}</span>
+                      <span style="font-size:11.5px; color:var(--ink-faint); margin-left:8px;">${log.time}</span>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      <span class="pill ${log.status === "已应用" ? "sage" : ""}">${log.status}</span>
+                      ${log.canUndo && log.status === "已应用" ? `<button class="btn sm accent" onclick="undoHistoryItem(${i})">撤销</button>` : ""}
+                    </div>
+                  </div>
+                  <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(log.detail)}</div>
+                  <div style="font-size:11px; color:var(--ink-faint); font-family:var(--font-mono);">op_id: ${log.id}</div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ==================== COLLAPSIBLE BOTTOM AGENT FLAP ==================== */
+    function expandAgentDock() {
+      state.agentDockOpen = true;
+      document.body.classList.add("agent-dock-open");
+      setTimeout(() => document.getElementById("agent-input")?.focus(), 140);
+    }
+
+    function collapseAgentDock() {
+      state.agentDockOpen = false;
+      state.agentChatOpen = false;
+      document.body.classList.remove("agent-dock-open", "agent-chat-open");
+      document.getElementById("agent-sheet").classList.remove("open");
+    }
+
+    function openAgentChat() {
+      expandAgentDock();
+      state.agentChatOpen = true;
+      document.body.classList.add("agent-chat-open");
       document.getElementById("agent-sheet").classList.add("open");
     }
 
-    function closeAgentSheet() {
-      state.agentOpen = false;
-      document.body.classList.remove("agent-open");
+    function closeAgentChatOnly() {
+      state.agentChatOpen = false;
+      document.body.classList.remove("agent-chat-open");
       document.getElementById("agent-sheet").classList.remove("open");
     }
 
     function clearChat() {
       state.messages = [];
       renderChat();
-      closeAgentSheet();
+      closeAgentChatOnly();
+    }
+
+    function toggleScope() {
+      const order = state.view === "reading" ? ["paper", "tray", "all"] : ["tray", "all"];
+      const idx = order.indexOf(state.scope);
+      state.scope = order[(idx + 1) % order.length];
+      updateGlobalBadges();
     }
 
     function triggerPrompt(text) {
+      expandAgentDock();
       document.getElementById("agent-input").value = text;
       submitPrompt();
     }
@@ -1625,275 +2778,152 @@
       const query = input.value.trim();
       if (!query) return;
       input.value = "";
-      openAgentSheet();
+      openAgentChat();
       state.messages.push({ role: "user", text: query });
       renderChat();
 
       setTimeout(() => {
-        const reply = generateAgentReply(query);
-        state.messages.push(reply);
+        state.messages.push(generateAgentReply(query));
         renderChat();
-      }, 240);
+      }, 220);
     }
 
     function generateAgentReply(query) {
       const lower = query.toLowerCase();
-      if (lower.includes("整理") || lower.includes("分类") || lower.includes("inbox")) {
+      if (lower.includes("整理") || lower.includes("分类")) {
         const pending = inboxPapers();
         if (pending.length === 0) {
-          return {
-            role: "agent",
-            html: "收件箱当前没有待整理文献；库内现有 <strong>4 个主专题</strong>，未出现单篇碎片分类。"
-          };
+          return { role: "agent", html: "收件箱暂无待分类文献；库内现有 4 个主专题，保持零碎片分类。" };
         }
         return {
           role: "agent",
           proposal: pending.map((p) => ({
             id: p.id,
             title: p.title,
-            target: suggestCategoryFor(p)
+            target: /mlip|force|water/i.test(p.title + p.abstract) ? "理论计算与机器学习势" : /zotero|智能体/i.test(p.title) ? "智能体与知识工作" : "单原子与电催化"
           })),
-          html: `我对比了库内全部已有专题与这 <strong>${pending.length}</strong> 篇待整理文献（避免单篇单独建类，直接并入上位专题）：`
+          html: `已对照全库 4 个已有专题（防单篇碎片化建类），建议将这 <strong>${pending.length}</strong> 篇待整理文献归入对应上位专题：`
         };
       }
 
-      const pool = state.scope === "tray" && trayPapers().length > 0 ? trayPapers() : state.papers;
-      const cited = pool.slice(0, 3);
       if (lower.includes("能垒") || lower.includes("过电位") || lower.includes("证据")) {
         return {
           role: "agent",
-          cited: ["p01", "p06", "p05"],
-          html: "已基于本地高亮与摘录索引命中 3 项关键物理量：<br/>• <strong>Ni-N4 轴向配位</strong>：-0.68 V vs. RHE 下 ΔG(*COOH) 降低 0.34 eV。<br/>• <strong>Cu(100) 界面水网</strong>：*OCCO 二聚能垒 0.41 eV（48 H2O AIMD）。<br/>• <strong>恒电势 MLIP</strong>：力预测误差收敛至 28 meV/Å 以下。"
+          cited: ["p01", "p06", "p03"],
+          html: "命中 3 项定量证据：<br/>• <strong>Ni-N4 轴向配位</strong>：-0.68 V vs. RHE 下 ΔG(*COOH) 降低 0.34 eV。<br/>• <strong>Cu(100) 界面水网</strong>：*OCCO 二聚化能垒 0.41 eV。<br/>• <strong>Zr-氧簇氢溢流</strong>：质子中继链降低能垒 0.38 eV。"
         };
       }
 
-      const summaryBullets = cited
-        .map(
-          (p) =>
-            `• <strong>${escapeHtml(p.venue)} (${p.year})</strong>：${escapeHtml(p.highlight)}`
-        )
-        .join("<br/>");
+      const pool = state.scope === "paper" ? [currentPaper()] : state.scope === "tray" && trayPapers().length ? trayPapers() : state.papers.slice(0, 3);
       return {
         role: "agent",
-        cited: cited.map((p) => p.id),
-        html: `已结合当前${state.scope === "tray" ? "托盘" : "文献库"}中的 <strong>${pool.length} 篇</strong>文献完成联合比对：<br/>${summaryBullets}`
+        cited: pool.map((p) => p.id),
+        html: `已基于当前上下文（<strong>${pool.length} 篇</strong>）给出比对要点：<br/>` + pool.map((p) => `• <strong>${escapeHtml(p.venue)}</strong>：${escapeHtml(p.abstract.slice(0, 96))}…`).join("<br/>")
       };
-    }
-
-    function suggestCategoryFor(p) {
-      const t = (p.title + " " + p.abstract).toLowerCase();
-      if (t.includes("force field") || t.includes("mlip") || t.includes("water")) {
-        return "理论计算与机器学习势";
-      }
-      if (t.includes("zotero") || t.includes("archive") || t.includes("智能体")) {
-        return "智能体与知识工作";
-      }
-      return "单原子与电催化";
     }
 
     function renderChat() {
       const feed = document.getElementById("agent-feed");
-      const status = document.getElementById("agent-sheet-status");
-      const scopeDesc = state.scope === "tray" ? `基于托盘 ${trayPapers().length} 篇` : `基于全库 ${state.papers.length} 篇`;
-      status.textContent = `RLA 本地助手 · ${scopeDesc}`;
-
-      feed.innerHTML = state.messages
-        .map((m, idx) => {
-          if (m.role === "user") {
-            return `<div class="msg"><div class="msg-user">${escapeHtml(m.text)}</div></div>`;
-          }
-          let extra = "";
-          if (m.proposal) {
-            const itemsHtml = m.proposal
-              .map(
-                (item) => `
-              <div class="proposal-row">
-                <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.title)}</span>
-                <span class="pill sage">→ ${escapeHtml(item.target)}</span>
-              </div>`
-              )
-              .join("");
-            const disabled = m.applied ? "disabled style='opacity:0.5;'" : "";
-            const btnLabel = m.applied ? "已应用" : "一键应用";
-            extra += `
-              <div class="proposal-box">
-                ${itemsHtml}
-                <div style="display:flex; justify-content:flex-end; margin-top:4px;">
-                  <button class="btn primary" ${disabled} onclick="applyProposal(${idx})">${btnLabel}</button>
-                </div>
-              </div>`;
-          }
-          if (m.cited) {
-            extra += `<div class="cite-row">${m.cited
-              .map((cid) => {
-                const cp = state.papers.find((p) => p.id === cid);
-                if (!cp) return "";
-                return `<button class="btn" onclick="openPaperModal('${cp.id}')">${escapeHtml(cp.id.toUpperCase())} · ${escapeHtml(cp.venue)}</button>`;
-              })
-              .join("")}</div>`;
-          }
-          return `<div class="msg"><div class="msg-agent">${m.html}${extra}</div></div>`;
-        })
-        .join("");
-
+      feed.innerHTML = state.messages.map((m, idx) => {
+        if (m.role === "user") return `<div class="msg-user">${escapeHtml(m.text)}</div>`;
+        let extra = "";
+        if (m.proposal) {
+          extra += `<div class="proposal-box">${m.proposal.map((it) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.title)}</span><span class="pill sage">→ ${escapeHtml(it.target)}</span></div>`).join("")}<div style="display:flex;justify-content:flex-end;"><button class="btn sm primary" ${m.applied ? "disabled style='opacity:0.5'" : ""} onclick="applyProposal(${idx})">${m.applied ? "已应用" : "一键应用"}</button></div></div>`;
+        }
+        if (m.cited) {
+          extra += `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">${m.cited.map((cid) => {
+            const cp = state.papers.find((p) => p.id === cid);
+            return cp ? `<button class="btn sm" onclick="openPaperInReader('${cp.id}')">${escapeHtml(cp.id.toUpperCase())} · ${escapeHtml(cp.venue)}</button>` : "";
+          }).join("")}</div>`;
+        }
+        return `<div class="msg-agent">${m.html}${extra}</div>`;
+      }).join("");
       feed.scrollTop = feed.scrollHeight;
     }
 
     function applyProposal(msgIdx) {
       const m = state.messages[msgIdx];
       if (!m || !m.proposal || m.applied) return;
-      state.lastUndoSnapshot = JSON.parse(JSON.stringify(state.papers));
-      m.proposal.forEach((item) => {
-        const p = state.papers.find((x) => x.id === item.id);
-        if (p) {
-          p.category = item.target;
-          p.progress = "P1 · 已归类";
-        }
+      const snap = JSON.parse(JSON.stringify(state.papers));
+      m.proposal.forEach((it) => {
+        const p = state.papers.find((x) => x.id === it.id);
+        if (p) { p.category = it.target; p.progress = "已归类"; }
       });
       m.applied = true;
-      updateCounters();
-      renderDrawers();
-      renderChat();
-      showToast(`已归类 ${m.proposal.length} 篇文献`, true);
-    }
-
-    function undoLastApply() {
-      if (!state.lastUndoSnapshot) return;
-      state.papers = state.lastUndoSnapshot;
-      state.lastUndoSnapshot = null;
-      state.messages.forEach((m) => {
-        if (m.applied) m.applied = false;
+      state.historyLogs.unshift({
+        id: `op-cls-${Date.now().toString().slice(-4)}`,
+        title: `联合归类 ${m.proposal.length} 篇收件箱文献`,
+        detail: m.proposal.map((x) => `${x.id} → ${x.target}`).join(" ; "),
+        status: "已应用",
+        time: nowClock(),
+        canUndo: true,
+        snapshot: snap,
+        msgIdx
       });
-      updateCounters();
-      renderDrawers();
+      updateGlobalBadges();
+      if (state.view === "home") renderDrawers();
       renderChat();
-      showToast("已通过写前快照恢复归类前状态");
+      showToast(`已归类 ${m.proposal.length} 篇文献`, () => undoHistoryItem(0));
     }
 
-    function previewTrayExport() {
-      const list = trayPapers();
-      if (list.length === 0) {
-        showToast("托盘暂无文献可导出");
-        return;
+    function undoHistoryItem(idx) {
+      const log = state.historyLogs[idx];
+      if (!log || !log.snapshot || log.status !== "已应用") return;
+      state.papers = log.snapshot;
+      log.status = "已撤销";
+      if (typeof log.msgIdx === "number" && state.messages[log.msgIdx]) {
+        state.messages[log.msgIdx].applied = false;
       }
-      openAgentSheet();
-      const mdPreview = list
-        .map((p) => `# ${p.title}\n- 期刊：${p.venue} (${p.year})\n- 高亮：${p.highlight}`)
-        .join("\n\n");
-      state.messages.push({
-        role: "agent",
-        html: `已按「手写笔记置顶 + 高亮引用」生成 ${list.length} 篇 Markdown 导出预览：<pre style="margin-top:8px; padding:10px; border-radius:8px; background:var(--bg-paper); border:1px solid var(--border); font-family:var(--font-mono); font-size:11.5px; white-space:pre-wrap;">${escapeHtml(mdPreview)}</pre>`
-      });
+      updateGlobalBadges();
+      if (state.view === "home") renderDrawers();
+      if (state.view === "history") renderHistoryView();
       renderChat();
+      showToast("已通过写前快照撤销操作");
     }
 
-    /* Font & Theme controls */
-    function toggleGearPopover() {
-      document.getElementById("gear-popover").classList.toggle("open");
-    }
-
-    function setFontPreset(preset) {
-      state.font = preset;
-      document.documentElement.setAttribute("data-font", preset);
-      document.querySelectorAll(".font-opt").forEach((el) => {
-        el.classList.toggle("active", el.getAttribute("data-font") === preset);
-      });
-      showToast("已切换排版字体");
-    }
-
+    /* ==================== TYPOGRAPHY & THEME HELPERS ==================== */
     function setTheme(theme) {
       state.theme = theme;
       document.documentElement.setAttribute("data-theme", theme);
-      document.getElementById("theme-light-btn").classList.toggle("primary", theme === "light");
-      document.getElementById("theme-dark-btn").classList.toggle("primary", theme === "dark");
+      applyTypographyVars();
+      updateGlobalBadges();
     }
 
-    /* Paper Peek Modal */
-    function openPaperModal(id) {
-      state.modalPaperId = id;
-      renderPaperModal();
-      document.getElementById("paper-modal").classList.add("open");
-    }
+    function toggleTheme() { setTheme(state.theme === "light" ? "dark" : "light"); }
 
-    function closePaperModal() {
-      state.modalPaperId = null;
-      document.getElementById("paper-modal").classList.remove("open");
-    }
-
-    function renderPaperModal() {
-      const p = state.papers.find((x) => x.id === state.modalPaperId);
-      if (!p) return;
-      const card = document.getElementById("paper-modal-card");
-      const infoBlock = `
-        <div style="display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:12px; background:var(--bg-canvas); border:1px solid var(--border);">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <span style="font-size:12px; font-weight:600;">文献信息 · ${escapeHtml(p.source)}</span>
-            <span class="pill" style="font-family:var(--font-mono);">DOI: ${escapeHtml(p.doi)}</span>
-          </div>
-          <div style="font-size:16px; font-weight:600; line-height:1.4;">${escapeHtml(p.title)}</div>
-          <div style="font-size:12.5px; color:var(--ink-muted);">${escapeHtml(p.authors)} · ${escapeHtml(p.venue)} (${p.year})</div>
-          <div style="font-size:12.5px; color:var(--ink-muted); margin-top:4px; line-height:1.6;">${escapeHtml(p.abstract)}</div>
-        </div>
-      `;
-
-      const readingBody =
-        state.modalMode === "bilingual"
-          ? `
-        <div class="bilingual-grid">
-          <div class="pdf-pane">
-            <div style="font-size:11px; color:var(--ink-faint); margin-bottom:8px;">原件 PDF</div>
-            <p><span class="pdf-hl">${escapeHtml(p.highlight)}</span></p>
-            <p style="margin-top:10px; color:var(--ink-muted);">${escapeHtml(p.abstract)}</p>
-          </div>
-          <div class="pdf-pane">
-            <div style="font-size:11px; color:var(--sage); margin-bottom:8px;">pdf2zh 对照译文 PDF</div>
-            <p>${escapeHtml(p.translatedSample)}</p>
-            ${p.note ? `<div style="margin-top:12px; padding-left:9px; border-left:2px solid var(--accent); font-size:12px; color:var(--ink-muted);">批注：${escapeHtml(p.note)}</div>` : ""}
-          </div>
-        </div>`
-          : `
-        <div class="pdf-pane">
-          <div style="font-size:11px; color:var(--ink-faint); margin-bottom:8px;">关键高亮与手写笔记</div>
-          <p><span class="pdf-hl">${escapeHtml(p.highlight)}</span></p>
-          <p style="margin-top:12px; color:var(--ink-muted);">我的批注：${escapeHtml(p.note || "（暂无批注）")}</p>
-        </div>`;
-
-      card.innerHTML = `
-        <div class="modal-head">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <button class="btn ${state.modalMode === "bilingual" ? "primary" : ""}" onclick="state.modalMode='bilingual'; renderPaperModal();">pdf2zh 双语对照</button>
-            <button class="btn ${state.modalMode === "info" ? "primary" : ""}" onclick="state.modalMode='info'; renderPaperModal();">高亮与笔记</button>
-          </div>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <button class="btn ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk'); renderPaperModal();">书桌</button>
-            <button class="btn ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray'); renderPaperModal();">托盘</button>
-            <button class="icon-btn" onclick="closePaperModal()">✕</button>
-          </div>
-        </div>
-        <div class="modal-body">
-          ${infoBlock}
-          ${readingBody}
-        </div>
-      `;
+    function applyTypographyVars() {
+      const root = document.documentElement;
+      const isSansLatin = state.latinFont === "Geist";
+      const latinStack = `"${state.latinFont}"`;
+      const cjkStack = `"${state.cjkFont}"`;
+      const fallback = isSansLatin && state.cjkFont === "Noto Sans SC" ? "sans-serif" : "serif";
+      root.style.setProperty("--font-ui", `${latinStack}, ${cjkStack}, ${fallback}`);
+      root.style.setProperty("--font-display", `${latinStack}, ${cjkStack}, ${fallback}`);
+      root.style.setProperty("--ui-size", `${state.uiSize}px`);
+      root.style.setProperty("--read-leading", String(state.readLeading));
+      root.classList.toggle("pdf-warm-paper", state.pdfWarmPaperInDark);
     }
 
     let toastTimer = null;
-    function showToast(msg, withUndo = false) {
+    let toastUndoCb = null;
+    function showToast(msg, undoCb = null) {
+      toastUndoCb = undoCb;
       const el = document.getElementById("toast");
-      el.innerHTML = withUndo
-        ? `<span>${escapeHtml(msg)}</span><button style="color:#f5c59f; font-weight:600; padding-left:6px; border-left:1px solid rgba(255,255,255,0.22);" onclick="undoLastApply()">撤销</button>`
+      el.innerHTML = undoCb
+        ? `<span>${escapeHtml(msg)}</span><button style="color:#f5c59f; font-weight:600; padding-left:6px; border-left:1px solid rgba(255,255,255,0.22);" onclick="if(toastUndoCb){toastUndoCb();}">撤销</button>`
         : `<span>${escapeHtml(msg)}</span>`;
       el.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove("show"), withUndo ? 4500 : 2200);
+      toastTimer = setTimeout(() => el.classList.remove("show"), undoCb ? 4500 : 2200);
+    }
+
+    function nowClock() {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     }
 
     function escapeHtml(s) {
-      return String(s)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
 
     function escapeAttr(s) {
@@ -1901,30 +2931,29 @@
     }
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        if (state.modalPaperId) closePaperModal();
-        else if (document.getElementById("gear-popover").classList.contains("open")) {
-          document.getElementById("gear-popover").classList.remove("open");
+      const activeTag = document.activeElement?.tagName;
+      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(activeTag)) {
+        e.preventDefault();
+        expandAgentDock();
+      } else if (e.key === "Escape") {
+        if (state.selectedHighlightId || state.pendingSelection) {
+          state.selectedHighlightId = null;
+          state.pendingSelection = null;
+          if (state.view === "reading") renderReadingView();
+        } else if (state.agentChatOpen) {
+          closeAgentChatOnly();
+        } else if (state.agentDockOpen) {
+          collapseAgentDock();
         } else if (state.leftTab || state.rightTab) {
           state.leftTab = null;
           state.rightTab = null;
           renderDrawers();
-        } else if (state.agentOpen) {
-          closeAgentSheet();
         }
       }
     });
 
-    document.addEventListener("click", (e) => {
-      const settings = document.querySelector(".corner-settings");
-      if (!settings.contains(e.target)) {
-        document.getElementById("gear-popover").classList.remove("open");
-      }
-    });
-
-    document.documentElement.setAttribute("data-font", state.font);
-    document.documentElement.setAttribute("data-theme", state.theme);
-    updateCounters();
+    applyTypographyVars();
+    updateGlobalBadges();
   </script>
 </body>
 </html>

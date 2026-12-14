@@ -100,7 +100,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 
 ## 文档导航
 
-- [首页交互原型 v3（Incipit 风格）](docs/prototypes/rla-home-v3.html)：居中 `RLA / Keep what you read.`、左右边缘折叠小窗、底部上浮 Agent 对话台与 OFL-1.1 排版切换（单文件交互样例）
+- [完整前端交互原型 v3（Incipit 风格）](docs/prototypes/rla-home-v3.html)：覆盖静谧首页、可收纳底部 Agent 对话台、全屏 PDF 阅读/双语工作台、5 栏完整设置中心、多格式导出与操作历史（单文件交互样例）
 
 - [项目规格](docs/PROJECT_SPEC.md)：目标、首版边界和待决事项
 - [架构](ARCHITECTURE.md)：合成核对数据流、实现边界和拟议产品架构
