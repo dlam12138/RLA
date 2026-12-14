@@ -125,24 +125,34 @@ stateDiagram-v2
    - RLA 派生笔记仅排他写入用户选定 Vault 下的 `Generated/` 批次目录；`Handwritten/` 永不被覆盖，仅在导出「合并视图」到**用户新指定目标路径**时作为只读来源拼接。
 3. **Notion 云端适配器（外发白名单门禁）**：
    - 强制实行字段级 `OutboundAllowlist`：默认仅允许外发题名、期刊、年份、DOI 与已确认的催化/DFT 参数；`handwritten_note` 与 `raw_pdf` 在策略层硬编码锁定禁止外发。
-4. **AI 运行端三档隔离（`PrivacyMode`）**：
-   - `Local`（本地模型，零网络外发）；
-   - `AcpBridge`（通过受限 JSON-RPC stdio 桥接本机受控代理，如 DSH）；
-   - `CloudAuthorized`（云端模型，发送前执行脱敏裁剪并展示外发字节上限，绝不整库静默上传）。
+4. **AI 与 Agent 双向接入架构（两层隔离）**：
+   - **第一层 · Agent 协议双向接入（默认推荐）**：
+     - **ACP Client（`stdio JSON-RPC 2.0`）**：RLA 启动并复用本机已配置代理（如已通过本机协议实测的 `dsh --profile acp`，以及 `Claude Code` / `Codex CLI` ACP 适配器），所有整理结果仅以可撤销 `Proposal` 返回。
+     - **RLA 本地 MCP Server（反向接入）**：只读暴露 `search_library`、`get_highlights`、`get_paper_text`、`propose_categories` 工具，供外部 Lody / Claude / Codex 会话按需调阅本地证据；Lody 会话内角色工具不作为外部独立 ACP 服务端。
+   - **第二层 · 可选轻量模型（不开外部 Agent 时使用）**：
+     - 本地轻量模型（`Ollama / llama.cpp`，零网络外发）或用户自备的自定义 OpenAI 兼容端点；移除旧版容易误解的「获准云端模型」默认表述。
+   - **统一出站拦截**：两条路径均共享同一策略门禁，`handwritten_note` 与 `raw_pdf` 硬编码锁定禁止外发。
 
 ---
 
 ## 7. 双阶段 UI 演进与 PDF.js / PDFium 边界
 
+> [!NOTE]
+> **2026-12-14 桌面端路线选定（路线 1 优先）**：经对比 `Evil MyGo (Go)`、`Rust + GPUI (hayro)` 与 `Rust + Tauri 2` 后，正式确立以 **路线 1（Rust 8-crate 核心 + Tauri 2 无边框桌面 + 本地离线 PDF.js + 原生 WebGL Living-ASCII）** 为桌面端主线；原有 `rust/apps/gpui-future`（`gpui-kit + hayro`）作为纯原生 GPU 实验分支原位保留，不删除亦不回退。核心原因是科研精读重度依赖双栏公式精准划词、点击空白零误选、上下连续平滑滚动与双语同步对照，离线 `PDF.js` 对上述能力的工程成熟度显著优于自绘画布方案；同时首页 `yusen-dev/living-ascii` 原生即为 Three.js/WebGL 着色器，可在无边框 WebView 首页直接原生运行。
+
 ### 阶段一：Tauri 2 + 极简 Web 壳 + PDF.js
+
+（**当前主线**：原生 WebGL `Living-ASCII` + 离线 `PDF.js`） + 原生 WebGL
 
 - **进程边界**：Rust 后端承担 100% 核心计算、SQLite、文件读写与外部 HTTP 请求；前端 WebView 只订阅 Rust 推送的状态与渲染页面。
 - **通信安全**：全部指令走 Tauri Typed IPC（M2 采用 `src-tauri/src/lib.rs` 与 `src/ipc.ts` 显式强类型边界替代仍处预发布阶段的 `tauri-specta`），**禁止启动 localhost HTTP 服务器**，从根本上消除浏览器跨站访问与端口抢占问题。
-- **PDF 交互分工**：前端使用本地离线打包的 `PDF.js` 提供平滑缩放、文本划词选区、双击跳转与证据高亮；Rust 侧 `rla-pdf` 使用 `pdfium-render` + 继承自 [ADR-0019](adr/0019-offline-auto-paper-layout.md) 的整数几何双栏算法完成后台全文索引、页码锚定与缺口（`partial`）标记。
+- **PDF 交互分工**：前端使用本地离线打包的 `PDF.js` 提供平滑缩放、文本划词选区、多色高亮批注与双语同步滚动；Rust 侧 `rla-pdf` 使用 `pdfium-render` + 继承自 [ADR-0019](adr/0019-offline-auto-paper-layout.md) 的整数几何双栏算法完成后台全文索引、页码锚定与缺口（`partial`）标记。
 
 ### 阶段二：GPUI 纯原生升级
 
-- **零核心改动替换**：保持 `crates/rla-*` 全部 8 个 crate 原封不动，在 `rust/apps/gpui-future` 以 **1B + 1A 融合架构**实现原生 GPU 桌面端：`gpui-kit 1.0.0`（官方 `gpui 0.3.0` + `gpui-component 1.0.0` 中文 IME 与 `TitleBar` 自绘窗口）配合纯 Rust `hayro 0.10.0`（后台多线程光栅化为白底 BGRA `RenderImage` + 归一化 `(0..1)` `hayro_interpret::Device` 文本层与证据高亮叠加），未来遇极端字体/公式版面再按需在 `rla-pdf` 中补充 `pdfium-render` 兜底通道。
+（**实验分支原位保留**）
+
+- **零核心改动验证**：保持 `crates/rla-*` 全部 8 个 crate 原封不动，在 `rust/apps/gpui-future` 已验证 **1B + 1A 融合架构**（`gpui-kit 1.0.0` + 纯 Rust `hayro 0.10.0` 多线程光栅化与归一化文本叠加），保留作为后续按需演进或对比基线。
 
 ---
 
@@ -172,7 +182,7 @@ stateDiagram-v2
 ## 10. 首页静谧书房交互与字体规范登记（v3 原型）
 
 > [!NOTE]
-> **当前状态**：`已登记（完整前端 5 视图 HTML 原型待审阅）`（2026-12-14）。本节登记全套前端交互与非系统字体规范并提供单文件交互样例 [rla-home-v3.html](prototypes/rla-home-v3.html)，**暂未改写 `rust/` 与 `rla-gpui` 现有实现**，待整体细调定稿后再按本规范接入 GPUI。
+> **当前状态**：`已登记（完整前端 5 视图 HTML 原型已修缮，待用户确认后接入 Tauri 2 桌面端）`（2026-12-14）。本节登记全套前端交互、暖陶土高亮配色、Living-ASCII 主题槽位、ACP/MCP 接入界面与非系统字体规范，并提供单文件交互样例 [rla-home-v3.html](prototypes/rla-home-v3.html)；**本轮暂未改写 `rust/` 现有代码**，待整体细调定稿后按路线 1 落地于 `rust/apps/desktop`（`apps/gpui-future` 原位保留）。
 
 ### 10.1 五视图完整流转与动画节律
 
@@ -187,3 +197,9 @@ stateDiagram-v2
 - **主排版字栈（禁用系统默认界面字体作主字面）**：西文展示与衬线正文采用 `Source Serif 4`，中文配对 `Noto Serif SC`（思源宋体）；无衬线可选配对采用 `Geist` + `Noto Sans SC`（思源黑体）；DOI 与代码数字采用 `JetBrains Mono`（全部为 SIL OFL-1.1 开放字体，详见根 [README 设计致谢与字体许可](../README.md#设计致谢与字体许可)）。
 - **GPUI 接入计划**：交互定稿后，将对应 OTF/TTF 字体文件纳入独立应用资源并通过 GPUI `cx.text_system().add_fonts(...)` 注册，避免因平台或用户系统字体差异破坏暖纸阅读质感。
 - **版权与借鉴声明**：设计审美、Edge 书桌/托盘结构与「西文 `Source Serif 4` + 中文 `Noto Serif SC`」双字槽思路借鉴自 [caelyreth/incipit](https://github.com/caelyreth/incipit)（参考其公开设计理念与 Issue #18 讨论）；不复用其 AGPL-3.0 源码及保留版权的官方图标/品牌素材。
+
+### 10.3 暖陶土配色、Living-ASCII 主题槽位与 ACP/MCP 接入规范
+
+- **暖陶土激活色板与抽屉避让（修复悬停黑底隐身）**：废弃原激活态使用的近黑底色 `var(--ink)`，全部 `.edge-tab.active`、`.btn.primary`、`.chip.active` 与 `.msg-user` 统一切换为暖陶土/暖 linen 语义令牌（`--tab-active-bg` / `--btn-primary-bg` / `--chip-active-bg` / `--msg-user-bg`），并确保 `.edge-rail.*.edge-tab.active:hover` 显式保持高亮对比文字与高亮边框；同时将左右抽屉停靠偏移从 `98px` 拓宽至 `124px`，消除展开抽屉遮挡边缘标签的问题。
+- **Living-ASCII 首页氛围主题槽位**：借鉴并致谢开源项目 [yusen-dev/living-ascii](https://github.com/yusen-dev/living-ascii)（MIT License），在首页底层预留全屏非交互式 `<canvas id="living-ascii-canvas">` 氛围层与 `静默暖纸` / `竹影微风` / `星流脉动` / `自定义 Living-ASCII 槽位` 四档切换及透明度滑块；仅在静谧首页运行，切换至 PDF 阅读工作台后立即暂停帧渲染以保持低功耗与零干扰。接入 `rust/apps/desktop`（Tauri 2）后，自定义槽位可直接承载 Three.js + WebGL 原生着色器资产包。
+- **Agent 介入设置重整**：设置中心移除令人困惑的「获准云端模型」默认卡片，改为**第一层 ACP Client（`dsh --profile acp` / Claude Code / Codex CLI 适配器）+ RLA 本地 MCP Server**，配合**第二层可选本地轻量模型（Ollama / llama.cpp）或自定义兼容端点**；Lody 会话内角色工具仅在外部 Lody 会话中经 RLA 本地 MCP Server 反调，不作为外部独立 ACP 服务端。

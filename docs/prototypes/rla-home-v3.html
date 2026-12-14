@@ -29,6 +29,21 @@
       --sage: #3f7659;
       --sage-soft: rgba(63, 118, 89, 0.13);
 
+      --tab-active-bg: #f3e4da;
+      --tab-active-fg: #8c3f1e;
+      --tab-active-bd: #d79c7d;
+      --btn-primary-bg: #a9542e;
+      --btn-primary-hover: #944624;
+      --btn-primary-fg: #fffaf5;
+      --chip-active-bg: #f1e1d6;
+      --chip-active-fg: #8c3f1e;
+      --chip-active-bd: #d79c7d;
+      --msg-user-bg: #f2e5dc;
+      --msg-user-fg: #2b211a;
+      --msg-user-bd: #dfc6b5;
+      --toast-bg: #2e2620;
+      --toast-fg: #faf5ee;
+
       --hl-amber: rgba(240, 186, 48, 0.32);
       --hl-amber-bd: rgba(201, 143, 12, 0.72);
       --hl-sage: rgba(74, 160, 114, 0.28);
@@ -68,6 +83,20 @@
       --accent-soft: rgba(216, 131, 90, 0.16);
       --sage: #69a986;
       --sage-soft: rgba(105, 169, 134, 0.16);
+      --tab-active-bg: rgba(216, 131, 90, 0.22);
+      --tab-active-fg: #f4c4a8;
+      --tab-active-bd: rgba(216, 131, 90, 0.52);
+      --btn-primary-bg: #c67249;
+      --btn-primary-hover: #d8835a;
+      --btn-primary-fg: #1b1612;
+      --chip-active-bg: rgba(216, 131, 90, 0.22);
+      --chip-active-fg: #f4c4a8;
+      --chip-active-bd: rgba(216, 131, 90, 0.48);
+      --msg-user-bg: #32261e;
+      --msg-user-fg: #f2e8dc;
+      --msg-user-bd: #4c3a2d;
+      --toast-bg: #2b251f;
+      --toast-fg: #f5ede2;
       --shadow-float: 0 24px 60px -14px rgba(0, 0, 0, 0.56), 0 4px 18px rgba(0, 0, 0, 0.35);
       --shadow-dock: 0 22px 50px -12px rgba(0, 0, 0, 0.62), 0 2px 12px rgba(0, 0, 0, 0.35);
       --shadow-sheet: 0 14px 36px -10px rgba(0, 0, 0, 0.45);
@@ -141,9 +170,21 @@
         var(--bg-canvas);
     }
 
+    .living-ascii-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0;
+      transition: opacity 320ms ease;
+    }
+
     .hero-wrap {
       position: absolute;
       inset: 0;
+      z-index: 2;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -263,8 +304,9 @@
     }
 
     .edge-rail.left .edge-tab:hover {
-      padding-left: 20px;
+      padding-left: 17px;
       color: var(--ink);
+      background: var(--bg-subtle);
       border-color: var(--border-strong);
     }
 
@@ -276,15 +318,26 @@
     }
 
     .edge-rail.right .edge-tab:hover {
-      padding-right: 20px;
+      padding-right: 17px;
       color: var(--ink);
+      background: var(--bg-subtle);
       border-color: var(--border-strong);
     }
 
-    .edge-tab.active {
-      background: var(--ink);
-      color: var(--bg-paper);
-      border-color: var(--ink);
+    .edge-tab.active,
+    .edge-rail.left .edge-tab.active,
+    .edge-rail.right .edge-tab.active {
+      background: var(--tab-active-bg);
+      color: var(--tab-active-fg);
+      border-color: var(--tab-active-bd);
+      font-weight: 600;
+    }
+
+    .edge-rail.left .edge-tab.active:hover,
+    .edge-rail.right .edge-tab.active:hover {
+      background: var(--tab-active-bg);
+      color: var(--tab-active-fg);
+      border-color: var(--accent);
     }
 
     .edge-tab svg { width: 15px; height: 15px; flex-shrink: 0; }
@@ -305,14 +358,14 @@
     }
 
     .edge-tab.active .tab-badge {
-      background: rgba(255, 255, 255, 0.2);
-      color: var(--bg-paper);
+      background: var(--accent);
+      color: #fffaf5;
     }
 
     .drawer-window {
       position: fixed;
       top: 50%;
-      width: min(378px, calc(100vw - 110px));
+      width: min(378px, calc(100vw - 144px));
       height: min(560px, calc(100vh - 160px));
       background: var(--bg-paper);
       border: 1px solid var(--border);
@@ -327,9 +380,9 @@
       transition: transform 420ms var(--ease-spring), opacity 240ms ease;
     }
 
-    .drawer-window.left { left: 98px; transform: translate(-28px, -50%) scale(0.96); }
+    .drawer-window.left { left: 124px; transform: translate(-28px, -50%) scale(0.96); }
     .drawer-window.left.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
-    .drawer-window.right { right: 98px; transform: translate(28px, -50%) scale(0.96); }
+    .drawer-window.right { right: 124px; transform: translate(28px, -50%) scale(0.96); }
     .drawer-window.right.open { transform: translate(0, -50%) scale(1); opacity: 1; pointer-events: auto; }
 
     /* Shared UI primitives */
@@ -374,8 +427,8 @@
     }
 
     .btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--bg-subtle); }
-    .btn.primary { background: var(--ink); color: var(--bg-paper); border-color: var(--ink); }
-    .btn.primary:hover { opacity: 0.9; }
+    .btn.primary { background: var(--btn-primary-bg); color: var(--btn-primary-fg); border-color: var(--btn-primary-bg); }
+    .btn.primary:hover { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover); color: var(--btn-primary-fg); }
     .btn.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
     .btn.accent:hover { filter: brightness(1.06); }
     .btn.danger { color: #c04a4a; border-color: rgba(192, 74, 74, 0.35); }
@@ -455,7 +508,7 @@
     }
 
     .chip:hover { color: var(--ink); border-color: var(--border-strong); }
-    .chip.active { background: var(--ink); color: var(--bg-paper); }
+    .chip.active { background: var(--chip-active-bg); color: var(--chip-active-fg); border-color: var(--chip-active-bd); font-weight: 600; }
 
     .drawer-foot {
       padding: 10px 14px;
@@ -922,6 +975,12 @@
       gap: 10px;
     }
 
+    .ascii-slot-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
     .radio-card {
       text-align: left;
       padding: 12px;
@@ -1082,8 +1141,9 @@
       max-width: 84%;
       padding: 8px 13px;
       border-radius: 12px 12px 4px 12px;
-      background: var(--ink);
-      color: var(--bg-paper);
+      background: var(--msg-user-bg);
+      color: var(--msg-user-fg);
+      border: 1px solid var(--msg-user-bd);
       font-size: 13px;
       line-height: 1.5;
     }
@@ -1158,8 +1218,8 @@
       transform: translate(-50%, -18px);
       padding: 8px 14px;
       border-radius: 999px;
-      background: var(--ink);
-      color: var(--bg-paper);
+      background: var(--toast-bg);
+      color: var(--toast-fg);
       font-size: 12.5px;
       display: inline-flex;
       align-items: center;
@@ -1178,6 +1238,7 @@
       .reading-sidebar { width: 100%; height: 280px; }
       .settings-layout { grid-template-columns: 1fr; }
       .radio-grid { grid-template-columns: 1fr; }
+      .ascii-slot-grid { grid-template-columns: 1fr; }
       .agent-flap-wrap { width: calc(100vw - 24px); }
     }
   </style>
@@ -1187,6 +1248,7 @@
     <!-- ==================== 1. HOME VIEW ==================== -->
     <section class="view view-home active" id="view-home" aria-label="首页">
       <div class="studio-canvas" style="width:100%;height:100%;position:relative;">
+        <canvas id="living-ascii-canvas" class="living-ascii-bg" aria-hidden="true"></canvas>
         <div class="hero-wrap">
           <div class="hero-inner">
             <h1 class="hero-wordmark">RLA</h1>
@@ -1232,6 +1294,7 @@
           </button>
           <button class="corner-pill" onclick="switchView('export')">导出</button>
           <button class="corner-pill" onclick="switchView('history')">历史</button>
+          <button class="corner-pill" id="home-ascii-pill" onclick="cycleAsciiTheme()" title="切换 Living-ASCII 首页氛围主题槽位">氛围：静默</button>
           <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
         </div>
       </div>
@@ -1267,7 +1330,7 @@
           <div class="dock-meta">
             <div class="dock-chips">
               <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：托盘 2 篇</button>
-              <span class="pill sage" id="dock-privacy-badge">本地模型 · 零外发</span>
+              <span class="pill sage" id="dock-privacy-badge">ACP · DSH + MCP</span>
             </div>
             <div class="dock-chips">
               <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
@@ -1670,8 +1733,14 @@
       readLeading: 1.72,
       panguSpacing: true,
       pdfWarmPaperInDark: false,
+      asciiTheme: "none", // none | bamboo | starflow | custom
+      asciiOpacity: 0.24,
 
-      aiMode: "local", // local | acp | cloud
+      aiMode: "acp", // acp | local_llm | custom_api
+      acpRunner: "dsh", // dsh | claude_acp | codex_acp | custom_acp
+      mcpServerEnabled: true,
+      localModelName: "qwen2.5:14b (Ollama 127.0.0.1:11434)",
+      customEndpointUrl: "https://api.example.com/v1",
       minCluster: 3,
       maxCategories: 2,
       zoteroPort: "23119",
@@ -1705,6 +1774,7 @@
       else if (next === "export") renderExportView();
       else if (next === "history") renderHistoryView();
       updateGlobalBadges();
+      syncLivingAscii();
     }
 
     function openPaperInReader(id, mode = "notes") {
@@ -1748,12 +1818,26 @@
       document.getElementById("scope-toggle").textContent = `上下文：${scopeText}`;
       document.getElementById("flap-ctx-badge").textContent = scopeText;
 
-      const privMap = {
-        local: "本地模型 · 零外发",
-        acp: "ACP 桥接 · 本机代理",
-        cloud: "获准云端 · 已脱敏"
+      const runnerLabels = {
+        dsh: "DSH",
+        claude_acp: "Claude Code",
+        codex_acp: "Codex CLI",
+        custom_acp: "自定义 ACP"
       };
-      document.getElementById("dock-privacy-badge").textContent = privMap[state.aiMode];
+      const privMap = {
+        acp: `ACP · ${runnerLabels[state.acpRunner] || "Agent"}${state.mcpServerEnabled ? " + MCP" : ""}`,
+        local_llm: "本地轻量模型 · 零外发",
+        custom_api: "自定义端点 · 仅脱敏摘录"
+      };
+      document.getElementById("dock-privacy-badge").textContent = privMap[state.aiMode] || privMap.acp;
+      const asciiLabels = {
+        none: "氛围：静默",
+        bamboo: "氛围：竹影",
+        starflow: "氛围：星流",
+        custom: "氛围：自定义"
+      };
+      const asciiPill = document.getElementById("home-ascii-pill");
+      if (asciiPill) asciiPill.textContent = asciiLabels[state.asciiTheme] || "氛围：静默";
       document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "暖纸" : "暗夜";
     }
 
@@ -2419,7 +2503,7 @@
       const el = document.getElementById("view-settings");
       const tabs = [
         ["appearance", "外观与排版字体"],
-        ["ai", "AI 与防碎片化"],
+        ["ai", "Agent 接入与分类"],
         ["connectors", "Zotero / 外部连接器"],
         ["doctor", "工作区与存储体检"],
         ["about", "关于与开源致谢"]
@@ -2464,6 +2548,32 @@
           </div>
 
           <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:14px; font-weight:600;">首页 Living-ASCII 氛围主题槽位（基于 Route 1 原生 WebGL 预留）</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">仅在静谧首页启用，进入 PDF 阅读工作台自动暂停渲染，保证阅读零干扰与低功耗；Tauri 2 版可直接原生运行 yusen-dev/living-ascii（MIT）Three.js/WebGL 着色器。</div>
+              </div>
+              <span class="pill sage">阅读自动暂停</span>
+            </div>
+            <div class="ascii-slot-grid">
+              ${[
+                ["none", "静默暖纸（默认）", "关闭字符背景动画，保持纯粹 Incipit 留白纸感"],
+                ["bamboo", "竹影微风", "竖向轻摆芦苇/竹叶 ASCII 细流，适合暖纸日间"],
+                ["starflow", "星流脉动", "低对比度漂移光点与波纹字符流，适合墨砚暗夜"],
+                ["custom", "自定义 Living-ASCII 槽位", "预留接入 yusen-dev/living-ascii 本地帧/Shader 主题"]
+              ].map(([k, t, d]) => `
+                <button class="radio-card ${state.asciiTheme === k ? "active" : ""}" onclick="setAsciiTheme('${k}'); renderSettingsView();">
+                  <span style="font-size:13px; font-weight:600;">${t}</span>
+                  <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.5;">${d}</span>
+                </button>`).join("")}
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">背景透明强度：${Math.round(state.asciiOpacity * 100)}%</div><div class="setting-desc">建议 14%–28%，中心「RLA」字标周围自动衰减以保障辨识度</div></div>
+              <input type="range" min="0.10" max="0.45" step="0.02" value="${state.asciiOpacity}" oninput="state.asciiOpacity=Number(this.value); syncLivingAscii(); renderSettingsView();" />
+            </div>
+          </div>
+
+          <div class="card">
             <div style="font-size:14px; font-weight:600;">排版字体栈（不使用操作系统默认字体）</div>
             <div class="setting-row">
               <div><div class="setting-label">西文字体（SIL OFL-1.1）</div><div class="setting-desc">主标题、英文文献与正文衬线/无衬线选型</div></div>
@@ -2500,19 +2610,75 @@
       }
 
       if (state.settingsTab === "ai") {
+        const acpCmdMap = {
+          dsh: "dsh --profile acp",
+          claude_acp: "claude-code-acp (via ACP stdio adapter)",
+          codex_acp: "codex-acp (via ACP stdio adapter)",
+          custom_acp: "custom-agent --acp"
+        };
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">AI 隐私运行模式（三档隔离）</div>
+            <div style="font-size:14px; font-weight:600;">第一层 · Agent 协议介入（默认推荐：ACP Client + RLA MCP Server）</div>
+            <div style="font-size:12px; color:var(--ink-muted); line-height:1.6;">
+              优先复用你本机已登录/已配置的外部 Agent，无需在 RLA 内重复买 API；所有改库动作仍严格通过只读证据 + <code>Proposal</code> + 写前 SHA-256 快照门禁收敛。
+            </div>
             <div class="radio-grid">
               ${[
-                ["local", "本地模型（推荐）", "Ollama / llama.cpp 本机推理，零网络外发"],
-                ["acp", "ACP 代理桥接", "经受控 JSON-RPC stdio 桥接本机 Agent"],
-                ["cloud", "获准云端模型", "仅外发白名单摘录，严禁静默上传原文或笔记"]
+                ["acp", "ACP 协议接入（推荐）", "通过标准 JSON-RPC stdio 启动本机 Agent；只生成可撤销提议"],
+                ["local_llm", "本地轻量模型", "Ollama / llama.cpp 本机推理，零网络外发"],
+                ["custom_api", "自定义兼容端点", "自备 OpenAI 兼容接口；策略锁定仅脱敏摘录"]
               ].map(([k, t, d]) => `
                 <button class="radio-card ${state.aiMode === k ? "active" : ""}" onclick="state.aiMode='${k}'; updateGlobalBadges(); renderSettingsView();">
                   <span style="font-size:13px; font-weight:600;">${t}</span>
                   <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.5;">${d}</span>
                 </button>`).join("")}
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">ACP Client 接入端</div>
+                <div class="setting-desc">当前 stdio 命令：<code style="font-family:var(--font-mono); font-size:11.5px;">${escapeHtml(acpCmdMap[state.acpRunner] || acpCmdMap.dsh)}</code></div>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${[
+                  ["dsh", "DSH (acp) · 本机已实测"],
+                  ["claude_acp", "Claude Code"],
+                  ["codex_acp", "Codex CLI"],
+                  ["custom_acp", "自定义 ACP 命令"]
+                ].map(([k, lbl]) => `<button class="btn sm ${state.acpRunner === k ? "primary" : ""}" onclick="state.acpRunner='${k}'; updateGlobalBadges(); renderSettingsView();">${lbl}</button>`).join("")}
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">RLA 本地 MCP Server（反向接入模式）</div>
+                <div class="setting-desc">供 Lody / Claude / Codex 在各自外部会话中反调 RLA 只读文献工具；Lody 会话内角色工具不作为外部独立 ACP 服务端。</div>
+              </div>
+              <button class="switch ${state.mcpServerEnabled ? "on" : ""}" onclick="state.mcpServerEnabled=!state.mcpServerEnabled; updateGlobalBadges(); renderSettingsView();"></button>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; padding-top:4px;">
+              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">search_library</span>
+              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">get_highlights</span>
+              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">get_paper_text</span>
+              <span class="pill ${state.mcpServerEnabled ? "sage" : ""}">propose_categories（仅生成提议）</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">第二层 · 可选轻量模型配置（不开外部 Agent 时使用）</div>
+            <div class="setting-row">
+              <div><div class="setting-label">本机推理端点（Ollama / llama.cpp）</div><div class="setting-desc">完全离线执行关键词提取、初步聚类与摘录问答</div></div>
+              <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.localModelName)}</span>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">自定义 OpenAI 兼容端点</div><div class="setting-desc">仅发送用户显式选中的白名单摘要片段，底层硬编码禁止私密资料外发</div></div>
+              <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(state.customEndpointUrl)}</span>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">外发与所有权硬隔离</div><div class="setting-desc">无论选择 ACP、本地或自定义端点，均遵循同一出站物理拦截</div></div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <span class="pill">🔒 手写笔记禁止外发</span>
+                <span class="pill">🔒 原始 PDF 禁止外发</span>
+                <span class="pill sage">✓ 写前 SHA-256 快照</span>
+              </div>
             </div>
           </div>
 
@@ -2596,8 +2762,14 @@
         <div class="card">
           <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
           <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
-            本地优先科研文献工作台。暖纸审美、居中留白主页与左右边缘「书桌 / 托盘」折叠交互借鉴自开源写作工作台
+            本地优先科研文献工作台，正式桌面端采用 <strong>Rust 无头 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位</strong>（保留 <code>apps/gpui-future</code> 作为纯原生 GPU 实验分支）。
+          </div>
+          <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
+            暖纸审美、居中留白主页与左右边缘「书桌 / 托盘」折叠交互借鉴自开源写作工作台
             <strong>caelyreth/incipit</strong>（其源码为 AGPL-3.0，品牌及图标资产保留版权；RLA 未复制其源码与官方图形资产）。
+          </div>
+          <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
+            首页动态 ASCII 氛围主题槽位设计借鉴并预留接入 <strong>yusen-dev/living-ascii</strong>（MIT License，Three.js + 自定义 WebGL 着色器字符流引擎）。
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
             <strong>内置字体（SIL OFL-1.1 开放许可）：</strong>
@@ -2887,9 +3059,129 @@
       document.documentElement.setAttribute("data-theme", theme);
       applyTypographyVars();
       updateGlobalBadges();
+      syncLivingAscii();
     }
 
     function toggleTheme() { setTheme(state.theme === "light" ? "dark" : "light"); }
+
+    /* ==================== LIVING-ASCII RESERVED HOME ENGINE ==================== */
+    let asciiRafId = null;
+    let asciiLastFrameMs = 0;
+
+    function setAsciiTheme(mode) {
+      state.asciiTheme = mode;
+      updateGlobalBadges();
+      syncLivingAscii();
+    }
+
+    function cycleAsciiTheme() {
+      const order = ["none", "bamboo", "starflow", "custom"];
+      const next = order[(order.indexOf(state.asciiTheme) + 1) % order.length];
+      setAsciiTheme(next);
+      const labelMap = {
+        none: "已切换至静默暖纸",
+        bamboo: "已启用 Living-ASCII 预留槽位：竹影微风",
+        starflow: "已启用 Living-ASCII 预留槽位：星流脉动",
+        custom: "已启用 Living-ASCII 预留槽位：自定义 WebGL 预览"
+      };
+      showToast(labelMap[next] || "已切换氛围主题");
+    }
+
+    function syncLivingAscii() {
+      const canvas = document.getElementById("living-ascii-canvas");
+      if (!canvas) return;
+      const shouldRun = state.view === "home" && state.asciiTheme !== "none";
+      if (!shouldRun) {
+        if (asciiRafId !== null) {
+          cancelAnimationFrame(asciiRafId);
+          asciiRafId = null;
+        }
+        canvas.style.opacity = "0";
+        const ctx = canvas.getContext("2d");
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        return;
+      }
+      canvas.style.opacity = String(state.asciiOpacity);
+      if (asciiRafId === null) {
+        asciiLastFrameMs = 0;
+        asciiRafId = requestAnimationFrame(renderLivingAsciiFrame);
+      }
+    }
+
+    function renderLivingAsciiFrame(ts) {
+      if (state.view !== "home" || state.asciiTheme === "none") {
+        asciiRafId = null;
+        return;
+      }
+      if (ts - asciiLastFrameMs >= 42) {
+        asciiLastFrameMs = ts;
+        const canvas = document.getElementById("living-ascii-canvas");
+        if (canvas) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const w = canvas.clientWidth || window.innerWidth;
+          const h = canvas.clientHeight || window.innerHeight;
+          if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+          }
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.clearRect(0, 0, w, h);
+            const cell = 18;
+            const cols = Math.ceil(w / cell);
+            const rows = Math.ceil(h / cell);
+            const t = ts * 0.001;
+            const isDark = state.theme === "dark";
+            const baseRgb = state.asciiTheme === "bamboo"
+              ? (isDark ? "105, 169, 134" : "63, 118, 89")
+              : state.asciiTheme === "custom"
+                ? (isDark ? "216, 131, 90" : "169, 84, 46")
+                : (isDark ? "214, 198, 176" : "120, 102, 86");
+            ctx.font = '12px "JetBrains Mono", monospace';
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            const charsBamboo = ["|", "/", "\\", ".", ":", ";", "~"];
+            const charsStar = [".", "*", "+", "o", ":", "~", "`"];
+            const charsCustom = ["-", "~", "=", "*", "+", ":", "."];
+            const palette = state.asciiTheme === "bamboo" ? charsBamboo : state.asciiTheme === "starflow" ? charsStar : charsCustom;
+            const cx = w * 0.5;
+            const cy = h * 0.45;
+            for (let r = 0; r < rows; r++) {
+              const py = r * cell + cell * 0.5;
+              for (let c = 0; c < cols; c++) {
+                const px = c * cell + cell * 0.5;
+                const dx = (px - cx) / Math.max(w * 0.28, 180);
+                const dy = (py - cy) / Math.max(h * 0.22, 130);
+                const centerMask = Math.min(1, Math.max(0.08, (dx * dx + dy * dy - 0.35) * 0.85));
+                let wave = 0;
+                if (state.asciiTheme === "bamboo") {
+                  wave = Math.sin(c * 0.35 + t * 0.9 + Math.sin(r * 0.14 + t * 0.4));
+                  if (wave < 0.18) continue;
+                } else if (state.asciiTheme === "starflow") {
+                  wave = Math.sin(c * 0.24 - t * 1.1) * Math.cos(r * 0.22 + t * 0.7);
+                  if (wave < 0.26) continue;
+                } else {
+                  wave = Math.sin((c + r) * 0.22 - t * 1.2) + Math.cos((c - r) * 0.18 + t * 0.8);
+                  if (wave < 0.55) continue;
+                }
+                const chIdx = Math.abs(Math.floor((wave * 4 + c + r + t * 1.5))) % palette.length;
+                const alpha = Math.min(0.95, (0.28 + Math.abs(wave) * 0.55) * centerMask);
+                ctx.fillStyle = `rgba(${baseRgb}, ${alpha.toFixed(2)})`;
+                ctx.fillText(palette[chIdx], px, py);
+              }
+            }
+            ctx.restore();
+          }
+        }
+      }
+      asciiRafId = requestAnimationFrame(renderLivingAsciiFrame);
+    }
+
+    window.addEventListener("resize", () => {
+      if (state.view === "home" && state.asciiTheme !== "none") syncLivingAscii();
+    });
 
     function applyTypographyVars() {
       const root = document.documentElement;
@@ -2954,6 +3246,7 @@
 
     applyTypographyVars();
     updateGlobalBadges();
+    syncLivingAscii();
   </script>
 </body>
 </html>
