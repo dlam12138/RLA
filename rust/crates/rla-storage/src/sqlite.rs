@@ -212,6 +212,41 @@ impl SqliteStorage {
         &self.db_path
     }
 
+    fn save_single_paper(&mut self, paper: &Paper) -> Result<(), RlaError> {
+        let json = serde_json::to_string(paper).map_err(json_err)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sqlite_err)?;
+        tx.execute(
+            "UPDATE papers SET json = ?1 WHERE id = ?2",
+            params![json, paper.id.0],
+        )
+        .map_err(sqlite_err)?;
+        tx.execute(
+            "DELETE FROM papers_fts WHERE paper_id = ?1",
+            params![paper.id.0],
+        )
+        .map_err(sqlite_err)?;
+        tx.execute(
+            "INSERT INTO papers_fts (paper_id, title, title_zh, authors, venue, doi, tags, handwritten_note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                paper.id.0,
+                paper.title,
+                paper.title_zh,
+                paper.authors,
+                paper.venue,
+                paper.doi,
+                paper.tags.join(" "),
+                paper.handwritten_note,
+            ],
+        )
+        .map_err(sqlite_err)?;
+        tx.commit().map_err(sqlite_err)?;
+        Ok(())
+    }
+
     fn write_categories_and_papers_tx(
         tx: &rusqlite::Transaction<'_>,
         categories: &[Category],
@@ -383,13 +418,36 @@ impl StoragePort for SqliteStorage {
         let mut paper = self.get_paper(paper_id)?;
         paper.reading = status;
         paper.reading_confirmed_at = confirmed_at;
-        let json = serde_json::to_string(&paper).map_err(json_err)?;
-        self.conn
-            .execute(
-                "UPDATE papers SET json = ?1 WHERE id = ?2",
-                params![json, paper_id.0],
-            )
-            .map_err(sqlite_err)?;
+        self.save_single_paper(&paper)?;
+        Ok(paper)
+    }
+
+    fn update_handwritten_note(
+        &mut self,
+        paper_id: &PaperId,
+        note: &str,
+    ) -> Result<Paper, RlaError> {
+        let mut paper = self.get_paper(paper_id)?;
+        paper.handwritten_note = note.to_string();
+        self.save_single_paper(&paper)?;
+        Ok(paper)
+    }
+
+    fn toggle_starred(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError> {
+        let mut paper = self.get_paper(paper_id)?;
+        paper.starred = !paper.starred;
+        self.save_single_paper(&paper)?;
+        Ok(paper)
+    }
+
+    fn set_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError> {
+        let mut paper = self.get_paper(paper_id)?;
+        paper.pdf_path = pdf_path;
+        self.save_single_paper(&paper)?;
         Ok(paper)
     }
 
@@ -621,6 +679,8 @@ mod tests {
             tags: tags.iter().map(|s| s.to_string()).collect(),
             reading: ReadingStatus::DeepRead,
             reading_confirmed_at: Some("2026-12-14T00:00:00Z".to_string()),
+            starred: false,
+            pdf_path: None,
             handwritten_note: "Handwritten insight about VASPsol".to_string(),
             evidence: vec![],
         }
@@ -711,5 +771,41 @@ mod tests {
             .unwrap();
         let err = storage.restore_snapshot("snap-1").unwrap_err();
         assert_eq!(err.code, ErrorCode::StorageIntegrityError);
+    }
+
+    #[test]
+    fn handwritten_note_fts_starred_and_pdf_path_persist() {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("rla.sqlite3");
+        let mut storage = SqliteStorage::init_new(&db, "ws-meta").unwrap();
+        storage
+            .save_categories_and_papers(
+                vec![sample_cat("sac", "单原子催化")],
+                vec![sample_paper("p01", "Ni-N4", "sac", &[])],
+            )
+            .unwrap();
+
+        let p = storage
+            .update_handwritten_note(&PaperId("p01".to_string()), "UniqueElectrochemicalPhrase")
+            .unwrap();
+        assert_eq!(p.handwritten_note, "UniqueElectrochemicalPhrase");
+        assert_eq!(
+            storage
+                .search_papers("UniqueElectrochemicalPhrase")
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let p = storage.toggle_starred(&PaperId("p01".to_string())).unwrap();
+        assert!(p.starred);
+
+        let p = storage
+            .set_pdf_path(
+                &PaperId("p01".to_string()),
+                Some("E:\\RLA\\sample.pdf".to_string()),
+            )
+            .unwrap();
+        assert_eq!(p.pdf_path.as_deref(), Some("E:\\RLA\\sample.pdf"));
     }
 }

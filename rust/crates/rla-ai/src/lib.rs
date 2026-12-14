@@ -260,6 +260,8 @@ mod tests {
             tags: tags.iter().map(|s| s.to_string()).collect(),
             reading: ReadingStatus::Unread,
             reading_confirmed_at: None,
+            starred: false,
+            pdf_path: None,
             handwritten_note: String::new(),
             evidence: Vec::new(),
         }

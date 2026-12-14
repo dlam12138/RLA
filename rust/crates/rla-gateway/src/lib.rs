@@ -284,6 +284,8 @@ mod tests {
                     tags: vec![],
                     reading: ReadingStatus::Unread,
                     reading_confirmed_at: None,
+                    starred: false,
+                    pdf_path: None,
                     handwritten_note: String::new(),
                     evidence: vec![],
                 }],

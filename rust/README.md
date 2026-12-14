@@ -3,7 +3,7 @@
 本目录承载面向独立桌面文献工作台的 **Rust Cargo Workspace**，落实 [ADR-0021](../docs/adr/0021-standalone-rust-workbench.md) 与 [工程设计文档](../docs/RUST_WORKBENCH_DESIGN.md)。
 
 > [!NOTE]
-> **M1 已验证（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心闭环，`cargo test --workspace --locked` 15 项全部通过（含 `rla-cli` 黑盒端到端测试），`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过。M2（Tauri 2 桌面端）至 M5（GPUI）待后续推进。
+> **M1 与 M2 构建/核心验收已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、`stable-x86_64-pc-windows-msvc`、MSVC `14.44.35207`）已完成 M1 无头核心与 M2 Tauri 2 桌面端构建验证：无头工作区 `cargo test --workspace --locked` 17 项全部通过（含 `cli_e2e`、`handwritten_note_fts_starred_and_pdf_path_persist` 与 `sample_pdf_generation_bounded_read_and_local_qa_work`），`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`apps/desktop` 完成 `npx tsc --noEmit`、`npm run build`（离线 `pdfjs-dist 6.5.438`）、`src-tauri` `cargo test`（1/1）、`cargo clippy --all-targets -- -D warnings` 零警告，并产出 `rla-desktop.exe`。GUI 窗口交互视觉检查待用户实机运行核验；M3（外部适配器与真 PDF 解析）至 M5（GPUI）待后续推进。
 
 ## 分层目录结构
 
@@ -12,7 +12,7 @@ rust/
 ├── Cargo.toml                  # Workspace 根清单（resolver = "2"）
 ├── crates/
 │   ├── rla-domain/             # 纯领域类型、策略契约、Proposal、ErrorCode（零 IO）
-│   ├── rla-storage/            # 存储抽象、写前快照与操作日志（未来接入 rusqlite WAL/FTS5）
+│   ├── rla-storage/            # 存储抽象、写前快照与操作日志（内置 bundled rusqlite WAL/FTS5 与只读 Schema 守卫）
 │   ├── rla-gateway/            # 前轻后重写入网关：备份快照 -> 执行 -> 对账 -> 一键撤销
 │   ├── rla-pdf/                # PDF 提取与双栏版面恢复抽象（未来接入 pdfium-render）
 │   ├── rla-ai/                 # 多文献联合分类防碎片化引擎（编译期仅依赖 rla-domain）
@@ -20,7 +20,7 @@ rust/
 │   ├── rla-app/                # 无头应用门面（Command -> Event），隔离一切 GUI 细节
 │   └── rla-cli/                # 极薄 CLI 与 `doctor` 环境体检入口
 └── apps/
-    ├── desktop/                # 阶段一：Tauri 2 + tauri-specta Typed IPC + PDF.js 展示壳说明
+    ├── desktop/                # 阶段一：Tauri 2 + 显式 Typed IPC + 离线 PDF.js 桌面端（详见 apps/desktop/README.md）
     └── gpui-future/            # 阶段二：GPUI 纯原生 GPU UI 替换壳说明
 ```
 

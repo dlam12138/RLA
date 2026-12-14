@@ -295,6 +295,6 @@ Zotero 个人库读取和专用本机目录的附件副本导入均按已验收�
 
 ### 独立 Rust 桌面工作台演进方向
 
-围绕“以 RLA 为独立主软件连接 Zotero、Obsidian 与 Notion”的产品定位，根目录已新增 `rust/` 无头 8-crate Workspace 骨架（`rla-domain` 至 `rla-cli`），采用 Tauri 2 + PDF.js 先行、后期平滑替换 GPUI 的双阶段展示层策略。`rla-ai` 在依赖图中仅依赖 `rla-domain` 实现编译期防越权，写入经由前轻后重快照网关并支持一键撤销与多格式导出。现有 `src/rla/` 与 `obsidian/rla-workbench/` 原位保留，待 Rust 等价验收与迁移授权后再行收口。 [独立 Rust 工作台设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
+围绕“以 RLA 为独立主软件连接 Zotero、Obsidian 与 Notion”的产品定位，根目录已落地 `rust/` 无头 8-crate Workspace 核心（M1，`rla-domain` 至 `rla-cli`，无头测试 17/17 通过）与阶段一 `rust/apps/desktop` 桌面工作台构建（M2，Tauri 2 + 显式 Typed IPC + 离线 `pdfjs-dist`，完成 `tsc`/`vite build`/桌面端到端测试 1/1 并产出 `rla-desktop.exe`；GUI 窗口实机视觉交互待启动核验），后续按 M3–M5 接入真实适配器并平滑升级至 GPUI。`rla-ai` 在依赖图中仅依赖 `rla-domain` 实现编译期防越权，写入经由前轻后重快照网关并支持一键撤销与多格式导出。现有 `src/rla/` 与 `obsidian/rla-workbench/` 原位保留，待 Rust 等价验收与迁移授权后再行收口。 [独立 Rust 工作台设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md) · [桌面端说明](rust/apps/desktop/README.md)
 
 后续仍需决定真实来源的接入方式、领域模型、状态存储、支持平台、部署、CI、授权粒度、备份恢复策略及外部接口版本。 [环境决策](docs/ENVIRONMENT.md) · [项目规格](docs/PROJECT_SPEC.md) · [P0 计划](docs/P0_PLAN.md)

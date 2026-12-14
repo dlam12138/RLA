@@ -3,29 +3,51 @@
 //! Both Tauri 2 (`apps/desktop`) and future GPUI (`apps/gpui-future`) as well as
 //! `rla-cli` drive the workbench exclusively through this crate.
 
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rla_ai::{ClassificationBatchInput, TaxonomyOrganizer};
 use rla_connectors::NoteExporter;
 use rla_domain::{
-    Category, CategoryId, DoctorStorageStatus, EvidenceAnchor, ExportFormat, ExportOwnership,
-    ExportReceipt, OpId, Paper, PaperId, Proposal, ReadingStatus, RlaError, TaxonomyPolicy,
+    Category, CategoryId, DoctorStorageStatus, ErrorCode, EvidenceAnchor, ExportFormat,
+    ExportOwnership, ExportReceipt, OpId, Paper, PaperId, Proposal, ReadingStatus, RlaError,
+    TaxonomyPolicy,
 };
 use rla_gateway::{ExecutionReceipt, WriteGateway};
 use rla_pdf::{classify_page_blocks, LayoutClass, TextBlock};
 use rla_storage::{InMemoryStorage, OpLogEntry, StoragePort};
 use tracing::info_span;
 
+pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     InitDemoData,
+    ListCategories,
+    ListPapers,
     SearchPapers {
         query: String,
     },
     SetReadingStatus {
         paper_id: PaperId,
         status: ReadingStatus,
+    },
+    UpdateHandwrittenNote {
+        paper_id: PaperId,
+        note: String,
+    },
+    ToggleStarred {
+        paper_id: PaperId,
+    },
+    AttachLocalPdf {
+        paper_id: PaperId,
+        pdf_path: PathBuf,
+    },
+    AnswerQuestion {
+        question: String,
+        paper_ids: Vec<PaperId>,
     },
     PlanInboxClassification,
     ApplyProposal {
@@ -56,8 +78,15 @@ pub enum AppEvent {
         category_count: usize,
         paper_count: usize,
     },
+    CategoriesListed(Vec<Category>),
+    PapersListed(Vec<Paper>),
     PapersFound(Vec<Paper>),
     ReadingStatusUpdated(Paper),
+    PaperUpdated(Paper),
+    AiAnswerGenerated {
+        answer: String,
+        cited_papers: Vec<PaperId>,
+    },
     ProposalsGenerated(Vec<Proposal>),
     ProposalApplied(ExecutionReceipt),
     OperationUndone(OpId),
@@ -86,8 +115,14 @@ impl<S: StoragePort> WorkbenchApp<S> {
     pub fn dispatch(&mut self, cmd: AppCommand) -> Result<Vec<AppEvent>, RlaError> {
         let cmd_name = match &cmd {
             AppCommand::InitDemoData => "init_demo_data",
+            AppCommand::ListCategories => "list_categories",
+            AppCommand::ListPapers => "list_papers",
             AppCommand::SearchPapers { .. } => "search_papers",
             AppCommand::SetReadingStatus { .. } => "set_reading_status",
+            AppCommand::UpdateHandwrittenNote { .. } => "update_handwritten_note",
+            AppCommand::ToggleStarred { .. } => "toggle_starred",
+            AppCommand::AttachLocalPdf { .. } => "attach_local_pdf",
+            AppCommand::AnswerQuestion { .. } => "answer_question",
             AppCommand::PlanInboxClassification => "plan_inbox_classification",
             AppCommand::ApplyProposal { .. } => "apply_proposal",
             AppCommand::UndoOperation { .. } => "undo_operation",
@@ -110,6 +145,14 @@ impl<S: StoragePort> WorkbenchApp<S> {
                     paper_count,
                 }])
             }
+            AppCommand::ListCategories => {
+                let cats = self.storage.list_categories()?;
+                Ok(vec![AppEvent::CategoriesListed(cats)])
+            }
+            AppCommand::ListPapers => {
+                let papers = self.storage.list_papers()?;
+                Ok(vec![AppEvent::PapersListed(papers)])
+            }
             AppCommand::SearchPapers { query } => {
                 let papers = self.storage.search_papers(&query)?;
                 Ok(vec![AppEvent::PapersFound(papers)])
@@ -122,6 +165,39 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 };
                 let paper = self.storage.set_reading_status(&paper_id, status, ts)?;
                 Ok(vec![AppEvent::ReadingStatusUpdated(paper)])
+            }
+            AppCommand::UpdateHandwrittenNote { paper_id, note } => {
+                let paper = self.storage.update_handwritten_note(&paper_id, &note)?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::ToggleStarred { paper_id } => {
+                let paper = self.storage.toggle_starred(&paper_id)?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::AttachLocalPdf { paper_id, pdf_path } => {
+                let _ = read_bounded_pdf_bytes(&pdf_path)?;
+                let path_str = pdf_path.to_string_lossy().into_owned();
+                let paper = self.storage.set_pdf_path(&paper_id, Some(path_str))?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::AnswerQuestion {
+                question,
+                paper_ids,
+            } => {
+                let papers = if paper_ids.is_empty() {
+                    self.storage.list_papers()?
+                } else {
+                    let mut selected = Vec::with_capacity(paper_ids.len());
+                    for id in &paper_ids {
+                        selected.push(self.storage.get_paper(id)?);
+                    }
+                    selected
+                };
+                let (answer, cited_papers) = synthesize_local_answer(&question, &papers);
+                Ok(vec![AppEvent::AiAnswerGenerated {
+                    answer,
+                    cited_papers,
+                }])
             }
             AppCommand::PlanInboxClassification => {
                 let categories = self.storage.list_categories()?;
@@ -403,6 +479,7 @@ fn demo_paper(
     } else {
         Some("2026-12-12T10:00:00Z".to_string())
     };
+    let starred = matches!(id, "p01" | "p02" | "p06");
     Paper {
         id: PaperId(id.to_string()),
         title: title.to_string(),
@@ -415,9 +492,219 @@ fn demo_paper(
         tags: tags.iter().map(|t| t.to_string()).collect(),
         reading,
         reading_confirmed_at: confirmed_at,
+        starred,
+        pdf_path: None,
         handwritten_note: handwritten_note.to_string(),
         evidence,
     }
+}
+
+/// Read an ordinary local PDF file bounded to 64 MiB and check the `%PDF-` signature.
+pub fn read_bounded_pdf_bytes(path: &Path) -> Result<Vec<u8>, RlaError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        RlaError::new(
+            ErrorCode::NotFound,
+            format!("unable to stat PDF {}: {e}", path.display()),
+            "Select an existing ordinary PDF file.",
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("PDF path must be a regular non-symlink file: {}", path.display()),
+            "Choose an ordinary PDF file on a local drive.",
+        ));
+    }
+    if meta.len() > MAX_PDF_BYTES {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("PDF exceeds 64 MiB limit ({} bytes)", meta.len()),
+            "Select a smaller PDF document.",
+        ));
+    }
+    let bytes = fs::read(path).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed reading PDF {}: {e}", path.display()),
+            "Verify read permissions on the selected PDF.",
+        )
+    })?;
+    if bytes.len() as u64 > MAX_PDF_BYTES || !bytes.starts_with(b"%PDF-") {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("file does not have a valid %PDF- signature: {}", path.display()),
+            "Select a valid PDF file.",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Exclusively write a valid 2-page synthetic sample PDF for out-of-the-box PDF.js demo viewing.
+pub fn write_sample_demo_pdf(dest: &Path) -> Result<(), RlaError> {
+    if dest.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed creating PDF directory {}: {e}", parent.display()),
+                "Verify workspace directory permissions.",
+            )
+        })?;
+    }
+
+    let page1_stream = concat!(
+        "BT\n",
+        "/F1 11 Tf\n",
+        "54 756 Td (Nature Catalysis (2026)  |  DOI: 10.1038/s41929-026-01482-w  |  Page 1/2) Tj\n",
+        "/F1 16 Tf\n",
+        "0 -30 Td (Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites) Tj\n",
+        "0 -20 Td (Governs CO2 Electroreduction Selectivity) Tj\n",
+        "/F1 11 Tf\n",
+        "0 -24 Td (Authors: L. Chen, M. Zhang, Y. Wang*, H. Sato*) Tj\n",
+        "/F1 12 Tf\n",
+        "0 -28 Td (1. Abstract) Tj\n",
+        "/F1 10.5 Tf\n",
+        "0 -18 Td (Atomically dispersed Ni-N4 catalysts exhibit near-unity CO selectivity in CO2) Tj\n",
+        "0 -15 Td (electroreduction (CO2RR), yet the dynamic evolution of axial coordination under) Tj\n",
+        "0 -15 Td (working potentials remains elusive. Combining operando X-ray absorption spectroscopy) Tj\n",
+        "0 -15 Td (with grand-canonical DFT (PBE-D3, ENCUT = 520 eV), we demonstrate that reversible) Tj\n",
+        "0 -15 Td (*OH axial binding lowers the *COOH formation barrier by 0.34 eV and delivers) Tj\n",
+        "0 -15 Td (98.4% FE_CO at -0.68 V vs. RHE.) Tj\n",
+        "ET\n"
+    );
+
+    let page2_stream = concat!(
+        "BT\n",
+        "/F1 11 Tf\n",
+        "54 756 Td (RLA Workbench Demo Paper p01  |  Page 2/2) Tj\n",
+        "/F1 12 Tf\n",
+        "0 -30 Td (2. Electrocatalytic Performance & Computational Details) Tj\n",
+        "/F1 10.5 Tf\n",
+        "0 -18 Td (In 0.5 M KHCO3 H-cell measurements, the Ni-N4-OH motif achieved a partial) Tj\n",
+        "0 -15 Td (current density j_CO of 142 mA cm^-2 with an overpotential of 570 mV and) Tj\n",
+        "0 -15 Td (stable operation over 120 h.) Tj\n",
+        "0 -22 Td (Spin-polarized DFT calculations used VASP 6.4.2 with PAW pseudopotentials, PBE) Tj\n",
+        "0 -15 Td (functional, Grimme D3 dispersion, 4x4x1 Monkhorst-Pack k-mesh, and implicit) Tj\n",
+        "0 -15 Td (VASPsol solvation (epsilon = 78.4) with 3 explicit H-bond donors.) Tj\n",
+        "ET\n"
+    );
+
+    let objects: Vec<String> = vec![
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>\nendobj\n".to_string(),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n".to_string(),
+        format!("4 0 obj\n<< /Length {} >>\nstream\n{}endstream\nendobj\n", page1_stream.len(), page1_stream),
+        "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string(),
+        "6 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>\nendobj\n".to_string(),
+        format!("7 0 obj\n<< /Length {} >>\nstream\n{}endstream\nendobj\n", page2_stream.len(), page2_stream),
+    ];
+
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = Vec::with_capacity(objects.len());
+    for obj in &objects {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(obj.as_bytes());
+    }
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for off in offsets {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed creating sample PDF {}: {e}", dest.display()),
+                "Verify write permissions in workspace.",
+            )
+        })?;
+    file.write_all(&pdf).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed writing sample PDF: {e}"),
+            "Check disk space.",
+        )
+    })?;
+    file.sync_all().map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed syncing sample PDF: {e}"),
+            "Check filesystem health.",
+        )
+    })?;
+    Ok(())
+}
+
+fn synthesize_local_answer(question: &str, papers: &[Paper]) -> (String, Vec<PaperId>) {
+    let tokens: Vec<String> = question
+        .split_whitespace()
+        .map(|s| s.to_lowercase())
+        .collect();
+    let mut scored: Vec<(&Paper, usize)> = papers
+        .iter()
+        .map(|p| {
+            let hay = format!(
+                "{} {} {} {} {}",
+                p.title,
+                p.title_zh,
+                p.tags.join(" "),
+                p.handwritten_note,
+                p.evidence
+                    .iter()
+                    .map(|e| format!("{} {}", e.label, e.value))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .to_lowercase();
+            let hits = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
+            (p, hits)
+        })
+        .collect();
+    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
+
+    let chosen: Vec<&Paper> = scored.into_iter().take(4).map(|(p, _)| p).collect();
+    if chosen.is_empty() {
+        return (
+            "当前范围暂无可用文献，请先选中文献或导入资料。".to_string(),
+            Vec::new(),
+        );
+    }
+
+    let mut out = format!(
+        "【本地只读检索汇总 · 范围 {} 篇】针对问题「{}」：\n",
+        papers.len(),
+        question.trim()
+    );
+    let mut cited = Vec::with_capacity(chosen.len());
+    for p in chosen {
+        cited.push(p.id.clone());
+        let ev_str = if p.evidence.is_empty() {
+            format!("{} ({}, {})", p.title_zh, p.venue, p.year)
+        } else {
+            p.evidence
+                .iter()
+                .map(|e| format!("{}: {} [p.{}]", e.label, e.value, e.page))
+                .collect::<Vec<_>>()
+                .join("；")
+        };
+        out.push_str(&format!("• {} ({})：{}\n", p.id.0.to_uppercase(), p.venue, ev_str));
+    }
+    out.push_str("\n（提示：以上内容全部基于本地 SQLite 与已锚定证据生成，零外发，不修改任何文献与手写笔记。）");
+    (out, cited)
 }
 
 #[cfg(test)]
@@ -481,6 +768,63 @@ mod tests {
         match &inbox_restored[0] {
             AppEvent::PapersFound(list) => assert_eq!(list.len(), 3),
             _ => panic!("expected search results"),
+        }
+    }
+
+    #[test]
+    fn sample_pdf_generation_bounded_read_and_local_qa_work() {
+        let dir = TempDir::new().unwrap();
+        let pdf_path = dir.path().join("pdfs").join("p01-sample.pdf");
+        write_sample_demo_pdf(&pdf_path).unwrap();
+        let bytes = read_bounded_pdf_bytes(&pdf_path).unwrap();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+
+        let bad_file = dir.path().join("not-a-pdf.txt");
+        fs::write(&bad_file, b"hello").unwrap();
+        assert_eq!(
+            read_bounded_pdf_bytes(&bad_file).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+
+        let db = dir.path().join("rla.sqlite3");
+        let storage = SqliteStorage::init_new(&db, "ws-qa").unwrap();
+        let mut app = WorkbenchApp::new(storage);
+        app.dispatch(AppCommand::InitDemoData).unwrap();
+
+        app.dispatch(AppCommand::AttachLocalPdf {
+            paper_id: PaperId("p01".to_string()),
+            pdf_path: pdf_path.clone(),
+        })
+        .unwrap();
+        let updated = app
+            .dispatch(AppCommand::UpdateHandwrittenNote {
+                paper_id: PaperId("p01".to_string()),
+                note: "Added desktop insight".to_string(),
+            })
+            .unwrap();
+        match &updated[0] {
+            AppEvent::PaperUpdated(p) => {
+                assert_eq!(p.handwritten_note, "Added desktop insight");
+                assert!(p.pdf_path.is_some());
+            }
+            _ => panic!("expected PaperUpdated"),
+        }
+
+        let qa = app
+            .dispatch(AppCommand::AnswerQuestion {
+                question: "VASPsol PBE-D3".to_string(),
+                paper_ids: vec![],
+            })
+            .unwrap();
+        match &qa[0] {
+            AppEvent::AiAnswerGenerated {
+                answer,
+                cited_papers,
+            } => {
+                assert!(answer.contains("本地只读检索汇总"));
+                assert!(!cited_papers.is_empty());
+            }
+            _ => panic!("expected AiAnswerGenerated"),
         }
     }
 }

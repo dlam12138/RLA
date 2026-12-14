@@ -290,7 +290,7 @@ rg --files -g '*.md' -g '!Research-Library-Automation-Integrated/**'
 
 ### 全根项目 Markdown 链接与片段
 
-此命令扫描当前工作树根的项目自有 Markdown，包括根文档、模块文档及 `docs/audits/` 中的审计和交付报告；使用 `os.walk` 在进入目录前剪除顶层只读参考树、`.tools/`、`.venv*`、`build/`、`dist/`、`.git/`，以及生成的 `*.egg-info/` 和 `__pycache__/`。它不依赖 `.gitignore` 或 Git 索引来界定扫描范围或豁免链接。命令检查本地目标文件和 Markdown 标题片段，忽略 fenced code block、inline code 与 HTML 注释，避免把命令示例当作实际链接。
+此命令扫描当前工作树根的项目自有 Markdown，包括根文档、模块文档及 `docs/audits/` 中的审计和交付报告；使用 `os.walk` 在进入目录前剪除顶层只读参考树、`.tools/`、`.venv*`、`build/`、`dist/`、`.git/`，以及生成的 `node_modules/`、`target/`、`*.egg-info/` 和 `__pycache__/`。它不依赖 `.gitignore` 或 Git 索引来界定扫描范围或豁免链接。命令检查本地目标文件和 Markdown 标题片段，忽略 fenced code block、inline code 与 HTML 注释，避免把命令示例当作实际链接。
 
 仅按解析后的根内路径跳过确实缺席的本机工件，并在结尾单独报告 SKIP 计数：`.tools/` 与 `dist/` 下的目标、`docs/audits/` 下四份主机原始 JSON（`2026-11-17-p0-env-execution-primary.json`、`2026-11-17-p0-env-execution-tester.json`、`2026-11-17-p0-env-verification.json`、`2026-11-17-verification.json`），以及整棵只读参考树缺席时指向该树的链接。参考树存在时其中目标缺失仍失败；已有的本机目标仍按普通链接检查。任何普通仓库内目标或片段缺失仍以非零退出。
 
@@ -317,7 +317,7 @@ for directory, subdirectories, filenames in os.walk(root, topdown=True, followli
         ]
     subdirectories[:] = [
         name for name in subdirectories
-        if name not in {".git", "__pycache__"}
+        if name not in {".git", "__pycache__", "node_modules", "target"}
         and not name.endswith(".egg-info")
         and not name.startswith(".venv")
     ]

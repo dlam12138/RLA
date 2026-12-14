@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RLA. — 独立科研文献工作台</title>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="rail" aria-label="主导航">
+      <div class="rail-top">
+        <button class="rail-btn active" id="nav-field" title="工作台 (Field)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        </button>
+        <button class="rail-btn" id="nav-ai" title="全局 AI 助手">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span class="rail-badge" id="ai-inbox-badge" style="display:none;">0</span>
+        </button>
+        <button class="rail-btn" id="nav-list" title="文献清单视图">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+        </button>
+        <button class="rail-btn" id="nav-connectors" title="工作区、连接器与导出">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 8.5 15.5 15.5"/><circle cx="18" cy="6" r="3"/><path d="M15.5 8.5 8.5 15.5"/></svg>
+        </button>
+      </div>
+      <div class="rail-spacer"></div>
+      <div class="rail-bottom">
+        <button class="rail-btn" id="btn-history" title="操作历史与一键撤销">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+          <span class="rail-badge" id="history-badge" style="background:var(--sage);display:none;">0</span>
+        </button>
+        <button class="rail-btn" id="btn-cmd" title="命令面板 (Ctrl+K)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>
+        </button>
+        <button class="rail-btn" id="btn-theme" title="切换 暖纸 / 暗夜 主题">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <button class="starred-edge-tab" id="starred-edge-tab" title="筛选已收藏文献">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+      <span>已收藏</span>
+    </button>
+
+    <main class="main-stage" id="main-stage"></main>
+
+    <div class="right-edge-dock-handles">
+      <button class="edge-handle edge-handle-desk" id="handle-desk" title="在读文献书桌">
+        <span>书桌</span>
+        <span class="edge-count" id="desk-count">0</span>
+      </button>
+      <button class="edge-handle edge-handle-tray" id="handle-tray" title="AI 上下文托盘">
+        <span>托盘</span>
+        <span class="edge-count" id="tray-count">0</span>
+      </button>
+    </div>
+
+    <aside class="right-drawer" id="right-drawer" aria-label="书桌与托盘">
+      <div class="drawer-header">
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" id="dtab-desk">书桌·在读 <span class="mono" id="dtab-desk-n">0</span></button>
+          <button class="drawer-tab" id="dtab-tray">托盘·AI篮 <span class="mono" id="dtab-tray-n">0</span></button>
+        </div>
+        <div class="drawer-actions">
+          <button class="icon-sm-btn" id="drawer-pin-btn" title="固定抽屉">📌</button>
+          <button class="icon-sm-btn" id="drawer-close-btn" title="收起">✕</button>
+        </div>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+      <div class="drawer-footer" id="drawer-footer"></div>
+    </aside>
+  </div>
+
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-card" id="modal-card">
+      <div class="modal-head">
+        <span id="modal-title"></span>
+        <button class="icon-sm-btn" id="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <div class="cmd-backdrop" id="cmd-backdrop">
+    <div class="cmd-box">
+      <div class="cmd-input-row">
+        <input class="cmd-input" id="cmd-input" placeholder="输入命令、文献标题、DOI..." />
+        <span class="pill mono">Esc</span>
+      </div>
+      <div class="cmd-list" id="cmd-list"></div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toast-wrap"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

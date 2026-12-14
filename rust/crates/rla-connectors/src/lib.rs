@@ -268,6 +268,8 @@ mod tests {
             tags: vec!["Ni-N4".to_string()],
             reading: ReadingStatus::DeepRead,
             reading_confirmed_at: Some("2026-12-14".to_string()),
+            starred: false,
+            pdf_path: None,
             handwritten_note: "SECRET_HANDWRITTEN".to_string(),
             evidence: vec![EvidenceAnchor {
                 id: "e1".to_string(),

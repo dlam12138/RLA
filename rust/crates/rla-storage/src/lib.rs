@@ -124,6 +124,17 @@ pub trait StoragePort {
         status: ReadingStatus,
         confirmed_at: Option<String>,
     ) -> Result<Paper, RlaError>;
+    fn update_handwritten_note(
+        &mut self,
+        paper_id: &PaperId,
+        note: &str,
+    ) -> Result<Paper, RlaError>;
+    fn toggle_starred(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
+    fn set_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError>;
     fn capture_snapshot(&mut self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError>;
     fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<(), RlaError>;
     fn save_categories_and_papers(
@@ -265,6 +276,62 @@ impl StoragePort for InMemoryStorage {
             })?;
         paper.reading = status;
         paper.reading_confirmed_at = confirmed_at;
+        Ok(paper.clone())
+    }
+
+    fn update_handwritten_note(
+        &mut self,
+        paper_id: &PaperId,
+        note: &str,
+    ) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before updating notes.",
+                )
+            })?;
+        paper.handwritten_note = note.to_string();
+        Ok(paper.clone())
+    }
+
+    fn toggle_starred(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before starring.",
+                )
+            })?;
+        paper.starred = !paper.starred;
+        Ok(paper.clone())
+    }
+
+    fn set_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before attaching PDF.",
+                )
+            })?;
+        paper.pdf_path = pdf_path;
         Ok(paper.clone())
     }
 

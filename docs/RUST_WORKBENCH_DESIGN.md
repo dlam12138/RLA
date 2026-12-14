@@ -3,7 +3,7 @@
 本文档落实 [ADR-0021](adr/0021-standalone-rust-workbench.md) 的工程架构、目录整合规划、模块依赖边界、AI 联合分类机制、前轻后重写入网关、多格式笔记导出与排障规范，作为 `rust/` 工作区后续开发的唯一设计基准。
 
 > [!NOTE]
-> **M1 无头 Rust 核心已通过 Windows x64 (`rustc 1.100.1` / `cargo 1.100.1` / MSVC `14.44.35207`) 验收**：`cargo test --workspace --locked`（15 项全绿，含端到端 `cli_e2e`）与 `cargo clippy --workspace --all-targets -- -D warnings` 均零警告零失败通过。M2（Tauri 2 桌面端）至 M5（GPUI）按后续阶段推进。现有 Python CLI 与 Obsidian 插件代码原位保留，不因本文档而删改未提交工作区之外的基线或只读参考树。
+> **M1 无头核心与 M2 Tauri 2 桌面端构建验证已通过（Windows x64 `rustc 1.100.1` / `cargo 1.100.1` / MSVC `14.44.35207`）**：无头工作区 `cargo test --workspace --locked`（17 项全绿）与 `cargo clippy --workspace --all-targets -- -D warnings` 零警告通过；`rust/apps/desktop` 完成离线 `pdfjs-dist 6.5.438` 前端打包、`src-tauri` 端到端测试（1/1）、严格 Clippy 检查并构建出原生 `rla-desktop.exe`。交互式 GUI 窗口实机视觉检查待用户启动核验；M3（外部适配器与真 PDF 解析）至 M5（GPUI）按后续阶段推进。现有 Python CLI 与 Obsidian 插件代码原位保留，不因本文档而删改未提交工作区之外的基线或只读参考树。
 
 ---
 
@@ -137,7 +137,7 @@ stateDiagram-v2
 ### 阶段一：Tauri 2 + 极简 Web 壳 + PDF.js
 
 - **进程边界**：Rust 后端承担 100% 核心计算、SQLite、文件读写与外部 HTTP 请求；前端 WebView 只订阅 Rust 推送的状态与渲染页面。
-- **通信安全**：全部指令走 Tauri Typed IPC（`tauri-specta` 生成），**禁止启动 localhost HTTP 服务器**，从根本上消除浏览器跨站访问与端口抢占问题。
+- **通信安全**：全部指令走 Tauri Typed IPC（M2 采用 `src-tauri/src/lib.rs` 与 `src/ipc.ts` 显式强类型边界替代仍处预发布阶段的 `tauri-specta`），**禁止启动 localhost HTTP 服务器**，从根本上消除浏览器跨站访问与端口抢占问题。
 - **PDF 交互分工**：前端使用本地离线打包的 `PDF.js` 提供平滑缩放、文本划词选区、双击跳转与证据高亮；Rust 侧 `rla-pdf` 使用 `pdfium-render` + 继承自 [ADR-0019](adr/0019-offline-auto-paper-layout.md) 的整数几何双栏算法完成后台全文索引、页码锚定与缺口（`partial`）标记。
 
 ### 阶段二：GPUI 纯原生升级
@@ -161,8 +161,8 @@ stateDiagram-v2
 | 里程碑 | 目标范围 | 验收标准与当前状态 |
 | --- | --- | --- |
 | **M0（已完成）** | 交互原型 v2 + ADR-0021 + 工程设计 + `rust/` 8-crate 解耦骨架 | `Pass`：原型 v2 JS 校验通过；工程文档与 8-crate 骨架落地。 |
-| **M1（已完成）** | 安装 Rust MSVC + VS Build Tools；打通 `rla-domain`/`storage`（bundled SQLite WAL + FTS5 + 只读 Schema 校验）/`gateway`（SHA-256 快照与一键撤销、排他导出）/`ai`（防碎片化分类）/`connectors`/`pdf`/`app`/`cli`（JSONL `op_id` 日志与 `rla doctor`） | `Pass`（2026-12-14）：Windows x64 `rustc 1.100.1` + MSVC `14.44.35207` 编译通过；`cargo test --workspace --locked` 15/15 通过（含 `cli_e2e`）；`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过；`rla-cli` 实机冒烟通过。 |
-| **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/PDF.js 阅读器与导出中心 | `Not run`：可真实打开本地 PDF、划词跳转证据、导出 MD/打印 HTML/BibTeX，零 localhost 端口暴露。 |
+| **M1（已完成）** | 安装 Rust MSVC + VS Build Tools；打通 `rla-domain`/`storage`（bundled SQLite WAL + FTS5 + 只读 Schema 校验）/`gateway`（SHA-256 快照与一键撤销、排他导出）/`ai`（防碎片化分类）/`connectors`/`pdf`/`app`/`cli`（JSONL `op_id` 日志与 `rla doctor`） | `Pass`（2026-12-14）：Windows x64 `rustc 1.100.1` + MSVC `14.44.35207` 编译通过；`cargo test --workspace --locked` 当前已扩至 17/17 通过（含 `cli_e2e` 与 M2 存储/PDF 命令测试）；`cargo clippy --workspace --all-targets -- -D warnings` 零警告通过；`rla-cli` 实机冒烟通过。 |
+| **M2（Tauri 2 桌面首版）** | `apps/desktop` 上线 Field/AI/书桌/托盘/离线 PDF.js 阅读器与原生对话框导出 | `Partial（构建与控制器验证通过）`（2026-12-14）：离线前端（`vite 8.4.3` + `pdfjs-dist 6.5.438`，`dist/index.html` 零外链）、`npx tsc --noEmit`、`npm run build`、`src-tauri` `cargo test`（1/1）、`cargo clippy -D warnings` 与 `cargo build`（产出 `rla-desktop.exe`，零 localhost 端口，显式 Typed IPC）均通过；交互式 GUI 窗口与实机 PDF 视觉渲染待用户启动核验。 |
 | **M3（连接器与 AI 联合整理）** | 接入 Zotero 10 Local API、Obsidian `Generated/` 发布、Notion 白名单同步及本地/ACP AI 分类 | 收件箱多篇联合分类通过测试集，满足 ≥3 篇聚类阈值；Notion 阻断手写笔记外发单测全绿。 |
 | **M4（P0–P5 契约等价与收口准备）** | Rust 端对齐现有 P2 检查点/保留、P3 双栏提取、P4 科研证据核对与 P5 就绪检查 | 复现全部既有 Golden Fixtures；经独立验收并获准后归档旧过渡入口。 |
 | **M5（GPUI 原生升级）** | `apps/gpui-future` 替换 WebView 展示层，实现纯 Rust GPU 渲染与 `pdfium-render` 阅读交互 | 核心 8 个 crate 零改动通过全量测试；桌面端实现零 WebView 独立分发。 |

@@ -27,3 +27,7 @@ htmlcov/
 
 # Rust build artifacts
 /rust/target/
+/rust/apps/desktop/node_modules/
+/rust/apps/desktop/dist/
+/rust/apps/desktop/src-tauri/target/
+/rust/apps/desktop/src-tauri/gen/schemas/

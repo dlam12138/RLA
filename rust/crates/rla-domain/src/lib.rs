@@ -115,6 +115,10 @@ pub struct Paper {
     pub tags: Vec<String>,
     pub reading: ReadingStatus,
     pub reading_confirmed_at: Option<String>,
+    #[serde(default)]
+    pub starred: bool,
+    #[serde(default)]
+    pub pdf_path: Option<String>,
     pub handwritten_note: String,
     pub evidence: Vec<EvidenceAnchor>,
 }

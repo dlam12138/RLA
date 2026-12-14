@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 落地独立 Rust 工作台 **M2 桌面端**（`rust/apps/desktop`）：基于稳定版 Tauri 2（`tauri 2.13.1`、`tauri-plugin-dialog 2.9.0`）、显式 Typed IPC（零 localhost 端口，独立 `[workspace]` 不污染无头 `crates/`）与离线打包 `pdfjs-dist 6.5.438`，接入 Incipit 风格 Field/Reading/Desk/Tray、Global AI 整理与一键撤销、本地有界 `.pdf` 读取（`<= 64 MiB` + `%PDF-` 校验）、手写笔记/收藏持久化、本地证据问答及原生系统对话框多格式导出；完成 `tsc --noEmit`、`vite build`、桌面端到端测试（1/1）、无头工作区测试（17/17）、双端 `clippy -D warnings` 零警告并构建出原生 `rla-desktop.exe`（GUI 窗口实机视觉交互待用户启动核验）。 [桌面端说明](rust/apps/desktop/README.md)
 - 落地独立 Rust 工作台 **M1 无头核心**：`rust/` 8 个 crate 实现内置 SQLite WAL + FTS5 存储、只读 Schema 守卫、写前 SHA-256 快照与一键撤销网关、防碎片化多篇联合分类、四格式排他导出、`tracing` JSONL 日志与 `rla-cli`（`init`/`doctor`/`search`/`organize-inbox`/`history`/`undo`/`export`）；Windows x64 `rustc 1.100.1` + MSVC `14.44.35207` 下 `cargo test --workspace --locked` 15/15 与 `clippy -D warnings` 通过。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 - 新增独立 Rust 桌面工作台工程设计与 `rust/` 8-crate 解耦骨架（`rla-domain`、`rla-storage`、`rla-gateway`、`rla-pdf`、`rla-ai`、`rla-connectors`、`rla-app`、`rla-cli`），确立 Tauri 2 + PDF.js 先行、后期升级 GPUI、防碎片化联合分类、前轻后重撤销网关与多格式笔记导出规范；现有 Python/Obsidian 入口原位保留（当前宿主机尚未安装 Rust 工具链，编译验证 `Not run`）。 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md) · [ADR-0021](docs/adr/0021-standalone-rust-workbench.md) · [Rust 工作区](rust/README.md)
 - `0.0.0.dev24` 增加在工作台更新已有 P2 合成书目和关联单份原文 PDF 或补充材料。计划绑定封存的候选、选中记录的修订和文件摘要。附件效果回执同时核验记录修订和附件包中的实际副本。 [操作与审阅](docs/WORKBENCH.md#更新书目与关联附件) · [回环接口](API.md#工作台导入接口)
