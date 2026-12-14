@@ -19,6 +19,7 @@ use rla_domain::{
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
+use crate::pdf_engine::ExtractedPdfMetadata;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use tracing_subscriber::fmt::writer::MakeWriter;
@@ -156,10 +157,10 @@ pub enum HighlightColor {
 impl HighlightColor {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Amber => "琥珀黄",
-            Self::Sage => "鼠尾草绿",
-            Self::Sky => "晴空蓝",
-            Self::Rose => "珊瑚红",
+            Self::Amber => "黄",
+            Self::Sage => "绿",
+            Self::Sky => "蓝",
+            Self::Rose => "粉",
         }
     }
 }
@@ -171,16 +172,61 @@ pub struct PdfHighlight {
     pub quote: String,
     pub occurrence: usize,
     pub color: HighlightColor,
+    #[serde(default)]
     pub note: String,
     pub created_at_utc: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperMetadata {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub title_zh: String,
+    #[serde(default)]
+    pub authors: String,
+    #[serde(default)]
+    pub venue: String,
+    #[serde(default)]
+    pub year: Option<u16>,
+    #[serde(default)]
+    pub doi: String,
+    #[serde(default)]
+    pub abstract_text: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+impl From<ExtractedPdfMetadata> for PaperMetadata {
+    fn from(m: ExtractedPdfMetadata) -> Self {
+        Self {
+            title: m.title,
+            title_zh: String::new(),
+            authors: m.authors,
+            venue: m.venue,
+            year: m.year,
+            doi: m.doi,
+            abstract_text: m.abstract_text,
+            keywords: m.keywords,
+            language: m.language,
+            source: m.source,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaperAnnotations {
     #[serde(default)]
     pub highlights: Vec<PdfHighlight>,
-    /// 0-based page index -> Chinese translation / bilingual study note.
     #[serde(default)]
+    pub translated_pdf_path: Option<String>,
+    #[serde(default)]
+    pub metadata: Option<PaperMetadata>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bilingual_pages: BTreeMap<usize, String>,
 }
 
@@ -378,6 +424,68 @@ impl GpuiController {
             )
         })?;
         read_bounded_pdf_bytes(Path::new(&path_str))
+    }
+
+    pub fn read_pdf_path_bytes(path: &Path) -> Result<Vec<u8>, RlaError> {
+        read_bounded_pdf_bytes(path)
+    }
+
+    /// Searches read-only beside `original_pdf` for a matching `pdf2zh` / `pdf2cn` translated PDF.
+    pub fn find_sibling_translated_pdf(original_pdf: &Path) -> Option<PathBuf> {
+        let dir = original_pdf.parent()?;
+        let stem = original_pdf.file_stem()?.to_str()?;
+        let orig_name = original_pdf.file_name().and_then(|s| s.to_str());
+
+        let exact_candidates = [
+            format!("{stem}.no_watermark.zh-CN.mono.pdf"),
+            format!("{stem}.zh-CN.mono.pdf"),
+            format!("{stem}-mono.pdf"),
+            format!("{stem}.mono.pdf"),
+            format!("{stem}.no_watermark.zh-CN.dual.pdf"),
+            format!("{stem}.zh-CN.dual.pdf"),
+            format!("{stem}-dual.pdf"),
+            format!("{stem}.dual.pdf"),
+            format!("{stem}_zh.pdf"),
+            format!("{stem}.zh.pdf"),
+        ];
+        for cand in exact_candidates {
+            let p = dir.join(cand);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+
+        let entries = fs::read_dir(dir).ok()?;
+        let mut fallback: Option<PathBuf> = None;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if Some(name) == orig_name || !name.to_ascii_lowercase().ends_with(".pdf") {
+                continue;
+            }
+            if !(name.starts_with(&format!("{stem}."))
+                || name.starts_with(&format!("{stem}-"))
+                || name.starts_with(&format!("{stem}_")))
+            {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("mono")
+                || lower.contains("dual")
+                || lower.contains("zh-cn")
+                || lower.contains("_zh")
+                || lower.contains("bilingual")
+            {
+                fallback = Some(path);
+                break;
+            }
+        }
+        fallback
     }
 
     pub fn plan_inbox_classification(&mut self) -> Result<Vec<Proposal>, RlaError> {
@@ -589,72 +697,268 @@ impl GpuiController {
         })
     }
 
-    /// Parses offline P3 translation JSON or Markdown/TXT page sections into 0-based bilingual pages.
-    pub fn import_bilingual_file(path: &Path) -> Result<BTreeMap<usize, String>, RlaError> {
+    /// Parses a Zotero/Jasminum snapshot JSON (`rla-zotero-item-snapshot-v1` or `item.data`)
+    /// or standard CSL JSON into normalized `PaperMetadata`.
+    pub fn import_jasminum_or_csl_json(path: &Path) -> Result<PaperMetadata, RlaError> {
+        let file_meta = fs::metadata(path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed inspecting JSON file {}: {e}", path.display()),
+                "Verify the selected JSON file exists.",
+            )
+        })?;
+        if file_meta.len() > 2 * 1024 * 1024 {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                format!("JSON file {} exceeds 2 MiB limit", path.display()),
+                "Select a bibliographic JSON file under 2 MiB.",
+            ));
+        }
+
         let raw = fs::read_to_string(path).map_err(|e| {
             RlaError::new(
                 ErrorCode::IoError,
-                format!("failed reading bilingual file {}: {e}", path.display()),
-                "Select a readable UTF-8 .json, .md, or .txt file.",
+                format!("failed reading JSON file {}: {e}", path.display()),
+                "Select a readable UTF-8 .json file.",
             )
         })?;
-        let mut out = BTreeMap::new();
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        {
-            let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
-                RlaError::new(
-                    ErrorCode::InvalidInput,
-                    format!("invalid JSON translation file: {e}"),
-                    "Provide a valid JSON array or object with pages[].",
-                )
-            })?;
-            let entries = val
-                .get("pages")
-                .and_then(|p| p.as_array())
-                .or_else(|| val.as_array());
-            if let Some(items) = entries {
-                for (fallback_idx, item) in items.iter().enumerate() {
-                    let page_idx = item
-                        .get("page_number")
-                        .or_else(|| item.get("page"))
-                        .and_then(|n| n.as_u64())
-                        .map(|n| n.saturating_sub(1) as usize)
-                        .unwrap_or(fallback_idx);
-                    let text = item
-                        .get("translated_text")
-                        .or_else(|| item.get("translation"))
-                        .or_else(|| item.get("zh"))
-                        .or_else(|| item.get("text"))
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if !text.is_empty() {
-                        out.insert(page_idx, text);
-                    }
-                }
-            }
-            if !out.is_empty() {
-                return Ok(out);
-            }
+        let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
+            RlaError::new(
+                ErrorCode::InvalidInput,
+                format!("invalid Jasminum / CSL JSON file: {e}"),
+                "Provide a valid Zotero snapshot or CSL JSON file.",
+            )
+        })?;
+
+        let root_item = val
+            .as_array()
+            .and_then(|arr| arr.first())
+            .unwrap_or(&val);
+        let zotero_node = root_item
+            .get("item")
+            .and_then(|it| it.get("data").or(Some(it)))
+            .or_else(|| root_item.get("data"))
+            .unwrap_or(root_item);
+
+        let is_zotero = zotero_node.get("publicationTitle").is_some()
+            || zotero_node.get("creators").is_some()
+            || zotero_node.get("abstractNote").is_some()
+            || val.get("schema").and_then(|s| s.as_str()) == Some("rla-zotero-item-snapshot-v1");
+
+        let meta = if is_zotero {
+            parse_zotero_metadata(zotero_node)
+        } else {
+            parse_csl_metadata(root_item)
+        };
+
+        if meta.title.trim().is_empty() && meta.doi.trim().is_empty() {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "selected JSON contains neither title nor DOI",
+                "Select a Jasminum snapshot JSON or CSL JSON with bibliographic fields.",
+            ));
         }
 
-        // Markdown / plain text fallback: split on "---" page dividers or put on page 0.
-        let sections: Vec<&str> = raw
-            .split("\n---\n")
+        Ok(meta)
+    }
+}
+
+fn contains_cjk(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF))
+}
+
+fn parse_year_digits(raw: &str) -> Option<u16> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 4 {
+        return None;
+    }
+    for i in 0..=bytes.len() - 4 {
+        if bytes[i..i + 4].iter().all(u8::is_ascii_digit)
+            && let Ok(y) = raw[i..i + 4].parse::<u16>()
+            && (1980..=2040).contains(&y)
+        {
+            return Some(y);
+        }
+    }
+    None
+}
+
+fn format_person_name(first: &str, last: &str) -> String {
+    let first = first.trim();
+    let last = last.trim();
+    if first.is_empty() {
+        last.to_string()
+    } else if last.is_empty() {
+        first.to_string()
+    } else if contains_cjk(first) || contains_cjk(last) {
+        format!("{last}{first}")
+    } else {
+        format!("{first} {last}")
+    }
+}
+
+fn json_str(v: &serde_json::Value, key: &str) -> String {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn parse_zotero_metadata(node: &serde_json::Value) -> PaperMetadata {
+    let title = json_str(node, "title");
+    let venue = {
+        let pt = json_str(node, "publicationTitle");
+        if !pt.is_empty() {
+            pt
+        } else {
+            json_str(node, "conferenceName")
+        }
+    };
+    let doi = json_str(node, "DOI");
+    let language = json_str(node, "language");
+    let abstract_text = json_str(node, "abstractNote");
+    let year = parse_year_digits(&json_str(node, "date"));
+
+    let authors = node
+        .get("creators")
+        .and_then(|c| c.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|cr| {
+                    let single = json_str(cr, "name");
+                    if !single.is_empty() {
+                        return Some(single);
+                    }
+                    let formatted = format_person_name(
+                        cr.get("firstName").and_then(|x| x.as_str()).unwrap_or(""),
+                        cr.get("lastName").and_then(|x| x.as_str()).unwrap_or(""),
+                    );
+                    (!formatted.is_empty()).then_some(formatted)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+
+    let keywords = node
+        .get("tags")
+        .and_then(|t| t.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|tag| {
+                    tag.as_str()
+                        .map(str::trim)
+                        .or_else(|| tag.get("tag").and_then(|x| x.as_str()).map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .take(8)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    PaperMetadata {
+        title,
+        title_zh: String::new(),
+        authors,
+        venue,
+        year,
+        doi,
+        abstract_text,
+        keywords,
+        language,
+        source: "Jasminum / Zotero".to_string(),
+    }
+}
+
+fn parse_csl_metadata(node: &serde_json::Value) -> PaperMetadata {
+    let title = json_str(node, "title");
+    let venue = match node.get("container-title") {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Array(arr)) => arr
+            .first()
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        _ => String::new(),
+    };
+    let doi = {
+        let d = json_str(node, "DOI");
+        if !d.is_empty() { d } else { json_str(node, "doi") }
+    };
+    let language = json_str(node, "language");
+    let abstract_text = json_str(node, "abstract");
+
+    let year = node
+        .get("issued")
+        .and_then(|iss| iss.get("date-parts"))
+        .and_then(|dp| dp.as_array())
+        .and_then(|outer| outer.first())
+        .and_then(|inner| inner.as_array())
+        .and_then(|parts| parts.first())
+        .and_then(|y| y.as_u64())
+        .and_then(|y| u16::try_from(y).ok())
+        .filter(|y| (1980..=2040).contains(y))
+        .or_else(|| {
+            node.get("issued")
+                .and_then(|iss| iss.get("raw"))
+                .and_then(|r| r.as_str())
+                .and_then(parse_year_digits)
+        });
+
+    let authors = node
+        .get("author")
+        .and_then(|c| c.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|cr| {
+                    let lit = json_str(cr, "literal");
+                    if !lit.is_empty() {
+                        return Some(lit);
+                    }
+                    let formatted = format_person_name(
+                        cr.get("given").and_then(|x| x.as_str()).unwrap_or(""),
+                        cr.get("family").and_then(|x| x.as_str()).unwrap_or(""),
+                    );
+                    (!formatted.is_empty()).then_some(formatted)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+
+    let keywords = match node.get("keyword").or_else(|| node.get("keywords")) {
+        Some(serde_json::Value::String(s)) => s
+            .split(&[';', '；', ',', '，', '、'][..])
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-        for (idx, sec) in sections.into_iter().enumerate() {
-            out.insert(idx, sec.to_string());
-        }
-        if out.is_empty() && !raw.trim().is_empty() {
-            out.insert(0, raw.trim().to_string());
-        }
-        Ok(out)
+            .filter(|x| !x.is_empty())
+            .take(8)
+            .map(str::to_string)
+            .collect(),
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::trim))
+            .filter(|x| !x.is_empty())
+            .take(8)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    PaperMetadata {
+        title,
+        title_zh: String::new(),
+        authors,
+        venue,
+        year,
+        doi,
+        abstract_text,
+        keywords,
+        language,
+        source: "Jasminum / Zotero".to_string(),
     }
 }
 
@@ -742,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn annotations_highlights_and_bilingual_pages_persist_without_touching_sqlite_schema() {
+    fn annotations_highlights_notes_metadata_and_pdf2zh_siblings_persist() {
         let dir = TempDir::new().unwrap();
         let ws = dir.path().join("gpui-ann-ws");
         let mut ctrl = GpuiController::open_or_init_dir(ws).unwrap();
@@ -751,30 +1055,110 @@ mod tests {
         let mut ann = ctrl.load_annotations(&pid).unwrap();
         assert!(ann.highlights.is_empty());
 
-        ann.highlights.push(make_highlight(
+        let mut hl = make_highlight(
             0,
             "Dynamic Axial Ligand Switching".to_string(),
             0,
             HighlightColor::Amber,
-        ));
-        ann.bilingual_pages
-            .insert(0, "第 1 页中文译文：动态轴向配体调控单原子 Ni-N4 位点。".to_string());
+        );
+        hl.note = "关键催化机理句段".to_string();
+        ann.highlights.push(hl);
+        ann.translated_pdf_path = Some("E:\\tmp\\p01.zh-CN.mono.pdf".to_string());
+        ann.metadata = Some(PaperMetadata {
+            title: "Dynamic Axial Ligand Switching".to_string(),
+            venue: "Nature Catalysis".to_string(),
+            year: Some(2025),
+            doi: "10.1038/s41929-025-00001-0".to_string(),
+            source: "PDF 自动识别".to_string(),
+            ..Default::default()
+        });
         ctrl.save_annotations(&pid, &ann).unwrap();
 
-        let reloaded = ctrl.load_annotations(&pid).unwrap();
+        let mut reloaded = ctrl.load_annotations(&pid).unwrap();
         assert_eq!(reloaded.highlights.len(), 1);
         assert_eq!(reloaded.highlights[0].color, HighlightColor::Amber);
-        assert!(reloaded.bilingual_pages[&0].contains("动态轴向配体"));
+        assert_eq!(reloaded.highlights[0].note, "关键催化机理句段");
+        assert_eq!(
+            reloaded.translated_pdf_path.as_deref(),
+            Some("E:\\tmp\\p01.zh-CN.mono.pdf")
+        );
+        assert_eq!(
+            reloaded.metadata.as_ref().map(|m| m.doi.as_str()),
+            Some("10.1038/s41929-025-00001-0")
+        );
 
-        let tr_json = dir.path().join("p3-translation.json");
+        // Edit highlight note & recolor, then delete highlight.
+        reloaded.highlights[0].color = HighlightColor::Sky;
+        reloaded.highlights[0].note = "已更新标注".to_string();
+        ctrl.save_annotations(&pid, &reloaded).unwrap();
+        let edited = ctrl.load_annotations(&pid).unwrap();
+        assert_eq!(edited.highlights[0].color, HighlightColor::Sky);
+        assert_eq!(edited.highlights[0].note, "已更新标注");
+
+        // Import Zotero / Jasminum item snapshot JSON.
+        let zot_json = dir.path().join("jasminum-snapshot.json");
         fs::write(
-            &tr_json,
-            r#"{"pages":[{"page_number":1,"translated_text":"P3第一页译文"},{"page_number":2,"translated_text":"P3第二页译文"}]}"#,
+            &zot_json,
+            r#"{
+              "schema": "rla-zotero-item-snapshot-v1",
+              "item": {
+                "data": {
+                  "title": "中文合成论文",
+                  "publicationTitle": "图书与情报",
+                  "date": "2026-08-25",
+                  "DOI": "10.5555/rla.synthetic",
+                  "language": "zh-CN",
+                  "abstractNote": "这是摘要正文",
+                  "creators": [
+                    {"firstName": "小明", "lastName": "张"},
+                    {"name": "合成研究组"}
+                  ],
+                  "tags": [{"tag": "智能体"}, "知识组织"]
+                }
+              }
+            }"#,
         )
         .unwrap();
-        let imported = GpuiController::import_bilingual_file(&tr_json).unwrap();
-        assert_eq!(imported.get(&0).map(String::as_str), Some("P3第一页译文"));
-        assert_eq!(imported.get(&1).map(String::as_str), Some("P3第二页译文"));
+        let zot_meta = GpuiController::import_jasminum_or_csl_json(&zot_json).unwrap();
+        assert_eq!(zot_meta.title, "中文合成论文");
+        assert_eq!(zot_meta.venue, "图书与情报");
+        assert_eq!(zot_meta.year, Some(2026));
+        assert_eq!(zot_meta.authors, "张小明, 合成研究组");
+        assert_eq!(zot_meta.keywords, vec!["智能体", "知识组织"]);
+
+        // Import CSL JSON array (Jasminum / Zotero export style).
+        let csl_json = dir.path().join("synthetic-parent.csl.json");
+        fs::write(
+            &csl_json,
+            r#"[{
+              "title": "智能体驱动的情报工作变革：挑战、差距与推进方向",
+              "container-title": "图书与情报",
+              "author": [{"family": "仵轩"}, {"family": "李广建"}],
+              "issued": {"date-parts": [[2026, 8, 25]]},
+              "language": "zh-CN"
+            }]"#,
+        )
+        .unwrap();
+        let csl_meta = GpuiController::import_jasminum_or_csl_json(&csl_json).unwrap();
+        assert_eq!(
+            csl_meta.title,
+            "智能体驱动的情报工作变革：挑战、差距与推进方向"
+        );
+        assert_eq!(csl_meta.authors, "仵轩, 李广建");
+        assert_eq!(csl_meta.venue, "图书与情报");
+        assert_eq!(csl_meta.year, Some(2026));
+
+        // Sibling pdf2zh translated PDF detection.
+        let sib_dir = dir.path().join("pdf2zh");
+        fs::create_dir_all(&sib_dir).unwrap();
+        let orig = sib_dir.join("paper.pdf");
+        let trans = sib_dir.join("paper.no_watermark.zh-CN.mono.pdf");
+        fs::write(&orig, b"%PDF-1.4\n").unwrap();
+        fs::write(&trans, b"%PDF-1.4\n").unwrap();
+        assert_eq!(
+            GpuiController::find_sibling_translated_pdf(&orig).as_deref(),
+            Some(trans.as_path())
+        );
 
         let doctor = ctrl.run_doctor().unwrap();
         assert!(doctor.integrity_ok);

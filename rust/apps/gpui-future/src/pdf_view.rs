@@ -1,25 +1,28 @@
 //! Continuous-scroll pure-Rust GPUI PDF viewer with lookahead pre-rendering,
-//! mouse-drag text selection/copy, and persistent multi-color highlights.
+//! zero-jump floating selection/annotation overlays, hover cursor feedback,
+//! and optional dual-PDF mirror mode (`pdf2zh` / `pdf2cn`).
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, RenderImage,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, hsla, img, px, relative,
+    App, AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, hsla, img, px, relative,
 };
 
 use crate::controller::{HighlightColor, PdfHighlight, make_highlight};
 use crate::pdf_engine::{
-    NormPoint, NormRect, PageText, PdfDocument, TextSelection, extract_page_text, render_page_bgra,
+    ExtractedPdfMetadata, NormPoint, NormRect, PageText, PdfDocument, TextSelection,
+    extract_page_text, extract_pdf_metadata, render_page_bgra,
 };
 
 const LOOKAHEAD_MARGIN: usize = 2;
@@ -31,8 +34,17 @@ pub enum PdfViewEvent {
     AttachRequested(String),
     CurrentPageChanged(usize),
     HighlightCreated(PdfHighlight),
-    AppendQuoteToNote { page_1based: usize, quote: String },
+    HighlightUpdated(PdfHighlight),
+    HighlightDeleted(String),
+    AppendQuoteToNote {
+        page_1based: usize,
+        quote: String,
+    },
     CopiedText(String),
+    MetadataExtracted {
+        paper_id: String,
+        metadata: ExtractedPdfMetadata,
+    },
 }
 
 pub struct LoadPdfRequest {
@@ -46,6 +58,7 @@ pub struct LoadPdfRequest {
 }
 
 pub struct PdfReaderView {
+    mirror_mode: bool,
     paper_id: Option<String>,
     paper_title: String,
     pdf_path: Option<String>,
@@ -64,14 +77,20 @@ pub struct PdfReaderView {
 
     drag_sel: Option<(usize, NormPoint, NormPoint)>,
     active_sel: Option<(usize, TextSelection)>,
+    hover_cursor: CursorStyle,
+    hover_highlight_id: Option<String>,
+    mouse_down_highlight: Option<String>,
+    selected_highlight_id: Option<String>,
 
     loading: bool,
     error: Option<String>,
 
     scroll: ScrollHandle,
+    pending_sync_frames: u8,
     focus: FocusHandle,
     search_input: Entity<InputState>,
-    _search_sub: Subscription,
+    hl_note_input: Entity<InputState>,
+    _subs: Vec<Subscription>,
     _load_task: Option<Task<()>>,
 }
 
@@ -85,17 +104,34 @@ impl EventEmitter<PdfViewEvent> for PdfReaderView {}
 
 impl PdfReaderView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("页内搜索 / 证据定位..."));
-        let _search_sub =
+        Self::new_with_mode(false, window, cx)
+    }
+
+    pub fn new_mirror(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_mode(true, window, cx)
+    }
+
+    fn new_with_mode(mirror_mode: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("页内搜索..."));
+        let hl_note_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("为这段高亮写注释..."));
+
+        let sub_search =
             cx.subscribe_in(&search_input, window, |this, input, event, _window, cx| {
                 if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
                     this.highlight_query = input.read(cx).value().to_string();
                     cx.notify();
                 }
             });
+        let sub_hl_note =
+            cx.subscribe_in(&hl_note_input, window, |this, _, event, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_selected_highlight_note(cx);
+                }
+            });
 
         Self {
+            mirror_mode,
             paper_id: None,
             paper_title: String::new(),
             pdf_path: None,
@@ -111,27 +147,57 @@ impl PdfReaderView {
             highlight_query: String::new(),
             drag_sel: None,
             active_sel: None,
+            hover_cursor: CursorStyle::Arrow,
+            hover_highlight_id: None,
+            mouse_down_highlight: None,
+            selected_highlight_id: None,
             loading: false,
             error: None,
             scroll: ScrollHandle::new(),
+            pending_sync_frames: 0,
             focus: cx.focus_handle(),
             search_input,
-            _search_sub,
+            hl_note_input,
+            _subs: vec![sub_search, sub_hl_note],
             _load_task: None,
         }
     }
 
-    pub fn page_count(&self) -> usize {
-        self.dims.len()
-    }
-
-    pub fn page_paragraphs(&self, page_idx: usize) -> Option<Vec<String>> {
-        self.text_cache.get(&page_idx).map(PageText::paragraphs)
-    }
-
     pub fn set_highlights(&mut self, highlights: Vec<PdfHighlight>, cx: &mut Context<Self>) {
+        if let Some(sel_id) = &self.selected_highlight_id
+            && !highlights.iter().any(|h| &h.id == sel_id)
+        {
+            self.selected_highlight_id = None;
+        }
         self.highlights = highlights;
         cx.notify();
+    }
+
+    pub fn extract_metadata_now(&self) -> Option<ExtractedPdfMetadata> {
+        let doc = self.doc.as_ref()?;
+        Some(extract_pdf_metadata(doc, self.text_cache.get(&0)))
+    }
+
+    pub fn select_highlight(
+        &mut self,
+        hl_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(hl) = self.highlights.iter().find(|h| h.id == hl_id).cloned() else {
+            return;
+        };
+        self.active_sel = None;
+        self.drag_sel = None;
+        self.selected_highlight_id = Some(hl.id.clone());
+        let note = hl.note.clone();
+        self.hl_note_input
+            .update(cx, |s, cx| s.set_value(note, window, cx));
+        if hl.page_idx != self.current_page {
+            self.scroll_to_page(hl.page_idx, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -149,10 +215,16 @@ impl PdfReaderView {
         self.highlight_query.clear();
         self.drag_sel = None;
         self.active_sel = None;
+        self.hover_cursor = CursorStyle::Arrow;
+        self.hover_highlight_id = None;
+        self.mouse_down_highlight = None;
+        self.selected_highlight_id = None;
         self.loading = false;
         self.error = None;
         self._load_task = None;
         self.search_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.hl_note_input
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
@@ -208,7 +280,7 @@ impl PdfReaderView {
         self.drop_all_textures(window);
         self.in_flight_renders.clear();
         self.in_flight_text.clear();
-        self.paper_id = Some(paper_id);
+        self.paper_id = Some(paper_id.clone());
         self.paper_title = title;
         self.pdf_path = pdf_path;
         self.doc = None;
@@ -216,6 +288,10 @@ impl PdfReaderView {
         self.text_cache.clear();
         self.drag_sel = None;
         self.active_sel = None;
+        self.hover_cursor = CursorStyle::Arrow;
+        self.hover_highlight_id = None;
+        self.mouse_down_highlight = None;
+        self.selected_highlight_id = None;
         self.error = None;
         self.loading = true;
 
@@ -232,6 +308,7 @@ impl PdfReaderView {
         }
         cx.notify();
 
+        let extract_meta = !self.mirror_mode;
         let task = cx.spawn_in(window, async move |this, cx| {
             let parsed = cx
                 .background_executor()
@@ -241,21 +318,44 @@ impl PdfReaderView {
                     for i in 0..doc.page_count() {
                         dims.push(doc.page_dims(i).unwrap_or((612.0, 792.0)));
                     }
-                    Ok::<_, String>((doc, dims))
+                    let (page0_text, extracted_meta) = if extract_meta {
+                        let p0 = extract_page_text(&doc, 0);
+                        let meta = extract_pdf_metadata(&doc, p0.as_ref());
+                        (p0, Some(meta))
+                    } else {
+                        (None, None)
+                    };
+                    Ok::<_, String>((doc, dims, page0_text, extracted_meta))
                 })
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| match parsed {
-                Ok((doc, dims)) => {
+                Ok((doc, dims, page0_text, extracted_meta)) => {
                     let count = dims.len().max(1);
                     let target = initial_target.min(count - 1);
                     view.dims = dims;
                     view.doc = Some(doc);
+                    if let Some(p0) = page0_text {
+                        view.text_cache.insert(0, p0);
+                    }
                     view.loading = false;
                     view.current_page = target;
+                    view.pending_sync_frames = 2;
                     view.scroll.scroll_to_top_of_item(target);
                     view.sync_visible_pages(window, cx);
                     view.emit_page_changed(target, cx);
+                    if let Some(meta) = extracted_meta {
+                        let pid_emit = paper_id.clone();
+                        let entity = cx.entity();
+                        cx.defer(move |cx| {
+                            entity.update(cx, |_, cx| {
+                                cx.emit(PdfViewEvent::MetadataExtracted {
+                                    paper_id: pid_emit,
+                                    metadata: meta,
+                                });
+                            });
+                        });
+                    }
                     cx.notify();
                 }
                 Err(err) => {
@@ -274,8 +374,24 @@ impl PdfReaderView {
         }
         let target = page_idx.min(self.dims.len() - 1);
         self.current_page = target;
+        self.pending_sync_frames = 2;
         self.scroll.scroll_to_top_of_item(target);
         self.emit_page_changed(target, cx);
+        cx.notify();
+    }
+
+    /// Synchronizes viewport to `page_idx` from the paired PDF pane without re-emitting an event loop.
+    pub fn sync_to_page(&mut self, page_idx: usize, cx: &mut Context<Self>) {
+        if self.dims.is_empty() {
+            return;
+        }
+        let target = page_idx.min(self.dims.len() - 1);
+        if target == self.current_page {
+            return;
+        }
+        self.current_page = target;
+        self.pending_sync_frames = 2;
+        self.scroll.scroll_to_top_of_item(target);
         cx.notify();
     }
 
@@ -286,23 +402,6 @@ impl PdfReaderView {
                 cx.emit(PdfViewEvent::CurrentPageChanged(page_idx));
             });
         });
-    }
-
-    pub fn jump_to_page_and_highlight(
-        &mut self,
-        page_1based: usize,
-        quote: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.dims.is_empty() {
-            return;
-        }
-        let target = page_1based.saturating_sub(1).min(self.dims.len() - 1);
-        self.highlight_query = quote.to_string();
-        self.search_input
-            .update(cx, |s, cx| s.set_value(quote.to_string(), window, cx));
-        self.scroll_to_page(target, cx);
     }
 
     fn effective_render_scale(&self, window: &Window) -> f32 {
@@ -325,10 +424,16 @@ impl PdfReaderView {
 
         let scroll_y = (-f32::from(self.scroll.offset().y)).max(0.0);
         let vp_h = f32::from(self.scroll.bounds().size.height);
-        let (keep_start, keep_end, center_page) =
+        let (mut keep_start, mut keep_end, mut center_page) =
             compute_visible_window(&self.dims, self.zoom, scroll_y, vp_h, LOOKAHEAD_MARGIN);
 
-        if center_page != self.current_page {
+        if self.pending_sync_frames > 0 {
+            self.pending_sync_frames -= 1;
+            let tgt = self.current_page.min(self.dims.len() - 1);
+            center_page = tgt;
+            keep_start = tgt.saturating_sub(LOOKAHEAD_MARGIN);
+            keep_end = (tgt + LOOKAHEAD_MARGIN).min(self.dims.len() - 1);
+        } else if center_page != self.current_page {
             self.current_page = center_page;
             self.emit_page_changed(center_page, cx);
         }
@@ -425,6 +530,17 @@ impl PdfReaderView {
     }
 
     fn point_to_page(&self, pos: Point<Pixels>) -> Option<(usize, NormPoint)> {
+        let sb = self.scroll.bounds();
+        if sb.size.width > px(16.0)
+            && sb.size.height > px(16.0)
+            && (pos.x < sb.origin.x
+                || pos.x > sb.origin.x + sb.size.width - px(12.0)
+                || pos.y < sb.origin.y
+                || pos.y > sb.origin.y + sb.size.height)
+        {
+            return None;
+        }
+
         let probe_x = f32::from(pos.x) - f32::from(self.scroll.offset().x);
         let probe_y = f32::from(pos.y) - f32::from(self.scroll.offset().y);
         for i in 0..self.dims.len() {
@@ -435,17 +551,35 @@ impl PdfReaderView {
             let h = f32::from(cb.size.height);
             let left = f32::from(cb.origin.x);
             let w = f32::from(cb.size.width);
-            if h > 1.0 && w > 1.0 && probe_y >= top && probe_y <= top + h {
+            if h > 1.0
+                && w > 1.0
+                && probe_x >= left
+                && probe_x <= left + w
+                && probe_y >= top
+                && probe_y <= top + h
+            {
                 return Some((
                     i,
                     NormPoint {
-                        x: ((probe_x - left) / w).clamp(0.0, 1.0),
-                        y: ((probe_y - top) / h).clamp(0.0, 1.0),
+                        x: (probe_x - left) / w,
+                        y: (probe_y - top) / h,
                     },
                 ));
             }
         }
         None
+    }
+
+    fn hit_highlight_at(&self, page_idx: usize, norm: NormPoint) -> Option<String> {
+        let pt = self.text_cache.get(&page_idx)?;
+        self.highlights
+            .iter()
+            .rev()
+            .filter(|h| h.page_idx == page_idx)
+            .find_map(|h| {
+                let rects = pt.locate(&h.quote, h.occurrence);
+                PageText::hit_rects(norm, &rects).then(|| h.id.clone())
+            })
     }
 
     fn copy_active_selection(&self, cx: &mut Context<Self>) {
@@ -472,6 +606,52 @@ impl PdfReaderView {
                 quote: sel.quote,
             });
             cx.notify();
+        }
+    }
+
+    fn recolor_selected_highlight(&mut self, color: HighlightColor, cx: &mut Context<Self>) {
+        let Some(sel_id) = &self.selected_highlight_id else {
+            return;
+        };
+        if let Some(hl) = self.highlights.iter_mut().find(|h| &h.id == sel_id) {
+            hl.color = color;
+            let updated = hl.clone();
+            cx.emit(PdfViewEvent::HighlightUpdated(updated));
+            cx.notify();
+        }
+    }
+
+    fn save_selected_highlight_note(&mut self, cx: &mut Context<Self>) {
+        let Some(sel_id) = self.selected_highlight_id.clone() else {
+            return;
+        };
+        let note = self.hl_note_input.read(cx).value().trim().to_string();
+        if let Some(hl) = self.highlights.iter_mut().find(|h| h.id == sel_id) {
+            hl.note = note;
+            let updated = hl.clone();
+            self.selected_highlight_id = None;
+            cx.emit(PdfViewEvent::HighlightUpdated(updated));
+            cx.notify();
+        }
+    }
+
+    fn delete_selected_highlight(&mut self, cx: &mut Context<Self>) {
+        let Some(sel_id) = self.selected_highlight_id.take() else {
+            return;
+        };
+        self.highlights.retain(|h| h.id != sel_id);
+        cx.emit(PdfViewEvent::HighlightDeleted(sel_id));
+        cx.notify();
+    }
+
+    fn copy_selected_highlight(&self, cx: &mut Context<Self>) {
+        let Some(sel_id) = &self.selected_highlight_id else {
+            return;
+        };
+        if let Some(hl) = self.highlights.iter().find(|h| &h.id == sel_id) {
+            cx.write_to_clipboard(ClipboardItem::new_string(hl.quote.clone()));
+            let snippet = hl.quote.chars().take(48).collect::<String>();
+            cx.emit(PdfViewEvent::CopiedText(snippet));
         }
     }
 
@@ -521,18 +701,49 @@ impl Render for PdfReaderView {
         };
 
         let paper_id_for_attach = self.paper_id.clone();
-        let active_sel_banner = self.active_sel.as_ref().map(|(pg, s)| (*pg, s.quote.clone()));
+        let active_sel_banner = if self.mirror_mode {
+            None
+        } else {
+            self.active_sel.as_ref().map(|(pg, s)| (*pg, s.quote.clone()))
+        };
+        let selected_highlight = if self.mirror_mode {
+            None
+        } else {
+            self.selected_highlight_id
+                .as_ref()
+                .and_then(|id| self.highlights.iter().find(|h| &h.id == id))
+                .cloned()
+        };
+        let attach_label = if self.mirror_mode {
+            "选择译文 PDF"
+        } else {
+            "关联 PDF"
+        };
+        let mirror_filename = self.pdf_path.as_deref().and_then(|p| {
+            Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+        });
 
         div()
-            .id("pdf-reader-root")
+            .id(if self.mirror_mode {
+                "pdf-mirror-root"
+            } else {
+                "pdf-reader-root"
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 let key = ev.keystroke.key.as_str();
-                if ev.keystroke.modifiers.control && key.eq_ignore_ascii_case("c") {
+                if !this.mirror_mode
+                    && ev.keystroke.modifiers.control
+                    && key.eq_ignore_ascii_case("c")
+                {
                     this.copy_active_selection(cx);
                 } else if key == "escape" {
                     this.drag_sel = None;
                     this.active_sel = None;
+                    this.selected_highlight_id = None;
                     cx.notify();
                 } else if key == "pageup" {
                     let prev = this.current_page.saturating_sub(1);
@@ -567,14 +778,18 @@ impl Render for PdfReaderView {
                             .items_center()
                             .gap_1()
                             .child(
-                                Button::new("pdf-prev")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::ChevronLeft)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let prev = this.current_page.saturating_sub(1);
-                                        this.scroll_to_page(prev, cx);
-                                    })),
+                                Button::new(if self.mirror_mode {
+                                    "mirror-pdf-prev"
+                                } else {
+                                    "pdf-prev"
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::ChevronLeft)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let prev = this.current_page.saturating_sub(1);
+                                    this.scroll_to_page(prev, cx);
+                                })),
                             )
                             .child(
                                 div()
@@ -584,44 +799,59 @@ impl Render for PdfReaderView {
                                     .child(format!("{display_page} / {total_pages}")),
                             )
                             .child(
-                                Button::new("pdf-next")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::ChevronRight)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if !this.dims.is_empty() {
-                                            let next =
-                                                (this.current_page + 1).min(this.dims.len() - 1);
-                                            this.scroll_to_page(next, cx);
-                                        }
-                                    })),
+                                Button::new(if self.mirror_mode {
+                                    "mirror-pdf-next"
+                                } else {
+                                    "pdf-next"
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::ChevronRight)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.dims.is_empty() {
+                                        let next = (this.current_page + 1).min(this.dims.len() - 1);
+                                        this.scroll_to_page(next, cx);
+                                    }
+                                })),
                             )
                             .child(
-                                Button::new("pdf-zoom-out")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::Minus)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.adjust_zoom(this.zoom - 0.15, cx);
-                                    })),
+                                Button::new(if self.mirror_mode {
+                                    "mirror-pdf-zoom-out"
+                                } else {
+                                    "pdf-zoom-out"
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Minus)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.adjust_zoom(this.zoom - 0.15, cx);
+                                })),
                             )
                             .child(
-                                Button::new("pdf-zoom-reset")
-                                    .xsmall()
-                                    .ghost()
-                                    .label(format!("{:.0}%", self.zoom * 100.0))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.adjust_zoom(1.15, cx);
-                                    })),
+                                Button::new(if self.mirror_mode {
+                                    "mirror-pdf-zoom-reset"
+                                } else {
+                                    "pdf-zoom-reset"
+                                })
+                                .xsmall()
+                                .ghost()
+                                .label(format!("{:.0}%", self.zoom * 100.0))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.adjust_zoom(1.15, cx);
+                                })),
                             )
                             .child(
-                                Button::new("pdf-zoom-in")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::Plus)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.adjust_zoom(this.zoom + 0.15, cx);
-                                    })),
+                                Button::new(if self.mirror_mode {
+                                    "mirror-pdf-zoom-in"
+                                } else {
+                                    "pdf-zoom-in"
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Plus)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.adjust_zoom(this.zoom + 0.15, cx);
+                                })),
                             ),
                     )
                     .child(
@@ -629,145 +859,55 @@ impl Render for PdfReaderView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .w(px(190.0))
-                                    .child(Input::new(&self.search_input).cleanable(true).xsmall()),
-                            )
-                            .when(total_search_hits > 0, |d| {
+                            .when(self.mirror_mode, |d| {
+                                d.when_some(mirror_filename, |inner, name| {
+                                    inner.child(
+                                        div()
+                                            .max_w(px(210.0))
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(muted_fg)
+                                            .child(name),
+                                    )
+                                })
+                            })
+                            .when(!self.mirror_mode, |d| {
                                 d.child(
                                     div()
-                                        .px_2()
-                                        .py(px(2.0))
-                                        .rounded(px(6.0))
-                                        .bg(hsla(36.0 / 360.0, 0.92, 0.54, 0.22))
-                                        .text_xs()
-                                        .text_color(fg)
-                                        .child(format!("{total_search_hits} 处命中")),
+                                        .w(px(180.0))
+                                        .child(Input::new(&self.search_input).cleanable(true).xsmall()),
                                 )
+                                .when(total_search_hits > 0, |inner| {
+                                    inner.child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded(px(6.0))
+                                            .bg(hsla(36.0 / 360.0, 0.92, 0.54, 0.22))
+                                            .text_xs()
+                                            .text_color(fg)
+                                            .child(format!("{total_search_hits}")),
+                                    )
+                                })
                             })
-                            .when_some(paper_id_for_attach, |d, pid| {
+                            .when_some(paper_id_for_attach.clone(), |d, pid| {
                                 d.child(
-                                    Button::new("pdf-attach")
-                                        .xsmall()
-                                        .outline()
-                                        .icon(IconName::FolderOpen)
-                                        .label("关联本地 PDF")
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(PdfViewEvent::AttachRequested(pid.clone()));
-                                        })),
+                                    Button::new(if self.mirror_mode {
+                                        "mirror-pdf-attach"
+                                    } else {
+                                        "pdf-attach"
+                                    })
+                                    .xsmall()
+                                    .outline()
+                                    .icon(IconName::FolderOpen)
+                                    .label(attach_label)
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(PdfViewEvent::AttachRequested(pid.clone()));
+                                    })),
                                 )
                             }),
                     ),
             )
-            .when_some(active_sel_banner, |d, (pg, quote)| {
-                let preview: String = quote.chars().take(46).collect();
-                let suffix = if quote.chars().count() > 46 { "…" } else { "" };
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .bg(cx.theme().background)
-                        .border_b_1()
-                        .border_color(border)
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(fg)
-                                .child(format!("已选中 P{} · \"{preview}{suffix}\"", pg + 1)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("sel-copy")
-                                        .xsmall()
-                                        .primary()
-                                        .icon(IconName::Copy)
-                                        .label("复制")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.copy_active_selection(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-hl-amber")
-                                        .xsmall()
-                                        .outline()
-                                        .label("黄高亮")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.highlight_active_selection(
-                                                HighlightColor::Amber,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-hl-sage")
-                                        .xsmall()
-                                        .outline()
-                                        .label("绿高亮")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.highlight_active_selection(
-                                                HighlightColor::Sage,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-hl-sky")
-                                        .xsmall()
-                                        .outline()
-                                        .label("蓝高亮")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.highlight_active_selection(
-                                                HighlightColor::Sky,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-hl-rose")
-                                        .xsmall()
-                                        .outline()
-                                        .label("粉高亮")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.highlight_active_selection(
-                                                HighlightColor::Rose,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-note")
-                                        .xsmall()
-                                        .outline()
-                                        .icon(IconName::FileText)
-                                        .label("引用到笔记")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.send_selection_to_note(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("sel-clear")
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(IconName::Close)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.active_sel = None;
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                )
-            })
             .when_some(self.error.clone(), |d, err| {
                 d.child(
                     div()
@@ -794,93 +934,203 @@ impl Render for PdfReaderView {
                                 .bg(bar_bg)
                                 .text_xs()
                                 .text_color(muted_fg)
-                                .child("正在加载并解析 PDF 页面结构...")
+                                .child("加载中...")
                                 .into_any_element()
                         } else {
+                            let pid_empty = paper_id_for_attach.clone();
                             div()
                                 .p_6()
-                                .max_w(px(420.0))
+                                .max_w(px(360.0))
                                 .rounded(px(10.0))
                                 .bg(cx.theme().background)
                                 .border_1()
                                 .border_color(border)
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .items_start()
+                                .gap_3()
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(fg)
-                                        .child("该文献尚未关联本地 PDF"),
+                                        .child(if self.mirror_mode {
+                                            "未关联译文 PDF"
+                                        } else {
+                                            "未关联 PDF"
+                                        }),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted_fg)
-                                        .child("点击上方「关联本地 PDF」选择任意 .pdf 文件，支持上下连续滚动、后台预渲染、鼠标拖选复制与多色高亮。"),
-                                )
+                                .when(self.mirror_mode, |inner| {
+                                    inner.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted_fg)
+                                            .child("选择 pdf2zh / pdf2cn 生成的中文 PDF 后，可与左侧原文同步对照阅读。"),
+                                    )
+                                })
+                                .when_some(pid_empty, |inner, pid| {
+                                    inner.child(
+                                        Button::new(if self.mirror_mode {
+                                            "empty-mirror-attach"
+                                        } else {
+                                            "empty-pdf-attach"
+                                        })
+                                        .small()
+                                        .primary()
+                                        .icon(IconName::FolderOpen)
+                                        .label(attach_label)
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(PdfViewEvent::AttachRequested(pid.clone()));
+                                        })),
+                                    )
+                                })
                                 .into_any_element()
                         })
                     })
                     .when(self.doc.is_some(), |d| {
                         d.child(
                             div()
-                                .id("pdf-pages-scroll")
+                                .id(if self.mirror_mode {
+                                    "mirror-pdf-pages-scroll"
+                                } else {
+                                    "pdf-pages-scroll"
+                                })
                                 .size_full()
                                 .overflow_scroll()
                                 .track_scroll(&self.scroll)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                                        window.focus(&this.focus, cx);
-                                        this.active_sel = None;
-                                        if let Some((pg, norm)) = this.point_to_page(ev.position) {
-                                            this.drag_sel = Some((pg, norm, norm));
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(
-                                    |this, ev: &MouseMoveEvent, _window, cx| {
-                                        if ev.pressed_button != Some(MouseButton::Left) {
-                                            return;
-                                        }
-                                        let Some((drag_pg, start, _)) = this.drag_sel else {
-                                            return;
-                                        };
-                                        let Some((hit_pg, norm)) = this.point_to_page(ev.position)
-                                        else {
-                                            return;
-                                        };
-                                        if hit_pg == drag_pg {
-                                            this.drag_sel = Some((drag_pg, start, norm));
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
-                                        let Some((pg, a, mut b)) = this.drag_sel.take() else {
-                                            return;
-                                        };
-                                        if let Some((hit_pg, end)) = this.point_to_page(ev.position)
-                                            && hit_pg == pg
-                                        {
-                                            b = end;
-                                        }
-                                        let moved = (a.x - b.x).abs() > 0.005
-                                            || (a.y - b.y).abs() > 0.006;
-                                        if moved
-                                            && let Some(pt) = this.text_cache.get(&pg)
-                                            && let Some(sel) = pt.select(a, b)
-                                        {
-                                            this.active_sel = Some((pg, sel));
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
+                                .cursor(if self.mirror_mode {
+                                    CursorStyle::Arrow
+                                } else {
+                                    self.hover_cursor
+                                })
+                                .when(!self.mirror_mode, |scroll_div| {
+                                    scroll_div
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                                window.focus(&this.focus, cx);
+                                                this.active_sel = None;
+                                                this.drag_sel = None;
+                                                this.mouse_down_highlight = None;
+                                                if let Some((pg, norm)) =
+                                                    this.point_to_page(ev.position)
+                                                {
+                                                    let hl_hit = this.hit_highlight_at(pg, norm);
+                                                    this.mouse_down_highlight = hl_hit.clone();
+                                                    if hl_hit.is_none() {
+                                                        this.selected_highlight_id = None;
+                                                    }
+                                                    if this
+                                                        .text_cache
+                                                        .get(&pg)
+                                                        .is_some_and(|pt| pt.hit_test_text(norm))
+                                                    {
+                                                        this.drag_sel = Some((pg, norm, norm));
+                                                    }
+                                                } else {
+                                                    this.selected_highlight_id = None;
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .on_mouse_move(cx.listener(
+                                            |this, ev: &MouseMoveEvent, _window, cx| {
+                                                if ev.pressed_button == Some(MouseButton::Left) {
+                                                    let Some((drag_pg, start, _)) = this.drag_sel
+                                                    else {
+                                                        return;
+                                                    };
+                                                    let Some((hit_pg, norm)) =
+                                                        this.point_to_page(ev.position)
+                                                    else {
+                                                        return;
+                                                    };
+                                                    if hit_pg == drag_pg {
+                                                        this.drag_sel =
+                                                            Some((drag_pg, start, norm));
+                                                        cx.notify();
+                                                    }
+                                                    return;
+                                                }
+
+                                                let (next_cursor, next_hover_hl) = match this
+                                                    .point_to_page(ev.position)
+                                                {
+                                                    Some((pg, norm)) => {
+                                                        if let Some(hl_id) =
+                                                            this.hit_highlight_at(pg, norm)
+                                                        {
+                                                            (CursorStyle::PointingHand, Some(hl_id))
+                                                        } else if this
+                                                            .text_cache
+                                                            .get(&pg)
+                                                            .is_some_and(|pt| {
+                                                                pt.hit_test_text(norm)
+                                                            })
+                                                        {
+                                                            (CursorStyle::IBeam, None)
+                                                        } else {
+                                                            (CursorStyle::Arrow, None)
+                                                        }
+                                                    }
+                                                    None => (CursorStyle::Arrow, None),
+                                                };
+
+                                                if next_cursor != this.hover_cursor
+                                                    || next_hover_hl != this.hover_highlight_id
+                                                {
+                                                    this.hover_cursor = next_cursor;
+                                                    this.hover_highlight_id = next_hover_hl;
+                                                    cx.notify();
+                                                }
+                                            },
+                                        ))
+                                        .on_mouse_up(
+                                            MouseButton::Left,
+                                            cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                                                let drag = this.drag_sel.take();
+                                                let clicked_hl = this.mouse_down_highlight.take();
+
+                                                let (pg, a, mut b) = match drag {
+                                                    Some((pg, a, b)) => (pg, a, b),
+                                                    None => {
+                                                        if let Some(hl_id) = clicked_hl {
+                                                            this.select_highlight(
+                                                                hl_id, window, cx,
+                                                            );
+                                                        }
+                                                        return;
+                                                    }
+                                                };
+
+                                                if let Some((hit_pg, end)) =
+                                                    this.point_to_page(ev.position)
+                                                    && hit_pg == pg
+                                                {
+                                                    b = end;
+                                                }
+                                                let moved = (a.x - b.x).abs() > 0.005
+                                                    || (a.y - b.y).abs() > 0.006;
+
+                                                if !moved {
+                                                    if let Some(hl_id) = clicked_hl {
+                                                        this.select_highlight(hl_id, window, cx);
+                                                    } else {
+                                                        cx.notify();
+                                                    }
+                                                    return;
+                                                }
+
+                                                if let Some(pt) = this.text_cache.get(&pg)
+                                                    && let Some(sel) = pt.select(a, b)
+                                                {
+                                                    this.selected_highlight_id = None;
+                                                    this.active_sel = Some((pg, sel));
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                })
                                 .flex()
                                 .flex_col()
                                 .items_center()
@@ -895,7 +1145,14 @@ impl Render for PdfReaderView {
                                     let disp_h = pt_h * self.zoom;
                                     let page_text = self.text_cache.get(&i);
 
-                                    let user_hls: Vec<(HighlightColor, Vec<NormRect>)> =
+                                    let user_hls: Vec<(
+                                        bool,
+                                        bool,
+                                        HighlightColor,
+                                        Vec<NormRect>,
+                                    )> = if self.mirror_mode {
+                                        Vec::new()
+                                    } else {
                                         match page_text {
                                             Some(pt) => self
                                                 .highlights
@@ -903,23 +1160,36 @@ impl Render for PdfReaderView {
                                                 .filter(|h| h.page_idx == i)
                                                 .filter_map(|h| {
                                                     let rects = pt.locate(&h.quote, h.occurrence);
-                                                    (!rects.is_empty()).then_some((h.color, rects))
+                                                    if rects.is_empty() {
+                                                        return None;
+                                                    }
+                                                    let active = self
+                                                        .selected_highlight_id
+                                                        .as_deref()
+                                                        == Some(&h.id)
+                                                        || self.hover_highlight_id.as_deref()
+                                                            == Some(&h.id);
+                                                    let has_note = !h.note.trim().is_empty();
+                                                    Some((active, has_note, h.color, rects))
                                                 })
                                                 .collect(),
                                             None => Vec::new(),
-                                        };
+                                        }
+                                    };
 
-                                    let search_rects: Vec<NormRect> =
-                                        if !self.highlight_query.trim().is_empty() {
-                                            page_text
-                                                .map(|pt| pt.find_matches(&self.highlight_query))
-                                                .unwrap_or_default()
-                                        } else {
-                                            Vec::new()
-                                        };
+                                    let search_rects: Vec<NormRect> = if !self.mirror_mode
+                                        && !self.highlight_query.trim().is_empty()
+                                    {
+                                        page_text
+                                            .map(|pt| pt.find_matches(&self.highlight_query))
+                                            .unwrap_or_default()
+                                    } else {
+                                        Vec::new()
+                                    };
 
-                                    let sel_rects: Vec<NormRect> = if let Some((pg, sel)) =
-                                        &self.active_sel
+                                    let sel_rects: Vec<NormRect> = if self.mirror_mode {
+                                        Vec::new()
+                                    } else if let Some((pg, sel)) = &self.active_sel
                                         && *pg == i
                                     {
                                         sel.rects.clone()
@@ -927,8 +1197,14 @@ impl Render for PdfReaderView {
                                         self.drag_preview_rects(i)
                                     };
 
+                                    let page_prefix = if self.mirror_mode {
+                                        "mirror-pdf-page"
+                                    } else {
+                                        "pdf-page"
+                                    };
+
                                     div()
-                                        .id(SharedString::from(format!("pdf-page-{i}")))
+                                        .id(SharedString::from(format!("{page_prefix}-{i}")))
                                         .relative()
                                         .flex_shrink_0()
                                         .w(px(disp_w))
@@ -938,7 +1214,9 @@ impl Render for PdfReaderView {
                                         .border_color(border)
                                         .shadow_md()
                                         .when_some(
-                                            self.rendered_pages.get(&i).map(|(_, img)| Arc::clone(img)),
+                                            self.rendered_pages
+                                                .get(&i)
+                                                .map(|(_, img)| Arc::clone(img)),
                                             |d, image| d.child(img(image).w_full().h_full()),
                                         )
                                         .when(!self.rendered_pages.contains_key(&i), |d| {
@@ -949,15 +1227,41 @@ impl Render for PdfReaderView {
                                                     div()
                                                         .text_xs()
                                                         .text_color(muted_fg)
-                                                        .child(format!("第 {} 页预渲染中...", i + 1)),
+                                                        .child(format!("P{}", i + 1)),
                                                 )
                                         })
-                                        .children(user_hls.into_iter().flat_map(|(color, rects)| {
-                                            let (fill, stroke) = highlight_rgba(color);
-                                            rects.into_iter().map(move |r| {
-                                                overlay_box(r, fill, stroke)
-                                            })
-                                        }))
+                                        .children(user_hls.into_iter().flat_map(
+                                            |(active, has_note, color, rects)| {
+                                                let (fill, stroke) =
+                                                    highlight_rgba(color, active);
+                                                let note_badge = if has_note {
+                                                    rects.first().map(|first| {
+                                                        div()
+                                                            .absolute()
+                                                            .left(relative(
+                                                                (first.right() - 0.004)
+                                                                    .clamp(0.0, 0.99),
+                                                            ))
+                                                            .top(relative(
+                                                                (first.y - 0.004).max(0.0),
+                                                            ))
+                                                            .w(px(7.0))
+                                                            .h(px(7.0))
+                                                            .rounded_full()
+                                                            .bg(stroke)
+                                                    })
+                                                } else {
+                                                    None
+                                                };
+                                                rects
+                                                    .into_iter()
+                                                    .map(move |r| {
+                                                        let b = overlay_box(r, fill, stroke);
+                                                        if active { b.border_2() } else { b }
+                                                    })
+                                                    .chain(note_badge)
+                                            },
+                                        ))
                                         .children(search_rects.into_iter().map(|r| {
                                             overlay_box(
                                                 r,
@@ -980,7 +1284,7 @@ impl Render for PdfReaderView {
                                                 .px(px(6.0))
                                                 .py(px(1.0))
                                                 .rounded(px(4.0))
-                                                .bg(hsla(36.0 / 360.0, 0.20, 0.14, 0.65))
+                                                .bg(hsla(36.0 / 360.0, 0.20, 0.14, 0.60))
                                                 .text_xs()
                                                 .text_color(gpui_kit::white())
                                                 .child(format!("P{}", i + 1)),
@@ -988,41 +1292,228 @@ impl Render for PdfReaderView {
                                 }))
                                 .vertical_scrollbar(&self.scroll),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .bg(bar_bg)
-                    .border_t_1()
-                    .border_color(border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(muted_fg)
-                    .child(format!(
-                        "连续滚动 · 后台提前 ±{LOOKAHEAD_MARGIN} 页预渲染 · 已缓存 {}/{} 页 · {}",
-                        self.rendered_pages.len(),
-                        total_pages,
-                        self.pdf_path.as_deref().unwrap_or("未关联 PDF")
-                    ))
-                    .child(if self.drag_sel.is_some() || self.active_sel.is_some() {
-                        "拖选文字后可点上方「复制 / 高亮 / 引用到笔记」，或按 Ctrl+C 复制".to_string()
-                    } else if let Some(t) = self.text_cache.get(&self.current_page) {
-                        if t.is_empty() {
-                            "当前页无内嵌文本层（纯扫描图像）".to_string()
+                    })
+                    .when_some(active_sel_banner, |d, (_pg, _quote)| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(10.0))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("sel-float-bar")
+                                        .occlude()
+                                        .cursor_default()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(10.0))
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(border)
+                                        .shadow_lg()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            Button::new("sel-copy")
+                                                .xsmall()
+                                                .primary()
+                                                .icon(IconName::Copy)
+                                                .label("复制")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.copy_active_selection(cx);
+                                                })),
+                                        )
+                                        .children(
+                                            [
+                                                HighlightColor::Amber,
+                                                HighlightColor::Sage,
+                                                HighlightColor::Sky,
+                                                HighlightColor::Rose,
+                                            ]
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(idx, c)| {
+                                                Button::new(SharedString::from(format!("hl-{idx}")))
+                                                    .xsmall()
+                                                    .outline()
+                                                    .label(c.label())
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.highlight_active_selection(c, cx);
+                                                    }))
+                                            }),
+                                        )
+                                        .child(
+                                            Button::new("sel-note")
+                                                .xsmall()
+                                                .outline()
+                                                .icon(IconName::FileText)
+                                                .label("记入笔记")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.send_selection_to_note(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("sel-clear")
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(IconName::Close)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.active_sel = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                    })
+                    .when_some(selected_highlight, |d, hl| {
+                        let preview: String = hl.quote.chars().take(44).collect();
+                        let ellipsis = if hl.quote.chars().count() > 44 {
+                            "…"
                         } else {
-                            format!(
-                                "P{} 可拖拽划词 ({} 字符) · Ctrl+C 复制 · 已存 {} 条高亮",
-                                self.current_page + 1,
-                                t.text().chars().count(),
-                                self.highlights.len()
-                            )
-                        }
-                    } else {
-                        "鼠标左键拖拽可划词选区与持久化高亮".to_string()
+                            ""
+                        };
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(10.0))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("hl-float-popover")
+                                        .occlude()
+                                        .cursor_default()
+                                        .w(px(430.0))
+                                        .p_2()
+                                        .rounded(px(10.0))
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(border)
+                                        .shadow_lg()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .children(
+                                                            [
+                                                                HighlightColor::Amber,
+                                                                HighlightColor::Sage,
+                                                                HighlightColor::Sky,
+                                                                HighlightColor::Rose,
+                                                            ]
+                                                            .into_iter()
+                                                            .enumerate()
+                                                            .map(|(idx, c)| {
+                                                                Button::new(SharedString::from(
+                                                                    format!("pop-c-{idx}"),
+                                                                ))
+                                                                .xsmall()
+                                                                .with_variant(if hl.color == c {
+                                                                    ButtonVariant::Primary
+                                                                } else {
+                                                                    ButtonVariant::Secondary
+                                                                })
+                                                                .label(c.label())
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, _, cx| {
+                                                                        this.recolor_selected_highlight(
+                                                                            c, cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                            }),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            Button::new("pop-copy")
+                                                                .xsmall()
+                                                                .ghost()
+                                                                .icon(IconName::Copy)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.copy_selected_highlight(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("pop-delete")
+                                                                .xsmall()
+                                                                .danger()
+                                                                .label("取消高亮")
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.delete_selected_highlight(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("pop-close")
+                                                                .xsmall()
+                                                                .ghost()
+                                                                .icon(IconName::Close)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.selected_highlight_id =
+                                                                            None;
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted_fg)
+                                                .child(format!("P{} · \"{preview}{ellipsis}\"", hl.page_idx + 1)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .child(Input::new(&self.hl_note_input).xsmall()),
+                                                )
+                                                .child(
+                                                    Button::new("pop-save-note")
+                                                        .xsmall()
+                                                        .primary()
+                                                        .label("保存注释")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.save_selected_highlight_note(cx);
+                                                        })),
+                                                ),
+                                        ),
+                                ),
+                        )
                     }),
             )
     }
@@ -1041,23 +1532,25 @@ fn overlay_box(rect: NormRect, fill: gpui_kit::Hsla, stroke: gpui_kit::Hsla) -> 
         .rounded(px(2.0))
 }
 
-fn highlight_rgba(color: HighlightColor) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+fn highlight_rgba(color: HighlightColor, emphasized: bool) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let fill_a = if emphasized { 0.44 } else { 0.30 };
+    let stroke_a = if emphasized { 0.96 } else { 0.70 };
     match color {
         HighlightColor::Amber => (
-            hsla(44.0 / 360.0, 0.96, 0.56, 0.34),
-            hsla(36.0 / 360.0, 0.90, 0.44, 0.72),
+            hsla(44.0 / 360.0, 0.96, 0.56, fill_a),
+            hsla(36.0 / 360.0, 0.90, 0.44, stroke_a),
         ),
         HighlightColor::Sage => (
-            hsla(142.0 / 360.0, 0.58, 0.50, 0.30),
-            hsla(142.0 / 360.0, 0.52, 0.38, 0.70),
+            hsla(142.0 / 360.0, 0.58, 0.50, fill_a),
+            hsla(142.0 / 360.0, 0.52, 0.38, stroke_a),
         ),
         HighlightColor::Sky => (
-            hsla(204.0 / 360.0, 0.88, 0.58, 0.30),
-            hsla(204.0 / 360.0, 0.80, 0.44, 0.70),
+            hsla(204.0 / 360.0, 0.88, 0.58, fill_a),
+            hsla(204.0 / 360.0, 0.80, 0.44, stroke_a),
         ),
         HighlightColor::Rose => (
-            hsla(346.0 / 360.0, 0.86, 0.64, 0.30),
-            hsla(346.0 / 360.0, 0.78, 0.48, 0.70),
+            hsla(346.0 / 360.0, 0.86, 0.64, fill_a),
+            hsla(346.0 / 360.0, 0.78, 0.48, stroke_a),
         ),
     }
 }

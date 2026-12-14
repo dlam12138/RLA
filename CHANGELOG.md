@@ -56,6 +56,7 @@
 
 ### 改进
 
+- 升级纯原生 GPUI 桌面端 [`rla-gpui`](rust/apps/gpui-future/README.md) 阅读与交互体验：选词操作条与高亮批注 Popover 改为绝对定位 `.occlude()` 浮层消除界面跳动，收紧空白边距/字符邻域命中测试并接入悬停光标反馈（`IBeam` / `PointingHand` / `Arrow`）；支持点击已有高亮改色、编写注释与取消高亮；将双语对照升级为 `pdf2zh`/`pdf2cn` 风格左右同步双 PDF 阅读（自动识别同目录译文 PDF 或手动关联）；新增离线 PDF + Jasminum / Zotero / CSL JSON 自动文献信息卡片，移除原文分段提取、证据锚点卡片与冗余工程提示文案；已通过 `rla-gpui` `cargo test`（5/5，含 4 份实测论文及 `pdf2zh` 中文译文 PDF）、严格 Clippy 零警告、`cargo test --workspace --locked`（17/17）与 `rla-cli doctor`（Schema v1）。 [GPUI 原生端](rust/apps/gpui-future/README.md) · [插件结果适配](docs/ZOTERO_PLUGIN_RESULTS.md)
 - 整理 Obsidian 工作台的文献、任务和审批界面，插件内嵌 Geist 字体与 Reicon 图标。分类和任务菜单支持鼠标延时展开、安全三角与键盘操作，并按叶片可用空间排布。 [工作台用法](docs/WORKBENCH.md#浏览确认阅读与刷新)
 - 工作台随 Obsidian 切换深浅主题。文献总览突出阅读进度和缺件，窄叶片以卡片浏览文献。任务中心按时间展示任务，冻结计划按文件提供差异和可复制的摘要。 [工作台用法](docs/WORKBENCH.md)
 - 工作台可从成功发布任务核验并打开生成总览，包括重启后对账成功的尝试。生成总览的内链可打开对应批次的论文页。 [发布操作](docs/WORKBENCH.md#审批发布与人工交接)

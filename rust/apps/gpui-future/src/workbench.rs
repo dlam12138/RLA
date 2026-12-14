@@ -1,8 +1,7 @@
-//! Incipit-inspired native GPUI workbench integrating `gpui-kit 1.0` desktop widgets
-//! (Chinese IME `Input`/`Textarea`, custom `TitleBar`, Warm Paper / Dark themes) with
-//! our pure-Rust `hayro 0.10` PDF reader and M1 headless SQLite/gateway/AI core.
+//! Incipit-inspired native GPUI literature workbench.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -20,7 +19,9 @@ use rla_domain::{
 };
 use rla_storage::{OpLogEntry, OpStatus};
 
-use crate::controller::{AiAnswer, GpuiController, PaperAnnotations, default_workspace_dir};
+use crate::controller::{
+    AiAnswer, GpuiController, HighlightColor, PaperAnnotations, PaperMetadata, default_workspace_dir,
+};
 use crate::pdf_view::{LoadPdfRequest, PdfReaderView, PdfViewEvent};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,6 +109,8 @@ pub struct WorkbenchView {
     reading_mode: ReadingMode,
     current_annotations: PaperAnnotations,
     current_pdf_page: usize,
+    sync_bilingual_scroll: bool,
+    abstract_expanded: bool,
     drawer: Option<DrawerTab>,
     desk_ids: Vec<PaperId>,
     tray_ids: Vec<PaperId>,
@@ -116,8 +119,8 @@ pub struct WorkbenchView {
     search_input: Entity<InputState>,
     ai_input: Entity<InputState>,
     note_textarea: Entity<TextareaState>,
-    bilingual_textarea: Entity<TextareaState>,
     pdf_view: Entity<PdfReaderView>,
+    translated_pdf_view: Entity<PdfReaderView>,
 
     proposals: Vec<Proposal>,
     qa_history: Vec<QaEntry>,
@@ -158,23 +161,16 @@ impl WorkbenchView {
             .collect();
 
         let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索文献 / $in:inbox / $starred / 作者..."));
-        let ai_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("向本地证据库提问（如：VASPsol / 过电位 / MLIP）...")
-        });
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索文献 / $in:inbox / $starred..."));
+        let ai_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入检索问题..."));
         let note_textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("在此记录你的手写批注与思考（Handwritten/ 物理隔离，支持中文输入法）...")
+                .placeholder("记录笔记（支持中文输入法）...")
                 .rows(8)
                 .soft_wrap(true)
         });
-        let bilingual_textarea = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("可在此输入或导入该页的中文对照译文与精读要点（按页自动跟随并本地持久化，支持中文输入法）...")
-                .rows(9)
-                .soft_wrap(true)
-        });
         let pdf_view = cx.new(|cx| PdfReaderView::new(window, cx));
+        let translated_pdf_view = cx.new(|cx| PdfReaderView::new_mirror(window, cx));
 
         let sub_search =
             cx.subscribe_in(&search_input, window, |this, input, event, _window, cx| {
@@ -195,7 +191,11 @@ impl WorkbenchView {
                 this.pick_and_attach_pdf(PaperId(pid.clone()), window, cx);
             }
             PdfViewEvent::CurrentPageChanged(pg) => {
-                this.sync_bilingual_editor(*pg, window, cx);
+                this.current_pdf_page = *pg;
+                if this.sync_bilingual_scroll {
+                    this.translated_pdf_view
+                        .update(cx, |v, cx| v.sync_to_page(*pg, cx));
+                }
             }
             PdfViewEvent::HighlightCreated(hl) => {
                 this.current_annotations.highlights.push(hl.clone());
@@ -203,14 +203,34 @@ impl WorkbenchView {
                     if let Err(err) = this.controller.save_annotations(pid, &this.current_annotations) {
                         this.set_error(err);
                     } else {
-                        this.set_notice(format!(
-                            "已保存{}高亮（P{}）",
-                            hl.color.label(),
-                            hl.page_idx + 1
-                        ));
+                        this.set_notice(format!("已高亮 P{}", hl.page_idx + 1));
                     }
                 }
                 cx.notify();
+            }
+            PdfViewEvent::HighlightUpdated(updated) => {
+                if let Some(item) = this
+                    .current_annotations
+                    .highlights
+                    .iter_mut()
+                    .find(|h| h.id == updated.id)
+                {
+                    item.color = updated.color;
+                    item.note = updated.note.clone();
+                }
+                let synced = this.current_annotations.highlights.clone();
+                this.pdf_view.update(cx, |v, cx| v.set_highlights(synced, cx));
+                if let Some(pid) = &this.selected_paper_id {
+                    if let Err(err) = this.controller.save_annotations(pid, &this.current_annotations) {
+                        this.set_error(err);
+                    } else {
+                        this.set_notice("已更新高亮");
+                    }
+                }
+                cx.notify();
+            }
+            PdfViewEvent::HighlightDeleted(hl_id) => {
+                this.delete_highlight(hl_id.clone(), cx);
             }
             PdfViewEvent::AppendQuoteToNote { page_1based, quote } => {
                 let existing = this.note_textarea.read(cx).value().to_string();
@@ -224,10 +244,42 @@ impl WorkbenchView {
                 this.save_handwritten_note(cx);
             }
             PdfViewEvent::CopiedText(snippet) => {
-                this.set_notice(format!("已复制选中文本至剪贴板：\"{snippet}\""));
+                this.set_notice(format!("已复制：\"{snippet}\""));
                 cx.notify();
             }
+            PdfViewEvent::MetadataExtracted { paper_id, metadata } => {
+                if this
+                    .selected_paper_id
+                    .as_ref()
+                    .is_some_and(|p| p.0 == *paper_id)
+                    && this.current_annotations.metadata.is_none()
+                    && (!metadata.title.is_empty() || !metadata.doi.is_empty())
+                {
+                    this.current_annotations.metadata = Some(PaperMetadata::from(metadata.clone()));
+                    if let Some(pid) = &this.selected_paper_id {
+                        let _ = this.controller.save_annotations(pid, &this.current_annotations);
+                    }
+                    cx.notify();
+                }
+            }
         });
+
+        let sub_tr_pdf = cx.subscribe_in(
+            &translated_pdf_view,
+            window,
+            |this, _, event, window, cx| match event {
+                PdfViewEvent::AttachRequested(pid) => {
+                    this.pick_and_attach_translated_pdf(PaperId(pid.clone()), window, cx);
+                }
+                PdfViewEvent::CurrentPageChanged(pg) => {
+                    this.current_pdf_page = *pg;
+                    if this.sync_bilingual_scroll {
+                        this.pdf_view.update(cx, |v, cx| v.sync_to_page(*pg, cx));
+                    }
+                }
+                _ => {}
+            },
+        );
 
         let all_papers = snapshot.papers;
         let filtered_papers = all_papers.clone();
@@ -244,6 +296,8 @@ impl WorkbenchView {
             reading_mode: ReadingMode::OriginalPdf,
             current_annotations: PaperAnnotations::default(),
             current_pdf_page: 0,
+            sync_bilingual_scroll: true,
+            abstract_expanded: false,
             drawer: None,
             desk_ids,
             tray_ids,
@@ -251,8 +305,8 @@ impl WorkbenchView {
             search_input,
             ai_input,
             note_textarea,
-            bilingual_textarea,
             pdf_view,
+            translated_pdf_view,
             proposals: Vec::new(),
             qa_history: Vec::new(),
             last_applied_op: None,
@@ -260,11 +314,9 @@ impl WorkbenchView {
             export_ownership: ExportOwnership::Merged,
             export_obsidian_links: true,
             export_preview: String::new(),
-            banner_notice: Some(
-                "已就绪：纯 Rust 原生 GPUI + hayro 0.10 渲染工作台（零 WebView · 零黑框）".to_string(),
-            ),
+            banner_notice: None,
             banner_error: None,
-            _subs: vec![sub_search, sub_ai, sub_pdf],
+            _subs: vec![sub_search, sub_ai, sub_pdf, sub_tr_pdf],
         }
     }
 
@@ -334,6 +386,7 @@ impl WorkbenchView {
         };
 
         self.selected_paper_id = Some(paper_id.clone());
+        self.abstract_expanded = false;
         let note = paper.handwritten_note.clone();
         self.note_textarea
             .update(cx, |s, cx| s.set_value(note, window, cx));
@@ -347,14 +400,18 @@ impl WorkbenchView {
         };
         let target_idx = target_page.unwrap_or(1).saturating_sub(1);
         self.current_pdf_page = target_idx;
-        let initial_bilingual = annotations
-            .bilingual_pages
-            .get(&target_idx)
-            .cloned()
-            .unwrap_or_default();
-        self.bilingual_textarea
-            .update(cx, |s, cx| s.set_value(initial_bilingual, window, cx));
         let highlights_for_pdf = annotations.highlights.clone();
+        let translated_path = annotations
+            .translated_pdf_path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                paper
+                    .pdf_path
+                    .as_deref()
+                    .and_then(|p| GpuiController::find_sibling_translated_pdf(Path::new(p)))
+            });
         self.current_annotations = annotations;
 
         if !self.desk_ids.contains(&paper_id) {
@@ -392,6 +449,38 @@ impl WorkbenchView {
                 view.set_paper_without_pdf(paper.id.0.clone(), paper.title.clone(), window, cx);
             });
         }
+
+        if let Some(tr_path) = translated_path {
+            match GpuiController::read_pdf_path_bytes(&tr_path) {
+                Ok(tr_bytes) => {
+                    let tr_str = tr_path.to_string_lossy().into_owned();
+                    self.translated_pdf_view.update(cx, |view, cx| {
+                        view.load_pdf_bytes(
+                            LoadPdfRequest {
+                                paper_id: paper.id.0.clone(),
+                                title: paper.title.clone(),
+                                pdf_path: Some(tr_str),
+                                bytes: tr_bytes,
+                                target_page_1based: target_page,
+                                highlight_quote: None,
+                                highlights: Vec::new(),
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                }
+                Err(_) => {
+                    self.translated_pdf_view.update(cx, |view, cx| {
+                        view.set_paper_without_pdf(paper.id.0.clone(), paper.title.clone(), window, cx);
+                    });
+                }
+            }
+        } else {
+            self.translated_pdf_view.update(cx, |view, cx| {
+                view.set_paper_without_pdf(paper.id.0.clone(), paper.title.clone(), window, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -402,7 +491,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let picked = rfd::FileDialog::new()
-            .set_title("选择要关联的本地学术 PDF")
+            .set_title("选择本地 PDF")
             .add_filter("PDF 文件", &["pdf"])
             .pick_file();
         let Some(path) = picked else {
@@ -411,7 +500,7 @@ impl WorkbenchView {
 
         match self.controller.attach_local_pdf(paper_id.clone(), path.clone()) {
             Ok(_) => {
-                self.set_notice(format!("已关联本地 PDF: {}", path.display()));
+                self.set_notice(format!("已关联 PDF: {}", path.display()));
                 self.refresh_snapshot(cx);
                 self.open_paper(paper_id, Some(1), None, window, cx);
             }
@@ -422,6 +511,101 @@ impl WorkbenchView {
         }
     }
 
+    fn pick_and_attach_translated_pdf(
+        &mut self,
+        paper_id: PaperId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = rfd::FileDialog::new()
+            .set_title("选择译文 PDF（pdf2zh / pdf2cn）")
+            .add_filter("PDF 文件", &["pdf"])
+            .pick_file();
+        let Some(path) = picked else {
+            return;
+        };
+
+        match GpuiController::read_pdf_path_bytes(&path) {
+            Ok(bytes) => {
+                let path_str = path.to_string_lossy().into_owned();
+                self.current_annotations.translated_pdf_path = Some(path_str.clone());
+                if let Err(err) = self
+                    .controller
+                    .save_annotations(&paper_id, &self.current_annotations)
+                {
+                    self.set_error(err);
+                    cx.notify();
+                    return;
+                }
+                let page_1based = Some(self.current_pdf_page + 1);
+                let title = self
+                    .controller
+                    .get_paper(&paper_id)
+                    .map(|p| p.title)
+                    .unwrap_or_default();
+                self.translated_pdf_view.update(cx, |view, cx| {
+                    view.load_pdf_bytes(
+                        LoadPdfRequest {
+                            paper_id: paper_id.0.clone(),
+                            title,
+                            pdf_path: Some(path_str),
+                            bytes,
+                            target_page_1based: page_1based,
+                            highlight_quote: None,
+                            highlights: Vec::new(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+                self.set_notice(format!("已关联译文 PDF: {}", path.display()));
+            }
+            Err(err) => self.set_error(err),
+        }
+        cx.notify();
+    }
+
+    fn detect_metadata_from_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pid) = self.selected_paper_id.clone() else {
+            return;
+        };
+        let Some(extracted) = self.pdf_view.read(cx).extract_metadata_now() else {
+            self.set_notice("请先关联 PDF");
+            cx.notify();
+            return;
+        };
+        self.current_annotations.metadata = Some(PaperMetadata::from(extracted));
+        match self.controller.save_annotations(&pid, &self.current_annotations) {
+            Ok(()) => self.set_notice("已自动识别文献信息"),
+            Err(err) => self.set_error(err),
+        }
+        cx.notify();
+    }
+
+    fn import_jasminum_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(pid) = self.selected_paper_id.clone() else {
+            return;
+        };
+        let picked = rfd::FileDialog::new()
+            .set_title("导入 Jasminum / Zotero JSON 信息")
+            .add_filter("JSON 文件", &["json"])
+            .pick_file();
+        let Some(path) = picked else {
+            return;
+        };
+        match GpuiController::import_jasminum_or_csl_json(&path) {
+            Ok(meta) => {
+                self.current_annotations.metadata = Some(meta);
+                match self.controller.save_annotations(&pid, &self.current_annotations) {
+                    Ok(()) => self.set_notice("已导入 Jasminum 信息"),
+                    Err(err) => self.set_error(err),
+                }
+            }
+            Err(err) => self.set_error(err),
+        }
+        cx.notify();
+    }
+
     fn save_handwritten_note(&mut self, cx: &mut Context<Self>) {
         let Some(paper_id) = self.selected_paper_id.clone() else {
             return;
@@ -429,7 +613,7 @@ impl WorkbenchView {
         let note = self.note_textarea.read(cx).value().to_string();
         match self.controller.update_handwritten_note(paper_id, note) {
             Ok(_) => {
-                self.set_notice("手写笔记已持久化至 SQLite 并更新 FTS5 全文索引");
+                self.set_notice("笔记已保存");
                 self.refresh_snapshot(cx);
             }
             Err(err) => {
@@ -439,119 +623,13 @@ impl WorkbenchView {
         }
     }
 
-    fn sync_bilingual_editor(
-        &mut self,
-        next_page: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prev_page = self.current_pdf_page;
-        if prev_page != next_page
-            && let Some(pid) = &self.selected_paper_id
-        {
-            let edited = self.bilingual_textarea.read(cx).value().to_string();
-            let prev_saved = self
-                .current_annotations
-                .bilingual_pages
-                .get(&prev_page)
-                .map(String::as_str)
-                .unwrap_or("");
-            if edited.trim() != prev_saved.trim() {
-                if edited.trim().is_empty() {
-                    self.current_annotations.bilingual_pages.remove(&prev_page);
-                } else {
-                    self.current_annotations
-                        .bilingual_pages
-                        .insert(prev_page, edited);
-                }
-                let _ = self.controller.save_annotations(pid, &self.current_annotations);
-            }
-        }
-
-        self.current_pdf_page = next_page;
-        let next_text = self
-            .current_annotations
-            .bilingual_pages
-            .get(&next_page)
-            .cloned()
-            .unwrap_or_default();
-        self.bilingual_textarea
-            .update(cx, |s, cx| s.set_value(next_text, window, cx));
-        cx.notify();
-    }
-
-    fn save_current_bilingual_page(&mut self, cx: &mut Context<Self>) {
-        let Some(pid) = self.selected_paper_id.clone() else {
-            return;
-        };
-        let text = self.bilingual_textarea.read(cx).value().to_string();
-        if text.trim().is_empty() {
-            self.current_annotations
-                .bilingual_pages
-                .remove(&self.current_pdf_page);
-        } else {
-            self.current_annotations
-                .bilingual_pages
-                .insert(self.current_pdf_page, text);
-        }
-        match self.controller.save_annotations(&pid, &self.current_annotations) {
-            Ok(()) => {
-                self.set_notice(format!(
-                    "已保存第 {} 页中文对照译文",
-                    self.current_pdf_page + 1
-                ));
-            }
-            Err(err) => self.set_error(err),
-        }
-        cx.notify();
-    }
-
-    fn import_bilingual_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pid) = self.selected_paper_id.clone() else {
-            return;
-        };
-        let picked = rfd::FileDialog::new()
-            .set_title("导入本地 P3 译文文件（JSON / Markdown / TXT）")
-            .add_filter("译文文件", &["json", "md", "txt"])
-            .pick_file();
-        let Some(path) = picked else {
-            return;
-        };
-        match GpuiController::import_bilingual_file(&path) {
-            Ok(imported) => {
-                let count = imported.len();
-                for (pg, txt) in imported {
-                    self.current_annotations.bilingual_pages.insert(pg, txt);
-                }
-                if let Err(err) = self.controller.save_annotations(&pid, &self.current_annotations) {
-                    self.set_error(err);
-                } else {
-                    let current = self
-                        .current_annotations
-                        .bilingual_pages
-                        .get(&self.current_pdf_page)
-                        .cloned()
-                        .unwrap_or_default();
-                    self.bilingual_textarea
-                        .update(cx, |s, cx| s.set_value(current, window, cx));
-                    self.set_notice(format!(
-                        "已导入 {count} 页中文对照译文：{}",
-                        path.display()
-                    ));
-                }
-            }
-            Err(err) => self.set_error(err),
-        }
-        cx.notify();
-    }
-
     fn delete_highlight(&mut self, hl_id: String, cx: &mut Context<Self>) {
         self.current_annotations.highlights.retain(|h| h.id != hl_id);
         let highlights = self.current_annotations.highlights.clone();
         self.pdf_view.update(cx, |v, cx| v.set_highlights(highlights, cx));
         if let Some(pid) = &self.selected_paper_id {
             match self.controller.save_annotations(pid, &self.current_annotations) {
-                Ok(()) => self.set_notice("已删除该高亮标注"),
+                Ok(()) => self.set_notice("已取消高亮"),
                 Err(err) => self.set_error(err),
             }
         }
@@ -602,7 +680,7 @@ impl WorkbenchView {
             Ok(props) => {
                 let count = props.len();
                 self.proposals = props;
-                self.set_notice(format!("Global AI 已完成全库上下文对比，生成 {count} 条可审阅分类提议"));
+                self.set_notice(format!("已生成 {count} 条分类提议"));
             }
             Err(err) => self.set_error(err),
         }
@@ -616,10 +694,7 @@ impl WorkbenchView {
             Ok(receipt) => {
                 self.proposals.retain(|p| p.id != proposal.id);
                 self.last_applied_op = Some((receipt.op_id.clone(), title.clone()));
-                self.set_notice(format!(
-                    "已应用「{title}」（写前快照已保存，op_id: {}），可点击右上角随时撤销",
-                    receipt.op_id.0
-                ));
+                self.set_notice(format!("已应用「{title}」"));
                 self.refresh_snapshot(cx);
             }
             Err(err) => {
@@ -639,7 +714,7 @@ impl WorkbenchView {
                 {
                     self.last_applied_op = None;
                 }
-                self.set_notice(format!("已通过写前快照撤销操作 {}", op_id.0));
+                self.set_notice("已撤销");
                 self.refresh_snapshot(cx);
             }
             Err(err) => {
@@ -787,13 +862,6 @@ impl WorkbenchView {
 
     fn render_title_bar(&self, pal: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
-        let ws_name = self
-            .controller
-            .workspace_dir()
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("workbench")
-            .to_string();
 
         TitleBar::new()
             .bg(pal.rail)
@@ -817,27 +885,7 @@ impl WorkbenchView {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(pal.fg)
                                     .child("RLA."),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(pal.muted)
-                                    .child("独立科研文献工作台 · GPUI + hayro 0.10"),
-                            )
-                            .child(pill_badge(&ws_name, pal.card_alt, pal.muted, pal.border))
-                            .child(pill_badge(
-                                &format!(
-                                    "DB v{} · {} 篇",
-                                    self.doctor.schema_version, self.doctor.paper_count
-                                ),
-                                pal.card_alt,
-                                if self.doctor.integrity_ok {
-                                    pal.sage
-                                } else {
-                                    pal.accent
-                                },
-                                pal.border,
-                            )),
+                            ),
                     )
                     .child(
                         div()
@@ -973,28 +1021,28 @@ impl WorkbenchView {
                     .child(nav_item(
                         "nav-field",
                         IconName::LayoutDashboard,
-                        "工作台 (Field)",
+                        "文献库",
                         NavSection::Field,
                         None,
                     ))
                     .child(nav_item(
                         "nav-ai",
                         IconName::Bot,
-                        "全局 AI 整理与问答",
+                        "AI 整理与问答",
                         NavSection::GlobalAi,
                         Some(self.inbox_count()),
                     ))
                     .child(nav_item(
                         "nav-list",
                         IconName::BookOpen,
-                        "全部文献清单",
+                        "文献清单",
                         NavSection::List,
                         None,
                     ))
                     .child(nav_item(
                         "nav-export",
                         IconName::FolderOpen,
-                        "工作区与多格式导出",
+                        "导出与设置",
                         NavSection::Export,
                         None,
                     )),
@@ -1003,7 +1051,7 @@ impl WorkbenchView {
                 div().flex().flex_col().items_center().gap_2().child(nav_item(
                     "nav-history",
                     IconName::Undo2,
-                    "操作历史与撤销",
+                    "操作历史",
                     NavSection::History,
                     Some(self.op_logs.len()),
                 )),
@@ -1025,7 +1073,7 @@ impl WorkbenchView {
         let on_tray = self.tray_ids.contains(&paper.id);
 
         let cats: Vec<String> = if paper.categories.is_empty() {
-            vec!["收件箱 Inbox".to_string()]
+            vec!["收件箱".to_string()]
         } else {
             paper
                 .categories
@@ -1147,7 +1195,7 @@ impl WorkbenchView {
                         pal.border,
                     ))
                     .when(paper.pdf_path.is_some(), |d| {
-                        d.child(pill_badge("PDF 已就绪", pal.card_alt, pal.sage, pal.border))
+                        d.child(pill_badge("PDF", pal.card_alt, pal.sage, pal.border))
                     })
                     .children(
                         cats.into_iter()
@@ -1166,11 +1214,11 @@ impl WorkbenchView {
         }
         let filters = [
             ("全部", ""),
-            ("收件箱 $in:inbox", "$in:inbox"),
-            ("已收藏 $starred", "$starred"),
-            ("未读 $unread", "$unread"),
-            ("已读 $read", "$read"),
-            ("精读 $deep", "$deep"),
+            ("收件箱", "$in:inbox"),
+            ("已收藏", "$starred"),
+            ("未读", "$unread"),
+            ("已读", "$read"),
+            ("精读", "$deep"),
         ];
 
         div()
@@ -1197,7 +1245,7 @@ impl WorkbenchView {
                                             .text_lg()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(pal.fg)
-                                            .child("文献书房 · Field"),
+                                            .child("文献库"),
                                     )
                                     .when(self.inbox_count() > 0, |d| {
                                         d.child(
@@ -1205,10 +1253,7 @@ impl WorkbenchView {
                                                 .small()
                                                 .primary()
                                                 .icon(IconName::Bot)
-                                                .label(format!(
-                                                    "AI 联合整理 {} 篇待分类文献",
-                                                    self.inbox_count()
-                                                ))
+                                                .label(format!("整理待分类 ({})", self.inbox_count()))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.section = NavSection::GlobalAi;
                                                     this.plan_inbox(cx);
@@ -1248,7 +1293,7 @@ impl WorkbenchView {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.muted)
-                                    .child("专题分类（按纳入标准组织，拒绝单篇碎片化建类）"),
+                                    .child("专题"),
                             )
                             .child(
                                 div()
@@ -1311,10 +1356,7 @@ impl WorkbenchView {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.muted)
-                                    .child(format!(
-                                        "匹配文献（{} 篇）— 点击卡片打开纯 Rust PDF 分屏阅读",
-                                        self.filtered_papers.len()
-                                    )),
+                                    .child(format!("文献 ({})", self.filtered_papers.len())),
                             )
                             .children(
                                 self.filtered_papers
@@ -1376,6 +1418,14 @@ impl WorkbenchView {
         let pid_tray = paper.id.clone();
         let pid_exp_md = paper.id.clone();
         let pid_exp_html = paper.id.clone();
+        let header_title = self
+            .current_annotations
+            .metadata
+            .as_ref()
+            .map(|m| m.title.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(&paper.title)
+            .to_string();
 
         div()
             .flex_1()
@@ -1399,6 +1449,7 @@ impl WorkbenchView {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .min_w(px(0.0))
                             .child(
                                 Button::new("reading-back")
                                     .small()
@@ -1412,10 +1463,12 @@ impl WorkbenchView {
                             )
                             .child(
                                 div()
+                                    .max_w(px(460.0))
+                                    .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.fg)
-                                    .child(paper.title.clone()),
+                                    .child(header_title),
                             ),
                     )
                     .child(
@@ -1432,7 +1485,7 @@ impl WorkbenchView {
                                     } else {
                                         ButtonVariant::Secondary
                                     })
-                                    .label("原文 + 笔记")
+                                    .label("阅读 + 笔记")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.reading_mode = ReadingMode::OriginalPdf;
                                         cx.notify();
@@ -1452,6 +1505,23 @@ impl WorkbenchView {
                                         cx.notify();
                                     })),
                             )
+                            .when(self.reading_mode == ReadingMode::Bilingual, |d| {
+                                d.child(
+                                    Button::new("mode-sync-scroll")
+                                        .xsmall()
+                                        .with_variant(if self.sync_bilingual_scroll {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Ghost
+                                        })
+                                        .label("同步翻页")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.sync_bilingual_scroll =
+                                                !this.sync_bilingual_scroll;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .children([
                                 (ReadingStatus::Unread, "未读"),
                                 (ReadingStatus::Read, "已读"),
@@ -1462,7 +1532,7 @@ impl WorkbenchView {
                                 Button::new(SharedString::from(format!("st-{label}")))
                                     .xsmall()
                                     .with_variant(if paper.reading == st {
-                                        gpui_kit::component::button::ButtonVariant::Primary
+                                        ButtonVariant::Primary
                                     } else {
                                         ButtonVariant::Secondary
                                     })
@@ -1488,9 +1558,9 @@ impl WorkbenchView {
                                 Button::new("read-desk")
                                     .xsmall()
                                     .with_variant(if on_desk {
-                                        gpui_kit::component::button::ButtonVariant::Primary
+                                        ButtonVariant::Primary
                                     } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
+                                        ButtonVariant::Ghost
                                     })
                                     .label("书桌")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1502,9 +1572,9 @@ impl WorkbenchView {
                                 Button::new("read-tray")
                                     .xsmall()
                                     .with_variant(if on_tray {
-                                        gpui_kit::component::button::ButtonVariant::Primary
+                                        ButtonVariant::Primary
                                     } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
+                                        ButtonVariant::Ghost
                                     })
                                     .label("托盘")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1531,7 +1601,7 @@ impl WorkbenchView {
                                 Button::new("read-exp-html")
                                     .xsmall()
                                     .outline()
-                                    .label("导出打印 HTML")
+                                    .label("打印 HTML")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.export_with_dialog(
                                             vec![pid_exp_html.clone()],
@@ -1543,20 +1613,43 @@ impl WorkbenchView {
                             ),
                     ),
             )
-            .child(
+            .child(if self.reading_mode == ReadingMode::Bilingual {
                 div()
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()
                     .gap_3()
                     .p_3()
-                    .child(div().flex_1().h_full().child(self.pdf_view.clone()))
-                    .child(if self.reading_mode == ReadingMode::Bilingual {
-                        self.render_bilingual_right_pane(paper, pal, cx)
-                    } else {
-                        self.render_notes_right_pane(paper, pal, cx)
-                    }),
-            )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .child(self.pdf_view.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .child(self.translated_pdf_view.clone()),
+                    )
+            } else {
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .gap_3()
+                    .p_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .child(self.pdf_view.clone()),
+                    )
+                    .child(self.render_notes_right_pane(paper, pal, cx))
+            })
             .into_any_element()
     }
 
@@ -1567,7 +1660,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
-            .w(px(390.0))
+            .w(px(380.0))
             .h_full()
             .child(
                 div()
@@ -1575,9 +1668,8 @@ impl WorkbenchView {
                     .flex_col()
                     .gap_3()
                     .pr_1()
-                    .child(self.render_bib_card(paper, pal))
-                    .child(self.render_evidence_card(paper, None, pal, cx))
-                    .child(self.render_highlights_card(None, pal, cx))
+                    .child(self.render_metadata_card(paper, pal, cx))
+                    .child(self.render_highlights_card(pal, cx))
                     .child(
                         div()
                             .p_3()
@@ -1598,282 +1690,82 @@ impl WorkbenchView {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.fg)
-                                            .child("手写笔记（Handwritten/ 独立所有权）"),
+                                            .child("笔记"),
                                     )
                                     .child(
                                         Button::new("save-note-btn")
                                             .xsmall()
                                             .primary()
                                             .icon(IconName::Check)
-                                            .label("保存笔记")
+                                            .label("保存")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.save_handwritten_note(cx);
                                             })),
                                     ),
                             )
-                            .child(Textarea::new(&self.note_textarea).h(px(190.0))),
+                            .child(Textarea::new(&self.note_textarea).h(px(210.0))),
                     ),
             )
             .overflow_y_scrollbar()
             .into_any_element()
     }
 
-    fn render_bilingual_right_pane(
+    fn render_metadata_card(
         &self,
         paper: &Paper,
         pal: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let total_pages = self.pdf_view.read(cx).page_count();
-        let pg = self.current_pdf_page;
-        let paragraphs = self.pdf_view.read(cx).page_paragraphs(pg);
+        let extracted = self.current_annotations.metadata.as_ref();
+        let title = extracted
+            .map(|m| m.title.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&paper.title)
+            .to_string();
+        let title_zh = extracted
+            .map(|m| m.title_zh.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&paper.title_zh)
+            .to_string();
+        let authors = extracted
+            .map(|m| m.authors.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&paper.authors)
+            .to_string();
+        let venue = extracted
+            .map(|m| m.venue.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&paper.venue)
+            .to_string();
+        let year = extracted.and_then(|m| m.year).unwrap_or(paper.year);
+        let doi = extracted
+            .map(|m| m.doi.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&paper.doi)
+            .to_string();
+        let abstract_text = extracted
+            .map(|m| m.abstract_text.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let keywords: Vec<String> = extracted
+            .map(|m| m.keywords.clone())
+            .unwrap_or_default();
+        let source_label = extracted
+            .map(|m| m.source.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("本地");
 
-        div()
-            .w(px(460.0))
-            .h_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .pr_1()
-                    .child(
-                        div()
-                            .p_3()
-                            .rounded(px(10.0))
-                            .bg(pal.card)
-                            .border_1()
-                            .border_color(pal.border)
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(pal.fg)
-                                            .child(format!(
-                                                "双语对照 · 第 {} / {} 页",
-                                                if total_pages == 0 { 0 } else { pg + 1 },
-                                                total_pages
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                Button::new("bi-prev")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .icon(IconName::ChevronLeft)
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        let prev = this.current_pdf_page.saturating_sub(1);
-                                                        this.pdf_view.update(cx, |v, cx| {
-                                                            v.scroll_to_page(prev, cx);
-                                                        });
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("bi-next")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .icon(IconName::ChevronRight)
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        let max_idx = this
-                                                            .pdf_view
-                                                            .read(cx)
-                                                            .page_count()
-                                                            .saturating_sub(1);
-                                                        let next = (this.current_pdf_page + 1).min(max_idx);
-                                                        this.pdf_view.update(cx, |v, cx| {
-                                                            v.scroll_to_page(next, cx);
-                                                        });
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("bi-import")
-                                                    .xsmall()
-                                                    .outline()
-                                                    .icon(IconName::FolderOpen)
-                                                    .label("导入 P3 译文...")
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.import_bilingual_dialog(window, cx);
-                                                        },
-                                                    )),
-                                            ),
-                                    ),
-                            )
-                            .when(!paper.title_zh.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(pal.muted)
-                                        .child(format!("中文题名：{}", paper.title_zh)),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .p_3()
-                            .rounded(px(10.0))
-                            .bg(pal.card)
-                            .border_1()
-                            .border_color(pal.border)
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pal.fg)
-                                            .child(format!("中文对照译文 / 精读区（P{}）", pg + 1)),
-                                    )
-                                    .child(
-                                        Button::new("bi-save-btn")
-                                            .xsmall()
-                                            .primary()
-                                            .icon(IconName::Check)
-                                            .label("保存本页译文")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.save_current_bilingual_page(cx);
-                                            })),
-                                    ),
-                            )
-                            .child(Textarea::new(&self.bilingual_textarea).h(px(210.0))),
-                    )
-                    .child(
-                        div()
-                            .p_3()
-                            .rounded(px(10.0))
-                            .bg(pal.card)
-                            .border_1()
-                            .border_color(pal.border)
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(pal.fg)
-                                    .child(format!(
-                                        "本页原文提取分段（P{} · 点击段落高亮左侧对应位置）",
-                                        pg + 1
-                                    )),
-                            )
-                            .when_none(&paragraphs, |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(pal.muted)
-                                        .child("正在从当前页面提取原文分段..."),
-                                )
-                            })
-                            .when_some(paragraphs, |d, paras| {
-                                d.when(paras.is_empty(), |inner| {
-                                    inner.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(pal.muted)
-                                            .child("本页未检测到可提取文字段落（可能为插图页或扫描件）。"),
-                                    )
-                                })
-                                .children(paras.into_iter().enumerate().map(|(idx, para)| {
-                                    let needle: String = para
-                                        .split_whitespace()
-                                        .take(10)
-                                        .collect::<Vec<_>>()
-                                        .join(" ");
-                                    let target_p1 = pg + 1;
-                                    div()
-                                        .id(SharedString::from(format!("bi-para-{pg}-{idx}")))
-                                        .p_2()
-                                        .rounded(px(8.0))
-                                        .bg(pal.card_alt)
-                                        .border_1()
-                                        .border_color(pal.border)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.pdf_view.update(cx, |v, cx| {
-                                                v.jump_to_page_and_highlight(
-                                                    target_p1, &needle, window, cx,
-                                                );
-                                            });
-                                        }))
-                                        .text_xs()
-                                        .text_color(pal.fg)
-                                        .child(para)
-                                }))
-                            }),
-                    )
-                    .child(self.render_highlights_card(Some(pg), pal, cx))
-                    .child(self.render_evidence_card(paper, Some(pg + 1), pal, cx)),
-            )
-            .overflow_y_scrollbar()
-            .into_any_element()
-    }
+        let abs_preview = if abstract_text.is_empty() {
+            String::new()
+        } else if self.abstract_expanded || abstract_text.chars().count() <= 130 {
+            abstract_text.clone()
+        } else {
+            let cut: String = abstract_text.chars().take(130).collect();
+            format!("{cut}…")
+        };
+        let can_toggle_abs = abstract_text.chars().count() > 130;
 
-    fn render_bib_card(&self, paper: &Paper, pal: &Palette) -> AnyElement {
-        div()
-            .p_3()
-            .rounded(px(10.0))
-            .bg(pal.card)
-            .border_1()
-            .border_color(pal.border)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(!paper.title_zh.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.fg)
-                        .child(paper.title_zh.clone()),
-                )
-            })
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(pal.muted)
-                    .child(format!("{} · {} ({})", paper.authors, paper.venue, paper.year)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(pal.muted)
-                    .child(format!("DOI: {}", paper.doi)),
-            )
-            .into_any_element()
-    }
-
-    fn render_evidence_card(
-        &self,
-        paper: &Paper,
-        filter_page_1based: Option<usize>,
-        pal: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let items: Vec<_> = paper
-            .evidence
-            .iter()
-            .filter(|ev| filter_page_1based.is_none_or(|p| ev.page as usize == p))
-            .collect();
         div()
             .p_3()
             .rounded(px(10.0))
@@ -1885,78 +1777,136 @@ impl WorkbenchView {
             .gap_2()
             .child(
                 div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(pal.fg)
-                    .child(format!("核验页码与证据锚点（{} 项，点击直达高亮）", items.len())),
-            )
-            .children(items.into_iter().map(|ev| {
-                let page = ev.page as usize;
-                let needle = anchor_needle(&ev.value);
-                div()
-                    .id(SharedString::from(format!("ev-{}", ev.id)))
-                    .p_2()
-                    .rounded(px(8.0))
-                    .bg(pal.card_alt)
-                    .border_1()
-                    .border_color(pal.border)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pdf_view.update(cx, |v, cx| {
-                            v.jump_to_page_and_highlight(page, &needle, window, cx);
-                        });
-                    }))
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         div()
-                            .flex_1()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.fg)
-                                    .child(ev.label.clone()),
+                                    .child("文献信息"),
+                            )
+                            .child(pill_badge(
+                                source_label,
+                                pal.card_alt,
+                                pal.sage,
+                                pal.border,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("meta-detect-btn")
+                                    .xsmall()
+                                    .outline()
+                                    .label("识别")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.detect_metadata_from_pdf(cx);
+                                    })),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(pal.muted)
-                                    .child(ev.value.clone()),
+                                Button::new("meta-import-btn")
+                                    .xsmall()
+                                    .outline()
+                                    .label("导入")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.import_jasminum_dialog(cx);
+                                    })),
                             ),
-                    )
-                    .child(pill_badge(
-                        &format!("P{}", ev.page),
-                        pal.card,
-                        if ev.verified_by_human {
-                            pal.sage
-                        } else {
-                            pal.accent
-                        },
-                        pal.border,
-                    ))
-            }))
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.fg)
+                    .child(title.clone()),
+            )
+            .when(!title_zh.is_empty() && title_zh != title, |d| {
+                d.child(div().text_xs().text_color(pal.muted).child(title_zh))
+            })
+            .when(!authors.is_empty(), |d| {
+                d.child(div().text_xs().text_color(pal.muted).child(authors))
+            })
+            .when(!venue.is_empty() || year > 0, |d| {
+                let line = if venue.is_empty() {
+                    format!("{year}")
+                } else {
+                    format!("{venue} · {year}")
+                };
+                d.child(div().text_xs().text_color(pal.muted).child(line))
+            })
+            .when(!doi.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(pal.accent)
+                        .child(format!("DOI: {doi}")),
+                )
+            })
+            .when(!keywords.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(keywords.into_iter().map(|kw| {
+                            pill_badge(&kw, pal.card_alt, pal.muted, pal.border)
+                        })),
+                )
+            })
+            .when(!abs_preview.is_empty(), |d| {
+                d.child(
+                    div()
+                        .p_2()
+                        .rounded(px(6.0))
+                        .bg(pal.card_alt)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(pal.fg).child(abs_preview))
+                        .when(can_toggle_abs, |inner| {
+                            inner.child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .child(
+                                        Button::new("meta-abs-toggle")
+                                            .xsmall()
+                                            .ghost()
+                                            .label(if self.abstract_expanded {
+                                                "收起"
+                                            } else {
+                                                "展开摘要"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.abstract_expanded = !this.abstract_expanded;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                        }),
+                )
+            })
             .into_any_element()
     }
 
     fn render_highlights_card(
         &self,
-        filter_page_0based: Option<usize>,
         pal: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let items: Vec<_> = self
-            .current_annotations
-            .highlights
-            .iter()
-            .filter(|h| filter_page_0based.is_none_or(|p| h.page_idx == p))
-            .cloned()
-            .collect();
+        let items = self.current_annotations.highlights.clone();
         div()
             .p_3()
             .rounded(px(10.0))
@@ -1971,20 +1921,21 @@ impl WorkbenchView {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.fg)
-                    .child(format!("已保存 PDF 高亮（{} 条，拖选后可一键标注）", items.len())),
+                    .child(format!("高亮 ({})", items.len())),
             )
             .when(items.is_empty(), |d| {
                 d.child(
                     div()
                         .text_xs()
                         .text_color(pal.muted)
-                        .child("在左侧 PDF 页面上左键拖选任意句子，即可复制、添加多色高亮或引用进笔记。"),
+                        .child("暂无高亮"),
                 )
             })
             .children(items.into_iter().map(|hl| {
                 let id_del = hl.id.clone();
+                let id_sel = hl.id.clone();
+                let dot_color = highlight_dot_hsla(hl.color);
                 let page_1 = hl.page_idx + 1;
-                let quote_jump = hl.quote.clone();
                 div()
                     .id(SharedString::from(format!("hl-item-{}", hl.id)))
                     .p_2()
@@ -1995,11 +1946,11 @@ impl WorkbenchView {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pdf_view.update(cx, |v, cx| {
-                            v.jump_to_page_and_highlight(page_1, &quote_jump, window, cx);
+                            v.select_highlight(id_sel.clone(), window, cx);
                         });
                     }))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .justify_between()
                     .gap_2()
                     .child(
@@ -2007,19 +1958,32 @@ impl WorkbenchView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(pal.muted)
-                                    .child(format!("P{} · {}", page_1, hl.color.label())),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(dot_color))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(pal.muted)
+                                            .child(format!("P{page_1}")),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(pal.fg)
-                                    .child(hl.quote.clone()),
-                            ),
+                            .child(div().text_xs().text_color(pal.fg).child(hl.quote.clone()))
+                            .when(!hl.note.trim().is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .pl_2()
+                                        .border_l_2()
+                                        .border_color(dot_color)
+                                        .text_xs()
+                                        .text_color(pal.muted)
+                                        .child(hl.note.clone()),
+                                )
+                            }),
                     )
                     .child(
                         Button::new(SharedString::from(format!("hl-del-{}", hl.id)))
@@ -2070,14 +2034,14 @@ impl WorkbenchView {
                                                     .text_base()
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(pal.fg)
-                                                    .child("全局 AI 联合整理（防单篇碎片化）"),
+                                                    .child("AI 文献整理"),
                                             )
                                             .child(
                                                 div()
                                                     .text_xs()
                                                     .text_color(pal.muted)
                                                     .child(format!(
-                                                        "收件箱当前有 {} 篇待整理文献；rla-ai 编译期隔离写权限，仅生成可审阅与一键撤销的 Proposal。",
+                                                        "收件箱共 {} 篇待归类文献",
                                                         self.inbox_count()
                                                     )),
                                             ),
@@ -2087,7 +2051,7 @@ impl WorkbenchView {
                                             .small()
                                             .primary()
                                             .icon(IconName::Bot)
-                                            .label("规划收件箱联合分类")
+                                            .label("生成分类建议")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.plan_inbox(cx);
                                             })),
@@ -2124,7 +2088,7 @@ impl WorkbenchView {
                                                 .xsmall()
                                                 .primary()
                                                 .icon(IconName::Check)
-                                                .label("一键应用（写前快照）")
+                                                .label("应用")
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.apply_proposal(prop_apply.clone(), cx);
                                                 })),
@@ -2157,7 +2121,7 @@ impl WorkbenchView {
                                     .text_base()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(pal.fg)
-                                    .child("本地证据驱动问答（不向未授权外部发送手写笔记）"),
+                                    .child("AI 问答"),
                             )
                             .child(
                                 div()
@@ -2264,14 +2228,14 @@ impl WorkbenchView {
                                             .text_base()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(pal.fg)
-                                            .child("本机工作区与存储体检 (Doctor)"),
+                                            .child("工作区与存储状态"),
                                     )
                                     .child(
                                         Button::new("ws-switch-btn")
                                             .small()
                                             .outline()
                                             .icon(IconName::FolderOpen)
-                                            .label("切换工作区目录")
+                                            .label("切换目录")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.switch_workspace_dialog(cx);
                                             })),
@@ -2288,13 +2252,11 @@ impl WorkbenchView {
                                     .text_xs()
                                     .text_color(pal.fg)
                                     .child(format!(
-                                        "后端：{} · Schema v{} · 完整性：{} · 文献：{} · 分类：{} · 操作记录：{}",
+                                        "存储：{} · 状态：{} · 文献：{} · 分类：{}",
                                         self.doctor.backend,
-                                        self.doctor.schema_version,
                                         if self.doctor.integrity_ok { "正常" } else { "异常" },
                                         self.doctor.paper_count,
-                                        self.doctor.category_count,
-                                        self.doctor.op_log_count
+                                        self.doctor.category_count
                                     )),
                             ),
                     )
@@ -2313,7 +2275,7 @@ impl WorkbenchView {
                                     .text_base()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(pal.fg)
-                                    .child("多格式笔记排他导出（Markdown / 打印 HTML / BibTeX / CSL JSON）"),
+                                    .child("导出笔记与书目"),
                             )
                             .child(
                                 div()
@@ -2322,7 +2284,7 @@ impl WorkbenchView {
                                     .gap_2()
                                     .children([
                                         (ExportFormat::Markdown, "Markdown (.md)"),
-                                        (ExportFormat::PrintHtml, "打印 HTML (.html)"),
+                                        (ExportFormat::PrintHtml, "HTML (.html)"),
                                         (ExportFormat::Bibtex, "BibTeX (.bib)"),
                                         (ExportFormat::CslJson, "CSL JSON (.json)"),
                                     ]
@@ -2331,7 +2293,7 @@ impl WorkbenchView {
                                         Button::new(SharedString::from(format!("fmt-{label}")))
                                             .xsmall()
                                             .with_variant(if self.export_format == fmt {
-                                                gpui_kit::component::button::ButtonVariant::Primary
+                                                ButtonVariant::Primary
                                             } else {
                                                 ButtonVariant::Secondary
                                             })
@@ -2348,9 +2310,9 @@ impl WorkbenchView {
                                     .flex_wrap()
                                     .gap_2()
                                     .children([
-                                        (ExportOwnership::Merged, "合并视图 (手写+派生)"),
-                                        (ExportOwnership::HandwrittenOnly, "仅手写 (Handwritten/)"),
-                                        (ExportOwnership::GeneratedOnly, "仅派生 (Generated/)"),
+                                        (ExportOwnership::Merged, "全部内容"),
+                                        (ExportOwnership::HandwrittenOnly, "仅个人笔记"),
+                                        (ExportOwnership::GeneratedOnly, "仅自动整理"),
                                     ]
                                     .into_iter()
                                     .map(|(own, label)| {
@@ -2387,7 +2349,7 @@ impl WorkbenchView {
                                             .small()
                                             .primary()
                                             .icon(IconName::ExternalLink)
-                                            .label("排他写入新文件...")
+                                            .label("导出文件...")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let ids = this.current_export_ids();
                                                 this.export_with_dialog(
@@ -2432,7 +2394,7 @@ impl WorkbenchView {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(pal.fg)
-                            .child("操作历史与写前快照一键撤销"),
+                            .child("操作历史"),
                     )
                     .when(self.op_logs.is_empty(), |d| {
                         d.child(
@@ -2444,7 +2406,7 @@ impl WorkbenchView {
                                 .border_color(pal.border)
                                 .text_xs()
                                 .text_color(pal.muted)
-                                .child("暂无网关写入记录。请在「全局 AI」生成并应用一条分类提议后观察快照与撤销日志。"),
+                                .child("暂无操作记录"),
                         )
                     })
                     .children(self.op_logs.iter().map(|entry| {
@@ -2535,8 +2497,8 @@ impl WorkbenchView {
         };
         let papers: Vec<&Paper> = self.all_papers.iter().filter(|p| ids.contains(&p.id)).collect();
         let title = match tab {
-            DrawerTab::Desk => "书桌 · 在读文献",
-            DrawerTab::Tray => "托盘 · AI 上下文篮",
+            DrawerTab::Desk => "书桌",
+            DrawerTab::Tray => "托盘",
         };
 
         div()
@@ -2806,13 +2768,13 @@ fn reading_label(status: ReadingStatus) -> &'static str {
     }
 }
 
-/// Extracts the core searchable snippet from an evidence value such as `"0.34 eV"` or `"-0.68 V vs. RHE"`.
-fn anchor_needle(raw: &str) -> String {
-    raw.split(&[',', ';', '|'][..])
-        .next()
-        .unwrap_or(raw)
-        .trim()
-        .to_string()
+fn highlight_dot_hsla(color: HighlightColor) -> gpui_kit::Hsla {
+    match color {
+        HighlightColor::Amber => hsla(42.0 / 360.0, 0.92, 0.50, 1.0),
+        HighlightColor::Sage => hsla(142.0 / 360.0, 0.52, 0.42, 1.0),
+        HighlightColor::Sky => hsla(204.0 / 360.0, 0.84, 0.48, 1.0),
+        HighlightColor::Rose => hsla(346.0 / 360.0, 0.80, 0.54, 1.0),
+    }
 }
 
 #[allow(dead_code)]

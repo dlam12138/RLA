@@ -1,15 +1,20 @@
 # Phase 2 Native GPU Shell (`rust/apps/gpui-future`) — GPUI + hayro 0.10
 
 > [!NOTE]
-> **纯原生 GPUI 首版构建与核心/PDF 引擎验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）已完成 `rla-gpui` 桌面构建与五项单元测试：`cargo test` 5/5 通过（`gpui_controller_e2e_workflow`、`annotations_highlights_and_bilingual_pages_persist_without_touching_sqlite_schema`、`renders_sample_demo_pdf_to_nonempty_bgra_and_extracts_text_highlights`、`select_locate_occurrence_and_paragraphs_work` 与本机 4 份公开学术 PDF 实测）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生 Direct3D11 GPU 可执行文件 `target/debug/rla-gpui.exe`（通过 `windows_subsystem = "windows"` 消除黑框，含 Windows 系统 CJK 字体回退、连续上下滚动预渲染、鼠标拖选与 Ctrl+C 复制、持久多色高亮及双语对照面板，零 WebView / 零 Node / 零 localhost 端口）。交互式 GPU 窗口渲染、鼠标划词手感与中文 IME 输入体验待用户启动 `rla-gpui.exe` 实机检查。
+> **纯原生 GPUI 交互重构与扩展验证已通过（2026-12-14）**：本机 Windows x64 已完成 `rla-gpui` 桌面构建与 5 项单元测试：`cargo test` 5/5 通过（`gpui_controller_e2e_workflow`、`annotations_highlights_notes_metadata_and_pdf2zh_siblings_persist`、`renders_sample_demo_pdf_to_nonempty_bgra_and_extracts_text_highlights`、`select_rejects_blank_margins_and_extracts_metadata` 与本机 4 份公开学术 PDF + `pdf2zh` 中文译文 PDF 实测）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生 Direct3D11 GPU 可执行文件 `target/debug/rla-gpui.exe`（`95,932,928` B）。交互式 GPU 窗口渲染、鼠标悬停光标反馈、划词批注浮层与中文 IME 输入体验待用户启动 `rla-gpui.exe` 实机检查。
 
 ## 1B + 1A 融合架构
 
 本应用组合了 **GPUI 组件体系（1B：`gpui-kit 1.0.0`）** 与 **纯 Rust PDF 引擎（1A：`hayro 0.10.0`）**，从 `rust/crates/*` 零改动复用 M1 无头 SQLite WAL + FTS5、写前快照一键撤销、防碎片化 AI 分类与四格式排他导出核心：
 
-1. **原生 GPU 展示与中文 IME（`gpui-kit 1.0.0`）**：使用官方 `gpui 0.3.0` + `gpui-component 1.0.0`（`TitleBar` 无系统黑框自绘标题栏、单行 `Input` 搜索/提问框、多行 `Textarea` 中文输入法手写批注、`ThemeMode` 暖纸/暗夜切换）与 `rfd 0.18` 系统原生文件/目录/保存对话框。
-2. **纯 Rust PDF 连续阅读、拖选复制、持久高亮与双语对照（`src/pdf_engine.rs`、`src/pdf_view.rs`、`src/workbench.rs`）**：通过 `hayro 0.10` 在后台并发预渲染当前视野及前后 ±2 页为白底预乘 BGRA `gpui::RenderImage`（保留缩放旧图实现零闪烁缩放并自动释放越界纹理），实现上下连续平滑滚动、左键拖选文字与 `Ctrl+C` 复制、四色持久高亮（连同按页译文保存至 `<workspace>/annotations/<paper_id>.json` 且不触动 SQLite v1 结构），以及跟随当前页码同步滚动的「原文段落 + 中文对照译文」双语分栏与 P3 译文导入。
-3. **无头核心零改动隔离（`src/controller.rs`）**：通过独立 `[workspace]` 配置将 GPU 与界面依赖隔离在 `rust/crates/*` 之外，仅嵌入 `rla_app::WorkbenchApp<SqliteStorage>`（保持 M1 无头核心 `cargo test --workspace --locked` 17/17 通过）。
+1. **原生 GPU 展示与中文 IME（`gpui-kit 1.0.0`）**：使用官方 `gpui 0.3.0` + `gpui-component 1.0.0`（`TitleBar` 无系统黑框自绘标题栏、单行 `Input`、多行 `Textarea` 中文输入法、`ThemeMode` 暖纸/暗夜切换）与 `rfd 0.18` 系统原生文件/目录/保存对话框，精简去除界面冗余工程术语。
+2. **零跳动 PDF 阅读、精确命中测试与交互高亮（`src/pdf_engine.rs`、`src/pdf_view.rs`）**：
+   - `point_to_page` 严格校验页面上下左右边界，结合 `PageText::hit_test_text` 字符邻域检测，空白边距点击/拖拽不再误选文本；鼠标悬停随区域切换 `IBeam`（可选文字）、`PointingHand`（已有高亮）与 `Arrow`（空白区域）。
+   - 选中文字操作条与高亮批注 Popover 均采用绝对定位 `.occlude()` 浮层（零布局跳动），点击已有高亮可改色、编写/保存中文注释、复制或一键「取消高亮」。
+3. **Jasminum 风格元数据与 `pdf2zh` 双栏 PDF 对照（`src/controller.rs`、`src/workbench.rs`）**：
+   - 自动离线解析 PDF Info 字典与首页内容识别标题、作者、期刊、年份、DOI、关键词与中/英文摘要，并支持一键导入 Jasminum / Zotero 快照与 CSL JSON（兼容 `rla-zotero-item-snapshot-v1`）。 [插件结果适配](../../../docs/ZOTERO_PLUGIN_RESULTS.md)
+   - 「双语对照」采用左右并排双 PDF 同步阅读，支持自动发现同目录 `pdf2zh`/`pdf2cn` 单语/双语译文 PDF 或手动关联任意 `.pdf`，支持跨栏翻页同步。
+   - 全部高亮、批注、译文 PDF 路径与扩展元数据持久化至 `<workspace>/annotations/<paper_id>.json`，保持 `rust/crates/*` 与 SQLite `schema_version = 1` 不变（`cargo test --workspace --locked` 17/17 通过）。
 
 ## 本地编译、测试与启动命令
 
