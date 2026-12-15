@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RLA — Keep what you read.</title>
+  <link rel="icon" href="data:," />
   <!-- Non-system editorial & CJK webfonts under SIL Open Font License 1.1 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -99,6 +100,14 @@
       --toast-bg: #2b251f;
       --toast-fg: #f5ede2;
       --sheet-ink: #e6dfd5;
+      --hl-amber: rgba(235, 178, 52, 0.34);
+      --hl-amber-bd: rgba(242, 194, 78, 0.72);
+      --hl-sage: rgba(94, 186, 134, 0.30);
+      --hl-sage-bd: rgba(114, 204, 152, 0.68);
+      --hl-sky: rgba(88, 166, 238, 0.32);
+      --hl-sky-bd: rgba(118, 186, 246, 0.72);
+      --hl-rose: rgba(226, 108, 136, 0.30);
+      --hl-rose-bd: rgba(238, 132, 156, 0.68);
       --shadow-float: 0 24px 60px -14px rgba(0, 0, 0, 0.56), 0 4px 18px rgba(0, 0, 0, 0.35);
       --shadow-dock: 0 22px 50px -12px rgba(0, 0, 0, 0.62), 0 2px 12px rgba(0, 0, 0, 0.35);
       --shadow-sheet: 0 14px 36px -10px rgba(0, 0, 0, 0.45);
@@ -107,6 +116,14 @@
     html[data-theme="dark"].pdf-warm-paper {
       --bg-sheet: #f7f4ec;
       --sheet-ink: #1c1917;
+      --hl-amber: rgba(240, 186, 48, 0.32);
+      --hl-amber-bd: rgba(201, 143, 12, 0.72);
+      --hl-sage: rgba(74, 160, 114, 0.28);
+      --hl-sage-bd: rgba(54, 130, 88, 0.68);
+      --hl-sky: rgba(72, 152, 232, 0.27);
+      --hl-sky-bd: rgba(45, 118, 198, 0.68);
+      --hl-rose: rgba(226, 98, 126, 0.27);
+      --hl-rose-bd: rgba(190, 66, 95, 0.68);
     }
 
     /* Visual Theme Presets (Global across all views) */
@@ -480,10 +497,15 @@
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-dock,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-flap,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-config-popover,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .corner-toggle-btn,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .reading-sidebar {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .corner-toggle-btn {
       background: color-mix(in srgb, var(--bg-paper) 90%, transparent);
       backdrop-filter: blur(14px);
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .corner-toggle-btn.active {
+      background: color-mix(in srgb, var(--bg-paper) 88%, var(--accent) 20%);
+      border-color: var(--tab-active-bd);
+      color: var(--tab-active-fg);
     }
 
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .field-toolbar {
@@ -743,14 +765,29 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 11px;
+      padding: 5px 13px;
       border-radius: 999px;
-      background: var(--tab-active-bg);
+      background: color-mix(in srgb, var(--bg-paper) 86%, var(--accent) 14%);
       color: var(--tab-active-fg);
       border: 1px solid var(--tab-active-bd);
-      font-size: 12px;
-      font-weight: 500;
+      box-shadow: var(--shadow-sheet);
+      font-size: 12.5px;
+      font-weight: 600;
       animation: chip-pop 240ms var(--ease-spring);
+      transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease;
+    }
+
+    .mode-filter-chip:hover {
+      transform: translateY(-1px);
+      border-color: var(--accent);
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .mode-filter-chip {
+      background: color-mix(in srgb, var(--bg-paper) 92%, var(--accent) 18%);
+      backdrop-filter: blur(16px);
+      border: 1.5px solid color-mix(in srgb, var(--accent) 62%, var(--border-strong));
+      color: var(--ink);
+      box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.36);
     }
 
     .hero-whisper {
@@ -841,6 +878,43 @@
       gap: 12px;
       flex-wrap: wrap;
       margin-bottom: 14px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+    }
+
+    .field-toolbar.library-tree-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .library-toolbar-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+
+    .sub-collection-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      width: 100%;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+    }
+
+    .tree-branch-prefix {
+      font-size: 11.5px;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+      padding-right: 2px;
+      user-select: none;
     }
 
     .field-grid {
@@ -1561,6 +1635,7 @@
     }
 
     .pdf-scroll {
+      position: relative;
       width: 100%;
       height: 100%;
       overflow-y: auto;
@@ -1571,12 +1646,27 @@
       gap: 18px;
     }
 
+    .pdf-sel-rects-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 6;
+    }
+
+    .pdf-sel-rect {
+      position: absolute;
+      border-radius: 3px;
+      background: color-mix(in srgb, var(--accent) 30%, transparent);
+      border-bottom: 1.5px solid color-mix(in srgb, var(--accent) 80%, transparent);
+      pointer-events: none;
+    }
+
     .pdf-page-sheet {
       width: min(100%, 700px);
       background: var(--bg-sheet);
       color: var(--sheet-ink);
       border: 1px solid var(--border);
-      border-radius: 4px;
+      border-radius: 8px;
       box-shadow: var(--shadow-sheet);
       padding: 40px 44px 36px;
       position: relative;
@@ -1590,7 +1680,7 @@
       font-family: var(--font-mono);
       font-size: 10.5px;
       padding: 1px 6px;
-      border-radius: 4px;
+      border-radius: 6px;
       background: rgba(29, 26, 22, 0.56);
       color: #fff;
       user-select: none;
@@ -1636,6 +1726,12 @@
       cursor: text;
     }
 
+    .pdf-p::selection,
+    .pdf-p *::selection {
+      background: color-mix(in srgb, var(--accent) 34%, transparent);
+      color: var(--sheet-ink);
+    }
+
     .pdf-margin-gutter {
       /* Shows blank margin explicitly stays non-selectable */
       user-select: none;
@@ -1643,6 +1739,7 @@
     }
 
     .hl-mark {
+      color: var(--sheet-ink);
       border-radius: 3px;
       padding: 1px 2px;
       cursor: pointer;
@@ -1667,23 +1764,23 @@
       margin-left: 2px;
     }
 
-    /* Zero-jump floating overlays inside pdf-viewport-wrap */
+    /* Cursor/selection-following floating overlays inside pdf-viewport-wrap */
     .float-overlay {
       position: absolute;
-      top: 12px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 20;
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
+      top: 0;
+      left: 0;
+      z-index: 24;
+      background: color-mix(in srgb, var(--bg-paper) 96%, transparent);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-strong);
       border-radius: 11px;
       box-shadow: var(--shadow-float);
-      animation: overlay-pop 200ms var(--ease-spring);
+      animation: overlay-pop 180ms var(--ease-spring);
     }
 
     @keyframes overlay-pop {
-      from { opacity: 0; transform: translate(-50%, -6px) scale(0.97); }
-      to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
     .sel-bar {
@@ -1777,6 +1874,10 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
     }
 
     .settings-nav-btn {
@@ -1786,11 +1887,12 @@
       font-size: 13px;
       font-weight: 500;
       color: var(--ink-muted);
+      border: 1px solid transparent;
       transition: all 150ms ease;
     }
 
     .settings-nav-btn:hover { background: var(--bg-subtle); color: var(--ink); }
-    .settings-nav-btn.active { background: var(--bg-paper); color: var(--ink); border: 1px solid var(--border); }
+    .settings-nav-btn.active { background: var(--bg-subtle); color: var(--ink); border-color: var(--border-strong); font-weight: 600; }
 
     .settings-content {
       min-width: 0;
@@ -2388,7 +2490,7 @@
       <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings')" title="设置（再次点击返回主页）">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
-      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode('tools')" title="工具箱（导出 / 历史 / 主题 / 暗夜，再次点击返回主页）">
+      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode(['tools','export','history'].includes(state.fieldMode) ? 'home' : 'tools')" title="工具箱（导出 / 历史 / 主题 / 暗夜，再次点击返回主页）">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
       </button>
     </div>
@@ -2485,6 +2587,18 @@
       }
     };
 
+    // Aligned with Zotero Local API v3 collections schema ({ key, name, parentCollection })
+    const ZOTERO_COLLECTIONS = [
+      { key: "COL_CAT", name: "催化与表面化学", parentCollection: false },
+      { key: "COL_PHOTO", name: "光催化与半导体", parentCollection: "COL_CAT" },
+      { key: "COL_SAC", name: "单原子与电催化", parentCollection: "COL_CAT" },
+      { key: "COL_SPILL", name: "氢溢流与载体效应", parentCollection: "COL_CAT" },
+      { key: "COL_THEORY", name: "理论计算与机器学习势", parentCollection: false },
+      { key: "COL_MLIP", name: "等变势与界面电化学", parentCollection: "COL_THEORY" },
+      { key: "COL_AGENT", name: "智能体与知识工作", parentCollection: false },
+      { key: "COL_WORKFLOW", name: "文献工作流与归档", parentCollection: "COL_AGENT" }
+    ];
+
     const INITIAL_PAPERS = [
       {
         id: "p02",
@@ -2493,7 +2607,8 @@
         venue: "Materials Advances",
         year: 2023,
         doi: "10.1039/d2ma01076c",
-        category: "光催化与半导体",
+        collectionKeys: ["COL_PHOTO"],
+        category: "催化与表面化学 / 光催化与半导体",
         source: "PDF 自动识别",
         language: "en",
         keywords: ["SrNbO2N", "3D printing", "Photocatalysis", "Oxynitride"],
@@ -2569,7 +2684,8 @@
         venue: "Nature Communications",
         year: 2024,
         doi: "10.1038/s41467-024-50706-1",
-        category: "单原子与电催化",
+        collectionKeys: ["COL_SPILL", "COL_SAC"],
+        category: "催化与表面化学 / 氢溢流与载体效应",
         source: "PDF 自动识别",
         language: "en",
         keywords: ["Hydrogen spillover", "MOF", "Proton relay", "Catalysis"],
@@ -2612,6 +2728,7 @@
         venue: "图书与情报",
         year: 2026,
         doi: "10.11968/tsyqb.1003-6938.2026039",
+        collectionKeys: ["COL_AGENT"],
         category: "智能体与知识工作",
         source: "Jasminum / Zotero",
         language: "zh-CN",
@@ -2654,7 +2771,8 @@
         venue: "J. Am. Chem. Soc.",
         year: 2025,
         doi: "10.1021/jacs.5c01821",
-        category: "单原子与电催化",
+        collectionKeys: ["COL_SAC"],
+        category: "催化与表面化学 / 单原子与电催化",
         source: "PDF 自动识别",
         language: "en",
         keywords: ["Ni-N4", "Axial ligand", "VASPsol", "CO2RR"],
@@ -2697,7 +2815,8 @@
         venue: "Nat. Comput. Sci.",
         year: 2025,
         doi: "10.1038/s43588-025-00412-y",
-        category: "理论计算与机器学习势",
+        collectionKeys: ["COL_MLIP"],
+        category: "理论计算与机器学习势 / 等变势与界面电化学",
         source: "Jasminum / Zotero",
         language: "en",
         keywords: ["MLIP", "EDL", "AIMD"],
@@ -2730,6 +2849,7 @@
         venue: "ACS Catal.",
         year: 2026,
         doi: "10.1021/acscatal.6c00912",
+        collectionKeys: [],
         category: null,
         source: "PDF 自动识别",
         language: "en",
@@ -2763,6 +2883,7 @@
         venue: "J. Chem. Theory Comput.",
         year: 2025,
         doi: "10.1021/acs.jctc.5c00443",
+        collectionKeys: [],
         category: null,
         source: "PDF 自动识别",
         language: "en",
@@ -2796,6 +2917,7 @@
         venue: "J. Open Res. Softw.",
         year: 2026,
         doi: "10.5334/jors.512",
+        collectionKeys: [],
         category: null,
         source: "Jasminum / Zotero",
         language: "en",
@@ -2838,10 +2960,10 @@
       syncScroll: true,
       absExpanded: false,
       pdfSearch: "",
-      pendingSelection: null, // { page, quote }
+      pendingSelection: null, // { page, quote, rects, anchor }
       selectedHighlightId: null,
 
-      libCategory: "全部",
+      libCollectionKey: "ALL",
 
       agentDockOpen: false,
       agentChatOpen: false,
@@ -3018,10 +3140,72 @@
       ]
     };
 
-    const inboxPapers = () => state.papers.filter((p) => !p.category);
+    const inboxPapers = () => state.papers.filter((p) => (!p.collectionKeys || p.collectionKeys.length === 0) && !p.category);
     const deskPapers = () => state.papers.filter((p) => p.desk);
     const trayPapers = () => state.papers.filter((p) => p.tray);
     const currentPaper = () => state.papers.find((p) => p.id === state.activePaperId) || state.papers[0];
+
+    function getCollectionByKey(key) {
+      return ZOTERO_COLLECTIONS.find((c) => c.key === key) || null;
+    }
+
+    function getChildCollections(parentKey) {
+      return ZOTERO_COLLECTIONS.filter((c) => (parentKey ? c.parentCollection === parentKey : !c.parentCollection));
+    }
+
+    function getRootCollectionKey(key) {
+      let cur = getCollectionByKey(key);
+      let guard = 0;
+      while (cur && cur.parentCollection && guard++ < 8) {
+        cur = getCollectionByKey(cur.parentCollection);
+      }
+      return cur ? cur.key : key;
+    }
+
+    function getDescendantCollectionKeys(key) {
+      const set = new Set([key]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const c of ZOTERO_COLLECTIONS) {
+          if (c.parentCollection && set.has(c.parentCollection) && !set.has(c.key)) {
+            set.add(c.key);
+            added = true;
+          }
+        }
+      }
+      return set;
+    }
+
+    function getCollectionPath(key) {
+      const names = [];
+      let cur = getCollectionByKey(key);
+      let guard = 0;
+      while (cur && guard++ < 8) {
+        names.unshift(cur.name);
+        cur = cur.parentCollection ? getCollectionByKey(cur.parentCollection) : null;
+      }
+      return names.join(" / ");
+    }
+
+    function paperMatchesCollection(paper, key) {
+      if (key === "ALL") return true;
+      const keys = paper.collectionKeys || [];
+      if (key === "UNFILED") return keys.length === 0;
+      const branch = getDescendantCollectionKeys(key);
+      return keys.some((k) => branch.has(k));
+    }
+
+    function countCollectionPapers(key, list = state.papers) {
+      return list.filter((p) => paperMatchesCollection(p, key)).length;
+    }
+
+    function jumpToCollection(key) {
+      state.libCollectionKey = key || "ALL";
+      state.fieldMode = "library";
+      if (state.view !== "studio") switchView("studio");
+      else renderStudioField();
+    }
 
     function inferCustomBucket() {
       if (state.customProtocol === "anthropic") return "custom:anthropic";
@@ -3319,7 +3503,7 @@
         state.fieldMode = "home";
       } else if (mode === "settings" && state.fieldMode === "settings" && state.view === "studio") {
         state.fieldMode = "home";
-      } else if (mode === "tools" && ["tools", "export", "history"].includes(state.fieldMode) && state.view === "studio") {
+      } else if (mode === "tools" && state.fieldMode === "tools" && state.view === "studio") {
         state.fieldMode = "home";
       } else {
         if (mode === "settings" && (state.fieldMode !== "settings" || state.view !== "studio")) {
@@ -3349,6 +3533,48 @@
       state.settingsSubView = "overview";
       renderStudioField();
     }
+
+    function navigateStudioBack() {
+      if (state.agentConfigOpen) {
+        closeAgentConfigPopover();
+        return;
+      }
+      if (state.agentChatOpen) {
+        closeAgentChatOnly();
+        return;
+      }
+      if (state.agentDockOpen) {
+        collapseAgentDock();
+        return;
+      }
+      if (state.view !== "studio" || !isFieldActive()) return;
+      if (state.fieldMode === "settings" && state.settingsSubView === "detail") {
+        backToSettingsOverview();
+      } else if (state.fieldMode === "export" || state.fieldMode === "history") {
+        selectFieldMode("tools");
+      } else {
+        state.fieldSearch = "";
+        const inp = document.getElementById("field-search-input");
+        if (inp) inp.value = "";
+        selectFieldMode("home");
+      }
+    }
+
+    function handleStudioBackdropClick(e) {
+      if (state.view !== "studio") return;
+      const scrollEl = document.getElementById("studio-scroll");
+      if (scrollEl && e.target === scrollEl && e.offsetX > scrollEl.clientWidth) return;
+      if (!isFieldActive() && !state.agentDockOpen && !state.agentChatOpen && !state.agentConfigOpen) return;
+      const activeSel = window.getSelection();
+      if (activeSel && activeSel.toString().trim().length > 0) return;
+      const blocker = e.target.closest(
+        ".paper-item, .card, .overview-card, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
+      );
+      if (blocker) return;
+      navigateStudioBack();
+    }
+
+    document.getElementById("studio-scroll")?.addEventListener("click", handleStudioBackdropClick);
 
     function syncAgentVisibility() {
       const hide = state.view === "studio" && ["settings", "tools", "export", "history"].includes(state.fieldMode);
@@ -3587,18 +3813,20 @@
       else if (state.fieldMode === "desk") base = deskPapers();
       else if (state.fieldMode === "tray") base = trayPapers();
 
-      const cats = ["全部", ...new Set(base.map((p) => p.category).filter(Boolean))];
-      const filtered = base.filter((p) => {
-        const catOk = state.fieldMode !== "library" || state.libCategory === "全部" || p.category === state.libCategory;
-        const qOk =
-          !q ||
+      const searchFiltered = base.filter((p) => {
+        if (!q) return true;
+        const colPaths = (p.collectionKeys || []).map((k) => getCollectionPath(k).toLowerCase()).join(" ");
+        return (
           p.title.toLowerCase().includes(q) ||
           p.authors.toLowerCase().includes(q) ||
           p.venue.toLowerCase().includes(q) ||
           p.doi.toLowerCase().includes(q) ||
-          (p.note && p.note.toLowerCase().includes(q));
-        return catOk && qOk;
+          colPaths.includes(q) ||
+          (p.note && p.note.toLowerCase().includes(q))
+        );
       });
+
+      const filtered = searchFiltered.filter((p) => state.fieldMode !== "library" || paperMatchesCollection(p, state.libCollectionKey));
 
       const toolbarRight =
         state.fieldMode === "inbox"
@@ -3611,29 +3839,82 @@
                  <button class="btn sm" onclick="state.exportScope='tray'; selectFieldMode('export')">导出 (${filtered.length})</button>
                  <button class="btn sm accent" onclick="selectFieldMode('home'); state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
                </div>`
-            : `<span class="pill">${filtered.length} 篇</span>`;
+            : state.fieldMode === "library"
+              ? `<div style="display:flex; gap:6px; align-items:center;">
+                   <span class="pill sage" title="结构对齐 Zotero Local API v3 collections + parentCollection">Zotero 分级同步</span>
+                   <span class="pill">${filtered.length} 篇</span>
+                 </div>`
+              : `<span class="pill">${filtered.length} 篇</span>`;
+
+      let toolbarHtml = "";
+      if (state.fieldMode === "library") {
+        const roots = getChildCollections(null);
+        const unfiledCount = countCollectionPapers("UNFILED", searchFiltered);
+        const activeKey = state.libCollectionKey;
+        const activeRootKey = activeKey !== "ALL" && activeKey !== "UNFILED" ? getRootCollectionKey(activeKey) : null;
+        const activeSubList = activeRootKey ? getChildCollections(activeRootKey) : [];
+
+        const rootChipsHtml = [
+          `<button class="chip ${activeKey === "ALL" ? "active" : ""}" onclick="state.libCollectionKey='ALL'; renderFieldStageOnly();">全部 (${searchFiltered.length})</button>`,
+          ...roots.map((rc) => {
+            const cnt = countCollectionPapers(rc.key, searchFiltered);
+            const hasChildren = getChildCollections(rc.key).length > 0;
+            const isSel = activeKey === rc.key || activeRootKey === rc.key;
+            return `<button class="chip ${isSel ? "active" : ""}" onclick="state.libCollectionKey='${rc.key}'; renderFieldStageOnly();">${escapeHtml(rc.name)}${hasChildren ? " ▾" : ""} (${cnt})</button>`;
+          }),
+          unfiledCount > 0
+            ? `<button class="chip ${activeKey === "UNFILED" ? "active" : ""}" onclick="state.libCollectionKey='UNFILED'; renderFieldStageOnly();">待整理 (${unfiledCount})</button>`
+            : ""
+        ].join("");
+
+        const subRowHtml = activeSubList.length
+          ? `<div class="sub-collection-row">
+               <span class="tree-branch-prefix">↳ ${escapeHtml(getCollectionByKey(activeRootKey)?.name || "")} /</span>
+               <button class="chip ${activeKey === activeRootKey ? "active" : ""}" onclick="state.libCollectionKey='${activeRootKey}'; renderFieldStageOnly();">全部子集 (${countCollectionPapers(activeRootKey, searchFiltered)})</button>
+               ${activeSubList.map((sc) => {
+                 const cnt = countCollectionPapers(sc.key, searchFiltered);
+                 return `<button class="chip ${activeKey === sc.key ? "active" : ""}" onclick="state.libCollectionKey='${sc.key}'; renderFieldStageOnly();">${escapeHtml(sc.name)} (${cnt})</button>`;
+               }).join("")}
+             </div>`
+          : "";
+
+        toolbarHtml = `
+          <div class="field-toolbar library-tree-toolbar">
+            <div class="library-toolbar-top">
+              <div class="chip-row">${rootChipsHtml}</div>
+              ${toolbarRight}
+            </div>
+            ${subRowHtml}
+          </div>
+        `;
+      } else {
+        toolbarHtml = `
+          <div class="field-toolbar">
+            <div class="chip-row">
+              <span style="font-size:12.5px; color:var(--ink-muted);">显示 ${filtered.length} 篇文献</span>
+            </div>
+            ${toolbarRight}
+          </div>
+        `;
+      }
 
       return `
-        <div class="field-toolbar">
-          <div class="chip-row">
-            ${
-              state.fieldMode === "library"
-                ? cats.map((c) => `<button class="chip ${state.libCategory === c ? "active" : ""}" onclick="state.libCategory='${escapeAttr(c)}'; renderFieldStageOnly();">${escapeHtml(c)}</button>`).join("")
-                : `<span style="font-size:12.5px; color:var(--ink-muted);">显示 ${filtered.length} 篇文献</span>`
-            }
-          </div>
-          ${toolbarRight}
-        </div>
+        ${toolbarHtml}
         ${
           filtered.length === 0
             ? `<div class="card" style="text-align:center; padding:32px; color:var(--ink-muted);">暂无匹配文献</div>`
             : `<div class="field-grid">
-                ${filtered.map((p) => `
+                ${filtered.map((p) => {
+                  const colKeys = p.collectionKeys || [];
+                  const colPills = colKeys.length
+                    ? colKeys.map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此 Zotero 分级分类筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
+                    : `<span class="pill accent">待整理</span>`;
+                  return `
                   <div class="paper-item">
                     <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
                     <div class="paper-item-meta">
                       <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                      <span class="pill ${p.category ? "" : "accent"}">${escapeHtml(p.category || "待整理")}</span>
+                      ${colPills}
                       <span class="pill">${escapeHtml(p.progress)}</span>
                     </div>
                     ${p.note ? `<div class="paper-item-quote">${escapeHtml(p.note)}</div>` : ""}
@@ -3647,8 +3928,8 @@
                         <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">打开</button>
                       </div>
                     </div>
-                  </div>
-                `).join("")}
+                  </div>`;
+                }).join("")}
               </div>`
         }
       `;
@@ -3673,6 +3954,7 @@
         venue: "Nature Chemistry",
         year: 2026,
         doi: `10.1038/s41557-026-000${n}`,
+        collectionKeys: [],
         category: null,
         source: "PDF 自动识别",
         language: "en",
@@ -3761,9 +4043,178 @@
       const nextOrig = document.getElementById("pdf-scroll-orig");
       const nextMirror = document.getElementById("pdf-scroll-mirror");
       const nextSidebar = document.querySelector(".reading-sidebar");
+      equalizeBilingualPageHeights();
       if (nextOrig) nextOrig.scrollTop = prevOrigTop;
       if (nextMirror) nextMirror.scrollTop = prevMirrorTop;
       if (nextSidebar) nextSidebar.scrollTop = prevSidebarTop;
+      renderPdfFloatOverlaysOnly();
+      requestAnimationFrame(() => {
+        equalizeBilingualPageHeights();
+        if (nextOrig && prevOrigTop) nextOrig.scrollTop = prevOrigTop;
+        if (nextMirror && prevMirrorTop) nextMirror.scrollTop = prevMirrorTop;
+        positionPdfFloatOverlay();
+      });
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          if (state.view === "reading" && state.readMode === "bilingual") {
+            equalizeBilingualPageHeights();
+            positionPdfFloatOverlay();
+          }
+        });
+      }
+    }
+
+    function equalizeBilingualPageHeights() {
+      const origSc = document.getElementById("pdf-scroll-orig");
+      const mirrorSc = document.getElementById("pdf-scroll-mirror");
+      const clearHeights = (sc) => {
+        if (!sc) return;
+        sc.querySelectorAll(".pdf-page-sheet[data-page]").forEach((el) => {
+          el.style.minHeight = "";
+        });
+      };
+      clearHeights(origSc);
+      clearHeights(mirrorSc);
+      if (state.readMode !== "bilingual" || !state.syncScroll || !origSc || !mirrorSc) return;
+      const origSheets = Array.from(origSc.querySelectorAll(".pdf-page-sheet[data-page]"));
+      const mirrorSheets = Array.from(mirrorSc.querySelectorAll(".pdf-page-sheet[data-page]"));
+      if (!origSheets.length || !mirrorSheets.length) return;
+      const mirrorByPage = new Map(mirrorSheets.map((s) => [s.getAttribute("data-page"), s]));
+      origSheets.forEach((oSheet) => {
+        const page = oSheet.getAttribute("data-page");
+        const mSheet = mirrorByPage.get(page);
+        if (!mSheet) return;
+        const maxH = Math.ceil(Math.max(oSheet.offsetHeight, mSheet.offsetHeight));
+        if (maxH > 0) {
+          oSheet.style.minHeight = `${maxH}px`;
+          mSheet.style.minHeight = `${maxH}px`;
+        }
+      });
+    }
+
+    function renderPdfFloatOverlaysOnly() {
+      const selLayer = document.getElementById("pdf-sel-rects-orig");
+      if (selLayer) {
+        const rects = state.pendingSelection?.rects || [];
+        selLayer.innerHTML = rects
+          .map((r) => `<div class="pdf-sel-rect" style="left:${r.left.toFixed(1)}px; top:${r.top.toFixed(1)}px; width:${r.width.toFixed(1)}px; height:${r.height.toFixed(1)}px;"></div>`)
+          .join("");
+      }
+
+      const floatLayer = document.getElementById("pdf-float-layer");
+      if (!floatLayer) return;
+      const p = currentPaper();
+      const selHighlight = p.highlights.find((h) => h.id === state.selectedHighlightId);
+
+      if (state.pendingSelection) {
+        floatLayer.innerHTML = `
+          <div class="float-overlay sel-bar" onmousedown="event.preventDefault(); event.stopPropagation();">
+            <button class="btn sm primary" onclick="copyPendingSelection()">复制</button>
+            <button class="btn sm" onclick="createHighlightFromSelection('amber')">黄</button>
+            <button class="btn sm" onclick="createHighlightFromSelection('sage')">绿</button>
+            <button class="btn sm" onclick="createHighlightFromSelection('sky')">蓝</button>
+            <button class="btn sm" onclick="createHighlightFromSelection('rose')">粉</button>
+            <button class="btn sm" onclick="quoteSelectionToNote()">记入笔记</button>
+            <button class="btn sm accent" onclick="askAgentAboutSelection()">问 Agent</button>
+            <button class="icon-btn" style="width:22px;height:22px;" onclick="dismissPendingSelection()">${SVG_CLOSE}</button>
+          </div>`;
+      } else if (selHighlight) {
+        floatLayer.innerHTML = `
+          <div class="float-overlay hl-popover" onmousedown="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+              <div style="display:flex; gap:4px;">
+                ${["amber", "sage", "sky", "rose"].map((c) => {
+                  const names = { amber: "黄", sage: "绿", sky: "蓝", rose: "粉" };
+                  return `<button class="btn sm ${selHighlight.color === c ? "primary" : ""}" onclick="recolorHighlight('${selHighlight.id}', '${c}')">${names[c]}</button>`;
+                }).join("")}
+              </div>
+              <div style="display:flex; gap:4px;">
+                <button class="btn sm" onclick="copyText('${escapeAttr(selHighlight.quote)}')">复制</button>
+                <button class="btn sm danger" onclick="deleteHighlight('${selHighlight.id}')">取消高亮</button>
+                <button class="icon-btn" style="width:24px;height:24px;" onclick="dismissHighlightPopover()">${SVG_CLOSE}</button>
+              </div>
+            </div>
+            <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">P${selHighlight.page} · "${escapeHtml(selHighlight.quote)}"</div>
+            <div style="display:flex; gap:6px;">
+              <input id="hl-note-input" type="text" class="search-box" style="flex:1; padding:5px 8px;" placeholder="为这段高亮写注释..." value="${escapeAttr(selHighlight.note || "")}" onkeydown="if(event.key==='Enter'){saveHighlightNote('${selHighlight.id}');}" />
+              <button class="btn sm primary" onclick="saveHighlightNote('${selHighlight.id}')">保存注释</button>
+            </div>
+          </div>`;
+      } else {
+        floatLayer.innerHTML = "";
+      }
+
+      positionPdfFloatOverlay();
+    }
+
+    function positionPdfFloatOverlay() {
+      const floatLayer = document.getElementById("pdf-float-layer");
+      const wrap = document.getElementById("pdf-viewport-orig");
+      const sc = document.getElementById("pdf-scroll-orig");
+      const overlay = floatLayer?.firstElementChild;
+      if (!overlay || !wrap || !sc) return;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      const scRect = sc.getBoundingClientRect();
+      let anchorTop = null;
+      let anchorBottom = null;
+      let anchorCx = null;
+
+      if (state.pendingSelection && state.pendingSelection.anchor) {
+        const a = state.pendingSelection.anchor;
+        const scOffsetTop = scRect.top - wrapRect.top;
+        const scOffsetLeft = scRect.left - wrapRect.left;
+        anchorTop = a.top - sc.scrollTop + scOffsetTop;
+        anchorBottom = a.bottom - sc.scrollTop + scOffsetTop;
+        anchorCx = a.cx - sc.scrollLeft + scOffsetLeft;
+      } else if (state.selectedHighlightId) {
+        const markEl = sc.querySelector(`.hl-mark[data-hl-id="${state.selectedHighlightId}"]`);
+        if (markEl) {
+          const mr = markEl.getBoundingClientRect();
+          anchorTop = mr.top - wrapRect.top;
+          anchorBottom = mr.bottom - wrapRect.top;
+          anchorCx = (mr.left + mr.right) * 0.5 - wrapRect.left;
+        }
+      }
+
+      if (anchorTop === null || wrapRect.width <= 0 || wrapRect.height <= 0) return;
+
+      if (anchorBottom < -8 || anchorTop > wrapRect.height + 8) {
+        overlay.style.opacity = "0";
+        overlay.style.pointerEvents = "none";
+        return;
+      }
+
+      overlay.style.opacity = "1";
+      overlay.style.pointerEvents = "auto";
+
+      const ovW = overlay.offsetWidth || 320;
+      const ovH = overlay.offsetHeight || 40;
+      const margin = 10;
+
+      let left = anchorCx - ovW * 0.5;
+      left = Math.max(margin, Math.min(Math.max(margin, wrapRect.width - ovW - margin), left));
+
+      let top = anchorTop - ovH - 10;
+      if (top < 8) {
+        top = anchorBottom + 10;
+      }
+      top = Math.max(8, Math.min(Math.max(8, wrapRect.height - ovH - 8), top));
+
+      overlay.style.left = `${Math.round(left)}px`;
+      overlay.style.top = `${Math.round(top)}px`;
+    }
+
+    function dismissPendingSelection() {
+      state.pendingSelection = null;
+      window.getSelection()?.removeAllRanges();
+      renderPdfFloatOverlaysOnly();
+    }
+
+    function dismissHighlightPopover() {
+      state.selectedHighlightId = null;
+      document.querySelectorAll("#pdf-scroll-orig .hl-mark.selected").forEach((m) => m.classList.remove("selected"));
+      renderPdfFloatOverlaysOnly();
     }
 
     function buildPdfPaneHtml(p, isMirror) {
@@ -3798,49 +4249,11 @@
             </div>
           </div>
 
-          <div class="pdf-viewport-wrap">
-            ${
-              !isMirror && state.pendingSelection
-                ? `
-              <div class="float-overlay sel-bar" onmousedown="event.stopPropagation()">
-                <button class="btn sm primary" onclick="copyPendingSelection()">复制</button>
-                <button class="btn sm" onclick="createHighlightFromSelection('amber')">黄</button>
-                <button class="btn sm" onclick="createHighlightFromSelection('sage')">绿</button>
-                <button class="btn sm" onclick="createHighlightFromSelection('sky')">蓝</button>
-                <button class="btn sm" onclick="createHighlightFromSelection('rose')">粉</button>
-                <button class="btn sm" onclick="quoteSelectionToNote()">记入笔记</button>
-                <button class="btn sm accent" onclick="askAgentAboutSelection()">问 Agent</button>
-                <button class="icon-btn" style="width:22px;height:22px;" onclick="state.pendingSelection=null; renderReadingView();">${SVG_CLOSE}</button>
-              </div>`
-                : ""
-            }
-            ${
-              !isMirror && selHighlight
-                ? `
-              <div class="float-overlay hl-popover" onmousedown="event.stopPropagation()">
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                  <div style="display:flex; gap:4px;">
-                    ${["amber", "sage", "sky", "rose"].map((c) => {
-                      const names = { amber: "黄", sage: "绿", sky: "蓝", rose: "粉" };
-                      return `<button class="btn sm ${selHighlight.color === c ? "primary" : ""}" onclick="recolorHighlight('${selHighlight.id}', '${c}')">${names[c]}</button>`;
-                    }).join("")}
-                  </div>
-                  <div style="display:flex; gap:4px;">
-                    <button class="btn sm" onclick="copyText('${escapeAttr(selHighlight.quote)}')">复制</button>
-                    <button class="btn sm danger" onclick="deleteHighlight('${selHighlight.id}')">取消高亮</button>
-                    <button class="icon-btn" style="width:24px;height:24px;" onclick="state.selectedHighlightId=null; renderReadingView();">${SVG_CLOSE}</button>
-                  </div>
-                </div>
-                <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">P${selHighlight.page} · "${escapeHtml(selHighlight.quote)}"</div>
-                <div style="display:flex; gap:6px;">
-                  <input id="hl-note-input" type="text" class="search-box" style="flex:1; padding:5px 8px;" placeholder="为这段高亮写注释..." value="${escapeAttr(selHighlight.note || "")}" onkeydown="if(event.key==='Enter'){saveHighlightNote('${selHighlight.id}');}" />
-                  <button class="btn sm primary" onclick="saveHighlightNote('${selHighlight.id}')">保存注释</button>
-                </div>
-              </div>`
-                : ""
-            }
+          <div class="pdf-viewport-wrap" id="${isMirror ? "pdf-viewport-mirror" : "pdf-viewport-orig"}">
+            ${!isMirror ? `<div id="pdf-float-layer"></div>` : ""}
 
             <div class="pdf-scroll" id="${isMirror ? "pdf-scroll-mirror" : "pdf-scroll-orig"}" onscroll="onPdfScroll(${isMirror})" onmouseup="${isMirror ? "" : "handlePdfMouseUp(event)"}">
+              ${!isMirror ? `<div class="pdf-sel-rects-layer" id="pdf-sel-rects-orig"></div>` : ""}
               ${
                 isMirror && state.translatingPaperId === p.id
                   ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
@@ -3896,7 +4309,7 @@
           if (safe.includes(target)) {
             const cls = `hl-mark ${state.selectedHighlightId === h.id ? "selected" : ""}`;
             const dot = h.note ? `<span class="hl-note-dot" title="${escapeAttr(h.note)}"></span>` : "";
-            safe = safe.replace(target, `<mark class="${cls}" data-color="${h.color}" onclick="event.stopPropagation(); selectHighlight('${h.id}')">${target}${dot}</mark>`);
+            safe = safe.replace(target, `<mark class="${cls}" data-hl-id="${escapeAttr(h.id)}" data-color="${h.color}" onclick="event.stopPropagation(); selectHighlight('${escapeAttr(h.id)}')">${target}${dot}</mark>`);
           }
         });
       if (query) {
@@ -3916,6 +4329,8 @@
           container.innerHTML = pg.enParas.map((para) => `<p class="pdf-p">${decorateParagraph(para, p.highlights, num, query)}</p>`).join("");
         }
       });
+      equalizeBilingualPageHeights();
+      positionPdfFloatOverlay();
     }
 
     function buildReadingSidebarHtml(p) {
@@ -4055,6 +4470,7 @@
       if (isMirror) state.mirrorPage = info.page;
       else state.origPage = info.page;
       updatePdfPageCounters();
+      if (!isMirror) positionPdfFloatOverlay();
 
       if (!state.syncScroll || performance.now() < syncIgnoreUntil) return;
       const dst = document.getElementById(isMirror ? "pdf-scroll-orig" : "pdf-scroll-mirror");
@@ -4067,6 +4483,7 @@
       if (isMirror) state.origPage = info.page;
       else state.mirrorPage = info.page;
       updatePdfPageCounters();
+      positionPdfFloatOverlay();
     }
 
     function handlePdfMouseUp(e) {
@@ -4078,7 +4495,8 @@
         if (state.pendingSelection || state.selectedHighlightId) {
           state.pendingSelection = null;
           state.selectedHighlightId = null;
-          renderReadingView();
+          document.querySelectorAll("#pdf-scroll-orig .hl-mark.selected").forEach((m) => m.classList.remove("selected"));
+          renderPdfFloatOverlaysOnly();
         }
         return;
       }
@@ -4087,11 +4505,54 @@
       const anchorNode = sel.anchorNode;
       const pEl = anchorNode && (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement);
       const sheet = pEl && pEl.closest(".pdf-page-sheet");
-      if (!sheet) return;
+      const sc = document.getElementById("pdf-scroll-orig");
+      if (!sheet || !sc || !sc.contains(sheet)) return;
       const page = Number(sheet.getAttribute("data-page") || "1");
+
+      const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const scRect = sc.getBoundingClientRect();
+      const rawRects = range ? Array.from(range.getClientRects()) : [];
+      const rects = rawRects
+        .filter((r) => r.width > 1 && r.height > 2 && r.height < 84)
+        .map((r) => ({
+          left: r.left - scRect.left + sc.scrollLeft,
+          top: r.top - scRect.top + sc.scrollTop,
+          width: r.width,
+          height: r.height
+        }));
+      if (!rects.length && range) {
+        const br = range.getBoundingClientRect();
+        if (br.width > 1 && br.height > 2) {
+          rects.push({
+            left: br.left - scRect.left + sc.scrollLeft,
+            top: br.top - scRect.top + sc.scrollTop,
+            width: br.width,
+            height: br.height
+          });
+        }
+      }
+      if (!rects.length) return;
+
+      const minLeft = Math.min(...rects.map((r) => r.left));
+      const minTop = Math.min(...rects.map((r) => r.top));
+      const maxRight = Math.max(...rects.map((r) => r.left + r.width));
+      const maxBottom = Math.max(...rects.map((r) => r.top + r.height));
+      const midCx = (minLeft + maxRight) * 0.5;
+      let cx = midCx;
+      if (e && typeof e.clientX === "number" && e.clientX > 0 && maxRight - minLeft > 40) {
+        const ptrX = e.clientX - scRect.left + sc.scrollLeft;
+        cx = Math.max(minLeft + 18, Math.min(maxRight - 18, ptrX));
+      }
+
+      document.querySelectorAll("#pdf-scroll-orig .hl-mark.selected").forEach((m) => m.classList.remove("selected"));
       state.selectedHighlightId = null;
-      state.pendingSelection = { page, quote };
-      renderReadingView();
+      state.pendingSelection = {
+        page,
+        quote,
+        rects,
+        anchor: { top: minTop, bottom: maxBottom, cx }
+      };
+      renderPdfFloatOverlaysOnly();
     }
 
     function copyPendingSelection() {
@@ -4139,8 +4600,26 @@
 
     function selectHighlight(hlId) {
       state.pendingSelection = null;
+      window.getSelection()?.removeAllRanges();
       state.selectedHighlightId = hlId;
-      renderReadingView();
+      const sc = document.getElementById("pdf-scroll-orig");
+      if (sc) {
+        sc.querySelectorAll(".hl-mark").forEach((m) => {
+          m.classList.toggle("selected", m.getAttribute("data-hl-id") === hlId);
+        });
+        const markEl = sc.querySelector(`.hl-mark[data-hl-id="${hlId}"]`);
+        const wrap = document.getElementById("pdf-viewport-orig");
+        if (markEl && wrap) {
+          const mr = markEl.getBoundingClientRect();
+          const wr = wrap.getBoundingClientRect();
+          if (mr.top < wr.top + 36 || mr.bottom > wr.bottom - 36) {
+            markEl.scrollIntoView({ block: "center", behavior: "auto" });
+          }
+        }
+        renderPdfFloatOverlaysOnly();
+      } else {
+        renderReadingView();
+      }
     }
 
     function recolorHighlight(hlId, color) {
@@ -5072,7 +5551,7 @@
               </div>
             </div>
             <div class="setting-row">
-              <div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div>
+              <div><div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div><div class="setting-desc">文献库「主专题 / 子专题」分级结构与 Zotero Local API v3 collections + parentCollection 对齐</div></div>
               <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderFieldStageOnly();"></button>
             </div>
           </div>
@@ -5146,7 +5625,9 @@
         return `<!-- 离线可打印 HTML（内置暖纸 @media print 样式，无外链字体与脚本） -->\n<article>\n  <h1>${list[0]?.title || ""}</h1>\n  <p>${list[0]?.note || "（手写笔记）"}</p>\n</article>`;
       }
       return list.map((p) => {
-        const tag = p.category ? (state.exportWikiLinks ? `[[${p.category}]]` : p.category) : "收件箱";
+        const colPaths = (p.collectionKeys || []).map((k) => getCollectionPath(k)).filter(Boolean);
+        const rawTag = colPaths.length ? colPaths.join(" · ") : p.category;
+        const tag = rawTag ? (state.exportWikiLinks ? `[[${rawTag}]]` : rawTag) : "收件箱";
         const parts = [`# ${p.title}\n- 来源：${p.venue} (${p.year}) · DOI: ${p.doi}\n- 专题：${tag}`];
         if (state.exportOwnership !== "generated" && p.note) parts.push(`## 笔记\n${p.note}`);
         if (state.exportOwnership !== "handwritten" && p.highlights.length) {
@@ -5298,12 +5779,16 @@
         }
         return {
           role: "agent",
-          proposal: pending.map((p) => ({
-            id: p.id,
-            title: p.title,
-            target: /mlip|force|water/i.test(p.title + p.abstract) ? "理论计算与机器学习势" : /zotero|智能体/i.test(p.title) ? "智能体与知识工作" : "单原子与电催化"
-          })),
-          html: `已对照全库 4 个已有专题（防单篇碎片化建类），建议将这 <strong>${pending.length}</strong> 篇待整理文献归入对应上位专题：`
+          proposal: pending.map((p) => {
+            const targetKey = /mlip|force|water/i.test(p.title + p.abstract) ? "COL_MLIP" : /zotero|智能体/i.test(p.title) ? "COL_WORKFLOW" : "COL_SAC";
+            return {
+              id: p.id,
+              title: p.title,
+              targetKey,
+              target: getCollectionPath(targetKey)
+            };
+          }),
+          html: `已对照全库 3 个上位专题与 Zotero 分级子目录（防单篇碎片化建类），建议将这 <strong>${pending.length}</strong> 篇待整理文献归入对应子专题：`
         };
       }
 
@@ -5348,7 +5833,11 @@
       const snap = JSON.parse(JSON.stringify(state.papers));
       m.proposal.forEach((it) => {
         const p = state.papers.find((x) => x.id === it.id);
-        if (p) { p.category = it.target; p.progress = "已归类"; }
+        if (p) {
+          if (it.targetKey) p.collectionKeys = [it.targetKey];
+          p.category = it.target;
+          p.progress = "已归类";
+        }
       });
       m.applied = true;
       state.historyLogs.unshift({
@@ -6514,12 +7003,12 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       const ctx = cv.getContext("2d");
       if (!ctx) return cv;
 
-      // Rolling sunlit hillside grass base palette matching yusen-dev/living-ascii promo
+      // Gentle sunlit olive-lime hillsides (calibrated for comfortable long-session eye viewing)
       const bgGrad = ctx.createLinearGradient(0, size, size, 0);
-      bgGrad.addColorStop(0.0, "#467a22");
-      bgGrad.addColorStop(0.45, "#5e9829");
-      bgGrad.addColorStop(0.75, "#74ae31");
-      bgGrad.addColorStop(1.0, "#8cc23c");
+      bgGrad.addColorStop(0.0, "#3d6a22");
+      bgGrad.addColorStop(0.45, "#51822a");
+      bgGrad.addColorStop(0.75, "#649634");
+      bgGrad.addColorStop(1.0, "#75a640");
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, size, size);
 
@@ -6545,12 +7034,12 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
           [1, "rgba(42, 84, 20, 0)"]
         ]);
       }
-      // Sunlit golden-lime ridges
+      // Muted sunlit sage-lime ridges
       for (let i = 0; i < 24; i++) {
         wrapBlob(rnd() * size, rnd() * size, 20 + rnd() * 40, [
-          [0, "rgba(182, 224, 92, 0.64)"],
-          [0.58, "rgba(130, 186, 56, 0.28)"],
-          [1, "rgba(130, 186, 56, 0)"]
+          [0, "rgba(154, 194, 86, 0.46)"],
+          [0.58, "rgba(116, 162, 58, 0.22)"],
+          [1, "rgba(116, 162, 58, 0)"]
         ]);
       }
       // Combed grass fiber highlights & dark undergrowth threads
@@ -6560,7 +7049,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         const ang = -0.82 + (rnd() - 0.5) * 0.42;
         const len = 10 + rnd() * 20;
         const bright = rnd() > 0.45;
-        ctx.strokeStyle = bright ? "rgba(218, 240, 146, 0.28)" : "rgba(20, 46, 10, 0.26)";
+        ctx.strokeStyle = bright ? "rgba(190, 214, 134, 0.18)" : "rgba(20, 46, 10, 0.24)";
         ctx.lineWidth = 1.0 + rnd() * 1.4;
         ctx.beginPath();
         ctx.moveTo(x, y);
@@ -6751,9 +7240,9 @@ void main() {
   vec3 H = normalize(sunDir() + vec3(0.0, 0.0, 1.0));
   float th = dot(T, H);
   float glint = pow(sqrt(max(0.0, 1.0 - th * th)), 70.0) * smoothstep(0.2, 1.0, s);
-  vec3 lightCol = (u_dark > 0.5 ? vec3(0.78, 0.98, 0.82) : vec3(1.0, 0.94, 0.70)) * (0.35 + 0.65 * sun);
-  c += lightCol * glint * (0.25 + 0.6 * v_gust) * (0.3 + dot(c, vec3(2.0)));
-  c += u_sheen * v_gust * sun * s * (u_dark > 0.5 ? 0.32 : 0.60);
+  vec3 lightCol = (u_dark > 0.5 ? vec3(0.68, 0.88, 0.72) : vec3(0.96, 0.92, 0.72)) * (0.35 + 0.65 * sun);
+  c += lightCol * glint * (0.14 + 0.34 * v_gust) * (0.24 + dot(c, vec3(1.5)));
+  c += u_sheen * v_gust * sun * s * (u_dark > 0.5 ? 0.16 : 0.30);
 
   vec2 d = normalize(v_dir + vec2(1e-5, 0.0));
   float w = 0.4 + s;
@@ -6863,19 +7352,19 @@ void main() {
     float fres = pow(1.0 - max(N.z, 0.0), 2.8);
     float spec = pow(max(dot(N, H), 0.0), 48.0);
     float crest = smoothstep(0.038, 0.095, w.x);
-    vec2 qStretch = vec2(q.x * 16.0 - q.y * 10.0, q.x * 6.0 + q.y * 10.0);
-    float rippleNoise = noiseO(qStretch + vec2(u_timeSec * 0.24, -u_timeSec * 0.16)) * 0.65
-                      + noiseO(q * 48.0 - vec2(u_timeSec * 0.18, u_timeSec * 0.14)) * 0.35;
-    float foam = crest * smoothstep(0.18, 0.62, slope * 0.28 + rippleNoise * 0.42);
+    vec2 qStretch = vec2(q.x * 14.0 - q.y * 8.0, q.x * 5.0 + q.y * 9.0);
+    float rippleNoise = noiseO(qStretch + vec2(u_timeSec * 0.08, -u_timeSec * 0.06)) * 0.65
+                      + noiseO(q * 36.0 - vec2(u_timeSec * 0.06, u_timeSec * 0.05)) * 0.35;
+    float foam = crest * smoothstep(0.24, 0.68, slope * 0.24 + rippleNoise * 0.36);
 
-    vec3 deepCol = u_dark > 0.5 ? vec3(0.006, 0.025, 0.068) : vec3(0.012, 0.085, 0.195);
-    vec3 midCol = u_dark > 0.5 ? vec3(0.020, 0.105, 0.200) : vec3(0.032, 0.245, 0.385);
-    vec3 litCol = u_dark > 0.5 ? vec3(0.085, 0.310, 0.460) : vec3(0.125, 0.535, 0.650);
-    vec3 foamCol = u_dark > 0.5 ? vec3(0.56, 0.80, 0.92) : vec3(0.92, 0.98, 1.00);
+    vec3 deepCol = u_dark > 0.5 ? vec3(0.012, 0.036, 0.072) : vec3(0.018, 0.095, 0.195);
+    vec3 midCol = u_dark > 0.5 ? vec3(0.026, 0.105, 0.185) : vec3(0.042, 0.235, 0.365);
+    vec3 litCol = u_dark > 0.5 ? vec3(0.072, 0.240, 0.355) : vec3(0.115, 0.445, 0.560);
+    vec3 foamCol = u_dark > 0.5 ? vec3(0.38, 0.58, 0.70) : vec3(0.76, 0.89, 0.94);
     vec3 c = mix(deepCol, midCol, smoothstep(-0.065, 0.042, w.x));
-    c = mix(c, litCol, diff * 0.72 + fres * 0.42);
-    c += (u_dark > 0.5 ? vec3(0.48, 0.76, 0.92) : vec3(0.94, 0.97, 0.88)) * spec * (u_dark > 0.5 ? 0.48 : 0.54);
-    c = mix(c, foamCol, clamp(foam * 0.82, 0.0, 0.86));
+    c = mix(c, litCol, diff * 0.64 + fres * 0.34);
+    c += (u_dark > 0.5 ? vec3(0.34, 0.56, 0.70) : vec3(0.84, 0.90, 0.86)) * spec * (u_dark > 0.5 ? 0.18 : 0.24);
+    c = mix(c, foamCol, clamp(foam * 0.44, 0.0, 0.52));
 
     sum += c;
     mx = max(mx, c);
@@ -6899,7 +7388,7 @@ uniform vec2 u_cellPx, u_res;
 uniform float u_count, u_strokes, u_sat, u_glyphBoost, u_highlightBoost, u_lift;
 uniform float u_cover[42];
 uniform vec3 u_veil;
-uniform float u_veilAlpha, u_dark;
+uniform float u_veilAlpha, u_dark, u_centerCalm;
 out vec4 o;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
@@ -6908,7 +7397,6 @@ void main() {
   vec2 local = fract(fc / u_cellPx);
   vec4 texel = texelFetch(u_cells, ivec2(cell), 0);
   vec3 c = pow(max(texel.rgb * 2.0, 0.0), vec3(1.0 / 2.2));
-  c = clamp(mix(vec3(luma(c)), c, 1.2) * 1.06, 0.0, 1.0);
   c = mix(vec3(luma(c)), c, u_sat);
   float l = luma(c);
   float packedA = texel.a * 8.0;
@@ -6925,19 +7413,27 @@ void main() {
   float m = texture(u_atlas, vec2((idx + local.x) / u_count, local.y)).r;
   float f = u_cover[int(idx + 0.5)];
 
-  float target = l * u_lift * (0.82 + 0.17 * smoothstep(0.15, 0.7, l));
+  float target = l * u_lift * (0.84 + 0.14 * smoothstep(0.15, 0.7, l));
   float mx = max(c.r, max(c.g, c.b));
   vec3 hue = c / max(mx, 1e-4);
   float boost = mix(u_glyphBoost, u_highlightBoost, smoothstep(0.2, 0.7, l));
   float gv = min(min(1.0, mx * boost), target / max(f * max(luma(hue), 1e-4), 1e-4));
   vec3 ink = hue * gv;
   float shoulder = smoothstep(0.75, 1.0, gv);
-  ink = mix(ink, vec3(luma(ink)) * vec3(1.04, 1.0, 0.84), 0.35 * shoulder);
+  ink = mix(ink, vec3(luma(ink)) * vec3(1.02, 1.0, 0.90), 0.25 * shoulder);
   float lg = luma(ink);
   float b = f < 0.999 ? clamp((target - f * lg) / ((1.0 - f) * max(l, 1e-4)), 0.0, 1.0 / max(mx, 1e-4)) : 0.0;
-  vec3 col = m > 0.5 ? ink : c * b;
-  vec2 vg = (fc / max(u_res, vec2(1.0)) - 0.5) * vec2(1.15, 0.85);
-  col *= 1.0 - (u_dark > 0.5 ? 0.24 : 0.14) * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
+  float gm = smoothstep(0.32, 0.68, m);
+  vec3 cellBg = mix(c * b, ink, 0.16);
+  vec3 cellFg = mix(c * b, ink, u_dark > 0.5 ? 0.64 : 0.70);
+  vec3 col = mix(cellBg, cellFg, gm);
+  vec2 uv = fc / max(u_res, vec2(1.0));
+  vec2 vg = (uv - 0.5) * vec2(1.15, 0.85);
+  col *= 1.0 - (u_dark > 0.5 ? 0.20 : 0.12) * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
+  if (u_centerCalm > 0.005) {
+    float cZone = smoothstep(0.56, 0.10, length((uv - vec2(0.5, 0.44)) * vec2(0.72, 1.0)));
+    col = mix(col, u_veil, cZone * u_centerCalm);
+  }
   if (u_veilAlpha > 0.005) col = mix(col, u_veil, u_veilAlpha);
   o = vec4(col, 1.0);
 }`;
@@ -7723,11 +8219,21 @@ void main() {
     function getAsciiVeilParams() {
       const dark = state.theme === "dark";
       const intenFactor = Math.max(0, Math.min(1, state.asciiOpacity / 0.40));
-      const veilAlpha = Math.max(0, Math.min(0.64, asciiRuntime.calmCur * (0.58 - 0.24 * intenFactor)));
+      let veilAlpha = Math.max(0, Math.min(0.64, asciiRuntime.calmCur * (0.58 - 0.24 * intenFactor)));
       let veilRgb = [0.96, 0.98, 0.94];
-      if (state.visualTheme === "ascii-grass") veilRgb = dark ? [0.05, 0.08, 0.055] : [0.94, 0.96, 0.90];
-      else if (state.visualTheme === "ascii-ocean") veilRgb = dark ? [0.03, 0.075, 0.12] : [0.93, 0.965, 0.98];
-      else if (state.visualTheme === "ascii-koi") veilRgb = dark ? [0.025, 0.028, 0.04] : [0.965, 0.949, 0.918];
+      if (state.visualTheme === "ascii-grass") {
+        veilRgb = dark ? [0.05, 0.08, 0.055] : [0.92, 0.95, 0.88];
+        const baseHomeVeil = 0.14 + (1.0 - intenFactor) * 0.26;
+        const subViewVeil = asciiRuntime.calmCur * (0.64 - 0.18 * intenFactor);
+        veilAlpha = Math.max(baseHomeVeil, Math.min(0.70, subViewVeil));
+      } else if (state.visualTheme === "ascii-ocean") {
+        veilRgb = dark ? [0.035, 0.080, 0.125] : [0.91, 0.955, 0.975];
+        const baseHomeVeil = 0.16 + (1.0 - intenFactor) * 0.28;
+        const subViewVeil = asciiRuntime.calmCur * (0.66 - 0.18 * intenFactor);
+        veilAlpha = Math.max(baseHomeVeil, Math.min(0.72, subViewVeil));
+      } else if (state.visualTheme === "ascii-koi") {
+        veilRgb = dark ? [0.025, 0.028, 0.04] : [0.965, 0.949, 0.918];
+      }
       return { veilRgb, veilAlpha };
     }
 
@@ -7927,7 +8433,7 @@ void main() {
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           gl.bindVertexArray(null);
         } else {
-          const pxScale = Math.max(1, Math.round(dpr));
+          const pxScale = Math.max(2, Math.round(dpr * 1.5));
           const cellPxW = ASCII_CELL_W * pxScale;
           const cellPxH = ASCII_CELL_H * pxScale;
           const cols = Math.max(1, Math.ceil(cw / cellPxW));
@@ -7948,7 +8454,7 @@ void main() {
             gl.depthMask(true);
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            const tLoop = (asciiRuntime.clockSec * (1.0 - asciiRuntime.calmCur * 0.45)) / 48.0;
+            const tLoop = (asciiRuntime.clockSec * (1.0 - asciiRuntime.calmCur * 0.45)) / 88.0;
             const bindCommon = (prog) => {
               gl.useProgram(prog);
               gl.activeTexture(gl.TEXTURE2);
@@ -7959,10 +8465,10 @@ void main() {
               gl.uniform1i(gl.getUniformLocation(prog, "u_map"), 3);
               gl.uniform2f(gl.getUniformLocation(prog, "u_res"), gw, gh);
               gl.uniform2f(gl.getUniformLocation(prog, "u_wind"), 0.58, 0.81);
-              gl.uniform3f(gl.getUniformLocation(prog, "u_sheen"), 0.24, 0.30, 0.14);
+              gl.uniform3f(gl.getUniformLocation(prog, "u_sheen"), 0.16, 0.22, 0.11);
               gl.uniform1f(gl.getUniformLocation(prog, "u_t"), tLoop);
               gl.uniform1f(gl.getUniformLocation(prog, "u_light"), 2.27);
-              gl.uniform1f(gl.getUniformLocation(prog, "u_amp"), 1.0 - asciiRuntime.calmCur * 0.45);
+              gl.uniform1f(gl.getUniformLocation(prog, "u_amp"), 0.65 * (1.0 - asciiRuntime.calmCur * 0.45));
               gl.uniform1f(gl.getUniformLocation(prog, "u_dark"), darkF);
               gl.uniform2f(gl.getUniformLocation(prog, "u_ptrUv"), ptrUv.x, ptrUv.y);
               gl.uniform1f(gl.getUniformLocation(prog, "u_ptrActive"), asciiRuntime.ptrNorm.active);
@@ -8004,7 +8510,7 @@ void main() {
             gl.uniform2f(gl.getUniformLocation(prog, "u_grid"), cols, rows);
             gl.uniform2f(gl.getUniformLocation(prog, "u_res"), cw, ch);
             gl.uniform2f(gl.getUniformLocation(prog, "u_ptrUv"), ptrUv.x, ptrUv.y);
-            gl.uniform1f(gl.getUniformLocation(prog, "u_timeSec"), asciiRuntime.clockSec * (1.0 - asciiRuntime.calmCur * 0.45));
+            gl.uniform1f(gl.getUniformLocation(prog, "u_timeSec"), asciiRuntime.clockSec * 0.34 * (1.0 - asciiRuntime.calmCur * 0.45));
             gl.uniform1f(gl.getUniformLocation(prog, "u_dark"), darkF);
             gl.uniform1f(gl.getUniformLocation(prog, "u_ptrActive"), asciiRuntime.ptrNorm.active);
             gl.bindVertexArray(asciiRuntime.quadVao);
@@ -8027,13 +8533,14 @@ void main() {
           gl.uniform1f(gl.getUniformLocation(dp, "u_count"), asciiRuntime.atlasMeta.count);
           gl.uniform1f(gl.getUniformLocation(dp, "u_strokes"), asciiRuntime.atlasMeta.strokes);
           gl.uniform1fv(gl.getUniformLocation(dp, "u_cover"), asciiRuntime.atlasMeta.covers);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_sat"), state.visualTheme === "ascii-ocean" ? 0.96 : 0.97);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_glyphBoost"), darkF > 0.5 ? 2.15 : 1.95);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_highlightBoost"), 1.32);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_lift"), state.visualTheme === "ascii-ocean" ? 1.02 : (darkF > 0.5 ? 1.0 : 0.93));
+          gl.uniform1f(gl.getUniformLocation(dp, "u_sat"), state.visualTheme === "ascii-ocean" ? 0.72 : 0.78);
+          gl.uniform1f(gl.getUniformLocation(dp, "u_glyphBoost"), darkF > 0.5 ? 1.42 : 1.36);
+          gl.uniform1f(gl.getUniformLocation(dp, "u_highlightBoost"), 1.10);
+          gl.uniform1f(gl.getUniformLocation(dp, "u_lift"), state.visualTheme === "ascii-ocean" ? (darkF > 0.5 ? 0.86 : 0.90) : (darkF > 0.5 ? 0.88 : 0.89));
           gl.uniform3fv(gl.getUniformLocation(dp, "u_veil"), veilRgb);
           gl.uniform1f(gl.getUniformLocation(dp, "u_veilAlpha"), veilAlpha);
           gl.uniform1f(gl.getUniformLocation(dp, "u_dark"), darkF);
+          gl.uniform1f(gl.getUniformLocation(dp, "u_centerCalm"), 0.24 * (1.0 - asciiRuntime.calmCur));
           gl.bindVertexArray(asciiRuntime.quadVao);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           gl.bindVertexArray(null);
@@ -8209,23 +8716,23 @@ void main() {
       }
 
       const isOcean = visualTheme === "ascii-ocean";
-      ctx.fillStyle = isOcean ? (dark ? "#071624" : "#114d6c") : (dark ? "#0c160f" : "#3a6922");
+      ctx.fillStyle = isOcean ? (dark ? "#091826" : "#15526d") : (dark ? "#0e1810" : "#3d6a24");
       ctx.fillRect(0, 0, w, h);
-      const cw = 9, ch = 12;
+      const cw = 11, ch = 15;
       const cols = Math.ceil(w / cw), rows = Math.ceil(h / ch);
-      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.font = '600 10px "JetBrains Mono", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const u = c / cols, v = r / rows;
         const wv = isOcean
-          ? 0.5 + 0.30 * Math.sin(u * 9.0 + v * 5.0 - t * 0.9) + 0.20 * Math.cos(u * 13.0 - v * 7.0 + t * 0.7)
-          : 0.5 + 0.28 * Math.sin((u + v) * 7.5 - t * 0.6) + 0.22 * Math.cos((u - v * 1.4) * 5.0 + t * 0.45);
+          ? 0.5 + 0.28 * Math.sin(u * 8.0 + v * 4.5 - t * 0.34) + 0.18 * Math.cos(u * 11.0 - v * 6.0 + t * 0.26)
+          : 0.5 + 0.26 * Math.sin((u + v) * 7.0 - t * 0.28) + 0.20 * Math.cos((u - v * 1.4) * 5.0 + t * 0.22);
         const dirCh = isOcean ? (wv > 0.72 ? "*" : wv > 0.52 ? "~" : wv > 0.34 ? "-" : ":") : (wv > 0.66 ? "/" : wv > 0.42 ? "|" : wv > 0.24 ? "\\" : ".");
         if (isOcean) {
-          ctx.fillStyle = wv > 0.76 ? (dark ? "#c4ecf8" : "#effbfe") : (dark ? `rgba(74,172,212,${(0.45 + wv * 0.5).toFixed(2)})` : `rgba(128,220,238,${(0.45 + wv * 0.5).toFixed(2)})`);
+          ctx.fillStyle = wv > 0.76 ? (dark ? "#8ec4d8" : "#d8eff6") : (dark ? `rgba(68,142,176,${(0.38 + wv * 0.36).toFixed(2)})` : `rgba(118,194,216,${(0.38 + wv * 0.38).toFixed(2)})`);
         } else {
-          ctx.fillStyle = wv > 0.68 ? (dark ? "#bce89a" : "#e2f29c") : (dark ? `rgba(110,182,78,${(0.45 + wv * 0.5).toFixed(2)})` : `rgba(154,208,68,${(0.48 + wv * 0.48).toFixed(2)})`);
+          ctx.fillStyle = wv > 0.68 ? (dark ? "#9eca86" : "#c7df8d") : (dark ? `rgba(98,158,72,${(0.38 + wv * 0.38).toFixed(2)})` : `rgba(140,186,68,${(0.40 + wv * 0.38).toFixed(2)})`);
         }
         ctx.fillText(dirCh, (c + 0.5) * cw, (r + 0.5) * ch);
       }
@@ -8236,6 +8743,10 @@ void main() {
       if (!["paper", "meadow"].includes(state.visualTheme)) syncLivingAscii();
       if (state.visualTheme === "meadow") syncMeadowHero();
       if (state.view === "studio" && state.fieldMode === "settings" && state.settingsSubView === "detail" && state.settingsTab === "appearance") syncPreviewAscii();
+      if (state.view === "reading") {
+        equalizeBilingualPageHeights();
+        positionPdfFloatOverlay();
+      }
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -8301,27 +8812,14 @@ void main() {
         e.preventDefault();
         expandAgentDock();
       } else if (e.key === "Escape") {
-        if (state.agentConfigOpen) {
-          closeAgentConfigPopover();
-        } else if (state.selectedHighlightId || state.pendingSelection) {
+        if (state.view === "reading" && (state.selectedHighlightId || state.pendingSelection)) {
           state.selectedHighlightId = null;
           state.pendingSelection = null;
-          if (state.view === "reading") renderReadingView();
-        } else if (state.agentChatOpen) {
-          closeAgentChatOnly();
-        } else if (state.agentDockOpen) {
-          collapseAgentDock();
-        } else if (state.view === "studio" && (state.fieldMode !== "home" || state.fieldSearch.trim())) {
-          if (state.fieldMode === "settings" && state.settingsSubView === "detail") {
-            backToSettingsOverview();
-          } else if (state.fieldMode === "export" || state.fieldMode === "history") {
-            selectFieldMode("tools");
-          } else {
-            state.fieldSearch = "";
-            const inp = document.getElementById("field-search-input");
-            if (inp) inp.value = "";
-            selectFieldMode("home");
-          }
+          window.getSelection()?.removeAllRanges();
+          document.querySelectorAll("#pdf-scroll-orig .hl-mark.selected").forEach((m) => m.classList.remove("selected"));
+          renderPdfFloatOverlaysOnly();
+        } else {
+          navigateStudioBack();
         }
       }
     });
