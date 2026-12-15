@@ -456,13 +456,13 @@
     }
 
     .hero-tagline {
-      margin-top: -4px;
+      margin-top: 18px;
       font-family: var(--font-display);
       font-style: italic;
       font-size: clamp(0.95rem, 1.3vw, 1.12rem);
       letter-spacing: 0.04em;
       color: var(--ink-muted);
-      max-height: 36px;
+      max-height: 44px;
       overflow: hidden;
       transition: max-height 320ms ease, opacity 220ms ease, margin 320ms ease;
       user-select: none;
@@ -529,7 +529,7 @@
     }
 
     .hero-whisper {
-      margin-top: 14px;
+      margin-top: 12px;
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -668,7 +668,8 @@
       transform: translateX(2px);
     }
 
-    .field-input {
+    .field-input,
+    .field-select {
       width: 100%;
       padding: 7px 10px;
       border-radius: 8px;
@@ -680,8 +681,132 @@
       transition: border-color 150ms ease;
     }
 
-    .field-input:focus {
+    .field-input:focus,
+    .field-select:focus {
+      outline: none;
       border-color: var(--accent);
+    }
+
+    .model-picker-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .model-picker-row .field-select {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .model-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .effort-slider-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .effort-slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .effort-readout {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .effort-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+      background: linear-gradient(
+        to right,
+        var(--accent) 0%,
+        var(--accent) var(--pct, 50%),
+        var(--border-strong) var(--pct, 50%),
+        var(--border-strong) 100%
+      );
+      margin: 4px 0 2px;
+    }
+
+    .effort-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 2px solid var(--accent);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+      cursor: grab;
+      transition: transform 120ms ease, box-shadow 120ms ease;
+    }
+
+    .effort-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+      box-shadow: 0 2px 8px rgba(181, 93, 53, 0.35);
+    }
+
+    .effort-slider::-webkit-slider-thumb:active {
+      cursor: grabbing;
+      transform: scale(1.18);
+    }
+
+    .effort-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 2px solid var(--accent);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+      cursor: grab;
+    }
+
+    .effort-ticks {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    .effort-tick {
+      font-size: 11px;
+      color: var(--ink-faint);
+      text-align: center;
+      padding: 2px 4px;
+      border-radius: 6px;
+      transition: color 140ms ease, background-color 140ms ease;
+    }
+
+    .effort-tick:hover {
+      color: var(--ink);
+      background: rgba(0, 0, 0, 0.04);
+    }
+
+    .effort-tick.active {
+      color: var(--accent);
+      font-weight: 600;
+      background: var(--tab-active-bg);
     }
 
     .form-grid-2 {
@@ -1031,57 +1156,6 @@
 
     .corner-toggle-btn:hover { color: var(--ink); border-color: var(--border-strong); transform: scale(1.04); }
     .corner-toggle-btn.active { background: var(--tab-active-bg); color: var(--tab-active-fg); border-color: var(--tab-active-bd); }
-
-    .corner-expand-tray {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-      overflow: hidden;
-      max-width: 0;
-      opacity: 0;
-      pointer-events: none;
-      transform: translateX(-8px);
-      transition: max-width 340ms var(--ease-spring), opacity 200ms ease, transform 300ms var(--ease-spring);
-    }
-
-    .corner-expand-tray.open {
-      max-width: 780px;
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateX(0);
-      overflow: visible;
-    }
-
-    .corner-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
-      color: var(--ink-muted);
-      font-size: 12px;
-      white-space: nowrap;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
-      transition: all 150ms ease;
-    }
-
-    .corner-pill:hover { color: var(--ink); border-color: var(--border-strong); }
-    .corner-pill.active { background: var(--tab-active-bg); color: var(--tab-active-fg); border-color: var(--tab-active-bd); font-weight: 600; }
-
-    .inline-theme-strip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 3px;
-      border-radius: 999px;
-      background: var(--bg-paper);
-      border: 1px solid var(--border-strong);
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
-      animation: chip-pop 200ms var(--ease-spring);
-    }
 
     /* ================= FULL-SCREEN READING WORKBENCH ================= */
     .reading-shell {
@@ -2007,21 +2081,14 @@
     <!-- ==================== 2. FULL-SCREEN READING WORKBENCH ==================== -->
     <section class="view view-reading" id="view-reading" aria-label="文献阅读工作台"></section>
 
-    <!-- Bottom-left: direct 1-click Settings gear + collapsible more-tools launcher (hidden in Reading view) -->
+    <!-- Bottom-left: direct 1-click Settings & Tools overview triggers (hidden in Reading view) -->
     <div class="home-corner-nav" id="studio-corner-nav">
-      <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings', true)" title="设置（再次点击返回主页）">
+      <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings')" title="设置（再次点击返回主页）">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
-      <button class="corner-toggle-btn" id="corner-toggle-btn" onclick="toggleCornerNav(event)" title="更多工具（导出 / 历史 / 主题 / 暗夜）">
+      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode('tools')" title="工具箱（导出 / 历史 / 主题 / 暗夜，再次点击返回主页）">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
       </button>
-      <div class="corner-expand-tray" id="corner-expand-tray">
-        <button class="corner-pill" id="corner-export" onclick="selectFieldMode('export', true)">导出</button>
-        <button class="corner-pill" id="corner-history" onclick="selectFieldMode('history', true)">历史</button>
-        <button class="corner-pill" id="home-ascii-pill" onclick="toggleInlineThemeStrip()">主题：暖纸</button>
-        <span class="inline-theme-strip" id="inline-theme-strip" style="display:none;"></span>
-        <button class="corner-pill" id="home-theme-pill" onclick="toggleTheme()">暗夜</button>
-      </div>
     </div>
 
     <!-- ==================== COLLAPSIBLE BOTTOM-CENTER AGENT FLAP & DOCK ==================== -->
@@ -2043,7 +2110,7 @@
           <div class="dock-meta">
             <div class="dock-meta-left">
               <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：托盘 2 篇</button>
-              <button class="pill sage dock-model-btn" id="dock-privacy-badge" onclick="toggleAgentConfigPopover(event)" title="配置模型、思考强度与操作权限">DSH · DeepSeek-R1 · 均衡 · 提议</button>
+              <button class="pill sage dock-model-btn" id="dock-privacy-badge" onclick="toggleAgentConfigPopover(event)" title="配置模型、思考强度与操作权限">DSH · claude-sonnet-4-5 · 均衡 · 提议</button>
             </div>
             <div class="dock-meta-center">
               <button class="icon-btn dock-collapse-icon" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">
@@ -2469,8 +2536,6 @@
 
       libCategory: "全部",
 
-      cornerNavOpen: false,
-      inlineThemeStripOpen: false,
       agentDockOpen: false,
       agentChatOpen: false,
       agentConfigOpen: false,
@@ -2487,7 +2552,7 @@
         }
       ],
 
-      // Live applied appearance (committed globally only via "应用到全局" or inline studio theme bar)
+      // Live applied appearance (committed globally only via "应用到全局" or 工具箱主题切换)
       settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
       visualTheme: "paper", // paper | bamboo | starflow | custom
@@ -2515,12 +2580,17 @@
       customApiModel: "deepseek-reasoner",
       showCustomApiKey: false,
       customTestStatus: "未测试",
-      agentModel: "DeepSeek-R1",
-      thinkingEffort: "medium", // low | medium | high
+      agentModel: "claude-sonnet-4-5",
+      thinkingEffort: "medium", // off | low | medium | high | max
       agentPermission: "propose", // readonly | propose | propose_mcp
       mcpServerEnabled: true,
       minCluster: 3,
       maxCategories: 2,
+
+      fetchedModels: {},
+      modelFetchMeta: {},
+      fetchingBucket: null,
+      customModelInputOpen: {},
 
       pdf2zhEnabled: true,
       pdf2zhService: "ollama", // ollama | deepseek | openai | deepl
@@ -2535,7 +2605,7 @@
       pdf2zhDeepseekModel: "deepseek-chat",
       pdf2zhOpenaiUrl: "https://api.openai.com/v1",
       pdf2zhOpenaiKey: "",
-      pdf2zhOpenaiModel: "gpt-4o-mini",
+      pdf2zhOpenaiModel: "gpt-4.1-mini",
       pdf2zhDeeplKey: "",
       pdf2zhDeeplTier: "free",
       showPdf2zhKey: false,
@@ -2554,20 +2624,395 @@
       exportWikiLinks: true
     };
 
+    const EFFORT_STOPS = [
+      { key: "off", label: "关闭", param: "none" },
+      { key: "low", label: "低", param: "low" },
+      { key: "medium", label: "均衡", param: "medium" },
+      { key: "high", label: "深度", param: "high" },
+      { key: "max", label: "极深", param: "max" }
+    ];
+
+    const OFFICIAL_MODEL_CATALOGS = {
+      "acp:dsh": [
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+        { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
+        { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
+        { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+        { id: "gemini-2.5-pro", label: "gemini-2.5-pro", ctx: "1M", reasoning: true }
+      ],
+      "acp:claude_acp": [
+        { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+        { id: "claude-haiku-4-5", label: "claude-haiku-4-5", ctx: "200K", reasoning: true },
+        { id: "claude-3-7-sonnet-latest", label: "claude-3-7-sonnet-latest", ctx: "200K", reasoning: true }
+      ],
+      "acp:codex_acp": [
+        { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
+        { id: "gpt-5.3-codex", label: "gpt-5.3-codex", ctx: "272K", reasoning: true },
+        { id: "o3", label: "o3", ctx: "200K", reasoning: true },
+        { id: "o4-mini", label: "o4-mini", ctx: "200K", reasoning: true },
+        { id: "gpt-4.1", label: "gpt-4.1", ctx: "1M", reasoning: false }
+      ],
+      "acp:custom_acp": [
+        { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+        { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
+        { id: "qwen3-235b-a22b", label: "qwen3-235b-a22b", ctx: "128K", reasoning: true }
+      ],
+      "local:ollama": [
+        { id: "qwen2.5:14b", label: "qwen2.5:14b", ctx: "32K", reasoning: false },
+        { id: "qwen3:14b", label: "qwen3:14b", ctx: "128K", reasoning: true },
+        { id: "deepseek-r1:14b", label: "deepseek-r1:14b", ctx: "64K", reasoning: true },
+        { id: "gemma3:12b", label: "gemma3:12b", ctx: "128K", reasoning: false },
+        { id: "llama3.3:70b", label: "llama3.3:70b", ctx: "128K", reasoning: false }
+      ],
+      "local:llamacpp": [
+        { id: "qwen2.5-14b-instruct.gguf", label: "qwen2.5-14b-instruct.gguf", ctx: "32K", reasoning: false },
+        { id: "deepseek-r1-distill-14b.gguf", label: "deepseek-r1-distill-14b.gguf", ctx: "64K", reasoning: true },
+        { id: "gemma-3-12b-it.gguf", label: "gemma-3-12b-it.gguf", ctx: "128K", reasoning: false }
+      ],
+      "local:lmstudio": [
+        { id: "qwen2.5-14b-instruct", label: "qwen2.5-14b-instruct", ctx: "32K", reasoning: false },
+        { id: "deepseek-r1-distill-qwen-14b", label: "deepseek-r1-distill-qwen-14b", ctx: "64K", reasoning: true },
+        { id: "llama-3.3-70b-instruct", label: "llama-3.3-70b-instruct", ctx: "128K", reasoning: false }
+      ],
+      "custom:deepseek": [
+        { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+        { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false }
+      ],
+      "custom:openai": [
+        { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
+        { id: "gpt-4o-mini", label: "gpt-4o-mini", ctx: "128K", reasoning: false },
+        { id: "gpt-5-mini", label: "gpt-5-mini", ctx: "272K", reasoning: true },
+        { id: "gpt-4.1", label: "gpt-4.1", ctx: "1M", reasoning: false },
+        { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
+        { id: "o4-mini", label: "o4-mini", ctx: "200K", reasoning: true }
+      ],
+      "custom:anthropic": [
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+        { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
+        { id: "claude-haiku-4-5", label: "claude-haiku-4-5", ctx: "200K", reasoning: true }
+      ],
+      "pdf2zh:ollama": [
+        { id: "qwen2.5:14b", label: "qwen2.5:14b", ctx: "32K", reasoning: false },
+        { id: "qwen3:14b", label: "qwen3:14b", ctx: "128K", reasoning: true },
+        { id: "gemma3:12b", label: "gemma3:12b", ctx: "128K", reasoning: false },
+        { id: "deepseek-r1:14b", label: "deepseek-r1:14b", ctx: "64K", reasoning: true }
+      ],
+      "pdf2zh:deepseek": [
+        { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false },
+        { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true }
+      ],
+      "pdf2zh:openai": [
+        { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
+        { id: "gpt-4o-mini", label: "gpt-4o-mini", ctx: "128K", reasoning: false },
+        { id: "gpt-4.1", label: "gpt-4.1", ctx: "1M", reasoning: false },
+        { id: "gpt-5-mini", label: "gpt-5-mini", ctx: "272K", reasoning: true }
+      ]
+    };
+
     const inboxPapers = () => state.papers.filter((p) => !p.category);
     const deskPapers = () => state.papers.filter((p) => p.desk);
     const trayPapers = () => state.papers.filter((p) => p.tray);
     const currentPaper = () => state.papers.find((p) => p.id === state.activePaperId) || state.papers[0];
+
+    function inferCustomBucket() {
+      if (state.customProtocol === "anthropic") return "custom:anthropic";
+      if ((state.customEndpointUrl || "").toLowerCase().includes("deepseek")) return "custom:deepseek";
+      return "custom:openai";
+    }
+
+    function getActiveAgentBucket() {
+      if (state.aiMode === "acp") return `acp:${state.acpRunner}`;
+      if (state.aiMode === "local_llm") return `local:${state.localRuntime}`;
+      return inferCustomBucket();
+    }
+
+    function getActiveAgentModelId() {
+      if (state.aiMode === "local_llm") return state.localModelName;
+      if (state.aiMode === "custom_api") return state.customApiModel;
+      return state.agentModel;
+    }
+
+    function setActiveAgentModelId(val) {
+      if (state.aiMode === "local_llm") state.localModelName = val;
+      else if (state.aiMode === "custom_api") state.customApiModel = val;
+      else state.agentModel = val;
+      updateGlobalBadges();
+    }
+
+    function getBucketModels(bucket) {
+      return state.fetchedModels[bucket] || OFFICIAL_MODEL_CATALOGS[bucket] || OFFICIAL_MODEL_CATALOGS["acp:dsh"];
+    }
+
+    function getModelMeta(bucket, modelId) {
+      const list = getBucketModels(bucket);
+      return list.find((m) => m.id === modelId) || { id: modelId, label: modelId, ctx: "未知", reasoning: true };
+    }
+
+    function alignModelToBucket(currentModel, bucket) {
+      const list = getBucketModels(bucket);
+      if (list.some((m) => m.id === currentModel)) return currentModel;
+      return list[0] ? list[0].id : currentModel;
+    }
+
+    function formatCtxLimit(n) {
+      if (!n || typeof n !== "number") return "128K";
+      if (n >= 1000000) return `${Math.round(n / 100000) / 10}M`;
+      return `${Math.round(n / 1000)}K`;
+    }
+
+    async function fetchOfficialModels(bucket) {
+      state.fetchingBucket = bucket;
+      if (state.view === "studio" && state.fieldMode === "settings") renderFieldStageOnly();
+      if (state.agentConfigOpen) renderAgentConfigPopover();
+
+      const fallback = OFFICIAL_MODEL_CATALOGS[bucket] || OFFICIAL_MODEL_CATALOGS["acp:dsh"];
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3500);
+      let loaded = null;
+      let sourceLabel = "";
+
+      try {
+        const isOllama = bucket === "local:ollama" || bucket === "pdf2zh:ollama";
+        const isLocalOpenAi = bucket === "local:llamacpp" || bucket === "local:lmstudio";
+        if (isOllama) {
+          const base = (bucket === "pdf2zh:ollama" ? state.pdf2zhOllamaUrl : state.localEndpointUrl).replace(/\/$/, "");
+          const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.models) && data.models.length) {
+              loaded = data.models.map((m) => ({
+                id: m.name,
+                label: m.name,
+                ctx: "本地",
+                reasoning: /r1|qwen3|think/i.test(m.name)
+              }));
+              sourceLabel = `本机实时拉取 (${loaded.length} 项 · ${nowClock()})`;
+            }
+          }
+        } else if (isLocalOpenAi) {
+          const base = state.localEndpointUrl.replace(/\/$/, "");
+          const url = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.data) && data.data.length) {
+              loaded = data.data.slice(0, 24).map((m) => ({
+                id: m.id,
+                label: m.id,
+                ctx: "本地",
+                reasoning: /r1|qwen3|think/i.test(m.id)
+              }));
+              sourceLabel = `本机实时拉取 (${loaded.length} 项 · ${nowClock()})`;
+            }
+          }
+        } else {
+          // 1) Try configured endpoint /models only when API key is provided
+          const endpointCfg =
+            bucket === "pdf2zh:deepseek" ? { url: state.pdf2zhDeepseekUrl, key: state.pdf2zhDeepseekKey, proto: "openai" } :
+            bucket === "pdf2zh:openai" ? { url: state.pdf2zhOpenaiUrl, key: state.pdf2zhOpenaiKey, proto: "openai" } :
+            bucket.startsWith("custom:") ? { url: state.customEndpointUrl, key: state.customApiKey, proto: state.customProtocol } :
+            null;
+          if (endpointCfg && endpointCfg.key && endpointCfg.url) {
+            const clean = endpointCfg.url.replace(/\/$/, "");
+            const modelsUrl = clean.endsWith("/models") ? clean : `${clean}/models`;
+            const headers = endpointCfg.proto === "anthropic"
+              ? { "x-api-key": endpointCfg.key, "anthropic-version": "2023-06-01" }
+              : { Authorization: `Bearer ${endpointCfg.key}` };
+            try {
+              const epRes = await fetch(modelsUrl, { headers, signal: ctrl.signal });
+              if (epRes.ok) {
+                const epData = await epRes.json();
+                const arr = Array.isArray(epData.data) ? epData.data : [];
+                if (arr.length) {
+                  loaded = arr.slice(0, 24).map((m) => ({
+                    id: m.id,
+                    label: m.id,
+                    ctx: formatCtxLimit(m.context_window || m.max_context_length),
+                    reasoning: /reason|r1|o1|o3|o4|gpt-5|sonnet-4|opus-4|think/i.test(m.id)
+                  }));
+                  sourceLabel = `端点 /models 实时拉取 (${loaded.length} 项 · ${nowClock()})`;
+                }
+              }
+            } catch (_) {
+              /* fallback to official models.dev public catalog */
+            }
+          }
+
+          // 2) Fallback / direct official catalog read from models.dev (read-only metadata, zero user data sent)
+          if (!loaded) {
+            const res = await fetch("https://models.dev/api.json", { cache: "no-store", signal: ctrl.signal });
+            if (res.ok) {
+              const reg = await res.json();
+              const providerMap = {
+                "acp:dsh": ["anthropic", "openai", "deepseek", "google"],
+                "acp:claude_acp": ["anthropic"],
+                "acp:codex_acp": ["openai"],
+                "acp:custom_acp": ["deepseek", "anthropic", "openai"],
+                "custom:deepseek": ["deepseek"],
+                "custom:openai": ["openai"],
+                "custom:anthropic": ["anthropic"],
+                "pdf2zh:deepseek": ["deepseek"],
+                "pdf2zh:openai": ["openai"]
+              };
+              const targetKeys = providerMap[bucket] || ["openai", "anthropic", "deepseek"];
+              const collected = [];
+              targetKeys.forEach((pk) => {
+                const prov = reg[pk];
+                const modelsObj = prov && prov.models ? prov.models : {};
+                Object.entries(modelsObj).slice(0, 10).forEach(([id, info]) => {
+                  collected.push({
+                    id,
+                    label: id,
+                    ctx: formatCtxLimit(info?.limit?.context),
+                    reasoning: Boolean(info?.reasoning)
+                  });
+                });
+              });
+              if (collected.length) {
+                loaded = collected.slice(0, 24);
+                sourceLabel = `models.dev 官方目录 (${loaded.length} 项 · ${nowClock()})`;
+              }
+            }
+          }
+        }
+      } catch (_) {
+        /* handled cleanly below */
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (!loaded) {
+        loaded = fallback;
+        sourceLabel = bucket.startsWith("local:") || bucket === "pdf2zh:ollama"
+          ? `本地预设列表（未连本机服务 · ${nowClock()}）`
+          : `官方目录快照（当前离线/受限 · ${nowClock()}）`;
+      }
+
+      state.fetchedModels[bucket] = loaded;
+      state.modelFetchMeta[bucket] = sourceLabel;
+      state.fetchingBucket = null;
+
+      if (state.view === "studio" && state.fieldMode === "settings") renderFieldStageOnly();
+      if (state.agentConfigOpen) renderAgentConfigPopover();
+      updateGlobalBadges();
+      showToast(sourceLabel);
+    }
+
+    function buildModelPickerHtml({ bucket, selectedId, onSelectCode, onCustomInputCode, buttonText = "拉取官网列表" }) {
+      const models = getBucketModels(bucket);
+      const inList = models.some((m) => m.id === selectedId);
+      const isFetching = state.fetchingBucket === bucket;
+      const metaText = state.modelFetchMeta[bucket] || "内置官方目录（点击可实时拉取）";
+      const curMeta = getModelMeta(bucket, selectedId);
+      const manualOpen = Boolean(state.customModelInputOpen[bucket]);
+
+      return `
+        <div>
+          <div class="model-picker-row">
+            <select class="field-select" onchange="${onSelectCode}">
+              ${inList ? "" : `<option value="${escapeAttr(selectedId)}" selected>${escapeHtml(selectedId)}（当前）</option>`}
+              ${models.map((m) => `<option value="${escapeAttr(m.id)}" ${selectedId === m.id ? "selected" : ""}>${escapeHtml(m.id)}${m.ctx ? ` · ${escapeHtml(m.ctx)}` : ""}${m.reasoning ? " · 推理" : ""}</option>`).join("")}
+            </select>
+            <button type="button" class="btn sm" style="flex-shrink:0;" ${isFetching ? "disabled" : ""} onclick="fetchOfficialModels('${bucket}')">${isFetching ? "拉取中..." : buttonText}</button>
+          </div>
+          ${manualOpen ? `
+            <div style="margin-top:6px;">
+              <input type="text" class="field-input" spellcheck="false" placeholder="手动输入模型 ID" value="${escapeAttr(selectedId)}" oninput="${onCustomInputCode}" />
+            </div>
+          ` : ""}
+          <div class="model-meta-row">
+            <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+              <span class="pill ${curMeta.reasoning ? "sage" : ""}">${curMeta.reasoning ? "支持思考强度" : "标准对话"}</span>
+              <span class="pill">${escapeHtml(metaText)}</span>
+            </div>
+            <button type="button" class="btn sm" onclick="state.customModelInputOpen['${bucket}']=!state.customModelInputOpen['${bucket}']; ${bucket.startsWith("pdf2zh:") || state.fieldMode === "settings" ? "renderFieldStageOnly();" : ""} if(state.agentConfigOpen) renderAgentConfigPopover();">${manualOpen ? "收起手动输入" : "手动 ID"}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function getEffortIndex() {
+      const idx = EFFORT_STOPS.findIndex((s) => s.key === state.thinkingEffort);
+      return idx >= 0 ? idx : 2;
+    }
+
+    function buildEffortSliderHtml(idPrefix) {
+      const idx = getEffortIndex();
+      const stop = EFFORT_STOPS[idx];
+      const bucket = getActiveAgentBucket();
+      const modelId = getActiveAgentModelId();
+      const curMeta = getModelMeta(bucket, modelId);
+
+      return `
+        <div class="effort-slider-wrap">
+          <div class="effort-slider-head">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="form-label" style="margin:0; font-weight:600; color:var(--ink);">思考强度</span>
+              <span class="pill ${curMeta.reasoning ? "sage" : ""}">${curMeta.reasoning ? "支持推理" : "透传提示"}</span>
+            </div>
+            <span class="effort-readout" id="${idPrefix}-effort-val">${stop.label} · reasoning_effort=${stop.param}</span>
+          </div>
+          <input
+            type="range"
+            id="${idPrefix}-effort-range"
+            class="effort-slider"
+            min="0"
+            max="4"
+            step="1"
+            value="${idx}"
+            style="--pct:${idx * 25}%;"
+            oninput="onThinkingEffortSlide(this.value)"
+          />
+          <div class="effort-ticks" id="${idPrefix}-effort-ticks">
+            ${EFFORT_STOPS.map((s, i) => `
+              <button type="button" class="effort-tick ${i === idx ? "active" : ""}" data-idx="${i}" onclick="setThinkingEffortIndex(${i})">${s.label}</button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    function onThinkingEffortSlide(rawVal) {
+      const idx = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(rawVal) || 0));
+      const stop = EFFORT_STOPS[idx];
+      state.thinkingEffort = stop.key;
+      ["popover", "settings"].forEach((prefix) => {
+        const range = document.getElementById(`${prefix}-effort-range`);
+        if (range) {
+          if (String(range.value) !== String(idx)) range.value = String(idx);
+          range.style.setProperty("--pct", `${idx * 25}%`);
+        }
+        const readout = document.getElementById(`${prefix}-effort-val`);
+        if (readout) {
+          readout.textContent = `${stop.label} · reasoning_effort=${stop.param}`;
+        }
+        const ticks = document.getElementById(`${prefix}-effort-ticks`);
+        if (ticks) {
+          ticks.querySelectorAll(".effort-tick").forEach((btn) => {
+            btn.classList.toggle("active", Number(btn.dataset.idx) === idx);
+          });
+        }
+      });
+      syncDockPrivacyBadgeText();
+    }
+
+    function setThinkingEffortIndex(idx) {
+      onThinkingEffortSlide(idx);
+    }
 
     /* ==================== NAVIGATION & SPATIAL FIELD ==================== */
     function isFieldActive() {
       return state.fieldMode !== "home" || state.fieldSearch.trim().length > 0;
     }
 
-    function selectFieldMode(mode, collapseCorner = false) {
+    function selectFieldMode(mode) {
       if (["library", "inbox", "desk", "tray"].includes(mode) && state.fieldMode === mode && state.view === "studio") {
         state.fieldMode = "home";
-      } else if (["settings", "export", "history"].includes(mode) && state.fieldMode === mode && state.view === "studio") {
+      } else if (mode === "settings" && state.fieldMode === "settings" && state.view === "studio") {
+        state.fieldMode = "home";
+      } else if (mode === "tools" && ["tools", "export", "history"].includes(state.fieldMode) && state.view === "studio") {
         state.fieldMode = "home";
       } else {
         if (mode === "settings" && (state.fieldMode !== "settings" || state.view !== "studio")) {
@@ -2575,10 +3020,6 @@
           syncDraftFromApplied();
         }
         state.fieldMode = mode;
-      }
-      if (collapseCorner) {
-        state.cornerNavOpen = false;
-        state.inlineThemeStripOpen = false;
       }
       if (state.view !== "studio") {
         switchView("studio");
@@ -2602,15 +3043,8 @@
       renderStudioField();
     }
 
-    function toggleCornerNav(e) {
-      if (e) e.stopPropagation();
-      state.cornerNavOpen = !state.cornerNavOpen;
-      if (!state.cornerNavOpen) state.inlineThemeStripOpen = false;
-      updateGlobalBadges();
-    }
-
     function syncAgentVisibility() {
-      const hide = state.view === "studio" && ["settings", "export", "history"].includes(state.fieldMode);
+      const hide = state.view === "studio" && ["settings", "tools", "export", "history"].includes(state.fieldMode);
       document.body.classList.toggle("agent-hidden", hide);
       if (hide && (state.agentDockOpen || state.agentChatOpen || state.agentConfigOpen)) {
         collapseAgentDock();
@@ -2618,12 +3052,11 @@
     }
 
     function switchView(next) {
-      if (["home", "library", "inbox", "desk", "tray", "settings", "export", "history"].includes(next)) {
+      if (["home", "library", "inbox", "desk", "tray", "settings", "tools", "export", "history"].includes(next)) {
         if (next === "settings") syncDraftFromApplied();
         state.fieldMode = next;
         next = "studio";
       }
-      state.inlineThemeStripOpen = false;
       state.view = next;
       document.body.classList.toggle("view-reading", next === "reading");
       document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
@@ -2653,11 +3086,28 @@
       syncPreviewAscii();
     }
 
+    function syncDockPrivacyBadgeText() {
+      const runnerLabels = { dsh: "DSH", claude_acp: "Claude", codex_acp: "Codex", custom_acp: "ACP" };
+      const effortLabels = { off: "关闭", low: "低", medium: "均衡", high: "深度", max: "极深" };
+      const permLabels = { readonly: "只读", propose: "提议", propose_mcp: "提议+MCP" };
+      const backendLabel =
+        state.aiMode === "acp"
+          ? (runnerLabels[state.acpRunner] || "ACP")
+          : state.aiMode === "local_llm"
+            ? "本地"
+            : "自定义";
+      const modelId = getActiveAgentModelId();
+      const badgeEl = document.getElementById("dock-privacy-badge");
+      if (badgeEl) {
+        badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelId)} · ${effortLabels[state.thinkingEffort] || "均衡"} · ${permLabels[state.agentPermission] || "提议"}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
+      }
+    }
+
     function updateGlobalBadges() {
       const total = state.papers.length;
+      const inbox = inboxPapers().length;
       const desk = deskPapers().length;
       const tray = trayPapers().length;
-      const inbox = inboxPapers().length;
 
       document.getElementById("badge-library").textContent = total;
       document.getElementById("badge-desk").textContent = desk;
@@ -2697,71 +3147,44 @@
       document.getElementById("scope-toggle").textContent = `上下文：${scopeText}`;
       document.getElementById("flap-ctx-badge").textContent = scopeText;
 
-      const runnerLabels = { dsh: "DSH", claude_acp: "Claude", codex_acp: "Codex", custom_acp: "ACP" };
-      const effortLabels = { low: "快速", medium: "均衡", high: "深度" };
-      const permLabels = { readonly: "只读", propose: "提议", propose_mcp: "提议+MCP" };
-      const backendLabel =
-        state.aiMode === "acp"
-          ? (runnerLabels[state.acpRunner] || "ACP")
-          : state.aiMode === "local_llm"
-            ? "Ollama"
-            : "自定义";
-      const badgeEl = document.getElementById("dock-privacy-badge");
-      if (badgeEl) {
-        badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(state.agentModel)} · ${effortLabels[state.thinkingEffort] || "均衡"} · ${permLabels[state.agentPermission] || "提议"}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
-      }
+      syncDockPrivacyBadgeText();
 
-      const visualLabel = (THEME_TOKENS[state.visualTheme] || THEME_TOKENS.paper).label;
-      const asciiPill = document.getElementById("home-ascii-pill");
-      if (asciiPill) {
-        asciiPill.textContent = `主题：${visualLabel}`;
-        asciiPill.classList.toggle("active", state.inlineThemeStripOpen);
-      }
-      document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "日间" : "暗夜";
       document.getElementById("corner-settings-btn")?.classList.toggle("active", state.fieldMode === "settings");
-      document.getElementById("corner-toggle-btn")?.classList.toggle("active", state.cornerNavOpen || ["export", "history"].includes(state.fieldMode));
-      document.getElementById("corner-expand-tray")?.classList.toggle("open", state.cornerNavOpen);
-      document.getElementById("corner-export")?.classList.toggle("active", state.fieldMode === "export");
-      document.getElementById("corner-history")?.classList.toggle("active", state.fieldMode === "history");
-      renderInlineThemeStrip();
+      document.getElementById("corner-tools-btn")?.classList.toggle("active", ["tools", "export", "history"].includes(state.fieldMode));
       if (state.agentConfigOpen) renderAgentConfigPopover();
-    }
-
-    function toggleInlineThemeStrip() {
-      state.inlineThemeStripOpen = !state.inlineThemeStripOpen;
-      updateGlobalBadges();
-    }
-
-    function renderInlineThemeStrip() {
-      const el = document.getElementById("inline-theme-strip");
-      if (!el) return;
-      if (!state.inlineThemeStripOpen) {
-        el.style.display = "none";
-        el.innerHTML = "";
-        return;
-      }
-      el.style.display = "inline-flex";
-      el.innerHTML = Object.entries(THEME_TOKENS).map(([k, tok]) =>
-        `<button class="chip ${state.visualTheme === k ? "active" : ""}" onclick="selectInlineVisualTheme('${k}')">${tok.label}</button>`
-      ).join("");
     }
 
     function selectInlineVisualTheme(k) {
       state.visualTheme = k;
-      state.inlineThemeStripOpen = false;
       syncDraftFromApplied();
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
-      if (state.view === "studio" && state.fieldMode === "settings") renderFieldStageOnly();
+      if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
       showToast(`已切换全局主题：${THEME_TOKENS[k].label}`);
+    }
+
+    function setThemePolarity(nextTheme) {
+      if (state.theme === nextTheme) return;
+      state.theme = nextTheme;
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
+      showToast(`已切换外观：${nextTheme === "dark" ? "暗夜" : "日间暖纸"}`);
     }
 
     function renderStudioField() {
       const input = document.getElementById("field-search-input");
       if (input && input.value !== state.fieldSearch) input.value = state.fieldSearch;
       if (input) {
-        input.placeholder = state.fieldMode === "settings" ? "搜索设置项（字体 / ACP / pdf2zh / API）..." : "搜索所有文献、DOI、作者...";
+        input.placeholder =
+          state.fieldMode === "settings"
+            ? "搜索设置项（字体 / ACP / pdf2zh / API）..."
+            : state.fieldMode === "tools"
+              ? "搜索工具（导出 / 历史 / 主题 / 暗夜）..."
+              : "搜索所有文献、DOI、作者...";
       }
       renderFieldStageOnly();
       updateGlobalBadges();
@@ -2786,8 +3209,9 @@
           desk: `书桌 (${deskPapers().length})`,
           tray: `托盘 (${trayPapers().length})`,
           settings: "设置",
-          export: "导出中心",
-          history: "操作历史"
+          tools: "工具箱",
+          export: "工具箱 · 导出中心",
+          history: "工具箱 · 操作历史"
         };
         const tabNames = {
           appearance: "外观与排版",
@@ -2801,7 +3225,13 @@
           const lbl = state.fieldMode === "settings" && state.settingsSubView === "detail"
             ? `设置 · ${tabNames[state.settingsTab] || ""}`
             : (modeNames[state.fieldMode] || "");
-          chips.push(`<button class="mode-filter-chip" onclick="${state.fieldMode === "settings" && state.settingsSubView === "detail" ? "backToSettingsOverview()" : "selectFieldMode('home')"}"><span>${escapeHtml(lbl)}</span>${SVG_CLOSE}</button>`);
+          const chipAction =
+            state.fieldMode === "settings" && state.settingsSubView === "detail"
+              ? "backToSettingsOverview()"
+              : (state.fieldMode === "export" || state.fieldMode === "history")
+                ? "selectFieldMode('tools')"
+                : "selectFieldMode('home')";
+          chips.push(`<button class="mode-filter-chip" onclick="${chipAction}"><span>${escapeHtml(lbl)}</span>${SVG_CLOSE}</button>`);
         }
         if (state.fieldSearch.trim()) {
           chips.push(`<button class="mode-filter-chip" onclick="state.fieldSearch=''; document.getElementById('field-search-input').value=''; renderFieldStageOnly();"><span>检索：${escapeHtml(state.fieldSearch.trim())}</span>${SVG_CLOSE}</button>`);
@@ -2821,6 +3251,8 @@
 
       if (state.fieldMode === "settings") {
         stage.innerHTML = `<div class="field-animated-pane">${buildSettingsFieldHtml()}</div>`;
+      } else if (state.fieldMode === "tools") {
+        stage.innerHTML = `<div class="field-animated-pane">${buildToolsFieldHtml()}</div>`;
       } else if (state.fieldMode === "export") {
         stage.innerHTML = `<div class="field-animated-pane">${buildExportFieldHtml()}</div>`;
       } else if (state.fieldMode === "history") {
@@ -3641,6 +4073,109 @@
       `;
     }
 
+    function buildToolsFieldHtml() {
+      const q = state.fieldSearch.trim().toLowerCase();
+      const groups = [
+        {
+          title: "导出中心",
+          items: [
+            {
+              title: "Markdown 笔记导出",
+              desc: "支持 Obsidian [[双链]] 与所有权过滤",
+              badge: "MD",
+              action: "state.exportFormat='md'; selectFieldMode('export');"
+            },
+            {
+              title: "HTML / BibTeX / CSL JSON",
+              desc: "排他创建新文件 · 打印级离线排版",
+              badge: "3 种",
+              action: "selectFieldMode('export');"
+            }
+          ]
+        },
+        {
+          title: "操作历史与快照",
+          items: [
+            {
+              title: "变更审计与一键撤销",
+              desc: "查看写前 SHA-256 快照与人工批准记录",
+              badge: `${state.historyLogs.length} 条`,
+              action: "selectFieldMode('history');"
+            }
+          ]
+        },
+        {
+          title: "全局视觉主题",
+          items: Object.entries(THEME_TOKENS).map(([k, tok]) => ({
+            title: tok.label,
+            desc: k === "paper" ? "柔和米色纸面氛围" : k === "bamboo" ? "竹影清浅护眼绿" : k === "starflow" ? "深空星流蓝色调" : "自定义暖陶土字符槽位",
+            badge: state.visualTheme === k ? "当前" : "",
+            active: state.visualTheme === k,
+            action: `selectInlineVisualTheme('${k}');`
+          }))
+        },
+        {
+          title: "明暗极性",
+          items: [
+            {
+              title: "日间暖纸",
+              desc: "低蓝光柔和纸面对比度",
+              badge: state.theme === "light" ? "当前" : "",
+              active: state.theme === "light",
+              action: "setThemePolarity('light');"
+            },
+            {
+              title: "暗夜护眼",
+              desc: "深夜低眩光沉静阅读色调",
+              badge: state.theme === "dark" ? "当前" : "",
+              active: state.theme === "dark",
+              action: "setThemePolarity('dark');"
+            }
+          ]
+        }
+      ];
+
+      const visibleGroups = groups
+        .map((g) => ({
+          ...g,
+          items: q ? g.items.filter((it) => `${g.title} ${it.title} ${it.desc}`.toLowerCase().includes(q)) : g.items
+        }))
+        .filter((g) => g.items.length > 0);
+
+      return `
+        <div class="field-toolbar">
+          <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（与设置一致，支持顶部实时过滤与直接点选）</span>
+          <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
+        </div>
+        ${
+          visibleGroups.length === 0
+            ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的工具项</div>`
+            : `<div class="settings-overview-grid">
+                ${visibleGroups.map((g) => `
+                  <div class="overview-card">
+                    <div class="overview-card-head">
+                      <span>${g.title}</span>
+                      <span class="tab-badge">${g.items.length}</span>
+                    </div>
+                    ${g.items.map((it) => `
+                      <button class="overview-item" onclick="${it.action}">
+                        <div style="min-width:0;">
+                          <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                          <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                          ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
+                          ${SVG_CHEVRON_SM}
+                        </div>
+                      </button>
+                    `).join("")}
+                  </div>
+                `).join("")}
+              </div>`
+        }
+      `;
+    }
+
     function buildExportFieldHtml() {
       const targetPapers =
         state.exportScope === "current"
@@ -3651,7 +4186,10 @@
       const preview = buildExportPreviewText(targetPapers);
       return `
         <div class="field-toolbar">
-          <span style="font-size:12.5px; color:var(--ink-muted);">排他创建新文件 · 不覆盖已有文件</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
+            <span style="font-size:12.5px; color:var(--ink-muted);">排他创建新文件 · 不覆盖已有文件</span>
+          </div>
           <div style="display:flex; gap:8px;">
             <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
             <button class="btn sm primary" onclick="showToast('已安全导出新文件（不覆盖已有文件 · SHA-256 已校验）')">导出新文件...</button>
@@ -3698,7 +4236,10 @@
     function buildHistoryFieldHtml() {
       return `
         <div class="field-toolbar">
-          <span style="font-size:12.5px; color:var(--ink-muted);">写前 SHA-256 快照可随时回滚</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
+            <span style="font-size:12.5px; color:var(--ink-muted);">写前 SHA-256 快照可随时回滚</span>
+          </div>
           <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:12px;">
@@ -3844,6 +4385,7 @@
       if (state.settingsTab === "ai") {
         let subFormHtml = "";
         if (state.aiMode === "acp") {
+          const acpBucket = `acp:${state.acpRunner}`;
           subFormHtml = `
             <div class="dynamic-subpanel">
               <div class="setting-row" style="padding-top:0;">
@@ -3854,17 +4396,22 @@
                     ["claude_acp", "Claude Code", "claude-code-acp"],
                     ["codex_acp", "Codex CLI", "codex-acp"],
                     ["custom_acp", "自定义命令", "custom-agent --acp"]
-                  ].map(([k, lbl, cmd]) => `<button class="btn sm ${state.acpRunner === k ? "primary" : ""}" onclick="state.acpRunner='${k}'; state.acpCliCmd='${cmd}'; updateGlobalBadges(); renderFieldStageOnly();">${lbl}</button>`).join("")}
+                  ].map(([k, lbl, cmd]) => `<button class="btn sm ${state.acpRunner === k ? "primary" : ""}" onclick="state.acpRunner='${k}'; state.acpCliCmd='${cmd}'; state.agentModel=alignModelToBucket(state.agentModel,'acp:${k}'); updateGlobalBadges(); renderFieldStageOnly();">${lbl}</button>`).join("")}
                 </div>
               </div>
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">stdio 启动命令</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.acpCliCmd)}" oninput="state.acpCliCmd=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.acpCliCmd)}" oninput="state.acpCliCmd=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">会话模型标识</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.agentModel)}" oninput="state.agentModel=this.value; updateGlobalBadges();" />
+                  <label class="form-label">会话模型（官方列表）</label>
+                  ${buildModelPickerHtml({
+                    bucket: acpBucket,
+                    selectedId: state.agentModel,
+                    onSelectCode: "state.agentModel=this.value; updateGlobalBadges(); renderFieldStageOnly();",
+                    onCustomInputCode: "state.agentModel=this.value; updateGlobalBadges();"
+                  })}
                 </div>
               </div>
               <div class="setting-row">
@@ -3889,6 +4436,7 @@
             </div>
           `;
         } else if (state.aiMode === "local_llm") {
+          const localBucket = `local:${state.localRuntime}`;
           subFormHtml = `
             <div class="dynamic-subpanel">
               <div class="setting-row" style="padding-top:0;">
@@ -3898,17 +4446,23 @@
                     ["ollama", "Ollama", "http://127.0.0.1:11434"],
                     ["llamacpp", "llama.cpp Server", "http://127.0.0.1:8080/v1"],
                     ["lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"]
-                  ].map(([k, l, u]) => `<button class="btn sm ${state.localRuntime === k ? "primary" : ""}" onclick="state.localRuntime='${k}'; state.localEndpointUrl='${u}'; renderFieldStageOnly();">${l}</button>`).join("")}
+                  ].map(([k, l, u]) => `<button class="btn sm ${state.localRuntime === k ? "primary" : ""}" onclick="state.localRuntime='${k}'; state.localEndpointUrl='${u}'; state.localModelName=alignModelToBucket(state.localModelName,'local:${k}'); updateGlobalBadges(); renderFieldStageOnly();">${l}</button>`).join("")}
                 </div>
               </div>
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">本机推理地址</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.localEndpointUrl)}" oninput="state.localEndpointUrl=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.localEndpointUrl)}" oninput="state.localEndpointUrl=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">模型名称</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.localModelName)}" oninput="state.localModelName=this.value" />
+                  <label class="form-label">本地模型选择</label>
+                  ${buildModelPickerHtml({
+                    bucket: localBucket,
+                    selectedId: state.localModelName,
+                    onSelectCode: "state.localModelName=this.value; updateGlobalBadges(); renderFieldStageOnly();",
+                    onCustomInputCode: "state.localModelName=this.value; updateGlobalBadges();",
+                    buttonText: "拉取本地模型"
+                  })}
                 </div>
               </div>
               <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
@@ -3921,29 +4475,36 @@
             </div>
           `;
         } else {
+          const customBucket = inferCustomBucket();
           subFormHtml = `
             <div class="dynamic-subpanel">
               <div class="setting-row" style="padding-top:0;">
                 <div class="setting-label">接口协议</div>
                 <div style="display:flex; gap:6px;">
-                  <button class="btn sm ${state.customProtocol === "openai" ? "primary" : ""}" onclick="state.customProtocol='openai'; renderFieldStageOnly();">OpenAI 兼容</button>
-                  <button class="btn sm ${state.customProtocol === "anthropic" ? "primary" : ""}" onclick="state.customProtocol='anthropic'; renderFieldStageOnly();">Anthropic 兼容</button>
+                  <button class="btn sm ${state.customProtocol === "openai" ? "primary" : ""}" onclick="state.customProtocol='openai'; state.customApiModel=alignModelToBucket(state.customApiModel,inferCustomBucket()); updateGlobalBadges(); renderFieldStageOnly();">OpenAI 兼容</button>
+                  <button class="btn sm ${state.customProtocol === "anthropic" ? "primary" : ""}" onclick="state.customProtocol='anthropic'; state.customApiModel=alignModelToBucket(state.customApiModel,inferCustomBucket()); updateGlobalBadges(); renderFieldStageOnly();">Anthropic 兼容</button>
                 </div>
               </div>
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">API Base URL</label>
-                  <input type="text" class="field-input" placeholder="https://api.example.com/v1" value="${escapeAttr(state.customEndpointUrl)}" oninput="state.customEndpointUrl=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" placeholder="https://api.example.com/v1" value="${escapeAttr(state.customEndpointUrl)}" oninput="state.customEndpointUrl=this.value" onblur="state.customApiModel=alignModelToBucket(state.customApiModel,inferCustomBucket()); updateGlobalBadges(); renderFieldStageOnly();" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">模型名称</label>
-                  <input type="text" class="field-input" placeholder="deepseek-reasoner / gpt-5" value="${escapeAttr(state.customApiModel)}" oninput="state.customApiModel=this.value" />
+                  <label class="form-label">模型名称（官方/端点列表）</label>
+                  ${buildModelPickerHtml({
+                    bucket: customBucket,
+                    selectedId: state.customApiModel,
+                    onSelectCode: "state.customApiModel=this.value; updateGlobalBadges(); renderFieldStageOnly();",
+                    onCustomInputCode: "state.customApiModel=this.value; updateGlobalBadges();",
+                    buttonText: "拉取官网列表"
+                  })}
                 </div>
               </div>
               <div class="form-field">
                 <label class="form-label">API Key（仅存本机系统钥匙串 / 配置文件）</label>
                 <div class="secret-wrap">
-                  <input type="${state.showCustomApiKey ? "text" : "password"}" class="field-input" placeholder="sk-..." value="${escapeAttr(state.customApiKey)}" oninput="state.customApiKey=this.value" />
+                  <input type="${state.showCustomApiKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(state.customApiKey)}" oninput="state.customApiKey=this.value" />
                   <button class="btn sm" onclick="state.showCustomApiKey=!state.showCustomApiKey; renderFieldStageOnly();">${state.showCustomApiKey ? "隐藏" : "显示"}</button>
                   <button class="btn sm primary" onclick="state.customTestStatus='连通正常'; renderFieldStageOnly(); showToast('自定义端点验证通过');">测试连通</button>
                 </div>
@@ -3960,7 +4521,7 @@
 
         return `
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">Agent 接入模式与凭据配置</div>
+            <div style="font-size:14px; font-weight:600;">Agent 接入模式、模型列表与思考强度</div>
             <div class="radio-grid">
               ${[
                 ["acp", "ACP 协议接入", "stdio 启动本机 Agent，仅生成提议"],
@@ -3973,6 +4534,7 @@
                 </button>`).join("")}
             </div>
             ${subFormHtml}
+            ${buildEffortSliderHtml("settings")}
           </div>
 
           <div class="card">
@@ -4001,11 +4563,17 @@
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">Ollama 服务地址</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhOllamaUrl)}" oninput="state.pdf2zhOllamaUrl=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhOllamaUrl)}" oninput="state.pdf2zhOllamaUrl=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">翻译模型</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhOllamaModel)}" oninput="state.pdf2zhOllamaModel=this.value" />
+                  <label class="form-label">翻译模型（本地列表）</label>
+                  ${buildModelPickerHtml({
+                    bucket: "pdf2zh:ollama",
+                    selectedId: state.pdf2zhOllamaModel,
+                    onSelectCode: "state.pdf2zhOllamaModel=this.value; renderFieldStageOnly();",
+                    onCustomInputCode: "state.pdf2zhOllamaModel=this.value;",
+                    buttonText: "拉取本地列表"
+                  })}
                 </div>
               </div>
               <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -4020,17 +4588,23 @@
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">DeepSeek Base URL</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhDeepseekUrl)}" oninput="state.pdf2zhDeepseekUrl=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhDeepseekUrl)}" oninput="state.pdf2zhDeepseekUrl=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">模型名称</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhDeepseekModel)}" oninput="state.pdf2zhDeepseekModel=this.value" />
+                  <label class="form-label">模型名称（官网列表）</label>
+                  ${buildModelPickerHtml({
+                    bucket: "pdf2zh:deepseek",
+                    selectedId: state.pdf2zhDeepseekModel,
+                    onSelectCode: "state.pdf2zhDeepseekModel=this.value; renderFieldStageOnly();",
+                    onCustomInputCode: "state.pdf2zhDeepseekModel=this.value;",
+                    buttonText: "拉取官网列表"
+                  })}
                 </div>
               </div>
               <div class="form-field">
                 <label class="form-label">DeepSeek API Key</label>
                 <div class="secret-wrap">
-                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" placeholder="sk-..." value="${escapeAttr(state.pdf2zhDeepseekKey)}" oninput="state.pdf2zhDeepseekKey=this.value" />
+                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(state.pdf2zhDeepseekKey)}" oninput="state.pdf2zhDeepseekKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
                   <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepSeek 已连通'; renderFieldStageOnly(); showToast('pdf2zh DeepSeek 配置已验证');">测试服务</button>
                 </div>
@@ -4043,17 +4617,23 @@
               <div class="form-grid-2">
                 <div class="form-field">
                   <label class="form-label">OpenAI 兼容 Base URL</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhOpenaiUrl)}" oninput="state.pdf2zhOpenaiUrl=this.value" />
+                  <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhOpenaiUrl)}" oninput="state.pdf2zhOpenaiUrl=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">模型名称</label>
-                  <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhOpenaiModel)}" oninput="state.pdf2zhOpenaiModel=this.value" />
+                  <label class="form-label">模型名称（官网列表）</label>
+                  ${buildModelPickerHtml({
+                    bucket: "pdf2zh:openai",
+                    selectedId: state.pdf2zhOpenaiModel,
+                    onSelectCode: "state.pdf2zhOpenaiModel=this.value; renderFieldStageOnly();",
+                    onCustomInputCode: "state.pdf2zhOpenaiModel=this.value;",
+                    buttonText: "拉取官网列表"
+                  })}
                 </div>
               </div>
               <div class="form-field">
                 <label class="form-label">API Key</label>
                 <div class="secret-wrap">
-                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" placeholder="sk-..." value="${escapeAttr(state.pdf2zhOpenaiKey)}" oninput="state.pdf2zhOpenaiKey=this.value" />
+                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(state.pdf2zhOpenaiKey)}" oninput="state.pdf2zhOpenaiKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
                   <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='OpenAI 已连通'; renderFieldStageOnly(); showToast('pdf2zh OpenAI 接口就绪');">测试服务</button>
                 </div>
@@ -4073,7 +4653,7 @@
               <div class="form-field">
                 <label class="form-label">DeepL Auth Key</label>
                 <div class="secret-wrap">
-                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" placeholder="xxxx:fx" value="${escapeAttr(state.pdf2zhDeeplKey)}" oninput="state.pdf2zhDeeplKey=this.value" />
+                  <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(state.pdf2zhDeeplKey)}" oninput="state.pdf2zhDeeplKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
                   <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepL 已连通'; renderFieldStageOnly(); showToast('pdf2zh DeepL Key 已验证');">测试服务</button>
                 </div>
@@ -4113,7 +4693,7 @@
             <div class="form-field" style="padding:4px 0 6px;">
               <label class="form-label">本地 pdf2zh CLI 命令（可直接修改路径或参数）</label>
               <div class="secret-wrap">
-                <input type="text" class="field-input" value="${escapeAttr(state.pdf2zhCli)}" oninput="state.pdf2zhCli=this.value" />
+                <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhCli)}" oninput="state.pdf2zhCli=this.value" />
                 <span class="pill ${state.pdf2zhCliStatus === "可用 (v1.9)" ? "sage" : ""}" style="flex-shrink:0;">${state.pdf2zhCliStatus}</span>
                 <button class="btn sm" style="flex-shrink:0;" onclick="state.pdf2zhCliStatus='可用 (v1.9)'; renderFieldStageOnly(); showToast('已检测到本地 pdf2zh v1.9');">检测引擎</button>
               </div>
@@ -4129,7 +4709,7 @@
             <div class="setting-row">
               <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅通过 127.0.0.1 只读核对，不接触 SQLite</div></div>
               <div style="display:flex; gap:6px; align-items:center;">
-                <input type="text" class="field-input" style="width:84px; text-align:center;" value="${escapeAttr(state.zoteroPort)}" oninput="state.zoteroPort=this.value" />
+                <input type="text" class="field-input" spellcheck="false" style="width:84px; text-align:center;" value="${escapeAttr(state.zoteroPort)}" oninput="state.zoteroPort=this.value" />
                 <span class="pill ${state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroStatus}</span>
                 <button class="btn sm" onclick="state.zoteroStatus='已连通 (v10)'; renderFieldStageOnly(); showToast('Zotero Local API 探测成功');">测试连接</button>
               </div>
@@ -4144,7 +4724,7 @@
             <div style="font-size:14px; font-weight:600;">Obsidian 与 Notion 外发白名单</div>
             <div class="form-field" style="padding:4px 0 6px;">
               <label class="form-label">Obsidian 派生笔记导出目录（Handwritten/ 目录永久只读）</label>
-              <input type="text" class="field-input" value="${escapeAttr(state.obsidianVault)}" oninput="state.obsidianVault=this.value" />
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.obsidianVault)}" oninput="state.obsidianVault=this.value" />
             </div>
             <div class="setting-row">
               <div class="setting-label">Notion 外发白名单</div>
@@ -4259,6 +4839,9 @@
       pop.classList.toggle("open", state.agentConfigOpen);
       if (!state.agentConfigOpen) return;
 
+      const activeBucket = getActiveAgentBucket();
+      const activeModel = getActiveAgentModelId();
+
       pop.innerHTML = `
         <div style="display:flex; align-items:center; justify-content:space-between;">
           <span style="font-size:13px; font-weight:600;">Agent 运行配置</span>
@@ -4267,28 +4850,25 @@
         <div>
           <div class="popover-sec-label">接入端</div>
           <div class="chip-row">
-            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "dsh" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='dsh'; updateGlobalBadges();">ACP · DSH</button>
-            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "claude_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='claude_acp'; updateGlobalBadges();">ACP · Claude</button>
-            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "codex_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='codex_acp'; updateGlobalBadges();">ACP · Codex</button>
-            <button class="chip ${state.aiMode === "local_llm" ? "active" : ""}" onclick="state.aiMode='local_llm'; updateGlobalBadges();">Ollama</button>
-            <button class="chip ${state.aiMode === "custom_api" ? "active" : ""}" onclick="state.aiMode='custom_api'; updateGlobalBadges();">自定义端点</button>
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "dsh" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='dsh'; state.acpCliCmd='dsh --profile acp'; state.agentModel=alignModelToBucket(state.agentModel,'acp:dsh'); updateGlobalBadges();">ACP · DSH</button>
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "claude_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='claude_acp'; state.acpCliCmd='claude-code-acp'; state.agentModel=alignModelToBucket(state.agentModel,'acp:claude_acp'); updateGlobalBadges();">ACP · Claude</button>
+            <button class="chip ${state.aiMode === "acp" && state.acpRunner === "codex_acp" ? "active" : ""}" onclick="state.aiMode='acp'; state.acpRunner='codex_acp'; state.acpCliCmd='codex-acp'; state.agentModel=alignModelToBucket(state.agentModel,'acp:codex_acp'); updateGlobalBadges();">ACP · Codex</button>
+            <button class="chip ${state.aiMode === "local_llm" ? "active" : ""}" onclick="state.aiMode='local_llm'; state.localModelName=alignModelToBucket(state.localModelName,'local:'+state.localRuntime); updateGlobalBadges();">本地模型</button>
+            <button class="chip ${state.aiMode === "custom_api" ? "active" : ""}" onclick="state.aiMode='custom_api'; state.customApiModel=alignModelToBucket(state.customApiModel,inferCustomBucket()); updateGlobalBadges();">自定义端点</button>
           </div>
         </div>
         <div>
-          <div class="popover-sec-label">模型名称</div>
-          <div class="chip-row">
-            ${["DeepSeek-R1", "DeepSeek-V3", "Claude Sonnet 4.5", "GPT-5", "Qwen2.5-14B"].map((m) =>
-              `<button class="chip ${state.agentModel === m ? "active" : ""}" onclick="state.agentModel='${m}'; updateGlobalBadges();">${m}</button>`
-            ).join("")}
-          </div>
+          <div class="popover-sec-label">模型选择（官方 / 端点列表）</div>
+          ${buildModelPickerHtml({
+            bucket: activeBucket,
+            selectedId: activeModel,
+            onSelectCode: "setActiveAgentModelId(this.value); renderAgentConfigPopover();",
+            onCustomInputCode: "setActiveAgentModelId(this.value);",
+            buttonText: activeBucket.startsWith("local:") ? "拉取本地列表" : "拉取官网列表"
+          })}
         </div>
         <div>
-          <div class="popover-sec-label">思考强度</div>
-          <div class="chip-row">
-            ${[["low", "快速"], ["medium", "均衡"], ["high", "深度推理"]].map(([k, l]) =>
-              `<button class="chip ${state.thinkingEffort === k ? "active" : ""}" onclick="state.thinkingEffort='${k}'; updateGlobalBadges();">${l}</button>`
-            ).join("")}
-          </div>
+          ${buildEffortSliderHtml("popover")}
         </div>
         <div>
           <div class="popover-sec-label">操作权限（手写笔记与原始 PDF 始终锁定禁止外发）</div>
@@ -4656,19 +5236,11 @@
           closeAgentConfigPopover();
         }
       }
-      if (state.cornerNavOpen) {
-        const nav = document.getElementById("studio-corner-nav");
-        if (nav && !nav.contains(e.target)) {
-          state.cornerNavOpen = false;
-          state.inlineThemeStripOpen = false;
-          updateGlobalBadges();
-        }
-      }
     });
 
     document.addEventListener("keydown", (e) => {
       const activeTag = document.activeElement?.tagName;
-      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(activeTag)) {
+      if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(activeTag)) {
         e.preventDefault();
         expandAgentDock();
       } else if (e.key === "Escape") {
@@ -4682,13 +5254,11 @@
           closeAgentChatOnly();
         } else if (state.agentDockOpen) {
           collapseAgentDock();
-        } else if (state.inlineThemeStripOpen || state.cornerNavOpen) {
-          state.inlineThemeStripOpen = false;
-          state.cornerNavOpen = false;
-          updateGlobalBadges();
         } else if (state.view === "studio" && (state.fieldMode !== "home" || state.fieldSearch.trim())) {
           if (state.fieldMode === "settings" && state.settingsSubView === "detail") {
             backToSettingsOverview();
+          } else if (state.fieldMode === "export" || state.fieldMode === "history") {
+            selectFieldMode("tools");
           } else {
             state.fieldSearch = "";
             const inp = document.getElementById("field-search-input");
