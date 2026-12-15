@@ -6430,24 +6430,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       "@": ["..##.", ".#..#", ".#.##", ".#.##", ".#...", "..###", "....."]
     };
 
-    const KOI_GLYPHS_8X8 = [
-      ["........", "........", "........", "........", "........", "........", "........", "........"], // ' '
-      ["........", "........", "........", "........", "........", "...##...", "...##...", "........"], // '.'
-      ["...##...", "...##...", "...#....", "........", "........", "........", "........", "........"], // '\''
-      ["........", "...##...", "...##...", "........", "........", "...##...", "...##...", "........"], // ':'
-      ["........", "...##...", "...##...", "........", "...##...", "...##...", "..#.....", "........"], // ';'
-      ["...##...", "...##...", "...##...", "...##...", "........", "...##...", "...##...", "........"], // '!'
-      ["...##...", "...##...", ".######.", "...##...", "...##...", "...##...", "....##..", "........"], // 't'
-      ["........", "..####..", ".##..##.", ".##..##.", ".##..##.", "..####..", "........", "........"], // 'o'
-      ["........", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", "........", "........"], // 'x'
-      [".##..##.", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", ".##..##.", "........"], // 'X'
-      ["##...##.", "##..##..", "...##...", "..##....", ".##..##.", "##...##.", "........", "........"], // '%'
-      ["..####..", ".##..##.", "..####..", ".##..##.", ".##..##.", "..####..", "........", "........"], // '8'
-      ["..####..", ".##..##.", "..###...", "...###..", ".##..##.", "..####..", "........", "........"], // 'S'
-      ["..#..#..", ".######.", "..#..#..", ".######.", "..#..#..", ".######.", "..#..#..", "........"], // '#'
-      ["..####..", ".##..##.", ".##.###.", ".###.##.", ".##.....", "..#####.", "........", "........"], // '@' fixed clean @ loop
-      ["##....##", "###..###", "########", "##.##.##", "##....##", "##....##", "##....##", "........"]  // 'M' dense glyph
-    ];
+    const KOI_GLYPH_CHARS = " .':;!toxX%S8#@W";
 
     function buildLivingAsciiAtlas() {
       const strokeGlyph = (theta, halfLen, halfThick) => {
@@ -6502,20 +6485,25 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       return { data, width: W, height: ASCII_CELL_H, count: glyphs.length, strokes: ASCII_RAMP.length, covers };
     }
 
-    function buildKoiGlyphAtlas() {
-      const count = KOI_GLYPHS_8X8.length;
-      const W = count * 8;
-      const H = 8;
-      const data = new Uint8Array(W * H * 4);
-      KOI_GLYPHS_8X8.forEach((rows, gi) => {
-        const flipped = rows.slice().reverse();
-        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-          if (flipped[y][x] !== "#") continue;
-          const o = (y * W + gi * 8 + x) * 4;
-          data[o] = data[o + 1] = data[o + 2] = data[o + 3] = 255;
+    function buildKoiHdGlyphAtlas() {
+      const count = KOI_GLYPH_CHARS.length;
+      const gs = 24;
+      const cv = document.createElement("canvas");
+      cv.width = count * gs;
+      cv.height = gs;
+      const ctx = cv.getContext("2d");
+      if (ctx) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = '600 15px "JetBrains Mono", "Consolas", "SF Mono", "Courier New", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let i = 0; i < count; i++) {
+          const ch = KOI_GLYPH_CHARS[i];
+          if (ch !== " ") ctx.fillText(ch, i * gs + gs * 0.5, gs * 0.52);
         }
-      });
-      return { data, width: W, height: H, count };
+      }
+      return { canvas: cv, count, glyphSize: gs };
     }
 
     function createGrassPhotoCanvas() {
@@ -6955,13 +6943,13 @@ void main() {
 }`;
 
     const KOI_NODES = 24;
-    const KOI_DRAW_FRAG = `#version 300 es
+    // Pass 1: Sleek soft-edged optical Kohaku koi source texture on black water (decoupled from ASCII filter)
+    const KOI_SOURCE_FRAG = `#version 300 es
 precision highp float;
-uniform sampler2D u_koiAtlas;
 uniform vec2 u_res, u_spine[24], u_ripples[4];
 uniform vec4 u_rippleMeta[4];
-uniform float u_cellPx, u_timeSec, u_dark, u_atlasCount, u_veilAlpha;
-uniform vec3 u_veil;
+uniform float u_timeSec;
+in vec2 v_uv;
 out vec4 o;
 
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
@@ -6985,27 +6973,22 @@ float sdSegment(vec2 p, vec2 a, vec2 b, out float segT, out float signedU) {
 }
 
 float koiWidth(float s) {
-  if (s < 0.16) {
-    float t = clamp(s / 0.16, 0.0, 1.0);
-    return 0.033 * pow(max(sin(t * 1.570796), 0.001), 0.68);
+  if (s < 0.14) {
+    float t = clamp(s / 0.14, 0.0, 1.0);
+    return 0.0235 * pow(max(sin(t * 1.570796), 0.001), 0.65);
   }
-  if (s < 0.74) {
-    float t = (s - 0.16) / 0.58;
-    float shoulder = exp(-pow((s - 0.24) / 0.14, 2.0)) * 0.0045;
-    return mix(0.033, 0.0072, smoothstep(0.0, 1.0, t) * 0.92) + shoulder;
+  if (s < 0.76) {
+    float t = (s - 0.14) / 0.62;
+    float shoulder = exp(-pow((s - 0.20) / 0.11, 2.0)) * 0.0028;
+    return mix(0.0235, 0.0055, smoothstep(0.0, 1.0, t) * 0.94) + shoulder;
   }
-  return 0.0072 * max(0.0, 1.0 - (s - 0.74) / 0.28);
+  return 0.0055 * max(0.0, 1.0 - (s - 0.76) / 0.20);
 }
 
 void main() {
-  vec2 fc = gl_FragCoord.xy;
-  vec2 cell = floor(fc / u_cellPx);
-  vec2 localPx = mod(fc, u_cellPx);
-  vec2 cellCenter = (cell + 0.5) * u_cellPx;
   float aspect = u_res.x / max(u_res.y, 1.0);
-  vec2 pM = vec2((cellCenter.x / max(u_res.x, 1.0)) * aspect, cellCenter.y / max(u_res.y, 1.0));
+  vec2 pM = vec2(v_uv.x * aspect, v_uv.y);
 
-  // Find closest point along 24-node koi spine
   float bestD = 99.0, bestS = 0.0, bestU = 0.0;
   for (int i = 0; i < 23; i++) {
     float segT = 0.0, sU = 0.0;
@@ -7019,9 +7002,10 @@ void main() {
 
   float w = koiWidth(bestS);
   float distOut = bestD - w;
-  float bodyFill = smoothstep(0.009, -0.004, distOut);
+  float bodyCore = smoothstep(0.006, -0.004, distOut);
+  float bodyHalo = exp(-max(0.0, distOut) * 44.0) * 0.42;
 
-  // Curved swept-back translucent pectoral fins near node 5 (s ~= 0.22) + smaller pelvic fins near node 11
+  // Swept-back translucent pectoral fins near node 5 + delicate pelvic fins near node 11
   vec2 fDir = normalize(u_spine[6] - u_spine[4]);
   vec2 fNrm = vec2(-fDir.y, fDir.x);
   vec2 fAnchor = u_spine[5];
@@ -7031,51 +7015,73 @@ void main() {
   float finGlow = 0.0;
   for (int side = -1; side <= 1; side += 2) {
     float sgn = float(side);
-    float finFlut = sin(u_timeSec * 1.9 + sgn * 0.55) * 0.006;
-    vec2 fs = fAnchor + fNrm * (sgn * 0.020) + fDir * 0.004;
-    vec2 fm = fAnchor + fNrm * (sgn * 0.060) + fDir * (0.032 + finFlut);
-    vec2 fe = fAnchor + fNrm * (sgn * 0.070) + fDir * (0.090 + finFlut * 1.4);
+    float finFlut = sin(u_timeSec * 1.9 + sgn * 0.55) * 0.005;
+    vec2 fs = fAnchor + fNrm * (sgn * 0.014) + fDir * 0.003;
+    vec2 fm = fAnchor + fNrm * (sgn * 0.044) + fDir * (0.032 + finFlut);
+    vec2 fe = fAnchor + fNrm * (sgn * 0.054) + fDir * (0.086 + finFlut * 1.4);
     float ft1 = 0.0, fu1 = 0.0, ft2 = 0.0, fu2 = 0.0;
     float fd1 = sdSegment(pM, fs, fm, ft1, fu1);
     float fd2 = sdSegment(pM, fm, fe, ft2, fu2);
     float fd = min(fd1, fd2);
     float ft = fd1 < fd2 ? ft1 * 0.5 : 0.5 + ft2 * 0.5;
-    float fw = 0.016 * sin(clamp(ft, 0.05, 0.95) * 3.14159);
-    finGlow = max(finGlow, smoothstep(0.011, -0.002, fd - fw) * (1.0 - ft * 0.42) * 0.78);
+    float fw = 0.010 * sin(clamp(ft, 0.05, 0.95) * 3.14159);
+    finGlow = max(finGlow, smoothstep(0.008, -0.002, fd - fw) * (1.0 - ft * 0.45) * 0.72);
 
-    float pelFlut = sin(u_timeSec * 2.1 + sgn * 0.75 + 1.2) * 0.004;
-    vec2 pfs = fAnchor2 + fNrm2 * (sgn * 0.011) + fDir2 * 0.002;
-    vec2 pfm = fAnchor2 + fNrm2 * (sgn * 0.030) + fDir2 * (0.020 + pelFlut);
-    vec2 pfe = fAnchor2 + fNrm2 * (sgn * 0.036) + fDir2 * (0.044 + pelFlut * 1.2);
+    float pelFlut = sin(u_timeSec * 2.1 + sgn * 0.75 + 1.2) * 0.003;
+    vec2 pfs = fAnchor2 + fNrm2 * (sgn * 0.008) + fDir2 * 0.002;
+    vec2 pfm = fAnchor2 + fNrm2 * (sgn * 0.022) + fDir2 * (0.018 + pelFlut);
+    vec2 pfe = fAnchor2 + fNrm2 * (sgn * 0.027) + fDir2 * (0.040 + pelFlut * 1.2);
     float pt1 = 0.0, pu1 = 0.0, pt2 = 0.0, pu2 = 0.0;
     float pd1 = sdSegment(pM, pfs, pfm, pt1, pu1);
     float pd2 = sdSegment(pM, pfm, pfe, pt2, pu2);
     float pd = min(pd1, pd2);
     float pt = pd1 < pd2 ? pt1 * 0.5 : 0.5 + pt2 * 0.5;
-    float pfw = 0.010 * sin(clamp(pt, 0.05, 0.95) * 3.14159);
-    finGlow = max(finGlow, smoothstep(0.010, -0.002, pd - pfw) * (1.0 - pt * 0.48) * 0.64);
+    float pfw = 0.0065 * sin(clamp(pt, 0.05, 0.95) * 3.14159);
+    finGlow = max(finGlow, smoothstep(0.007, -0.002, pd - pfw) * (1.0 - pt * 0.50) * 0.56);
   }
 
-  // Flowing curved twin-lobe butterfly/veil tail past spine node 18 (s >= 0.72)
+  // Long silky forked twin-lobe ribbon tail
   vec2 tDir = normalize(u_spine[23] - u_spine[18]);
   vec2 tNrm = vec2(-tDir.y, tDir.x);
   vec2 tAnchor = u_spine[18];
   float tailGlow = 0.0;
   for (int lobe = -1; lobe <= 1; lobe += 2) {
     float ls = float(lobe);
-    float sw = sin(u_timeSec * 2.0 - 4.4 + ls * 0.55) * 0.015;
-    vec2 tm = u_spine[22] + tDir * 0.030 + tNrm * (ls * 0.024 + sw * 0.5);
-    vec2 te = u_spine[23] + tDir * 0.096 + tNrm * (ls * 0.042 + sw);
+    float sw = sin(u_timeSec * 2.0 - 4.4 + ls * 0.55) * 0.014;
+    vec2 tm = u_spine[22] + tDir * 0.036 + tNrm * (ls * 0.020 + sw * 0.5);
+    vec2 te = u_spine[23] + tDir * 0.110 + tNrm * (ls * 0.038 + sw);
     float tt1 = 0.0, tu1 = 0.0, tt2 = 0.0, tu2 = 0.0;
     float td1 = sdSegment(pM, tAnchor, tm, tt1, tu1);
     float td2 = sdSegment(pM, tm, te, tt2, tu2);
     float td = min(td1, td2);
     float tt = td1 < td2 ? tt1 * 0.5 : 0.5 + tt2 * 0.5;
-    float tw = 0.015 * (0.45 + 0.55 * tt) * (1.0 - pow(tt, 2.2) * 0.52);
-    tailGlow = max(tailGlow, smoothstep(0.010, -0.002, td - tw) * (0.88 - tt * 0.50));
+    float tw = 0.011 * (0.45 + 0.55 * tt) * (1.0 - pow(tt, 2.2) * 0.58);
+    tailGlow = max(tailGlow, smoothstep(0.007, -0.002, td - tw) * (0.82 - tt * 0.52));
   }
 
-  // Concentric trailing ripples
+  float ridge = exp(-pow(abs(bestU) / max(w * 0.48, 0.004), 2.0));
+  float nPatch = noise2(vec2(bestS * 6.2, bestU * 38.0) + 12.4);
+  float whitePatch = smoothstep(0.60, 0.84, exp(-pow((bestS - 0.24) / 0.068, 2.0)) * 0.88 + (nPatch - 0.36) * 0.55)
+                   + 0.55 * exp(-pow((bestS - 0.50) / 0.038, 2.0)) * smoothstep(0.48, 0.72, nPatch);
+  whitePatch = clamp(whitePatch, 0.0, 1.0) * bodyCore;
+
+  float tailDim = 1.0 - smoothstep(0.65, 1.0, bestS) * 0.36;
+  float energy = clamp(max(bodyCore * (0.50 + 0.50 * ridge) * tailDim, max(finGlow * 0.68, tailGlow * 0.72)), 0.0, 1.0);
+  energy = max(energy, bodyHalo * 0.58);
+
+  vec3 ember = vec3(0.76, 0.04, 0.01);
+  vec3 vermilion = vec3(0.96, 0.16, 0.02);
+  vec3 tangerine = vec3(1.00, 0.44, 0.04);
+  vec3 gold = vec3(1.00, 0.80, 0.24);
+  vec3 iceWhite = vec3(0.88, 0.94, 1.00);
+
+  vec3 koiCol = mix(ember, vermilion, smoothstep(0.04, 0.36, energy));
+  koiCol = mix(koiCol, tangerine, smoothstep(0.34, 0.68, energy));
+  koiCol = mix(koiCol, gold, smoothstep(0.66, 0.92, energy));
+  koiCol = mix(koiCol, iceWhite, clamp(whitePatch * (0.72 + 0.28 * ridge), 0.0, 1.0));
+  float finTint = clamp((finGlow - bodyCore * 0.7) * 1.4, 0.0, 1.0);
+  koiCol = mix(koiCol, iceWhite * 0.72 + vec3(0.20, 0.06, 0.02), finTint * 0.55);
+
   float rippleLit = 0.0;
   for (int i = 0; i < 4; i++) {
     vec4 rm = u_rippleMeta[i];
@@ -7084,84 +7090,192 @@ void main() {
       rippleLit = max(rippleLit, smoothstep(0.014, 0.001, dr) * rm.z);
     }
   }
+  vec2 sparkleCell = floor(v_uv * vec2(120.0, 76.0));
+  float sparkleSeed = hash2(sparkleCell + vec2(19.7, 43.1));
+  vec2 spLocal = fract(v_uv * vec2(120.0, 76.0)) - 0.5;
+  float spPin = sparkleSeed > 0.9992 ? smoothstep(0.36, 0.08, length(spLocal)) * (0.35 + 0.45 * sin(u_timeSec * 1.2 + sparkleSeed * 70.0)) : 0.0;
 
-  // Soft fiery radial bloom around body & fins
-  float bloom = exp(-max(0.0, distOut) * 44.0) * 0.80;
-  bloom = max(bloom, finGlow * 0.68);
-  bloom = max(bloom, tailGlow * 0.74);
+  vec3 radiance = koiCol * energy;
+  float alpha = energy;
+  if (energy < 0.06) {
+    radiance += vec3(0.28, 0.34, 0.44) * rippleLit * 0.30;
+    radiance += vec3(0.40, 0.44, 0.52) * spPin * 0.45;
+    alpha = max(alpha, max(rippleLit * 0.25, spPin * 0.35));
+  }
+  o = vec4(clamp(radiance, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
+}`;
 
-  // Dorsal spine highlight ridge + Kohaku calico patches
-  float ridge = exp(-pow(abs(bestU) / max(w * 0.56, 0.006), 2.0));
-  float nPatch = noise2(vec2(bestS * 5.2, bestU * 30.0) + 12.4);
-  float whitePatch = smoothstep(0.55, 0.78, exp(-pow((bestS - 0.22) / 0.11, 2.0)) * 0.85 + (nPatch - 0.35) * 0.55)
-                   + 0.65 * exp(-pow((bestS - 0.48) / 0.06, 2.0)) * smoothstep(0.45, 0.7, nPatch);
-  whitePatch = clamp(whitePatch, 0.0, 1.0) * bodyFill;
+    // Pass 2: General-purpose Source Texture -> Illuminated LED/Keycap ASCII Matrix
+    const KOI_MATRIX_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_srcTex, u_koiAtlas;
+uniform vec2 u_res;
+uniform float u_cellPx, u_atlasCount, u_dark;
+out vec4 o;
 
-  float tailDim = 1.0 - smoothstep(0.68, 1.0, bestS) * 0.35;
-  float energy = clamp(max(bodyFill * (0.58 + 0.42 * ridge) * tailDim, max(finGlow * 0.66, tailGlow * 0.72)), 0.0, 1.0);
-  energy = max(energy, bloom * 0.52);
+void main() {
+  vec2 fc = gl_FragCoord.xy;
+  vec2 cell = floor(fc / u_cellPx);
+  vec2 local = fract(fc / u_cellPx);
+  vec2 localPx = mod(fc, u_cellPx);
+  vec2 p = local - 0.5;
 
-  // Sparse pond ambient sparkle motes
-  float moteSeed = hash2(cell + vec2(17.3, 41.9));
-  float mote = moteSeed > 0.9965 ? (0.45 + 0.55 * sin(u_timeSec * 1.4 + moteSeed * 80.0)) * 0.24 : 0.0;
-  float rippleMask = energy < 0.04 ? rippleLit * 0.22 : 0.0;
-  float totalLit = clamp(energy + rippleMask + mote, 0.0, 1.0);
+  vec4 s00 = texture(u_srcTex, ((cell + vec2(0.28, 0.28)) * u_cellPx) / u_res);
+  vec4 s10 = texture(u_srcTex, ((cell + vec2(0.72, 0.28)) * u_cellPx) / u_res);
+  vec4 s01 = texture(u_srcTex, ((cell + vec2(0.28, 0.72)) * u_cellPx) / u_res);
+  vec4 s11 = texture(u_srcTex, ((cell + vec2(0.72, 0.72)) * u_cellPx) / u_res);
+  vec4 srcSample = (s00 + s10 + s01 + s11) * 0.25;
 
-  // Map luminance to crisp 16-level 8x8 ASCII glyph index via exact texelFetch
-  int gIdx = clamp(int(floor(pow(max(totalLit, 1e-4), 0.92) * (u_atlasCount - 0.01))), 0, int(u_atlasCount) - 1);
-  vec2 cellLocal = clamp(localPx / u_cellPx, 0.0, 0.999);
-  int gx = clamp(int(cellLocal.x * 8.0), 0, 7);
-  int gy = clamp(int(cellLocal.y * 8.0), 0, 7);
-  float glyphHit = texelFetch(u_koiAtlas, ivec2(gIdx * 8 + gx, gy), 0).r;
+  float luma = clamp(max(dot(srcSample.rgb, vec3(0.2126, 0.7152, 0.0722)), max(srcSample.r, max(srcSample.g, srcSample.b)) * 0.84), 0.0, 1.0);
 
-  // Crisp square grid gutter & hairline
+  vec2 gridCells = floor(u_res / u_cellPx);
   float isGutter = (localPx.x < 1.0 || localPx.y < 1.0) ? 1.0 : 0.0;
-  vec3 pondBg = u_dark > 0.5 ? vec3(0.015, 0.018, 0.026) : vec3(0.965, 0.949, 0.918);
-  vec3 gridLine = u_dark > 0.5 ? vec3(0.042, 0.048, 0.064) : vec3(0.865, 0.835, 0.785);
+  float isCrossX = (abs(cell.x - floor(gridCells.x * 0.5)) < 0.5 || mod(cell.x, 32.0) < 0.5) && localPx.x < 1.0 ? 1.0 : 0.0;
+  float isCrossY = (abs(cell.y - floor(gridCells.y * 0.5)) < 0.5 || mod(cell.y, 32.0) < 0.5) && localPx.y < 1.0 ? 1.0 : 0.0;
+  float isCross = max(isCrossX, isCrossY);
 
-  vec3 cellColor = pondBg;
-  vec3 glyphColor = gridLine;
+  vec3 pondBg = u_dark > 0.5 ? vec3(0.008, 0.010, 0.014) : vec3(0.965, 0.949, 0.918);
+  vec3 gridLine = u_dark > 0.5 ? vec3(0.026, 0.030, 0.040) : vec3(0.875, 0.848, 0.802);
+  vec3 crossLine = u_dark > 0.5 ? vec3(0.048, 0.055, 0.070) : vec3(0.820, 0.785, 0.730);
 
-  if (totalLit > 0.03) {
-    // Rich P2 fiery Kohaku palette: deep vermilion -> glowing tangerine -> luminous amber-gold -> incandescent white
-    vec3 ember = u_dark > 0.5 ? vec3(0.46, 0.04, 0.01) : vec3(0.93, 0.72, 0.62);
-    vec3 vermilion = u_dark > 0.5 ? vec3(0.92, 0.16, 0.03) : vec3(0.82, 0.18, 0.05);
-    vec3 tangerine = u_dark > 0.5 ? vec3(1.00, 0.44, 0.08) : vec3(0.92, 0.38, 0.08);
-    vec3 gold = u_dark > 0.5 ? vec3(1.00, 0.80, 0.28) : vec3(0.96, 0.64, 0.16);
-    vec3 pearl = u_dark > 0.5 ? vec3(0.96, 0.98, 1.00) : vec3(1.00, 0.98, 0.93);
+  vec3 col = pondBg;
+  float emissive = 0.0;
 
-    vec3 bodyCol = mix(ember, vermilion, smoothstep(0.06, 0.34, totalLit));
-    bodyCol = mix(bodyCol, tangerine, smoothstep(0.32, 0.62, totalLit));
-    bodyCol = mix(bodyCol, gold, smoothstep(0.60, 0.86, totalLit));
-    bodyCol = mix(bodyCol, pearl, clamp(whitePatch * (0.65 + 0.35 * ridge) + smoothstep(0.88, 1.0, totalLit) * 0.45, 0.0, 1.0));
+  if (luma > 0.025) {
+    vec2 q = abs(p) - vec2(0.37);
+    float dTile = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.05;
+    float tileMask = smoothstep(0.05, -0.05, dTile);
+    float innerGlow = 0.86 + 0.18 * clamp(1.0 - length(p) * 1.6, 0.0, 1.0);
 
-    float tileFill = u_dark > 0.5
-      ? clamp(pow(totalLit, 1.32) * 0.74, 0.0, 0.80)
-      : clamp(pow(totalLit, 1.25) * 0.68, 0.0, 0.76);
-    cellColor = mix(pondBg, bodyCol, tileFill);
+    float gIdx = clamp(floor(pow(luma, 0.88) * (u_atlasCount - 1.0) + 0.5), 1.0, u_atlasCount - 1.0);
+    float lx = clamp(local.x, 0.06, 0.94);
+    float ly = clamp(local.y, 0.06, 0.94);
+    float dx = 0.52 / (24.0 * u_atlasCount);
+    float dy = 0.52 / 24.0;
+    float ga0 = texture(u_koiAtlas, vec2((gIdx + lx) / u_atlasCount - dx, ly - dy)).a;
+    float ga1 = texture(u_koiAtlas, vec2((gIdx + lx) / u_atlasCount + dx, ly - dy)).a;
+    float ga2 = texture(u_koiAtlas, vec2((gIdx + lx) / u_atlasCount - dx, ly + dy)).a;
+    float ga3 = texture(u_koiAtlas, vec2((gIdx + lx) / u_atlasCount + dx, ly + dy)).a;
+    float glyphA = smoothstep(0.14, 0.56, (ga0 + ga1 + ga2 + ga3) * 0.25);
+
+    float minC = min(srcSample.r, min(srcSample.g, srcSample.b));
+    float whiteness = smoothstep(0.58, 0.88, minC);
 
     if (u_dark > 0.5) {
-      glyphColor = mix(vec3(0.96, 0.30, 0.08), vec3(1.00, 0.96, 0.88), smoothstep(0.22, 0.78, totalLit));
-      if (whitePatch > 0.55 && totalLit > 0.62) glyphColor = vec3(0.96, 0.98, 1.00);
+      vec3 tileFill = srcSample.rgb * innerGlow * mix(0.28, 0.96, smoothstep(0.04, 0.72, luma));
+      col = mix(pondBg, tileFill, tileMask);
+      vec3 dimGlyph = srcSample.rgb * 1.50 + vec3(0.12, 0.04, 0.01);
+      vec3 brightGlyph = mix(srcSample.rgb * 0.34, vec3(0.26, 0.12, 0.04), 0.62);
+      brightGlyph = mix(brightGlyph, vec3(0.32, 0.40, 0.52), whiteness);
+      vec3 glyphCol = mix(dimGlyph, brightGlyph, smoothstep(0.36, 0.60, luma));
+      col = mix(col, glyphCol, glyphA * tileMask);
     } else {
-      glyphColor = mix(vec3(0.84, 0.24, 0.08), vec3(0.56, 0.10, 0.03), smoothstep(0.25, 0.85, totalLit));
-      if (whitePatch > 0.55) glyphColor = vec3(0.82, 0.34, 0.12);
+      vec3 emberL = vec3(0.94, 0.76, 0.68);
+      vec3 vermL = vec3(0.84, 0.20, 0.06);
+      vec3 tangL = vec3(0.94, 0.40, 0.09);
+      vec3 goldL = vec3(0.97, 0.66, 0.18);
+      vec3 pearlL = vec3(0.99, 0.96, 0.90);
+      vec3 lightBase = mix(emberL, vermL, smoothstep(0.06, 0.34, luma));
+      lightBase = mix(lightBase, tangL, smoothstep(0.32, 0.62, luma));
+      lightBase = mix(lightBase, goldL, smoothstep(0.58, 0.86, luma));
+      lightBase = mix(lightBase, pearlL, whiteness * 0.88);
+      col = mix(pondBg, lightBase * innerGlow, tileMask * clamp(pow(luma, 0.95) * 0.86, 0.0, 0.90));
+      vec3 glyphCol = mix(vec3(0.84, 0.26, 0.09), vec3(0.50, 0.09, 0.02), smoothstep(0.20, 0.85, luma));
+      glyphCol = mix(glyphCol, vec3(0.78, 0.30, 0.10), whiteness * 0.85);
+      col = mix(col, glyphCol, glyphA * tileMask * 0.92);
     }
-
-    if (rippleMask > 0.01 && energy < 0.04) {
-      cellColor = mix(pondBg, u_dark > 0.5 ? vec3(0.08, 0.10, 0.14) : vec3(0.88, 0.86, 0.82), rippleMask * 0.55);
-      glyphColor = u_dark > 0.5 ? vec3(0.34, 0.40, 0.50) : vec3(0.55, 0.52, 0.48);
-    }
-    if (mote > 0.01 && energy < 0.08) {
-      cellColor = pondBg;
-      glyphColor = u_dark > 0.5 ? vec3(0.42, 0.46, 0.54) : vec3(0.68, 0.64, 0.58);
-    }
+    emissive = clamp(smoothstep(0.06, 0.78, luma) * srcSample.a, 0.0, 1.0);
   }
 
-  vec3 col = mix(cellColor, glyphColor, glyphHit * (totalLit > 0.03 ? 0.92 : 0.0));
-  col = mix(col, gridLine, isGutter * (totalLit > 0.22 ? 0.42 : 0.78));
+  float gridFade = 1.0 - smoothstep(0.08, 0.45, luma) * 0.65;
+  float crossFade = 1.0 - smoothstep(0.08, 0.45, luma) * 0.75;
+  col = mix(col, gridLine, isGutter * gridFade);
+  col = mix(col, crossLine, isCross * crossFade);
+  o = vec4(clamp(col, 0.0, 1.0), emissive);
+}`;
+
+    // Pass 3: Emissive pre-filter + 5-tap downsample (cw/2 x ch/2)
+    const KOI_BLOOM_PRE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_texel;
+in vec2 v_uv;
+out vec4 o;
+vec3 sampleEm(vec2 uv) {
+  vec4 s = texture(u_tex, uv);
+  return s.rgb * smoothstep(0.05, 0.70, s.a);
+}
+void main() {
+  vec3 acc = sampleEm(v_uv) * 4.0;
+  acc += sampleEm(v_uv + vec2(-u_texel.x, -u_texel.y));
+  acc += sampleEm(v_uv + vec2( u_texel.x, -u_texel.y));
+  acc += sampleEm(v_uv + vec2(-u_texel.x,  u_texel.y));
+  acc += sampleEm(v_uv + vec2( u_texel.x,  u_texel.y));
+  o = vec4(acc * 0.125, 1.0);
+}`;
+
+    // Pass 4: Dual Kawase 5-tap downsample
+    const KOI_BLOOM_DOWN_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_texel;
+in vec2 v_uv;
+out vec4 o;
+void main() {
+  vec3 acc = texture(u_tex, v_uv).rgb * 4.0;
+  acc += texture(u_tex, v_uv + vec2(-u_texel.x, -u_texel.y)).rgb;
+  acc += texture(u_tex, v_uv + vec2( u_texel.x, -u_texel.y)).rgb;
+  acc += texture(u_tex, v_uv + vec2(-u_texel.x,  u_texel.y)).rgb;
+  acc += texture(u_tex, v_uv + vec2( u_texel.x,  u_texel.y)).rgb;
+  o = vec4(acc * 0.125, 1.0);
+}`;
+
+    // Pass 5: Dual Kawase 8-tap tent upsample + mip accumulation
+    const KOI_BLOOM_UP_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_lowTex, u_highTex;
+uniform vec2 u_texel;
+uniform float u_highMix;
+in vec2 v_uv;
+out vec4 o;
+void main() {
+  vec3 up = texture(u_lowTex, v_uv + vec2(-u_texel.x * 2.0, 0.0)).rgb;
+  up += texture(u_lowTex, v_uv + vec2( u_texel.x * 2.0, 0.0)).rgb;
+  up += texture(u_lowTex, v_uv + vec2(0.0, -u_texel.y * 2.0)).rgb;
+  up += texture(u_lowTex, v_uv + vec2(0.0,  u_texel.y * 2.0)).rgb;
+  up += texture(u_lowTex, v_uv + vec2(-u_texel.x, -u_texel.y)).rgb * 2.0;
+  up += texture(u_lowTex, v_uv + vec2( u_texel.x, -u_texel.y)).rgb * 2.0;
+  up += texture(u_lowTex, v_uv + vec2(-u_texel.x,  u_texel.y)).rgb * 2.0;
+  up += texture(u_lowTex, v_uv + vec2( u_texel.x,  u_texel.y)).rgb * 2.0;
+  vec3 hi = texture(u_highTex, v_uv).rgb * u_highMix;
+  o = vec4(clamp(up / 12.0 + hi, 0.0, 1.0), 1.0);
+}`;
+
+    // Pass 6: Final full-screen optical composite
+    const KOI_COMPOSITE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_asciiTex, u_bloomTex;
+uniform vec2 u_res;
+uniform float u_dark, u_veilAlpha;
+uniform vec3 u_veil;
+in vec2 v_uv;
+out vec4 o;
+void main() {
+  vec3 base = texture(u_asciiTex, v_uv).rgb;
+  vec3 bloom = texture(u_bloomTex, v_uv).rgb;
+  vec3 col;
+  if (u_dark > 0.5) {
+    float lumBase = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    float haloAtten = mix(1.0, 0.26, smoothstep(0.22, 0.82, lumBase));
+    col = base + bloom * vec3(1.05, 0.62, 0.36) * 0.78 * haloAtten;
+    col = col / (1.0 + max(col - 0.90, 0.0) * 0.28);
+  } else {
+    col = mix(base, clamp(base + bloom * vec3(0.20, 0.05, 0.00) - bloom * vec3(0.0, 0.05, 0.09), 0.0, 1.0), 0.45);
+  }
+  vec2 vg = (gl_FragCoord.xy / max(u_res, vec2(1.0)) - 0.5) * vec2(1.15, 0.85);
+  col *= 1.0 - (u_dark > 0.5 ? 0.18 : 0.05) * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
   if (u_veilAlpha > 0.005) col = mix(col, u_veil, u_veilAlpha);
-  o = vec4(col, 1.0);
+  o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
     const asciiRuntime = {
@@ -7175,7 +7289,12 @@ void main() {
       reduceProg: null,
       oceanCellProg: null,
       asciiDrawProg: null,
-      koiDrawProg: null,
+      koiSrcProg: null,
+      koiMatrixProg: null,
+      koiBloomPreProg: null,
+      koiBloomDownProg: null,
+      koiBloomUpProg: null,
+      koiCompositeProg: null,
       atlasTex: null,
       atlasMeta: null,
       koiAtlasTex: null,
@@ -7190,14 +7309,33 @@ void main() {
       cellRT: null,
       rtCols: 0,
       rtRows: 0,
+      koiSrcFbo: null,
+      koiSrcRT: null,
+      koiAsciiFbo: null,
+      koiAsciiRT: null,
+      koiB0Fbo: null,
+      koiB0RT: null,
+      koiB1Fbo: null,
+      koiB1RT: null,
+      koiB2Fbo: null,
+      koiB2RT: null,
+      koiU1Fbo: null,
+      koiU1RT: null,
+      koiU0Fbo: null,
+      koiU0RT: null,
+      koiCw: 0,
+      koiCh: 0,
+      koiSrcW: 0,
+      koiSrcH: 0,
       rafId: null,
       lastTimeSec: null,
       clockSec: 0.0,
       calmCur: 0.0,
       ptrNorm: { x: 0.5, y: 0.5, active: 0 },
       koi: {
-        phase: 0.42,
+        phase: 0.32,
         swimPhase: 0.0,
+        boost: 0.0,
         lastMoveRippleMs: 0,
         spine: new Float32Array(KOI_NODES * 2),
         ripples: [
@@ -7221,6 +7359,7 @@ void main() {
       asciiRuntime.ptrNorm.active = Math.max(asciiRuntime.ptrNorm.active, stirBoost ? 1.0 : 0.75);
       if (state.visualTheme === "ascii-koi") {
         const nowMs = performance.now();
+        if (stirBoost) asciiRuntime.koi.boost = Math.min(1.0, asciiRuntime.koi.boost + 0.65);
         if (stirBoost || nowMs - asciiRuntime.koi.lastMoveRippleMs > 380) {
           if (!stirBoost) asciiRuntime.koi.lastMoveRippleMs = nowMs;
           const aspect = w / h;
@@ -7236,7 +7375,8 @@ void main() {
 
     function stepKoiState(dt, aspect, calm) {
       const K = asciiRuntime.koi;
-      const speedScale = 1.0 - calm * 0.45;
+      K.boost *= Math.exp(-dt * 1.4);
+      const speedScale = (1.0 - calm * 0.45) * (1.0 + K.boost * 0.85);
       K.phase += dt * 0.145 * speedScale;
       K.swimPhase += dt * 2.25 * speedScale;
 
@@ -7248,7 +7388,7 @@ void main() {
       };
 
       // Build 24 smooth spine nodes backward along curve + graceful S-wave swimming undulation
-      const totalLen = 0.54;
+      const totalLen = 0.62;
       const segLen = totalLen / (KOI_NODES - 1);
       let curPh = K.phase;
       let prev = pathPos(curPh);
@@ -7268,7 +7408,7 @@ void main() {
         ty /= tLen;
         const nx = -ty, ny = tx;
         const s = i / (KOI_NODES - 1);
-        const waveAmp = 0.034 * Math.pow(s, 1.35);
+        const waveAmp = 0.032 * Math.pow(s, 1.4);
         const sway = Math.sin(K.swimPhase - s * 4.8) * waveAmp;
         K.spine[i * 2] = raw.x + nx * sway;
         K.spine[i * 2 + 1] = raw.y + ny * sway;
@@ -7337,9 +7477,15 @@ void main() {
       const reduceProg = linkProg(ASCII_QUAD_VERT, GRASS_REDUCE_FRAG, { a_pos: 0 });
       const oceanCellProg = linkProg(ASCII_QUAD_VERT, OCEAN_CELL_FRAG, { a_pos: 0 });
       const asciiDrawProg = linkProg(ASCII_QUAD_VERT, ASCII_DRAW_FRAG, { a_pos: 0 });
-      const koiDrawProg = linkProg(ASCII_QUAD_VERT, KOI_DRAW_FRAG, { a_pos: 0 });
+      const koiSrcProg = linkProg(ASCII_QUAD_VERT, KOI_SOURCE_FRAG, { a_pos: 0 });
+      const koiMatrixProg = linkProg(ASCII_QUAD_VERT, KOI_MATRIX_FRAG, { a_pos: 0 });
+      const koiBloomPreProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_PRE_FRAG, { a_pos: 0 });
+      const koiBloomDownProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_DOWN_FRAG, { a_pos: 0 });
+      const koiBloomUpProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_UP_FRAG, { a_pos: 0 });
+      const koiCompositeProg = linkProg(ASCII_QUAD_VERT, KOI_COMPOSITE_FRAG, { a_pos: 0 });
 
-      if (!grassGroundProg || !grassStrandProg || !reduceProg || !oceanCellProg || !asciiDrawProg || !koiDrawProg) {
+      if (!grassGroundProg || !grassStrandProg || !reduceProg || !oceanCellProg || !asciiDrawProg ||
+          !koiSrcProg || !koiMatrixProg || !koiBloomPreProg || !koiBloomDownProg || !koiBloomUpProg || !koiCompositeProg) {
         asciiRuntime.mode = "canvas2d";
         window.__asciiMode = "canvas2d";
         return false;
@@ -7413,13 +7559,13 @@ void main() {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
         return tex;
       };
-      const uploadCanvasTex = (unit, cv) => {
+      const uploadCanvasTex = (unit, cv, repeat = true) => {
         const tex = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
@@ -7428,7 +7574,7 @@ void main() {
       };
 
       const atlasMeta = buildLivingAsciiAtlas();
-      const koiAtlas = buildKoiGlyphAtlas();
+      const koiAtlas = buildKoiHdGlyphAtlas();
       asciiRuntime.gl = gl;
       asciiRuntime.quadVao = quadVao;
       asciiRuntime.strandVao = strandVao;
@@ -7438,16 +7584,79 @@ void main() {
       asciiRuntime.reduceProg = reduceProg;
       asciiRuntime.oceanCellProg = oceanCellProg;
       asciiRuntime.asciiDrawProg = asciiDrawProg;
-      asciiRuntime.koiDrawProg = koiDrawProg;
+      asciiRuntime.koiSrcProg = koiSrcProg;
+      asciiRuntime.koiMatrixProg = koiMatrixProg;
+      asciiRuntime.koiBloomPreProg = koiBloomPreProg;
+      asciiRuntime.koiBloomDownProg = koiBloomDownProg;
+      asciiRuntime.koiBloomUpProg = koiBloomUpProg;
+      asciiRuntime.koiCompositeProg = koiCompositeProg;
       asciiRuntime.atlasMeta = atlasMeta;
       asciiRuntime.atlasTex = uploadDataTex(0, atlasMeta.data, atlasMeta.width, atlasMeta.height, true);
       asciiRuntime.koiAtlasCount = koiAtlas.count;
-      asciiRuntime.koiAtlasTex = uploadDataTex(1, koiAtlas.data, koiAtlas.width, koiAtlas.height, true);
-      asciiRuntime.grassImgTex = uploadCanvasTex(2, createGrassPhotoCanvas());
-      asciiRuntime.grassMapTex = uploadCanvasTex(3, createGrassMapCanvas());
+      asciiRuntime.koiAtlasTex = uploadCanvasTex(1, koiAtlas.canvas, false);
+      asciiRuntime.grassImgTex = uploadCanvasTex(2, createGrassPhotoCanvas(), true);
+      asciiRuntime.grassMapTex = uploadCanvasTex(3, createGrassMapCanvas(), true);
 
       asciiRuntime.mode = "webgl2";
       window.__asciiMode = "webgl2";
+      return true;
+    }
+
+    function ensureKoiFbos(gl, cw, ch, srcW, srcH) {
+      if (asciiRuntime.koiCw === cw && asciiRuntime.koiCh === ch &&
+          asciiRuntime.koiSrcW === srcW && asciiRuntime.koiSrcH === srcH && asciiRuntime.koiU0Fbo) {
+        return true;
+      }
+      const texKeys = ["koiSrcRT", "koiAsciiRT", "koiB0RT", "koiB1RT", "koiB2RT", "koiU1RT", "koiU0RT"];
+      const fboKeys = ["koiSrcFbo", "koiAsciiFbo", "koiB0Fbo", "koiB1Fbo", "koiB2Fbo", "koiU1Fbo", "koiU0Fbo"];
+      texKeys.forEach((k) => { if (asciiRuntime[k]) { gl.deleteTexture(asciiRuntime[k]); asciiRuntime[k] = null; } });
+      fboKeys.forEach((k) => { if (asciiRuntime[k]) { gl.deleteFramebuffer(asciiRuntime[k]); asciiRuntime[k] = null; } });
+
+      const makeRT = (w, h) => {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+        return { tex, fbo };
+      };
+
+      const w0 = Math.max(1, Math.ceil(cw / 2)), h0 = Math.max(1, Math.ceil(ch / 2));
+      const w1 = Math.max(1, Math.ceil(w0 / 2)), h1 = Math.max(1, Math.ceil(h0 / 2));
+      const w2 = Math.max(1, Math.ceil(w1 / 2)), h2 = Math.max(1, Math.ceil(h1 / 2));
+
+      const specs = [
+        ["koiSrc", srcW, srcH],
+        ["koiAscii", cw, ch],
+        ["koiB0", w0, h0],
+        ["koiB1", w1, h1],
+        ["koiB2", w2, h2],
+        ["koiU1", w1, h1],
+        ["koiU0", w0, h0]
+      ];
+      for (const [prefix, w, h] of specs) {
+        const pair = makeRT(w, h);
+        if (!pair) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.bindTexture(gl.TEXTURE_2D, null);
+          return false;
+        }
+        asciiRuntime[prefix + "RT"] = pair.tex;
+        asciiRuntime[prefix + "Fbo"] = pair.fbo;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      asciiRuntime.koiCw = cw;
+      asciiRuntime.koiCh = ch;
+      asciiRuntime.koiSrcW = srcW;
+      asciiRuntime.koiSrcH = srcH;
       return true;
     }
 
@@ -7587,32 +7796,134 @@ void main() {
         const { veilRgb, veilAlpha } = getAsciiVeilParams();
 
         if (state.visualTheme === "ascii-koi") {
+          const cellPx = Math.round(11 * dpr);
+          const cols = Math.max(1, Math.ceil(cw / cellPx));
+          const rows = Math.max(1, Math.ceil(ch / cellPx));
+          const srcW = cols * 2;
+          const srcH = rows * 2;
+          if (!ensureKoiFbos(gl, cw, ch, srcW, srcH)) {
+            asciiRuntime.mode = "canvas2d";
+            window.__asciiMode = "canvas2d";
+            renderAsciiCanvas(canvas, state.visualTheme, state.theme, ts, false);
+            asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+            return;
+          }
+
           gl.disable(gl.DEPTH_TEST);
           gl.disable(gl.BLEND);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.viewport(0, 0, cw, ch);
-          const prog = asciiRuntime.koiDrawProg;
-          gl.useProgram(prog);
-          gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAtlasTex);
-          gl.uniform1i(gl.getUniformLocation(prog, "u_koiAtlas"), 1);
-          gl.uniform2f(gl.getUniformLocation(prog, "u_res"), cw, ch);
-          gl.uniform2fv(gl.getUniformLocation(prog, "u_spine"), asciiRuntime.koi.spine);
+          gl.bindVertexArray(asciiRuntime.quadVao);
+
+          // Pass 1: Sleek soft-edged Koi radiance source into koiSrcRT
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiSrcFbo);
+          gl.viewport(0, 0, srcW, srcH);
+          const sp = asciiRuntime.koiSrcProg;
+          gl.useProgram(sp);
+          gl.uniform2f(gl.getUniformLocation(sp, "u_res"), cw, ch);
+          gl.uniform2fv(gl.getUniformLocation(sp, "u_spine"), asciiRuntime.koi.spine);
           const rp = new Float32Array(8), rm = new Float32Array(16);
           for (let i = 0; i < 4; i++) {
             const r = asciiRuntime.koi.ripples[i];
             rp[i * 2] = r.x; rp[i * 2 + 1] = r.y;
             rm[i * 4] = r.r; rm[i * 4 + 1] = 0; rm[i * 4 + 2] = r.a; rm[i * 4 + 3] = 0;
           }
-          gl.uniform2fv(gl.getUniformLocation(prog, "u_ripples"), rp);
-          gl.uniform4fv(gl.getUniformLocation(prog, "u_rippleMeta"), rm);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_cellPx"), Math.round(12 * dpr));
-          gl.uniform1f(gl.getUniformLocation(prog, "u_timeSec"), asciiRuntime.clockSec);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_dark"), darkF);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_atlasCount"), asciiRuntime.koiAtlasCount);
-          gl.uniform3fv(gl.getUniformLocation(prog, "u_veil"), veilRgb);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_veilAlpha"), veilAlpha);
-          gl.bindVertexArray(asciiRuntime.quadVao);
+          gl.uniform2fv(gl.getUniformLocation(sp, "u_ripples"), rp);
+          gl.uniform4fv(gl.getUniformLocation(sp, "u_rippleMeta"), rm);
+          gl.uniform1f(gl.getUniformLocation(sp, "u_timeSec"), asciiRuntime.clockSec);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 2: Source texture -> Illuminated LED/Keycap ASCII matrix into koiAsciiRT
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiAsciiFbo);
+          gl.viewport(0, 0, cw, ch);
+          const mp = asciiRuntime.koiMatrixProg;
+          gl.useProgram(mp);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiSrcRT);
+          gl.uniform1i(gl.getUniformLocation(mp, "u_srcTex"), 7);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAtlasTex);
+          gl.uniform1i(gl.getUniformLocation(mp, "u_koiAtlas"), 1);
+          gl.uniform2f(gl.getUniformLocation(mp, "u_res"), cw, ch);
+          gl.uniform1f(gl.getUniformLocation(mp, "u_cellPx"), cellPx);
+          gl.uniform1f(gl.getUniformLocation(mp, "u_atlasCount"), asciiRuntime.koiAtlasCount);
+          gl.uniform1f(gl.getUniformLocation(mp, "u_dark"), darkF);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          const w0 = Math.max(1, Math.ceil(cw / 2)), h0 = Math.max(1, Math.ceil(ch / 2));
+          const w1 = Math.max(1, Math.ceil(w0 / 2)), h1 = Math.max(1, Math.ceil(h0 / 2));
+          const w2 = Math.max(1, Math.ceil(w1 / 2)), h2 = Math.max(1, Math.ceil(h1 / 2));
+
+          // Pass 3: Emissive pre-filter downsample (1 -> 1/2)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB0Fbo);
+          gl.viewport(0, 0, w0, h0);
+          const bp = asciiRuntime.koiBloomPreProg;
+          gl.useProgram(bp);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAsciiRT);
+          gl.uniform1i(gl.getUniformLocation(bp, "u_tex"), 7);
+          gl.uniform2f(gl.getUniformLocation(bp, "u_texel"), 1.0 / cw, 1.0 / ch);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 4: Dual Kawase downsample (1/2 -> 1/4 -> 1/8)
+          const dpBloom = asciiRuntime.koiBloomDownProg;
+          gl.useProgram(dpBloom);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB1Fbo);
+          gl.viewport(0, 0, w1, h1);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB0RT);
+          gl.uniform1i(gl.getUniformLocation(dpBloom, "u_tex"), 7);
+          gl.uniform2f(gl.getUniformLocation(dpBloom, "u_texel"), 1.0 / w0, 1.0 / h0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB2Fbo);
+          gl.viewport(0, 0, w2, h2);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB1RT);
+          gl.uniform1i(gl.getUniformLocation(dpBloom, "u_tex"), 7);
+          gl.uniform2f(gl.getUniformLocation(dpBloom, "u_texel"), 1.0 / w1, 1.0 / h1);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 5: Dual Kawase upsample + mip accumulation (1/8 -> 1/4 -> 1/2)
+          const upBloom = asciiRuntime.koiBloomUpProg;
+          gl.useProgram(upBloom);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiU1Fbo);
+          gl.viewport(0, 0, w1, h1);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB2RT);
+          gl.uniform1i(gl.getUniformLocation(upBloom, "u_lowTex"), 7);
+          gl.activeTexture(gl.TEXTURE8);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB1RT);
+          gl.uniform1i(gl.getUniformLocation(upBloom, "u_highTex"), 8);
+          gl.uniform2f(gl.getUniformLocation(upBloom, "u_texel"), 1.0 / w2, 1.0 / h2);
+          gl.uniform1f(gl.getUniformLocation(upBloom, "u_highMix"), 0.52);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiU0Fbo);
+          gl.viewport(0, 0, w0, h0);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiU1RT);
+          gl.uniform1i(gl.getUniformLocation(upBloom, "u_lowTex"), 7);
+          gl.activeTexture(gl.TEXTURE8);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB0RT);
+          gl.uniform1i(gl.getUniformLocation(upBloom, "u_highTex"), 8);
+          gl.uniform2f(gl.getUniformLocation(upBloom, "u_texel"), 1.0 / w1, 1.0 / h1);
+          gl.uniform1f(gl.getUniformLocation(upBloom, "u_highMix"), 0.42);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 6: Final full-screen optical composite
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, cw, ch);
+          const cp = asciiRuntime.koiCompositeProg;
+          gl.useProgram(cp);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAsciiRT);
+          gl.uniform1i(gl.getUniformLocation(cp, "u_asciiTex"), 7);
+          gl.activeTexture(gl.TEXTURE8);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiU0RT);
+          gl.uniform1i(gl.getUniformLocation(cp, "u_bloomTex"), 8);
+          gl.uniform2f(gl.getUniformLocation(cp, "u_res"), cw, ch);
+          gl.uniform1f(gl.getUniformLocation(cp, "u_dark"), darkF);
+          gl.uniform3fv(gl.getUniformLocation(cp, "u_veil"), veilRgb);
+          gl.uniform1f(gl.getUniformLocation(cp, "u_veilAlpha"), veilAlpha);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           gl.bindVertexArray(null);
         } else {
@@ -7796,18 +8107,18 @@ void main() {
       ctx.scale(dpr, dpr);
 
       if (visualTheme === "ascii-koi") {
-        ctx.fillStyle = dark ? "#050609" : "#f6f2ea";
+        ctx.fillStyle = dark ? "#030406" : "#f6f2ea";
         ctx.fillRect(0, 0, w, h);
         const isPreview = h < 360;
-        const cell = isPreview ? 10 : Math.max(10, Math.min(13, Math.round(Math.min(w, h) * 0.032)));
+        const cell = isPreview ? 10 : Math.max(10, Math.min(12, Math.round(Math.min(w, h) * 0.030)));
         const cols = Math.ceil(w / cell), rows = Math.ceil(h / cell);
-        ctx.strokeStyle = dark ? "rgba(255,255,255,0.045)" : "rgba(150,130,110,0.20)";
+        ctx.strokeStyle = dark ? "rgba(255,255,255,0.032)" : "rgba(150,130,110,0.16)";
         ctx.lineWidth = 1;
         for (let c = 0; c <= cols; c++) { ctx.beginPath(); ctx.moveTo(c * cell, 0); ctx.lineTo(c * cell, h); ctx.stroke(); }
         for (let r = 0; r <= rows; r++) { ctx.beginPath(); ctx.moveTo(0, r * cell); ctx.lineTo(w, r * cell); ctx.stroke(); }
 
-        const glyphs = " .,:;!toxX8%S#@M";
-        ctx.font = `700 ${Math.max(8, cell - 2)}px "JetBrains Mono", monospace`;
+        const glyphs = KOI_GLYPH_CHARS;
+        ctx.font = `500 ${Math.max(6, cell - 3)}px "JetBrains Mono", "Consolas", monospace`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         const ph = t * 0.42;
@@ -7818,13 +8129,13 @@ void main() {
             const dirX = Math.cos(ph) >= 0 ? 1 : -1;
             const lenPx = Math.min(w * 0.48, 175);
             const sx = hx - dirX * s * lenPx;
-            const sy = 38 + Math.sin(t * 2.4 - s * 4.5) * cell * 0.85 * Math.pow(s, 1.15);
+            const sy = 38 + Math.sin(t * 2.4 - s * 4.5) * cell * 0.78 * Math.pow(s, 1.15);
             return { x: sx, y: sy };
           }
           const p = ph - s * 1.15;
           return {
             x: w * (0.50 + 0.30 * Math.cos(p + 0.4)),
-            y: h * (0.52 + 0.24 * Math.sin(p * 2.0 - 1.6)) + Math.sin(t * 2.2 - s * 4.5) * cell * 1.2 * s
+            y: h * (0.52 + 0.24 * Math.sin(p * 2.0 - 1.6)) + Math.sin(t * 2.2 - s * 4.5) * cell * 1.1 * s
           };
         });
         const fAnchor = spine[3];
@@ -7850,32 +8161,47 @@ void main() {
             const [d, u] = segDist(px, py, spine[i].x, spine[i].y, spine[i + 1].x, spine[i + 1].y);
             if (d < minD) { minD = d; bestS = (i + u) / 15; }
           }
-          const radius = cell * (1.78 - bestS * 1.12);
-          const bodyLit = minD < radius ? 0.92 : Math.exp(-Math.max(0, minD - radius) / (cell * 1.1)) * 0.65;
+          const radius = cell * (1.42 - bestS * 0.92);
+          const bodyLit = minD < radius ? 0.94 : Math.exp(-Math.max(0, minD - radius) / (cell * 0.95)) * 0.58;
           let finLit = 0;
           for (const sgn of [-1, 1]) {
             const [fd, fu] = segDist(
               px, py,
-              fAnchor.x + fNrmX * sgn * cell * 0.7, fAnchor.y + fNrmY * sgn * cell * 0.7,
-              fAnchor.x + fNrmX * sgn * cell * 2.2 + fDirX * cell * 2.2, fAnchor.y + fNrmY * sgn * cell * 2.2 + fDirY * cell * 2.2
+              fAnchor.x + fNrmX * sgn * cell * 0.55, fAnchor.y + fNrmY * sgn * cell * 0.55,
+              fAnchor.x + fNrmX * sgn * cell * 1.85 + fDirX * cell * 2.0, fAnchor.y + fNrmY * sgn * cell * 1.85 + fDirY * cell * 2.0
             );
-            if (fd < cell * 0.75) finLit = Math.max(finLit, (1 - fu * 0.45) * 0.70);
+            if (fd < cell * 0.65) finLit = Math.max(finLit, (1 - fu * 0.45) * 0.72);
             const [td, tu] = segDist(
               px, py,
               tAnchor.x, tAnchor.y,
-              spine[15].x + tDirX * cell * 2.4 + tNrmX * sgn * cell * 1.4, spine[15].y + tDirY * cell * 2.4 + tNrmY * sgn * cell * 1.4
+              spine[15].x + tDirX * cell * 2.2 + tNrmX * sgn * cell * 1.25, spine[15].y + tDirY * cell * 2.2 + tNrmY * sgn * cell * 1.25
             );
-            if (td < cell * 0.75) finLit = Math.max(finLit, (0.85 - tu * 0.45) * 0.74);
+            if (td < cell * 0.65) finLit = Math.max(finLit, (0.85 - tu * 0.45) * 0.74);
           }
           const lit = Math.max(bodyLit, finLit);
           if (lit < 0.08) continue;
-          const isWhite = bestS > 0.14 && bestS < 0.34 && minD < radius && ((c + r) % 3 !== 0);
+          const isWhite = bestS > 0.16 && bestS < 0.34 && minD < radius && ((c + r) % 3 !== 0);
+          const tileX = c * cell + 0.75, tileY = r * cell + 0.75, tileS = cell - 1.5;
+          ctx.save();
+          ctx.shadowBlur = dark ? 8 : 3;
+          ctx.shadowColor = isWhite ? "rgba(225,240,255,0.65)" : "rgba(255,105,24,0.75)";
           ctx.fillStyle = isWhite
-            ? (dark ? `rgba(255,252,244,${(lit * 0.72).toFixed(2)})` : `rgba(255,250,240,${(lit * 0.80).toFixed(2)})`)
-            : (lit > 0.62 ? `rgba(255,146,38,${(lit * 0.78).toFixed(2)})` : `rgba(220,52,14,${(lit * 0.74).toFixed(2)})`);
-          ctx.fillRect(c * cell + 1, r * cell + 1, cell - 2, cell - 2);
-          ctx.fillStyle = dark ? "#fff7eb" : (isWhite ? "#d14218" : "#6c1806");
-          const gCh = glyphs[Math.min(glyphs.length - 1, Math.floor(lit * glyphs.length))];
+            ? (dark ? `rgba(232,244,255,${(lit * 0.82).toFixed(2)})` : `rgba(255,248,236,${(lit * 0.86).toFixed(2)})`)
+            : (lit > 0.62 ? `rgba(255,148,38,${(lit * 0.86).toFixed(2)})` : `rgba(232,48,10,${(lit * 0.76).toFixed(2)})`);
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(tileX, tileY, tileS, tileS, 2);
+          else ctx.rect(tileX, tileY, tileS, tileS);
+          ctx.fill();
+          ctx.restore();
+
+          if (dark) {
+            ctx.fillStyle = lit < 0.48
+              ? "rgba(255,148,72,0.92)"
+              : (isWhite ? "rgba(115,132,158,0.92)" : "rgba(88,42,16,0.92)");
+          } else {
+            ctx.fillStyle = isWhite ? "#c74d1a" : (lit > 0.5 ? "#7a1604" : "#b83412");
+          }
+          const gCh = glyphs[Math.min(glyphs.length - 1, Math.max(1, Math.floor(lit * (glyphs.length - 1))))];
           ctx.fillText(gCh, px, py);
         }
         ctx.restore();
