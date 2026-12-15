@@ -557,8 +557,8 @@
 
     .meadow-title-spacer {
       display: none;
-      width: min(560px, 88vw);
-      height: clamp(104px, 16vh, 146px);
+      width: min(500px, 86vw);
+      height: clamp(112px, 16vh, 152px);
       pointer-events: none;
       user-select: none;
     }
@@ -5045,7 +5045,7 @@
             Rust 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位。
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
-            致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>Koshish Shrestha</strong>（<span style="font-family:var(--font-mono);">garden.koshish.dev</span>，林荫光斑手绘草地与拂草质感灵感）与 <strong>Jony（@JonyChen95）</strong>（草地割字主视觉灵感）；<strong>yusen-dev/living-ascii</strong>（MIT，动态 ASCII 主题方案）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
+            致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>Koshish Shrestha</strong>（<span style="font-family:var(--font-mono);">Desmosy/ranch-component</span> MIT / <span style="font-family:var(--font-mono);">koshish.dev/ranch/leaf-shadow</span> Crayon 彩铅笔触与纸纹着色思路、<span style="font-family:var(--font-mono);">garden.koshish.dev</span>）与 <strong>Jony（@JonyChen95）</strong>（草地割字主视觉灵感）；<strong>yusen-dev/living-ascii</strong>（MIT，动态 ASCII 主题方案）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
           </div>
         </div>
       `;
@@ -5328,235 +5328,470 @@
       showToast(`全局主题已切换：${THEME_TOKENS[next].label}`);
     }
 
-    /* -------- Full-Page WebGL Flowing Colored-Pencil Meadow Engine -------- */
+    /* -------- Full-Page WebGL2 Instanced Crayon/Colored-Pencil Meadow Engine -------- */
     const MEADOW_PALETTES = {
       light: {
-        paperRgb: [250, 251, 245],
-        stops: ["#166832", "#2a8c3c", "#62b842", "#b8e04e", "#f4f784"],
-        rimColor: "#fbfcf6",
-        calmWash: [0.97, 0.98, 0.94]
+        clearRgb: [0.988, 0.992, 0.973],
+        d: [0.06, 0.38, 0.21],
+        m: [0.33, 0.68, 0.26],
+        l: [0.97, 0.91, 0.42],
+        chalkRgb: [0.992, 0.996, 0.974],
+        veilRgb: [0.974, 0.984, 0.954],
+        paperRgb: [252, 253, 248],
+        stops: ["#0f6136", "#2c8c3c", "#5cb347", "#b5de4d", "#f7e66b"],
+        rimColor: "#fcfdf8",
+        calmWash: [0.974, 0.984, 0.954]
       },
       dark: {
-        paperRgb: [15, 22, 16],
-        stops: ["#0b2115", "#143b24", "#255d34", "#488a48", "#8ac674"],
-        rimColor: "#e2f2db",
-        calmWash: [0.06, 0.09, 0.06]
+        clearRgb: [0.043, 0.068, 0.050],
+        d: [0.035, 0.125, 0.078],
+        m: [0.125, 0.310, 0.188],
+        l: [0.440, 0.665, 0.435],
+        chalkRgb: [0.905, 0.962, 0.882],
+        veilRgb: [0.052, 0.080, 0.058],
+        paperRgb: [14, 21, 16],
+        stops: ["#092014", "#153b25", "#265a36", "#488649", "#78b572"],
+        rimColor: "#e6f4e1",
+        calmWash: [0.052, 0.080, 0.058]
       }
     };
 
-    const MEADOW_VERT_SRC = `
-      attribute vec2 a_pos;
-      void main() {
-        gl_Position = vec4(a_pos, 0.0, 1.0);
-      }
-    `;
+    const MEADOW_BLADES = 82000;
+    const MEADOW_CHALK_BLADES = 12800;
+    const MEADOW_SEGS = 6;
+    const MEADOW_SIM_DT = 1 / 60;
+    const MEADOW_ATTR = { a_sv: 0, a_root: 1, a_rand: 2, a_state: 3 };
 
-    const MEADOW_FRAG_SRC = `
-      precision highp float;
-      uniform vec2 u_res;
-      uniform float u_time;
-      uniform float u_dark;
-      uniform float u_calm;
-      uniform float u_titleAlpha;
-      uniform float u_intensity;
-      uniform vec4 u_titleRect;
-      uniform sampler2D u_textMask;
-      uniform vec4 u_trail[10];
-
+    const MEADOW_WIND_GLSL = `
       float hash2(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
         p += dot(p, p + 45.32);
         return fract(p.x * p.y);
       }
-
       float noise2(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = hash2(i);
-        float b = hash2(i + vec2(1.0, 0.0));
-        float c = hash2(i + vec2(0.0, 1.0));
-        float d = hash2(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
       }
-
-      float fbm2(vec2 p) {
-        float v = 0.0;
-        float amp = 0.55;
-        for (int i = 0; i < 3; i++) {
-          v += amp * noise2(p);
-          p = mat2(1.62, 1.18, -1.18, 1.62) * p + vec2(3.1, 1.7);
-          amp *= 0.48;
-        }
-        return v;
+      vec2 noiseVec2(vec2 p) {
+        return vec2(noise2(p), noise2(p + vec2(31.7, 11.3))) - 0.5;
       }
-
-      vec3 meadowColorLight(float t) {
-        vec3 c0 = vec3(0.085, 0.405, 0.195);
-        vec3 c1 = vec3(0.165, 0.555, 0.235);
-        vec3 c2 = vec3(0.395, 0.735, 0.255);
-        vec3 c3 = vec3(0.755, 0.890, 0.325);
-        vec3 c4 = vec3(0.955, 0.965, 0.545);
-        t = clamp(t, 0.0, 1.0);
-        if (t < 0.28) return mix(c0, c1, t / 0.28);
-        if (t < 0.56) return mix(c1, c2, (t - 0.28) / 0.28);
-        if (t < 0.82) return mix(c2, c3, (t - 0.56) / 0.26);
-        return mix(c3, c4, (t - 0.82) / 0.18);
+      const vec2 WDIR = vec2(0.970, 0.243);
+      float gust01(vec2 p, float t) {
+        float al = dot(p, WDIR);
+        float ac = dot(p, vec2(-WDIR.y, WDIR.x));
+        float g1 = noise2(vec2(al * 1.45 - t * 0.13, ac * 0.72 + t * 0.008));
+        float g2 = noise2(vec2(al * 3.60 - t * 0.32, ac * 1.90 - t * 0.02) + 17.0);
+        return smoothstep(0.24, 0.86, g1 * 0.72 + g2 * 0.28);
       }
-
-      vec3 meadowColorDark(float t) {
-        vec3 c0 = vec3(0.042, 0.125, 0.068);
-        vec3 c1 = vec3(0.082, 0.232, 0.132);
-        vec3 c2 = vec3(0.148, 0.365, 0.195);
-        vec3 c3 = vec3(0.285, 0.525, 0.275);
-        vec3 c4 = vec3(0.520, 0.745, 0.405);
-        t = clamp(t, 0.0, 1.0);
-        if (t < 0.30) return mix(c0, c1, t / 0.30);
-        if (t < 0.60) return mix(c1, c2, (t - 0.30) / 0.30);
-        if (t < 0.85) return mix(c2, c3, (t - 0.60) / 0.25);
-        return mix(c3, c4, (t - 0.85) / 0.15);
-      }
-
-      void main() {
-        // Top-down physical pixel coords matching DOMRect * dpr
-        vec2 px = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
-        float minSide = max(360.0, min(u_res.x, u_res.y));
-        vec2 p = px / minSide;
-        float t = u_time * mix(1.0, 0.36, u_calm);
-
-        // Sweeping colored-pencil flow field (predominantly flowing ~42 deg with lush curved swells)
-        float swirlMacro = fbm2(p * 1.45 + vec2(t * 0.045, -t * 0.022));
-        float swirlMid = fbm2(p * 3.10 + vec2(swirlMacro * 1.7 - t * 0.065, swirlMacro * 1.1));
-        float ang = -0.68 + (swirlMacro - 0.48) * 1.45 + (swirlMid - 0.50) * 0.72;
-
-        // Traveling wind gusts rolling visibly across the field
-        float gustWave = sin(dot(p, vec2(2.7, -1.6)) - t * 1.45 + swirlMacro * 2.9);
-        float gust = 0.5 + 0.5 * gustWave;
-        ang += (gust - 0.5) * 0.34 * (1.0 - 0.45 * u_calm);
-
-        // Live cursor wake & drag trail
-        float wakeGlow = 0.0;
-        vec2 wakeOffset = vec2(0.0);
-        float wakeR = minSide * 0.095;
-        for (int i = 0; i < 10; i++) {
-          vec4 tr = u_trail[i];
-          if (tr.z > 0.01) {
-            vec2 dv = px - tr.xy;
-            float dist = length(dv);
-            if (dist < wakeR) {
-              float fall = smoothstep(wakeR, 0.0, dist) * tr.z;
-              vec2 pushDir = dv / max(dist, 1.0);
-              ang += (pushDir.x - pushDir.y) * fall * 0.85;
-              wakeOffset += pushDir * fall * (0.045 + 0.045 * tr.w);
-              wakeGlow = max(wakeGlow, fall * (0.35 + 0.65 * tr.w));
-            }
-          }
-        }
-
-        vec2 dir = vec2(cos(ang), sin(ang));
-        vec2 perp = vec2(-dir.y, dir.x);
-        vec2 flowCoord = vec2(dot(p * 3.1, dir), dot(p * 3.1, perp));
-
-        // 3 anisotropic combed colored-pencil grass layers along the curved flow
-        float ridge = noise2(vec2(flowCoord.x * 1.5 - t * 0.24, flowCoord.y * 11.5));
-        float strand = noise2(vec2(flowCoord.x * 3.2 - t * 0.40, flowCoord.y * 32.0 + ridge * 1.7));
-        float bristle = noise2(vec2(flowCoord.x * 6.0 - t * 0.58, flowCoord.y * 74.0 + strand * 1.4));
-        float comb = ridge * 0.34 + strand * 0.44 + bristle * 0.22;
-
-        // Sunlight hillside Komorebi bands + wind-swept chartreuse highlights
-        vec2 uvN = px / u_res;
-        float hillSun = fbm2(p * 1.15 + vec2(-t * 0.04, t * 0.02));
-        float lowerSlope = smoothstep(0.18, 0.92, uvN.y) * 0.34 + smoothstep(0.52, 0.08, uvN.x) * 0.14;
-        float sunVal = hillSun * 0.52 + lowerSlope + comb * 0.28 + gust * 0.16 + wakeGlow * 0.28;
-
-        // Keep lush deep emerald behind centered RLA title area so white carved letters always pop cleanly
-        if (u_titleAlpha > 0.01 && u_titleRect.z > 1.0) {
-          vec2 tCenter = u_titleRect.xy + u_titleRect.zw * 0.5;
-          vec2 tDist = abs(px - tCenter) / max(u_titleRect.zw * vec2(0.75, 0.95), vec2(1.0));
-          float keepEmerald = smoothstep(1.35, 0.35, length(tDist)) * u_titleAlpha;
-          sunVal = mix(sunVal, min(sunVal, 0.44 + comb * 0.14), keepEmerald * 0.85);
-        }
-
-        vec3 col = mix(meadowColorLight(sunVal), meadowColorDark(sunVal), u_dark);
-
-        // Micro-shadow & bright tip contrast along each combed brushstroke ridge
-        col *= 0.88 + comb * 0.28;
-        col += vec3(0.05, 0.09, 0.02) * smoothstep(0.68, 0.96, bristle) * (1.0 - 0.6 * u_dark);
-
-        // Fixed screen-space cold-pressed paper tooth speckles (stationary like real rough cotton paper)
-        float toothFine = hash2(floor(gl_FragCoord.xy * 0.72));
-        float toothGrain = hash2(floor(gl_FragCoord.xy * 0.42));
-        float sparkle = smoothstep(0.80, 0.98, toothFine * 0.74 + toothGrain * 0.26) * (0.52 - 0.22 * u_dark);
-        vec3 paperWhite = mix(vec3(0.990, 0.995, 0.968), vec3(0.10, 0.16, 0.11), u_dark);
-        col = mix(col, paperWhite, sparkle * (1.0 - 0.55 * u_calm));
-
-        // Dry-chalk carved "RLA" title woven into the flowing meadow
-        if (u_titleAlpha > 0.01 && u_titleRect.z > 1.0) {
-          vec2 tUv = (px - u_titleRect.xy) / u_titleRect.zw;
-          if (tUv.x > -0.08 && tUv.x < 1.08 && tUv.y > -0.15 && tUv.y < 1.15) {
-            // Feather letter edges along active wind & brushed pencil strokes
-            vec2 edgeWarp = dir * (comb - 0.48) * vec2(0.036, 0.090) + wakeOffset * 0.72;
-            vec2 sampUv = tUv + edgeWarp;
-            if (sampUv.x >= 0.0 && sampUv.x <= 1.0 && sampUv.y >= 0.0 && sampUv.y <= 1.0) {
-              vec4 maskSample = texture2D(u_textMask, sampUv);
-              float coreMask = maskSample.g;
-              float featherMask = maskSample.r;
-              // Allow stray grass tips to lightly feather letter rim where blown or brushed
-              float brushCut = smoothstep(0.46, 0.88, strand + wakeGlow * 0.70) * 0.52 * (1.0 - coreMask);
-              float carve = clamp(featherMask - brushCut - toothFine * 0.14 * (1.0 - coreMask), 0.0, 1.0);
-              carve = max(carve, coreMask * 0.94) * u_titleAlpha;
-              vec3 chalk = mix(vec3(0.988, 0.994, 0.962), vec3(0.895, 0.958, 0.870), u_dark);
-              chalk = mix(chalk, col, toothFine * 0.08 * (1.0 - coreMask * 0.7));
-              col = mix(col, chalk, carve);
-            }
-          }
-        }
-
-        // Calm botanical wash for settings / tools / library / reading workbench
-        vec3 washTarget = mix(vec3(0.968, 0.980, 0.945), vec3(0.060, 0.090, 0.062), u_dark);
-        float washMix = u_calm * mix(0.46, 0.24, clamp(u_intensity / 0.40, 0.0, 1.0));
-        col = mix(col, washTarget, clamp(washMix, 0.0, 0.56));
-
-        gl_FragColor = vec4(col, 1.0);
+      vec2 windAt(vec2 p, float t) {
+        float lull = 0.82 + 0.18 * sin(t * 0.07 + 1.3 * sin(t * 0.025));
+        float sp = (0.16 + 0.52 * gust01(p, t)) * lull;
+        float veer = (noise2(p * 1.1 + vec2(-t * 0.06, t * 0.016) + 40.0) - 0.5) * 0.65;
+        float cv = cos(veer);
+        float sv = sin(veer);
+        vec2 d = vec2(WDIR.x * cv - WDIR.y * sv, WDIR.x * sv + WDIR.y * cv);
+        vec2 eddy = noiseVec2(p * 12.0 - WDIR * t * 0.68 + vec2(0.0, t * 0.10))
+                  + 0.50 * noiseVec2(p * 26.0 - WDIR * t * 1.35 - vec2(t * 0.14, 0.0));
+        return (d + eddy * 0.28) * sp;
       }
     `;
 
+    const MEADOW_SIM_VERT = `#version 300 es
+precision highp float;
+in vec2 a_root;
+in vec4 a_rand;
+in vec4 a_state;
+uniform float u_t, u_dt, u_amp, u_aspect;
+uniform vec2 u_ptrPos, u_ptrVel;
+uniform float u_ptrActive;
+out vec4 o_state;
+${MEADOW_WIND_GLSL}
+void main() {
+  vec2 rootM = vec2(a_root.x * u_aspect, a_root.y);
+  vec2 x = a_state.xy;
+  vec2 v = a_state.zw;
+  float om = 6.2832 * mix(1.45, 0.75, a_rand.z) * (0.88 + 0.24 * a_rand.w);
+  vec2 rel = windAt(rootM, u_t) * u_amp - v * 0.03;
+  vec2 brushForce = vec2(0.0);
+  if (u_ptrActive > 0.01) {
+    vec2 dv = rootM - u_ptrPos;
+    float dist = length(dv);
+    if (dist < 0.14) {
+      float fall = smoothstep(0.14, 0.0, dist) * u_ptrActive;
+      vec2 radial = dv / max(dist, 0.008);
+      brushForce = (u_ptrVel * 1.55 + radial * 1.15) * fall;
+    }
+  }
+  vec2 acc = 22.0 * rel * length(rel)
+           + 34.0 * brushForce
+           - om * om * x * (1.0 + 1.4 * dot(x, x))
+           - 0.62 * om * v;
+  v += acc * u_dt;
+  x += v * u_dt;
+  float lenX = length(x);
+  if (lenX > 2.8) x *= 2.8 / lenX;
+  o_state = vec4(x, v);
+}`;
+
+    const MEADOW_SIM_FRAG = `#version 300 es
+precision highp float;
+out vec4 o;
+void main() { o = vec4(0.0); }`;
+
+    const MEADOW_DRAW_VERT = `#version 300 es
+precision highp float;
+in vec2 a_sv;
+in vec2 a_root;
+in vec4 a_rand;
+in vec4 a_state;
+uniform sampler2D u_canopy;
+uniform float u_t, u_amp, u_aspect, u_pxH, u_titleAlpha;
+uniform vec4 u_titleRect;
+uniform vec3 u_d, u_m, u_l;
+uniform vec2 u_ptrPos;
+uniform float u_ptrActive;
+out vec3 v_col;
+out vec3 v_svr;
+out vec2 v_screenUv;
+out float v_ptrBrush;
+${MEADOW_WIND_GLSL}
+float gustAt(vec2 p, float seed) { return 0.70 + 0.30 * gust01(p + seed * vec2(0.9, 0.5), u_t); }
+float swayAt(vec2 p, float seed) {
+  float ph = noise2(p * 0.9 + seed * 3.0) * 4.0;
+  return sin(u_t * 0.30 + ph) + 0.5 * sin(u_t * 0.62 + ph * 1.7 + seed) + 0.25 * sin(u_t * 0.95 + ph * 2.3);
+}
+vec2 drift(vec2 p, float seed) {
+  vec2 sway = vec2(1.0, 0.35) * swayAt(p, seed) * mix(1.22, 0.72, clamp(p.x / max(u_aspect, 0.5), 0.0, 1.0));
+  vec2 flut = noiseVec2(p * 3.6 + vec2(u_t * 0.15, -u_t * 0.11) + seed * 7.0)
+            + 0.5 * noiseVec2(p * 8.2 - vec2(u_t * 0.24, u_t * 0.18) + seed * 13.0);
+  return (sway * 0.015 + flut * 0.022) * gustAt(p, seed) * (0.6 + 0.4 * u_amp);
+}
+void main() {
+  vec2 rootM = vec2(a_root.x * u_aspect, a_root.y);
+  vec2 uvBase = vec2(a_root.x * 0.85, a_root.y * 0.85);
+  vec2 d1 = drift(rootM, 0.0);
+  vec2 d2 = drift(rootM, 1.0);
+  d1.x /= max(u_aspect, 0.5);
+  d2.x /= max(u_aspect, 0.5);
+  vec3 ca = textureLod(u_canopy, uvBase + d1, 0.0).rgb;
+  vec3 cb = textureLod(u_canopy, uvBase + d2, 0.0).rgb;
+  float open = smoothstep(0.25, 0.75, noise2(rootM * 2.7 + vec2(u_t * 0.08, u_t * 0.06)));
+  vec3 shade = mix(min(ca, cb), max(ca, cb), mix(0.30, 0.70, open));
+  float L = smoothstep(0.08, 0.78, dot(shade, vec3(0.30, 0.60, 0.10)));
+
+  // Lower meadow sun warmth + windward sunlit wing opening
+  L += smoothstep(0.60, 0.96, a_root.y) * 0.18 + smoothstep(0.45, 0.04, a_root.x) * 0.08;
+
+  // Organic deep-emerald canopy pocket behind resting RLA & tagline so crisp chalk pops cleanly
+  if (u_titleAlpha > 0.01 && u_titleRect.z > 0.01) {
+    vec2 zoneCenter = vec2(u_titleRect.x + u_titleRect.z * 0.5, u_titleRect.y + u_titleRect.w * 0.92);
+    float edgeScallop = (noise2(rootM * 2.4 + vec2(u_t * 0.03, 0.0)) - 0.5) * 0.44;
+    float dZone = length((a_root - zoneCenter) / vec2(0.30, 0.24));
+    float pocket = smoothstep(1.32, 0.34, dZone + edgeScallop) * u_titleAlpha;
+    L = mix(L, min(L, 0.33 + (a_rand.x - 0.5) * 0.15), pocket * 0.86);
+  }
+
+  vec2 lean = a_state.xy;
+  float bend = 0.013;
+  L = clamp(L + (a_rand.x - 0.5) * 0.16 + 0.06 * min(length(lean), 1.0), 0.0, 1.0);
+  // 6 finely dithered colored-pencil / crayon pigments
+  L = clamp((floor(L * 6.0 + (a_rand.y - 0.5) * 0.58) + 0.5) / 6.0, 0.0, 1.0);
+  v_col = (L < 0.5 ? mix(u_d, u_m, L * 2.0) : mix(u_m, u_l, L * 2.0 - 1.0)) * (0.93 + 0.14 * a_rand.z);
+
+  float ang = 0.78 + (a_rand.y - 0.5) * 2.0 * 0.42 + (noise2(rootM * 2.1 + 5.0) - 0.5) * 0.86;
+  vec2 dir = vec2(sin(ang), -cos(ang));
+  vec2 nrm = vec2(dir.y, -dir.x);
+  float s = a_sv.x;
+  float sc = s - 0.5;
+  float len = 0.082 * (0.54 + 0.82 * a_rand.z);
+  vec2 posM = rootM + dir * sc * len + nrm * (a_rand.w - 0.5) * 2.0 * 0.095 * len * (sc * sc * 4.0);
+  vec2 bent = lean * bend * 2.4 * (0.58 + 0.84 * a_rand.z) * s * s * (3.0 - s) * 0.5;
+  posM += bent - dir * 0.6 * dot(bent, bent) / max(len, 0.001);
+  float wid = max(0.0052 * (0.55 + 0.75 * a_rand.x), 1.15 / max(u_pxH, 1.0)) * (1.0 - pow(abs(sc * 2.0), 1.85));
+  posM += nrm * a_sv.y * wid * 0.5;
+
+  vec2 scrUv = vec2(posM.x / max(u_aspect, 0.1), posM.y);
+  v_svr = vec3(s, a_sv.y, a_rand.w);
+  v_screenUv = scrUv;
+  float pDist = length(rootM - u_ptrPos);
+  v_ptrBrush = u_ptrActive > 0.01 ? smoothstep(0.09, 0.0, pDist) * u_ptrActive : 0.0;
+  gl_Position = vec4(scrUv.x * 2.0 - 1.0, 1.0 - scrUv.y * 2.0, 0.0, 1.0);
+}`;
+
+    const MEADOW_DRAW_FRAG = `#version 300 es
+precision highp float;
+in vec3 v_col;
+in vec3 v_svr;
+in vec2 v_screenUv;
+in float v_ptrBrush;
+uniform sampler2D u_textMask;
+uniform vec4 u_titleRect;
+uniform float u_titleAlpha, u_dpr;
+out vec4 o;
+float hash2(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+    mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+void main() {
+  float alpha = 0.84 * smoothstep(1.0, 0.48, abs(v_svr.y));
+  // Fixed screen-space fine cotton paper tooth + 2-octave along-stroke colored-pencil bristle streaks
+  vec2 tp = gl_FragCoord.xy / max(u_dpr, 1.0);
+  float bumps = noise2(tp * 0.82) * 0.54 + noise2(tp * 1.95) * 0.46;
+  float streak = noise2(vec2(v_svr.y * 4.2 + v_svr.z * 53.0, v_svr.x * 7.5)) * 0.68
+               + noise2(vec2(v_svr.y * 9.0 + v_svr.z * 19.0, v_svr.x * 16.0)) * 0.32;
+  float tooth = smoothstep(0.24, 0.60, bumps * 0.56 + streak * 0.44);
+  alpha *= mix(0.08, 1.0, tooth);
+
+  // Stroke-space RLA letter carving with crayon tooth fringe & interactive cursor brush flicks
+  if (u_titleAlpha > 0.01 && u_titleRect.z > 0.01) {
+    vec2 tUv = (v_screenUv - u_titleRect.xy) / u_titleRect.zw;
+    if (tUv.x > -0.02 && tUv.x < 1.02 && tUv.y > -0.02 && tUv.y < 1.02) {
+      vec4 tm = texture(u_textMask, clamp(tUv, 0.0, 1.0));
+      float rimNoise = (streak - 0.5) * 0.18 + (bumps - 0.5) * 0.10;
+      float brushAllow = v_ptrBrush * 0.90;
+      float carveMask = smoothstep(0.28 + rimNoise + brushAllow, 0.72 + rimNoise, tm.r * 0.36 + tm.g * 0.90) * u_titleAlpha;
+      alpha *= (1.0 - carveMask * 0.96);
+    }
+  }
+
+  if (alpha < 0.015) discard;
+  o = vec4(v_col, alpha);
+}`;
+
+    const MEADOW_CHALK_VERT = `#version 300 es
+precision highp float;
+in vec2 a_sv;
+in vec2 a_root;
+in vec4 a_rand;
+uniform sampler2D u_textMask;
+uniform vec4 u_titleRect;
+uniform vec3 u_chalk;
+uniform float u_t, u_aspect, u_pxH, u_titleAlpha;
+uniform vec2 u_ptrPos;
+uniform float u_ptrActive;
+out vec3 v_col;
+out vec3 v_svr;
+out vec2 v_titleUv;
+void main() {
+  vec4 tm = textureLod(u_textMask, a_root, 0.0);
+  if (u_titleAlpha <= 0.01 || tm.g < 0.28) {
+    gl_Position = vec4(2.5, 2.5, 0.0, 1.0);
+    v_col = u_chalk;
+    v_svr = vec3(0.0);
+    v_titleUv = vec2(0.0);
+    return;
+  }
+  vec2 rootUv = u_titleRect.xy + a_root * u_titleRect.zw;
+  vec2 rootM = vec2(rootUv.x * u_aspect, rootUv.y);
+  float edgeCore = smoothstep(0.42, 0.90, tm.g);
+  float ang = 0.74 + (a_rand.y - 0.5) * 1.10;
+  vec2 dir = vec2(sin(ang), -cos(ang));
+  vec2 nrm = vec2(dir.y, -dir.x);
+  float s = a_sv.x;
+  float sc = s - 0.5;
+  float len = 0.0125 * (0.62 + 0.68 * a_rand.z) * (0.80 + 0.24 * edgeCore);
+  vec2 posM = rootM + dir * sc * len + nrm * (a_rand.w - 0.5) * 0.14 * len * (sc * sc * 4.0);
+  if (u_ptrActive > 0.01) {
+    float pDist = length(rootM - u_ptrPos);
+    if (pDist < 0.08) {
+      float quiver = smoothstep(0.08, 0.0, pDist) * u_ptrActive;
+      posM += vec2(sin(u_t * 3.4 + a_rand.x * 6.28), cos(u_t * 2.8 + a_rand.y * 6.28)) * 0.0035 * quiver * (1.0 - edgeCore * 0.55);
+    }
+  }
+  float wid = max(0.0044 * (0.65 + 0.62 * a_rand.x), 1.1 / max(u_pxH, 1.0)) * (1.0 - pow(abs(sc * 2.0), 1.9));
+  posM += nrm * a_sv.y * wid * 0.5;
+  vec2 scrUv = vec2(posM.x / max(u_aspect, 0.1), posM.y);
+  v_col = u_chalk * (0.96 + 0.04 * a_rand.z);
+  v_svr = vec3(s, a_sv.y, a_rand.w);
+  v_titleUv = (scrUv - u_titleRect.xy) / u_titleRect.zw;
+  gl_Position = vec4(scrUv.x * 2.0 - 1.0, 1.0 - scrUv.y * 2.0, 0.0, 1.0);
+}`;
+
+    const MEADOW_CHALK_FRAG = `#version 300 es
+precision highp float;
+in vec3 v_col;
+in vec3 v_svr;
+in vec2 v_titleUv;
+uniform sampler2D u_textMask;
+uniform float u_titleAlpha, u_dpr;
+out vec4 o;
+float hash2(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+    mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+void main() {
+  if (v_titleUv.x < 0.0 || v_titleUv.x > 1.0 || v_titleUv.y < 0.0 || v_titleUv.y > 1.0) discard;
+  float mCore = texture(u_textMask, v_titleUv).g;
+  float alpha = 0.96 * u_titleAlpha * smoothstep(1.0, 0.45, abs(v_svr.y));
+  vec2 tp = gl_FragCoord.xy / max(u_dpr, 1.0);
+  float bumps = noise2(tp * 0.85) * 0.55 + noise2(tp * 2.05) * 0.45;
+  float streak = noise2(vec2(v_svr.y * 4.0 + v_svr.z * 40.0, v_svr.x * 7.0));
+  float toothRim = (streak - 0.5) * 0.14 + (bumps - 0.5) * 0.09;
+  alpha *= smoothstep(0.18 + toothRim, 0.56 + toothRim, mCore);
+  alpha *= mix(1.0, smoothstep(0.20, 0.48, bumps * 0.65 + streak * 0.35), 0.20);
+  if (alpha < 0.02) discard;
+  o = vec4(v_col, alpha);
+}`;
+
+    const MEADOW_WASH_VERT = `#version 300 es
+precision highp float;
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+    const MEADOW_WASH_FRAG = `#version 300 es
+precision highp float;
+uniform vec3 u_veil;
+uniform float u_veilAlpha;
+out vec4 o;
+void main() { o = vec4(u_veil, u_veilAlpha); }`;
+
     const meadowRuntime = {
-      mode: "none", // "webgl" | "canvas2d" | "none"
+      mode: "none", // "webgl2" | "canvas2d" | "none"
       gl: null,
-      program: null,
-      locs: null,
+      simProg: null,
+      drawProg: null,
+      chalkProg: null,
+      washProg: null,
+      simVao: [null, null],
+      drawVao: [null, null],
+      chalkVao: null,
+      washVao: null,
+      stateBuf: [null, null],
+      canopyTex: null,
       textTex: null,
+      simU: null,
+      drawU: null,
+      chalkU: null,
+      washU: null,
+      curState: 0,
+      simT: null,
+      clockSec: 0.0,
+      simAcc: 0.0,
+      stir: 0.0,
+      ampCur: 1.0,
+      lastTimeSec: null,
       rafId: null,
-      lastTitleRect: { left: 440, top: 130, width: 560, height: 140 },
+      lastTitleRect: { left: 450, top: 126, width: 500, height: 144 },
       calmCur: 0.0,
       titleAlphaCur: 1.0,
-      trail: Array.from({ length: 10 }, () => ({ x: -9999, y: -9999, life: 0, drag: 0 })),
-      trailHead: 0,
-      pointerDown: false
+      ptrNorm: { x: 0.5, y: 0.5, prevX: 0.5, prevY: 0.5, vx: 0, vy: 0, active: 0 }
     };
+
+    function createMeadowCanopyCanvas() {
+      const size = 256;
+      const cv = document.createElement("canvas");
+      cv.width = size;
+      cv.height = size;
+      const ctx = cv.getContext("2d");
+      if (!ctx) return cv;
+
+      // Sunny base light on yellow-green grass
+      ctx.fillStyle = "#f2f1af";
+      ctx.fillRect(0, 0, size, size);
+
+      let s = 20261215;
+      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+      const wrapBlob = (cx, cy, r, stops) => {
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const x = cx + ox * size;
+            const y = cy + oy * size;
+            const g = ctx.createRadialGradient(x, y, r * 0.08, x, y, r);
+            stops.forEach(([pos, col]) => g.addColorStop(pos, col));
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      };
+
+      // Mid-canopy dappled shadow clusters sweeping diagonally across tile
+      for (let i = 0; i < 42; i++) {
+        const x = rnd() * size;
+        const y = (rnd() * 0.72 + 0.04) * size;
+        const r = 24 + rnd() * 44;
+        wrapBlob(x, y, r, [
+          [0, "rgba(28, 86, 38, 0.52)"],
+          [0.6, "rgba(56, 122, 48, 0.24)"],
+          [1, "rgba(56, 122, 48, 0)"]
+        ]);
+      }
+
+      // Deeper canopy shade weighted toward upper band (matching Koshish canopy overhead)
+      for (let i = 0; i < 24; i++) {
+        const x = (0.18 + rnd() * 0.78) * size;
+        const y = rnd() * 0.42 * size;
+        const r = 22 + rnd() * 38;
+        wrapBlob(x, y, r, [
+          [0, "rgba(10, 46, 22, 0.68)"],
+          [0.65, "rgba(22, 74, 34, 0.30)"],
+          [1, "rgba(22, 74, 34, 0)"]
+        ]);
+      }
+
+      // Komorebi bright leaf openings piercing through the shade
+      for (let i = 0; i < 18; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const r = 12 + rnd() * 24;
+        wrapBlob(x, y, r, [
+          [0, "rgba(255, 252, 206, 0.62)"],
+          [0.55, "rgba(232, 240, 146, 0.25)"],
+          [1, "rgba(232, 240, 146, 0)"]
+        ]);
+      }
+      return cv;
+    }
 
     function createMeadowTextMaskCanvas() {
       const cw = 1024;
-      const ch = 320;
+      const ch = 300;
       const mc = document.createElement("canvas");
       mc.width = cw;
       mc.height = ch;
       const ctx = mc.getContext("2d");
       if (!ctx) return mc;
 
-      // Channel R: soft chalk/grass feathered silhouette, Channel G: solid crisp inner core
       ctx.clearRect(0, 0, cw, ch);
       const drawWord = (blurPx, lineW, color) => {
         ctx.save();
         ctx.filter = blurPx ? `blur(${blurPx}px)` : "none";
-        ctx.font = '700 164px "Geist", "Segoe UI", "Arial Rounded MT Bold", "Noto Sans SC", sans-serif';
+        ctx.font = '800 184px "Geist", "Inter", "Segoe UI", "Arial", sans-serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
         ctx.lineCap = "round";
         const letters = ["R", "L", "A"];
-        const gap = 30;
+        const gap = 58;
         const widths = letters.map((ch) => ctx.measureText(ch).width);
         const tot = widths.reduce((a, b) => a + b, 0) + gap * 2;
         let cx = cw * 0.5 - tot * 0.5;
@@ -5574,18 +5809,22 @@
         ctx.restore();
       };
 
+      // R: feathered carve perimeter, G: clean legible inner letter core
       ctx.globalCompositeOperation = "source-over";
-      drawWord(4, 12, "rgba(255, 0, 0, 0.96)");
+      drawWord(2.4, 3, "rgba(255, 0, 0, 0.96)");
       ctx.globalCompositeOperation = "lighter";
-      drawWord(0, 4, "rgba(0, 255, 0, 1.0)");
+      drawWord(0, 0, "rgba(0, 255, 0, 1.0)");
       ctx.globalCompositeOperation = "source-over";
       return mc;
     }
 
     function initMeadowWebGL(canvas) {
-      if (meadowRuntime.mode !== "none") return meadowRuntime.mode === "webgl";
-      const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" })
-        || canvas.getContext("experimental-webgl", { alpha: false, antialias: false });
+      if (meadowRuntime.mode !== "none") return meadowRuntime.mode === "webgl2";
+      const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        powerPreference: "low-power"
+      });
       if (!gl) {
         meadowRuntime.mode = "canvas2d";
         window.__meadowMode = "canvas2d";
@@ -5597,65 +5836,200 @@
         gl.shaderSource(s, src);
         gl.compileShader(s);
         if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-          console.warn("Meadow shader compile:", gl.getShaderInfoLog(s));
+          console.warn("Meadow WebGL2 shader compile:", gl.getShaderInfoLog(s));
           gl.deleteShader(s);
           return null;
         }
         return s;
       };
 
-      const vs = compile(gl.VERTEX_SHADER, MEADOW_VERT_SRC);
-      const fs = compile(gl.FRAGMENT_SHADER, MEADOW_FRAG_SRC);
-      if (!vs || !fs) {
-        meadowRuntime.mode = "canvas2d";
-        window.__meadowMode = "canvas2d";
-        return false;
-      }
-
-      const prog = gl.createProgram();
-      gl.attachShader(prog, vs);
-      gl.attachShader(prog, fs);
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        console.warn("Meadow program link:", gl.getProgramInfoLog(prog));
-        meadowRuntime.mode = "canvas2d";
-        window.__meadowMode = "canvas2d";
-        return false;
-      }
-
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-      const aPos = gl.getAttribLocation(prog, "a_pos");
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-
-      const textMaskCanvas = createMeadowTextMaskCanvas();
-      const tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textMaskCanvas);
-
-      meadowRuntime.gl = gl;
-      meadowRuntime.program = prog;
-      meadowRuntime.textTex = tex;
-      meadowRuntime.locs = {
-        res: gl.getUniformLocation(prog, "u_res"),
-        time: gl.getUniformLocation(prog, "u_time"),
-        dark: gl.getUniformLocation(prog, "u_dark"),
-        calm: gl.getUniformLocation(prog, "u_calm"),
-        titleAlpha: gl.getUniformLocation(prog, "u_titleAlpha"),
-        intensity: gl.getUniformLocation(prog, "u_intensity"),
-        titleRect: gl.getUniformLocation(prog, "u_titleRect"),
-        textMask: gl.getUniformLocation(prog, "u_textMask"),
-        trail: Array.from({ length: 10 }, (_, idx) => gl.getUniformLocation(prog, `u_trail[${idx}]`))
+      const linkProg = (vsSrc, fsSrc, attrMap, feedback) => {
+        const vs = compile(gl.VERTEX_SHADER, vsSrc);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return null;
+        const p = gl.createProgram();
+        gl.attachShader(p, vs);
+        gl.attachShader(p, fs);
+        Object.entries(attrMap).forEach(([name, loc]) => gl.bindAttribLocation(p, loc, name));
+        if (feedback) gl.transformFeedbackVaryings(p, feedback, gl.SEPARATE_ATTRIBS);
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+          console.warn("Meadow WebGL2 link:", gl.getProgramInfoLog(p));
+          return null;
+        }
+        return p;
       };
-      meadowRuntime.mode = "webgl";
-      window.__meadowMode = "webgl";
+
+      const simProg = linkProg(MEADOW_SIM_VERT, MEADOW_SIM_FRAG, {
+        a_root: MEADOW_ATTR.a_root,
+        a_rand: MEADOW_ATTR.a_rand,
+        a_state: MEADOW_ATTR.a_state
+      }, ["o_state"]);
+      const drawProg = linkProg(MEADOW_DRAW_VERT, MEADOW_DRAW_FRAG, MEADOW_ATTR, null);
+      const chalkProg = linkProg(MEADOW_CHALK_VERT, MEADOW_CHALK_FRAG, {
+        a_sv: MEADOW_ATTR.a_sv,
+        a_root: MEADOW_ATTR.a_root,
+        a_rand: MEADOW_ATTR.a_rand
+      }, null);
+      const washProg = linkProg(MEADOW_WASH_VERT, MEADOW_WASH_FRAG, { a_pos: 0 }, null);
+
+      if (!simProg || !drawProg || !chalkProg || !washProg) {
+        meadowRuntime.mode = "canvas2d";
+        window.__meadowMode = "canvas2d";
+        return false;
+      }
+
+      // Reusable 6-segment curved blade strip (12 vertices)
+      const strip = [];
+      for (let i = 0; i <= MEADOW_SEGS; i++) strip.push(i / MEADOW_SEGS, -1, i / MEADOW_SEGS, 1);
+      const stripBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stripBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(strip), gl.STATIC_DRAW);
+
+      // Deterministic full-viewport meadow blades with 0.08 overscan on every edge
+      let seed = 20261203;
+      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+      const blades = new Float32Array(MEADOW_BLADES * 6);
+      for (let i = 0; i < MEADOW_BLADES; i++) {
+        blades.set([
+          -0.08 + rnd() * 1.16,
+          -0.08 + rnd() * 1.16,
+          rnd(), rnd(), rnd(), rnd()
+        ], i * 6);
+      }
+      const bladeBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bladeBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, blades, gl.STATIC_DRAW);
+
+      // Chalk strokes for carved RLA title in [0,1]x[0,1] local titleBox space
+      const chalkData = new Float32Array(MEADOW_CHALK_BLADES * 6);
+      for (let i = 0; i < MEADOW_CHALK_BLADES; i++) {
+        chalkData.set([rnd(), rnd(), rnd(), rnd(), rnd(), rnd()], i * 6);
+      }
+      const chalkBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, chalkBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, chalkData, gl.STATIC_DRAW);
+
+      const washBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, washBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+      // Ping-pong physics state buffers
+      const stateBuf = [0, 1].map(() => {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(MEADOW_BLADES * 4), gl.DYNAMIC_COPY);
+        return b;
+      });
+
+      const makeMeadowVao = (stBuf, perBladeDiv) => {
+        const v = gl.createVertexArray();
+        gl.bindVertexArray(v);
+        const setAttr = (loc, buf, size, stride, offset, div) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset);
+          gl.vertexAttribDivisor(loc, div);
+        };
+        if (perBladeDiv > 0) setAttr(MEADOW_ATTR.a_sv, stripBuf, 2, 0, 0, 0);
+        setAttr(MEADOW_ATTR.a_root, bladeBuf, 2, 24, 0, perBladeDiv);
+        setAttr(MEADOW_ATTR.a_rand, bladeBuf, 4, 24, 8, perBladeDiv);
+        setAttr(MEADOW_ATTR.a_state, stBuf, 4, 0, 0, perBladeDiv);
+        return v;
+      };
+
+      const simVao = stateBuf.map((b) => makeMeadowVao(b, 0));
+      const drawVao = stateBuf.map((b) => makeMeadowVao(b, 1));
+
+      const chalkVao = gl.createVertexArray();
+      gl.bindVertexArray(chalkVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, stripBuf);
+      gl.enableVertexAttribArray(MEADOW_ATTR.a_sv);
+      gl.vertexAttribPointer(MEADOW_ATTR.a_sv, 2, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(MEADOW_ATTR.a_sv, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, chalkBuf);
+      gl.enableVertexAttribArray(MEADOW_ATTR.a_root);
+      gl.vertexAttribPointer(MEADOW_ATTR.a_root, 2, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribDivisor(MEADOW_ATTR.a_root, 1);
+      gl.enableVertexAttribArray(MEADOW_ATTR.a_rand);
+      gl.vertexAttribPointer(MEADOW_ATTR.a_rand, 4, gl.FLOAT, false, 24, 8);
+      gl.vertexAttribDivisor(MEADOW_ATTR.a_rand, 1);
+
+      const washVao = gl.createVertexArray();
+      gl.bindVertexArray(washVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, washBuf);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+      const uploadTex = (unit, srcCanvas, repeat) => {
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+        return tex;
+      };
+
+      const canopyTex = uploadTex(0, createMeadowCanopyCanvas(), true);
+      const textTex = uploadTex(1, createMeadowTextMaskCanvas(), false);
+
+      const U = (prog, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)]));
+      meadowRuntime.gl = gl;
+      meadowRuntime.simProg = simProg;
+      meadowRuntime.drawProg = drawProg;
+      meadowRuntime.chalkProg = chalkProg;
+      meadowRuntime.washProg = washProg;
+      meadowRuntime.simVao = simVao;
+      meadowRuntime.drawVao = drawVao;
+      meadowRuntime.chalkVao = chalkVao;
+      meadowRuntime.washVao = washVao;
+      meadowRuntime.stateBuf = stateBuf;
+      meadowRuntime.canopyTex = canopyTex;
+      meadowRuntime.textTex = textTex;
+      meadowRuntime.simU = U(simProg, ["u_t", "u_dt", "u_amp", "u_aspect", "u_ptrPos", "u_ptrVel", "u_ptrActive"]);
+      meadowRuntime.drawU = U(drawProg, ["u_canopy", "u_textMask", "u_t", "u_amp", "u_aspect", "u_pxH", "u_titleAlpha", "u_titleRect", "u_d", "u_m", "u_l", "u_ptrPos", "u_ptrActive", "u_dpr"]);
+      meadowRuntime.chalkU = U(chalkProg, ["u_textMask", "u_titleRect", "u_chalk", "u_t", "u_aspect", "u_pxH", "u_titleAlpha", "u_ptrPos", "u_ptrActive", "u_dpr"]);
+      meadowRuntime.washU = U(washProg, ["u_veil", "u_veilAlpha"]);
+
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      meadowRuntime.mode = "webgl2";
+      window.__meadowMode = "webgl2";
       return true;
+    }
+
+    function stepMeadowSim(steps, aspect, amp, ptrM, ptrVelM, ptrActive) {
+      const gl = meadowRuntime.gl;
+      if (!gl || steps <= 0) return;
+      gl.useProgram(meadowRuntime.simProg);
+      const S = meadowRuntime.simU;
+      gl.uniform1f(S.u_dt, MEADOW_SIM_DT);
+      gl.uniform1f(S.u_amp, amp);
+      gl.uniform1f(S.u_aspect, aspect);
+      gl.uniform2f(S.u_ptrPos, ptrM.x, ptrM.y);
+      gl.uniform2f(S.u_ptrVel, ptrVelM.x, ptrVelM.y);
+      gl.uniform1f(S.u_ptrActive, ptrActive);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      for (let i = 0; i < steps; i++) {
+        gl.uniform1f(S.u_t, meadowRuntime.simT);
+        gl.bindVertexArray(meadowRuntime.simVao[meadowRuntime.curState]);
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, meadowRuntime.stateBuf[1 - meadowRuntime.curState]);
+        gl.beginTransformFeedback(gl.POINTS);
+        gl.drawArrays(gl.POINTS, 0, MEADOW_BLADES);
+        gl.endTransformFeedback();
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+        meadowRuntime.curState = 1 - meadowRuntime.curState;
+        meadowRuntime.simT += MEADOW_SIM_DT;
+      }
+      gl.bindVertexArray(null);
+      gl.disable(gl.RASTERIZER_DISCARD);
     }
 
     function drawFlowingMeadow2D(canvas, polarity, ts, calm, withTitle) {
@@ -5670,54 +6044,69 @@
         canvas.height = Math.floor(h * dpr);
       }
 
+      if (!drawFlowingMeadow2D._blades) {
+        let s = 918273;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+        drawFlowingMeadow2D._blades = Array.from({ length: 3600 }, () => ({
+          x: rnd(),
+          y: rnd(),
+          r0: rnd(),
+          r1: rnd(),
+          r2: rnd(),
+          r3: rnd()
+        }));
+      }
+
       const pal = MEADOW_PALETTES[polarity === "dark" ? "dark" : "light"];
-      const t = ts * 0.001 * (1 - calm * 0.6);
+      const t = ts * 0.00040 * (1 - calm * 0.55);
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      const g = ctx.createLinearGradient(0, 0, w * 0.35, h);
-      g.addColorStop(0, pal.stops[0]);
-      g.addColorStop(0.45, pal.stops[1]);
-      g.addColorStop(0.78, pal.stops[2]);
-      g.addColorStop(1, pal.stops[3]);
-      ctx.fillStyle = g;
+      // Paper tooth base
+      ctx.fillStyle = `rgb(${pal.paperRgb.join(",")})`;
       ctx.fillRect(0, 0, w, h);
 
-      // Combed pastel curves
-      const rows = Math.max(8, Math.floor(h / 16));
-      const cols = Math.max(12, Math.floor(w / 18));
+      // Discrete diagonal colored-pencil strokes with dappled Komorebi light
+      const blades = drawFlowingMeadow2D._blades;
+      const diagLen = Math.max(12, Math.min(w, h) * 0.095);
       ctx.lineCap = "round";
-      for (let r = 0; r < rows; r++) {
-        const y0 = (r + 0.5) * (h / rows);
-        const yFrac = y0 / h;
-        for (let c = 0; c < cols; c++) {
-          const x0 = (c + 0.5) * (w / cols);
-          const wave = Math.sin(x0 * 0.015 + y0 * 0.012 - t * 1.4) * 0.45 + Math.cos(x0 * 0.008 - y0 * 0.018 + t * 0.7) * 0.35;
-          const ang = -0.68 + wave * 0.55;
-          const len = 18 + (c % 3) * 5;
-          const sIdx = Math.min(4, Math.max(0, Math.floor((yFrac * 0.75 + wave * 0.25 + 0.2) * 4.5)));
-          ctx.strokeStyle = pal.stops[sIdx];
-          ctx.lineWidth = 3.2;
-          ctx.globalAlpha = 0.58;
-          ctx.beginPath();
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
-          ctx.stroke();
-        }
+      for (let i = 0; i < blades.length; i++) {
+        const b = blades[i];
+        const bx = b.x * w;
+        const by = b.y * h;
+        const canopy = 0.50
+          + 0.24 * Math.sin(b.x * 4.2 + b.y * 2.1 - t * 0.45)
+          + 0.20 * Math.cos(b.x * 2.6 - b.y * 5.0 + t * 0.35)
+          + (b.y - 0.35) * 0.36
+          + (b.r0 - 0.5) * 0.24;
+        const qIdx = Math.min(3, Math.max(0, Math.floor(Math.max(0, Math.min(0.999, canopy)) * 4)));
+        const colorIdx = Math.min(4, qIdx + (b.r2 > 0.68 ? 1 : 0));
+        const sway = Math.sin(t * 1.45 + b.x * 5.4 + b.y * 2.2) * 0.11;
+        const ang = -0.82 + (b.r1 - 0.5) * 0.44 + sway;
+        const len = diagLen * (0.62 + 0.72 * b.r3);
+        const mx = bx + Math.cos(ang - 0.12 * (b.r2 - 0.5)) * (len * 0.5);
+        const my = by + Math.sin(ang - 0.12 * (b.r2 - 0.5)) * (len * 0.5);
+        ctx.strokeStyle = pal.stops[colorIdx];
+        ctx.lineWidth = 1.2 + b.r0 * 1.4;
+        ctx.globalAlpha = 0.76 + b.r3 * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(bx - Math.cos(ang) * len * 0.48, by - Math.sin(ang) * len * 0.48);
+        ctx.quadraticCurveTo(mx, my, bx + Math.cos(ang) * len * 0.48, by + Math.sin(ang) * len * 0.48);
+        ctx.stroke();
       }
 
-      // Fine paper tooth dots
+      // Stationary cold-pressed paper grain dots
       ctx.fillStyle = `rgb(${pal.paperRgb.join(",")})`;
-      const dots = Math.min(260, Math.floor((w * h) / 480));
+      const dots = Math.min(320, Math.floor((w * h) / 340));
       for (let i = 0; i < dots; i++) {
-        const dx = ((i * 733) % Math.max(1, Math.floor(w)));
-        const dy = ((i * 491) % Math.max(1, Math.floor(h)));
-        ctx.globalAlpha = 0.22 + (i % 4) * 0.08;
-        ctx.fillRect(dx, dy, 1.4, 1.4);
+        const dx = (i * 733) % Math.max(1, Math.floor(w));
+        const dy = (i * 491) % Math.max(1, Math.floor(h));
+        ctx.globalAlpha = 0.18 + (i % 4) * 0.07;
+        ctx.fillRect(dx, dy, 1.0, 1.0);
       }
 
       if (withTitle) {
-        const fontSize = Math.max(28, Math.min(64, Math.floor(Math.min(w * 0.22, h * 0.44))));
+        const fontSize = Math.max(28, Math.min(64, Math.floor(Math.min(w * 0.24, h * 0.46))));
         ctx.globalAlpha = 0.94;
         ctx.font = `800 ${fontSize}px "Geist", "Segoe UI", sans-serif`;
         ctx.textAlign = "center";
@@ -5728,7 +6117,7 @@
 
       if (calm > 0.01) {
         const cw = pal.calmWash.map((v) => Math.round(v * 255)).join(",");
-        ctx.globalAlpha = Math.min(0.55, calm * 0.45);
+        ctx.globalAlpha = Math.min(0.52, calm * 0.45);
         ctx.fillStyle = `rgb(${cw})`;
         ctx.fillRect(0, 0, w, h);
       }
@@ -5758,10 +6147,24 @@
         return;
       }
 
+      const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
+      const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(1, Math.floor(viewW * dpr));
+      const ch = Math.max(1, Math.floor(viewH * dpr));
+      const aspect = viewW / viewH;
+
+      const nowSec = ts * 0.001;
+      const fdt = meadowRuntime.lastTimeSec === null ? MEADOW_SIM_DT : Math.min(0.08, Math.max(0.0, nowSec - meadowRuntime.lastTimeSec));
+      meadowRuntime.lastTimeSec = nowSec;
+
       const targetCalm = state.view === "reading" ? 0.65 : isFieldActive() ? 0.55 : 0.0;
       const targetTitleAlpha = (state.view === "studio" && !isFieldActive()) ? 1.0 : 0.0;
-      meadowRuntime.calmCur += (targetCalm - meadowRuntime.calmCur) * 0.16;
-      meadowRuntime.titleAlphaCur += (targetTitleAlpha - meadowRuntime.titleAlphaCur) * 0.22;
+      const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.10);
+      meadowRuntime.calmCur += (targetCalm - meadowRuntime.calmCur) * uiLerp;
+      meadowRuntime.titleAlphaCur += (targetTitleAlpha - meadowRuntime.titleAlphaCur) * uiLerp;
+      if (Math.abs(meadowRuntime.calmCur - targetCalm) < 0.01) meadowRuntime.calmCur = targetCalm;
+      if (Math.abs(meadowRuntime.titleAlphaCur - targetTitleAlpha) < 0.01) meadowRuntime.titleAlphaCur = targetTitleAlpha;
 
       const spacer = document.getElementById("meadow-title-spacer");
       if (spacer && targetTitleAlpha > 0.5) {
@@ -5770,15 +6173,16 @@
           meadowRuntime.lastTitleRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
         }
       }
+      meadowRuntime.stir *= Math.exp(-fdt / 5.0);
+      const targetAmp = (1.0 + meadowRuntime.stir) * (1.0 - 0.62 * meadowRuntime.calmCur);
+      meadowRuntime.ampCur += (targetAmp - meadowRuntime.ampCur) * (1 - Math.exp(-fdt / 0.45));
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const cw = Math.max(1, Math.floor((canvas.clientWidth || window.innerWidth) * dpr));
-      const ch = Math.max(1, Math.floor((canvas.clientHeight || window.innerHeight) * dpr));
-
-      // Decay pointer trail gently so brushed grass springs/regrows back
-      for (let i = 0; i < 10; i++) {
-        meadowRuntime.trail[i].life *= meadowRuntime.trail[i].drag > 0.5 ? 0.978 : 0.935;
-      }
+      const ptr = meadowRuntime.ptrNorm;
+      ptr.active *= Math.exp(-fdt / 0.36);
+      const ptrM = { x: ptr.x * aspect, y: ptr.y };
+      const ptrVelM = { x: ptr.vx * aspect, y: ptr.vy };
+      ptr.vx *= 0.80;
+      ptr.vy *= 0.80;
 
       if (initMeadowWebGL(canvas)) {
         const gl = meadowRuntime.gl;
@@ -5787,28 +6191,86 @@
           canvas.height = ch;
         }
         gl.viewport(0, 0, cw, ch);
-        gl.useProgram(meadowRuntime.program);
-        const L = meadowRuntime.locs;
-        gl.uniform2f(L.res, cw, ch);
-        gl.uniform1f(L.time, ts * 0.001);
-        gl.uniform1f(L.dark, state.theme === "dark" ? 1.0 : 0.0);
-        gl.uniform1f(L.calm, meadowRuntime.calmCur);
-        gl.uniform1f(L.titleAlpha, meadowRuntime.titleAlphaCur);
-        gl.uniform1f(L.intensity, state.asciiOpacity);
 
-        const tr = meadowRuntime.lastTitleRect;
-        gl.uniform4f(L.titleRect, tr.left * dpr, tr.top * dpr, tr.width * dpr, tr.height * dpr);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, meadowRuntime.textTex);
-        gl.uniform1i(L.textMask, 0);
-
-        for (let i = 0; i < 10; i++) {
-          const item = meadowRuntime.trail[i];
-          gl.uniform4f(L.trail[i], item.x * dpr, item.y * dpr, item.life, item.drag);
+        if (meadowRuntime.simT === null) {
+          meadowRuntime.simT = 0;
+          meadowRuntime.clockSec = 0;
+          meadowRuntime.simAcc = 0;
+          stepMeadowSim(45, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active);
+          meadowRuntime.clockSec = meadowRuntime.simT;
+        } else {
+          const stepFdt = Math.min(0.05, fdt);
+          meadowRuntime.clockSec += stepFdt;
+          meadowRuntime.simAcc = Math.min(meadowRuntime.simAcc + stepFdt, MEADOW_SIM_DT * 4);
+          const steps = Math.floor(meadowRuntime.simAcc / MEADOW_SIM_DT);
+          if (steps > 0) {
+            stepMeadowSim(steps, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active);
+            meadowRuntime.simAcc -= steps * MEADOW_SIM_DT;
+          }
         }
 
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const pal = MEADOW_PALETTES[state.theme === "dark" ? "dark" : "light"];
+        gl.clearColor(pal.clearRgb[0], pal.clearRgb[1], pal.clearRgb[2], 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        const tr = meadowRuntime.lastTitleRect;
+        const trNorm = [tr.left / viewW, tr.top / viewH, tr.width / viewW, tr.height / viewH];
+
+        // Pass 1: Dense instanced colored-pencil grass blades across full viewport
+        gl.useProgram(meadowRuntime.drawProg);
+        const D = meadowRuntime.drawU;
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, meadowRuntime.canopyTex);
+        gl.uniform1i(D.u_canopy, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, meadowRuntime.textTex);
+        gl.uniform1i(D.u_textMask, 1);
+        gl.uniform1f(D.u_t, meadowRuntime.clockSec);
+        gl.uniform1f(D.u_amp, meadowRuntime.ampCur);
+        gl.uniform1f(D.u_aspect, aspect);
+        gl.uniform1f(D.u_pxH, ch);
+        gl.uniform1f(D.u_dpr, dpr);
+        gl.uniform1f(D.u_titleAlpha, meadowRuntime.titleAlphaCur);
+        gl.uniform4f(D.u_titleRect, trNorm[0], trNorm[1], trNorm[2], trNorm[3]);
+        gl.uniform3fv(D.u_d, pal.d);
+        gl.uniform3fv(D.u_m, pal.m);
+        gl.uniform3fv(D.u_l, pal.l);
+        gl.uniform2f(D.u_ptrPos, ptrM.x, ptrM.y);
+        gl.uniform1f(D.u_ptrActive, ptr.active);
+        gl.bindVertexArray(meadowRuntime.drawVao[meadowRuntime.curState]);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (MEADOW_SEGS + 1) * 2, MEADOW_BLADES);
+
+        // Pass 2: Crisp carved white/moonlit chalk strokes for centered RLA
+        if (meadowRuntime.titleAlphaCur > 0.01) {
+          gl.useProgram(meadowRuntime.chalkProg);
+          const C = meadowRuntime.chalkU;
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, meadowRuntime.textTex);
+          gl.uniform1i(C.u_textMask, 1);
+          gl.uniform4f(C.u_titleRect, trNorm[0], trNorm[1], trNorm[2], trNorm[3]);
+          gl.uniform3fv(C.u_chalk, pal.chalkRgb);
+          gl.uniform1f(C.u_t, meadowRuntime.clockSec);
+          gl.uniform1f(C.u_aspect, aspect);
+          gl.uniform1f(C.u_pxH, ch);
+          gl.uniform1f(C.u_dpr, dpr);
+          gl.uniform1f(C.u_titleAlpha, meadowRuntime.titleAlphaCur);
+          gl.uniform2f(C.u_ptrPos, ptrM.x, ptrM.y);
+          gl.uniform1f(C.u_ptrActive, ptr.active);
+          gl.bindVertexArray(meadowRuntime.chalkVao);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (MEADOW_SEGS + 1) * 2, MEADOW_CHALK_BLADES);
+        }
+
+        // Pass 3: Soft botanical veil over background in subviews / reading workbench
+        if (meadowRuntime.calmCur > 0.01) {
+          const intenFactor = Math.max(0, Math.min(1, state.asciiOpacity / 0.40));
+          const veilAlpha = Math.max(0, Math.min(0.52, meadowRuntime.calmCur * (0.46 - 0.24 * intenFactor)));
+          gl.useProgram(meadowRuntime.washProg);
+          gl.uniform3fv(meadowRuntime.washU.u_veil, pal.veilRgb);
+          gl.uniform1f(meadowRuntime.washU.u_veilAlpha, veilAlpha);
+          gl.bindVertexArray(meadowRuntime.washVao);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+        gl.bindVertexArray(null);
       } else {
         drawFlowingMeadow2D(canvas, state.theme, ts, meadowRuntime.calmCur, meadowRuntime.titleAlphaCur > 0.35);
       }
@@ -5817,26 +6279,32 @@
     }
 
     (function bindGlobalMeadowPointer() {
-      let lastPushMs = 0;
-      const pushPoint = (x, y, isDrag) => {
+      let lastMs = 0;
+      const updatePtr = (x, y, stirBoost) => {
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        const nx = Math.max(0, Math.min(1, x / w));
+        const ny = Math.max(0, Math.min(1, y / h));
         const now = performance.now();
-        if (now - lastPushMs < 24) return;
-        lastPushMs = now;
-        const idx = meadowRuntime.trailHead % 10;
-        meadowRuntime.trailHead++;
-        meadowRuntime.trail[idx] = { x, y, life: 1.0, drag: isDrag ? 1.0 : 0.0 };
+        const dt = Math.max(0.012, Math.min(0.10, (now - (lastMs || now)) * 0.001));
+        lastMs = now;
+        const p = meadowRuntime.ptrNorm;
+        p.vx = Math.max(-2.2, Math.min(2.2, (nx - p.x) / dt * 0.38));
+        p.vy = Math.max(-2.2, Math.min(2.2, (ny - p.y) / dt * 0.38));
+        p.prevX = p.x;
+        p.prevY = p.y;
+        p.x = nx;
+        p.y = ny;
+        p.active = Math.max(p.active, stirBoost ? 1.0 : 0.72);
+        if (stirBoost) meadowRuntime.stir = Math.min(1.4, meadowRuntime.stir + 0.35);
       };
       window.addEventListener("pointermove", (e) => {
         if (state.visualTheme !== "meadow") return;
-        pushPoint(e.clientX, e.clientY, meadowRuntime.pointerDown);
+        updatePtr(e.clientX, e.clientY, false);
       }, { passive: true });
       window.addEventListener("pointerdown", (e) => {
         if (state.visualTheme !== "meadow") return;
-        meadowRuntime.pointerDown = true;
-        pushPoint(e.clientX, e.clientY, true);
-      }, { passive: true });
-      window.addEventListener("pointerup", () => {
-        meadowRuntime.pointerDown = false;
+        updatePtr(e.clientX, e.clientY, true);
       }, { passive: true });
     })();
 
