@@ -110,6 +110,78 @@
     }
 
     /* Visual Theme Presets (Global across all views) */
+    html[data-visual-theme="meadow"] {
+      --bg-canvas: #f7f9f1;
+      --bg-paper: #fcfef8;
+      --bg-pdf-desk: #e5ecd9;
+      --bg-sheet: #ffffff;
+      --sheet-ink: #1d2a16;
+      --bg-subtle: #eaf1df;
+      --bg-hover: #dde8cd;
+      --ink: #1d2b16;
+      --ink-muted: #516747;
+      --ink-faint: #7c9271;
+      --border: #d5e2c3;
+      --border-strong: #b4c99a;
+      --accent: #4c8233;
+      --accent-soft: rgba(94, 152, 54, 0.14);
+      --sage: #3f7d3a;
+      --sage-soft: rgba(63, 125, 58, 0.14);
+      --tab-active-bg: #e1f0cc;
+      --tab-active-fg: #2b5919;
+      --tab-active-bd: #98be74;
+      --btn-primary-bg: #467d2e;
+      --btn-primary-hover: #386823;
+      --btn-primary-fg: #f9fcf4;
+      --chip-active-bg: #e1f0cc;
+      --chip-active-fg: #2b5919;
+      --chip-active-bd: #98be74;
+      --msg-user-bg: #e6f2d4;
+      --msg-user-fg: #1d2c15;
+      --msg-user-bd: #bfd89e;
+      --toast-bg: #24361b;
+      --toast-fg: #f3f9ea;
+      --hl-amber: rgba(232, 198, 58, 0.34);
+      --hl-amber-bd: rgba(186, 150, 18, 0.72);
+      --hl-sage: rgba(102, 174, 72, 0.28);
+      --hl-sage-bd: rgba(66, 134, 44, 0.68);
+      --shadow-float: 0 22px 54px -16px rgba(36, 62, 22, 0.16), 0 4px 16px -4px rgba(36, 62, 22, 0.07);
+      --shadow-dock: 0 18px 44px -12px rgba(34, 58, 20, 0.18), 0 2px 10px rgba(34, 58, 20, 0.06);
+    }
+
+    html[data-visual-theme="meadow"][data-theme="dark"] {
+      --bg-canvas: #101710;
+      --bg-paper: #172017;
+      --bg-pdf-desk: #0c120c;
+      --bg-sheet: #161e16;
+      --sheet-ink: #e4efe0;
+      --bg-subtle: #1f2c1f;
+      --bg-hover: #283827;
+      --ink: #e4efe0;
+      --ink-muted: #97b090;
+      --ink-faint: #667e61;
+      --border: #273726;
+      --border-strong: #3a5138;
+      --accent: #86c45e;
+      --accent-soft: rgba(134, 196, 94, 0.16);
+      --sage: #73b868;
+      --sage-soft: rgba(115, 184, 104, 0.16);
+      --tab-active-bg: rgba(134, 196, 94, 0.22);
+      --tab-active-fg: #cbf0ae;
+      --tab-active-bd: rgba(134, 196, 94, 0.48);
+      --btn-primary-bg: #6baa44;
+      --btn-primary-hover: #86c45e;
+      --btn-primary-fg: #0e160d;
+      --chip-active-bg: rgba(134, 196, 94, 0.22);
+      --chip-active-fg: #cbf0ae;
+      --chip-active-bd: rgba(134, 196, 94, 0.46);
+      --msg-user-bg: #20311d;
+      --msg-user-fg: #e4efe0;
+      --msg-user-bd: #365031;
+      --toast-bg: #1c291b;
+      --toast-fg: #eaf3e5;
+    }
+
     html[data-visual-theme="bamboo"] {
       --bg-canvas: #f2f5f0;
       --bg-paper: #f8fbf6;
@@ -376,6 +448,34 @@
         transparent;
     }
 
+    html[data-visual-theme="meadow"] .home-stage {
+      background:
+        radial-gradient(ellipse 68% 46% at 50% 24%, rgba(154, 198, 86, 0.14) 0%, transparent 72%),
+        radial-gradient(ellipse 52% 42% at 16% 84%, rgba(92, 152, 54, 0.08) 0%, transparent 66%),
+        radial-gradient(ellipse 46% 38% at 86% 78%, rgba(168, 206, 88, 0.09) 0%, transparent 64%),
+        transparent;
+    }
+
+    html[data-visual-theme="meadow"][data-theme="dark"] .home-stage {
+      background:
+        radial-gradient(ellipse 66% 46% at 50% 24%, rgba(114, 178, 76, 0.12) 0%, transparent 72%),
+        radial-gradient(ellipse 52% 40% at 16% 84%, rgba(68, 128, 56, 0.10) 0%, transparent 66%),
+        transparent;
+    }
+
+    html[data-visual-theme="meadow"] .card,
+    html[data-visual-theme="meadow"] .overview-card,
+    html[data-visual-theme="meadow"] .paper-card,
+    html[data-visual-theme="meadow"] .edge-card,
+    html[data-visual-theme="meadow"] .agent-dock,
+    html[data-visual-theme="meadow"] .agent-flap,
+    html[data-visual-theme="meadow"] .agent-config-popover,
+    html[data-visual-theme="meadow"] .corner-toggle-btn,
+    html[data-visual-theme="meadow"] .reading-sidebar {
+      background: color-mix(in srgb, var(--bg-paper) 91%, transparent);
+      backdrop-filter: blur(10px);
+    }
+
     html.has-global-ascii .reading-shell,
     html.has-global-ascii .subpage-shell {
       background: color-mix(in srgb, var(--bg-canvas) 88%, transparent);
@@ -435,6 +535,46 @@
       flex-direction: row;
       gap: 14px;
       flex-wrap: wrap;
+    }
+
+    .meadow-hero-wrap {
+      display: none;
+      width: min(500px, 88vw);
+      height: 176px;
+      position: relative;
+      cursor: pointer;
+      user-select: none;
+      margin-bottom: 2px;
+      transition: height 360ms var(--ease-spring), opacity 240ms ease, transform 360ms var(--ease-spring), margin 320ms ease;
+    }
+
+    .meadow-hero-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+
+    html[data-visual-theme="meadow"] body:not(.field-active) .field-header {
+      padding-top: clamp(40px, 8vh, 92px);
+    }
+
+    html[data-visual-theme="meadow"] body:not(.field-active) .meadow-hero-wrap {
+      display: block;
+    }
+
+    html[data-visual-theme="meadow"] body:not(.field-active) .hero-wordmark {
+      display: none;
+    }
+
+    html[data-visual-theme="meadow"] body.field-active .meadow-hero-wrap {
+      display: block;
+      height: 0;
+      opacity: 0;
+      margin: 0;
+      overflow: hidden;
+      pointer-events: none;
+      transform: scale(0.94);
     }
 
     .hero-wordmark {
@@ -1167,6 +1307,7 @@
     }
 
     .reading-topbar {
+      position: relative;
       height: 52px;
       padding: 0 16px;
       background: var(--bg-paper);
@@ -1176,6 +1317,25 @@
       justify-content: space-between;
       gap: 12px;
       flex-shrink: 0;
+    }
+
+    html[data-visual-theme="meadow"] .reading-topbar {
+      background: linear-gradient(90deg, color-mix(in srgb, var(--bg-paper) 92%, #cbe486 8%), var(--bg-paper) 55%, color-mix(in srgb, var(--bg-paper) 94%, #9dca5a 6%));
+    }
+
+    html[data-visual-theme="meadow"][data-theme="dark"] .reading-topbar {
+      background: linear-gradient(90deg, color-mix(in srgb, var(--bg-paper) 90%, #2b4a26 10%), var(--bg-paper) 55%, color-mix(in srgb, var(--bg-paper) 92%, #233f20 8%));
+    }
+
+    html[data-visual-theme="meadow"] .reading-topbar::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(132, 186, 68, 0.55), rgba(76, 130, 51, 0.65), rgba(164, 206, 92, 0.50), transparent);
+      pointer-events: none;
     }
 
     .reading-top-left {
@@ -1262,6 +1422,19 @@
       min-height: 0;
       position: relative;
       background: var(--bg-pdf-desk);
+    }
+
+    html[data-visual-theme="meadow"] .pdf-viewport-wrap {
+      background:
+        radial-gradient(ellipse 60% 45% at 22% 16%, rgba(190, 218, 118, 0.18) 0%, transparent 70%),
+        radial-gradient(ellipse 50% 40% at 82% 76%, rgba(136, 184, 78, 0.14) 0%, transparent 68%),
+        var(--bg-pdf-desk);
+    }
+
+    html[data-visual-theme="meadow"][data-theme="dark"] .pdf-viewport-wrap {
+      background:
+        radial-gradient(ellipse 60% 45% at 22% 16%, rgba(92, 148, 66, 0.11) 0%, transparent 70%),
+        var(--bg-pdf-desk);
     }
 
     .pdf-scroll {
@@ -1581,6 +1754,10 @@
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 10px;
+    }
+
+    .ascii-slot-grid .radio-card.featured {
+      grid-column: 1 / -1;
     }
 
     .radio-card {
@@ -2016,6 +2193,9 @@
       <div class="studio-scroll" id="studio-scroll">
         <div class="field-header" id="field-header">
           <div class="field-brand-row">
+            <div class="meadow-hero-wrap" id="meadow-hero-wrap" title="轻拂草叶 · 拖动修剪草路">
+              <canvas id="meadow-hero-canvas" class="meadow-hero-canvas" aria-label="RLA 晴日草地主标题"></canvas>
+            </div>
             <h1 class="hero-wordmark" onclick="selectFieldMode('home')" title="回到静谧主页 (Esc)">RLA</h1>
             <div class="field-search-bar">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-faint); flex-shrink:0;"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -2156,6 +2336,11 @@
     const SVG_CHEVRON_SM = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
 
     const THEME_TOKENS = {
+      meadow: {
+        label: "晴日草地",
+        light: { canvas: "#f7f9f1", paper: "#fcfef8", sheet: "#ffffff", sheetInk: "#1d2a16", ink: "#1d2b16", inkMuted: "#516747", border: "#d5e2c3", accent: "#4c8233", tabBg: "#e1f0cc", tabFg: "#2b5919", btnBg: "#467d2e", btnFg: "#f9fcf4", rgb: "86, 146, 52" },
+        dark: { canvas: "#101710", paper: "#172017", sheet: "#161e16", sheetInk: "#e4efe0", ink: "#e4efe0", inkMuted: "#97b090", border: "#273726", accent: "#86c45e", tabBg: "rgba(134,196,94,0.22)", tabFg: "#cbf0ae", btnBg: "#6baa44", btnFg: "#0e160d", rgb: "134, 196, 94" }
+      },
       paper: {
         label: "暖纸",
         light: { canvas: "#f7f5f0", paper: "#fcfbf8", sheet: "#ffffff", sheetInk: "#1c1917", ink: "#1d1a16", inkMuted: "#6c645b", border: "#e1dbd0", accent: "#b55d35", tabBg: "#f3e4da", tabFg: "#8c3f1e", btnBg: "#a9542e", btnFg: "#fffaf5", rgb: "120, 102, 86" },
@@ -2555,7 +2740,7 @@
       // Live applied appearance (committed globally only via "应用到全局" or 工具箱主题切换)
       settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
-      visualTheme: "paper", // paper | bamboo | starflow | custom
+      visualTheme: "meadow", // meadow | paper | bamboo | starflow | custom
       asciiOpacity: 0.22,
       latinFont: "Source Serif 4",
       cjkFont: "Noto Serif SC",
@@ -3067,6 +3252,7 @@
       syncAgentVisibility();
       syncLivingAscii();
       syncPreviewAscii();
+      syncMeadowHero();
     }
 
     function openPaperInReader(id, mode = "notes") {
@@ -3160,6 +3346,7 @@
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
+      syncMeadowHero();
       if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
       showToast(`已切换全局主题：${THEME_TOKENS[k].label}`);
     }
@@ -3171,8 +3358,9 @@
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
+      syncMeadowHero();
       if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
-      showToast(`已切换外观：${nextTheme === "dark" ? "暗夜" : "日间暖纸"}`);
+      showToast(`已切换外观：${nextTheme === "dark" ? "暗夜" : "日间晴朗"}`);
     }
 
     function renderStudioField() {
@@ -3189,7 +3377,9 @@
       renderFieldStageOnly();
       updateGlobalBadges();
       syncAgentVisibility();
+      syncLivingAscii();
       syncPreviewAscii();
+      syncMeadowHero();
     }
 
     function renderFieldStageOnly() {
@@ -3265,6 +3455,7 @@
         scrollEl.scrollTop = prevScrollTop;
       }
       syncPreviewAscii();
+      syncMeadowHero();
     }
 
     function buildPaperCollectionFieldHtml() {
@@ -3958,8 +4149,38 @@
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
+      syncMeadowHero();
       renderSettingsView();
       showToast("外观与主题已应用到全局");
+    }
+
+    function refreshAppearancePreviewOnly() {
+      const d = draftAppearance;
+      if (!d) return;
+      const opLbl = document.getElementById("draft-opacity-label");
+      if (opLbl) opLbl.textContent = `背景动态强度：${Math.round(d.asciiOpacity * 100)}%`;
+      const sizeLbl = document.getElementById("draft-uisize-label");
+      if (sizeLbl) sizeLbl.textContent = `界面字号：${d.uiSize} px`;
+      const leadLbl = document.getElementById("draft-leading-label");
+      if (leadLbl) leadLbl.textContent = `正文行高：${d.readLeading.toFixed(2)}`;
+      const excerpt = document.getElementById("preview-paper-excerpt");
+      if (excerpt) {
+        excerpt.style.fontSize = `${d.uiSize}px`;
+        excerpt.style.lineHeight = String(d.readLeading);
+      }
+      const dirty = isAppearanceDirty();
+      const pill = document.getElementById("appearance-dirty-pill");
+      if (pill) {
+        pill.textContent = dirty ? "未应用预览" : "已同步全局";
+        pill.className = `pill ${dirty ? "accent" : "sage"}`;
+      }
+      const applyBtn = document.getElementById("appearance-apply-btn");
+      if (applyBtn) {
+        applyBtn.disabled = !dirty;
+        applyBtn.style.opacity = dirty ? "1" : "0.45";
+        applyBtn.style.cursor = dirty ? "pointer" : "not-allowed";
+      }
+      syncPreviewAscii();
     }
 
     function renderSettingsView() {
@@ -4108,7 +4329,16 @@
           title: "全局视觉主题",
           items: Object.entries(THEME_TOKENS).map(([k, tok]) => ({
             title: tok.label,
-            desc: k === "paper" ? "柔和米色纸面氛围" : k === "bamboo" ? "竹影清浅护眼绿" : k === "starflow" ? "深空星流蓝色调" : "自定义暖陶土字符槽位",
+            desc:
+              k === "meadow"
+                ? "阳光草坡、RLA 割草主标与全局林荫氛围（支持日/夜）"
+                : k === "paper"
+                  ? "柔和米色纸面氛围"
+                  : k === "bamboo"
+                    ? "竹影清浅护眼绿"
+                    : k === "starflow"
+                      ? "深空星流蓝色调"
+                      : "自定义暖陶土字符槽位",
             badge: state.visualTheme === k ? "当前" : "",
             active: state.visualTheme === k,
             action: `selectInlineVisualTheme('${k}');`
@@ -4289,12 +4519,13 @@
                   <div class="setting-label">全局视觉主题</div>
                   <div class="ascii-slot-grid">
                     ${[
-                      ["paper", "静默暖纸", "无背景动画，暖陶土色板"],
-                      ["bamboo", "竹影微风", "青竹纸色 + 垂直摆动字符流"],
-                      ["starflow", "星流脉动", "冷靛蓝灰 + 漂移星流字符"],
-                      ["custom", "自定义 Living-ASCII", "琥珀铜棕 + WebGL 预留槽位"]
-                    ].map(([k, t, desc]) => `
-                      <button class="radio-card ${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
+                      ["meadow", "晴日草地 / 月下草坡", "首页互动拂草与割字 RLA + 全应用日光/暗夜林荫草木配色", true],
+                      ["paper", "静默暖纸", "无背景动画，暖陶土色板", false],
+                      ["bamboo", "竹影微风", "青竹纸色 + 垂直摆动字符流", false],
+                      ["starflow", "星流脉动", "冷靛蓝灰 + 漂移星流字符", false],
+                      ["custom", "自定义 Living-ASCII", "琥珀铜棕 + WebGL 预留槽位", false]
+                    ].map(([k, t, desc, feat]) => `
+                      <button class="radio-card ${feat ? "featured " : ""}${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
                         <span style="font-size:13px; font-weight:600;">${t}</span>
                         <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
                       </button>`).join("")}
@@ -4763,7 +4994,7 @@
             Rust 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位。
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
-            致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>yusen-dev/living-ascii</strong>（MIT，动态 ASCII 主题方案）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
+            致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>Koshish Shrestha</strong>（<span style="font-family:var(--font-mono);">garden.koshish.dev</span>，林荫光斑手绘草地与拂草质感灵感）与 <strong>Jony（@JonyChen95）</strong>（草地割字主视觉灵感）；<strong>yusen-dev/living-ascii</strong>（MIT，动态 ASCII 主题方案）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
           </div>
         </div>
       `;
@@ -5031,18 +5262,429 @@
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
+      syncMeadowHero();
     }
 
     function cycleVisualTheme() {
-      const order = ["paper", "bamboo", "starflow", "custom"];
+      const order = ["meadow", "paper", "bamboo", "starflow", "custom"];
       const next = order[(order.indexOf(state.visualTheme) + 1) % order.length];
       state.visualTheme = next;
       syncDraftFromApplied();
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
+      syncMeadowHero();
       showToast(`全局主题已切换：${THEME_TOKENS[next].label}`);
     }
+
+    /* -------- Sunlit Meadow Painterly Grass & Komorebi Engine -------- */
+    function mulberry32(seed) {
+      let t = seed >>> 0;
+      return function () {
+        t += 0x6D2B79F5;
+        let r = Math.imul(t ^ (t >>> 15), 1 | t);
+        r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const MEADOW_PALETTES = {
+      light: {
+        washA: "#588b32",
+        washB: "#84ba47",
+        washC: "#38681f",
+        under: ["#2c5617", "#3f7423", "#569032", "#6ea93f", "#8bc44f"],
+        blades: ["#32611b", "#457b25", "#5a9631", "#71ae3e", "#8fc851", "#aad868"],
+        mowed: ["#f6faec", "#eaf3d6", "#ddebc0", "#cfe2ad"],
+        recess: "rgba(32, 66, 16, 0.30)",
+        moteRgb: "238, 224, 138",
+        dappleLight: "rgba(255, 249, 206, 0.34)",
+        dappleShade: "rgba(28, 60, 18, 0.16)",
+        ambientLight: "rgba(218, 238, 134, 0.30)",
+        ambientShade: "rgba(72, 126, 46, 0.12)"
+      },
+      dark: {
+        washA: "#284d22",
+        washB: "#3e7031",
+        washC: "#173116",
+        under: ["#142a13", "#1e3e1c", "#295224", "#37692e", "#48813c"],
+        blades: ["#1d3d1b", "#2a5425", "#3a6e30", "#4d893d", "#63a34f", "#7ebc63"],
+        mowed: ["#d8edd0", "#bad9ae", "#9bc48f", "#84b078"],
+        recess: "rgba(10, 22, 10, 0.48)",
+        moteRgb: "168, 224, 138",
+        dappleLight: "rgba(196, 238, 174, 0.22)",
+        dappleShade: "rgba(8, 18, 9, 0.26)",
+        ambientLight: "rgba(128, 194, 96, 0.18)",
+        ambientShade: "rgba(28, 56, 26, 0.24)"
+      }
+    };
+
+    const meadowPointer = { x: -9999, y: -9999, active: false, down: false, downX: 0, downY: 0 };
+    let meadowHeroCache = null;
+    let meadowPreviewCache = null;
+    let meadowRafId = null;
+    let meadowLastFrameMs = 0;
+
+    function buildMeadowPatchScene(w, h, polarity, includeMowedTitle) {
+      const pal = MEADOW_PALETTES[polarity === "dark" ? "dark" : "light"];
+      const rng = mulberry32(w * 7919 + h * 104729 + (polarity === "dark" ? 97 : 31));
+
+      // Build bold centered "RLA" mask inside the painterly meadow patch
+      const textMaskCanvas = document.createElement("canvas");
+      textMaskCanvas.width = w;
+      textMaskCanvas.height = h;
+      const tCtx = textMaskCanvas.getContext("2d");
+      let maskData = null;
+      if (includeMowedTitle && tCtx) {
+        const fontSize = Math.max(36, Math.min(86, Math.floor(Math.min(w * 0.20, h * 0.56))));
+        tCtx.clearRect(0, 0, w, h);
+        tCtx.fillStyle = "#ffffff";
+        tCtx.textAlign = "center";
+        tCtx.textBaseline = "middle";
+        tCtx.font = `700 ${fontSize}px "Source Serif 4", "Noto Serif SC", Georgia, serif`;
+        const spacing = fontSize * 0.10;
+        const letters = ["R", "L", "A"];
+        const widths = letters.map((ch) => tCtx.measureText(ch).width);
+        const totalW = widths.reduce((a, b) => a + b, 0) + spacing * 2;
+        let curX = w * 0.5 - totalW * 0.5;
+        letters.forEach((ch, idx) => {
+          const cxLetter = curX + widths[idx] * 0.5;
+          tCtx.lineJoin = "round";
+          tCtx.lineWidth = Math.max(3, fontSize * 0.055);
+          tCtx.strokeStyle = "#ffffff";
+          tCtx.strokeText(ch, cxLetter, h * 0.51);
+          tCtx.fillText(ch, cxLetter, h * 0.51);
+          curX += widths[idx] + spacing;
+        });
+        maskData = tCtx.getImageData(0, 0, w, h).data;
+      }
+
+      const sampleMask = (x, y) => {
+        if (!maskData) return 0;
+        const ix = Math.max(0, Math.min(w - 1, Math.round(x)));
+        const iy = Math.max(0, Math.min(h - 1, Math.round(y)));
+        return maskData[(iy * w + ix) * 4 + 3] / 255;
+      };
+
+      const sampleEdge = (x, y) => {
+        if (!maskData) return 0;
+        let maxN = 0;
+        for (let oy = -5; oy <= 5; oy += 5) {
+          for (let ox = -5; ox <= 5; ox += 5) {
+            if (ox === 0 && oy === 0) continue;
+            const v = sampleMask(x + ox, y + oy);
+            if (v > maxN) maxN = v;
+          }
+        }
+        return maxN;
+      };
+
+      // Organic feathered silhouette distance <= 1 inside painterly meadow
+      const patchWeight = (px, py) => {
+        const nx = (px - w * 0.5) / (w * 0.45);
+        const ny = (py - h * 0.5) / (h * 0.41);
+        const theta = Math.atan2(ny, nx);
+        const edge = 0.90
+          + 0.06 * Math.sin(theta * 3 + 0.7)
+          + 0.05 * Math.cos(theta * 5 - 0.9)
+          + 0.03 * Math.sin(theta * 9 + 1.8);
+        const r = Math.hypot(nx, ny) / edge;
+        if (r >= 1.03) return 0;
+        if (r <= 0.74) return 1;
+        return Math.max(0, 1 - (r - 0.74) / 0.29);
+      };
+
+      // Static cached layer (organic turf underpainting + static blades + mowed RLA cutouts)
+      const baseLayer = document.createElement("canvas");
+      baseLayer.width = w;
+      baseLayer.height = h;
+      const bCtx = baseLayer.getContext("2d");
+
+      // 1) Soft watercolor-like feathered turf washes
+      const blobCount = Math.max(90, Math.floor((w * h) / 420));
+      for (let i = 0; i < blobCount; i++) {
+        const bx = rng() * w;
+        const by = rng() * h;
+        const pw = patchWeight(bx, by);
+        if (pw <= 0.08) continue;
+        const rad = (10 + rng() * 24) * Math.min(1, w / 360 + 0.35) * (0.45 + pw * 0.55);
+        const g = bCtx.createRadialGradient(bx, by, rad * 0.1, bx, by, rad);
+        const shade = i % 3 === 0 ? pal.washC : i % 3 === 1 ? pal.washA : pal.washB;
+        bCtx.globalAlpha = (0.16 + rng() * 0.20) * Math.min(1, pw * 1.15);
+        g.addColorStop(0, shade);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        bCtx.fillStyle = g;
+        bCtx.beginPath();
+        bCtx.ellipse(bx, by, rad * 1.18, rad * 0.85, (rng() - 0.5) * 0.6, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+      bCtx.globalAlpha = 1;
+
+      // 2) Dense underlying painted grass carpet + recessed letter border
+      const underCount = Math.max(240, Math.floor((w * h) / 86));
+      for (let i = 0; i < underCount; i++) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const pw = patchWeight(x, y);
+        if (pw < rng() * 0.88) continue;
+        const m = sampleMask(x, y);
+        if (m > 0.58) continue;
+        const len = (9 + rng() * 14) * Math.min(1.05, Math.max(0.55, h / 170)) * (0.65 + pw * 0.35);
+        const tilt = (rng() - 0.5) * 0.85;
+        const x2 = x + Math.sin(tilt) * len;
+        const y2 = y - Math.cos(tilt) * len;
+        bCtx.strokeStyle = pal.under[Math.floor(rng() * pal.under.length)];
+        bCtx.lineWidth = 1.2 + rng() * 1.5;
+        bCtx.lineCap = "round";
+        bCtx.globalAlpha = (0.42 + rng() * 0.38) * Math.min(1, pw * 1.3);
+        bCtx.beginPath();
+        bCtx.moveTo(x, y);
+        bCtx.quadraticCurveTo(x + (x2 - x) * 0.4, (y + y2) * 0.5 - 2, x2, y2);
+        bCtx.stroke();
+      }
+
+      // 3) Carved sunlit "RLA" mowed grass texture + recessed turf shadow halo
+      if (includeMowedTitle && maskData) {
+        const edgeSampleCount = Math.floor((w * h) / 28);
+        for (let i = 0; i < edgeSampleCount; i++) {
+          const x = rng() * w;
+          const y = rng() * h;
+          const m = sampleMask(x, y);
+          const e = sampleEdge(x, y);
+          if (m > 0.25) {
+            // Luminous cream-grass mowed interior with fine cut-blade stipples
+            bCtx.fillStyle = pal.mowed[Math.floor(rng() * pal.mowed.length)];
+            bCtx.globalAlpha = (0.34 + rng() * 0.34) * m;
+            bCtx.beginPath();
+            bCtx.ellipse(x, y, 2.2 + rng() * 3.8, 1.5 + rng() * 2.5, (rng() - 0.5) * 1.3, 0, Math.PI * 2);
+            bCtx.fill();
+            // Short glowing cut-grass whiskers
+            bCtx.strokeStyle = pal.mowed[0];
+            bCtx.lineWidth = 1.1;
+            bCtx.globalAlpha = 0.55 * m;
+            const a = (rng() - 0.5) * 1.4;
+            bCtx.beginPath();
+            bCtx.moveTo(x, y);
+            bCtx.lineTo(x + Math.sin(a) * 3.5, y - Math.cos(a) * 3.5);
+            bCtx.stroke();
+          } else if (e > 0.35) {
+            // Subtle shadow under neighboring lush grass framing each letter
+            bCtx.fillStyle = pal.recess;
+            bCtx.globalAlpha = 0.45 * e;
+            bCtx.beginPath();
+            bCtx.arc(x, y, 2.6, 0, Math.PI * 2);
+            bCtx.fill();
+          }
+        }
+      }
+      bCtx.globalAlpha = 1;
+
+      // 4) Interactive swaying foreground blades (saved sorted back -> front by Y)
+      const bladeCount = includeMowedTitle ? Math.max(420, Math.min(760, Math.floor((w * h) / 118))) : 160;
+      const blades = [];
+      for (let i = 0; i < bladeCount * 2 && blades.length < bladeCount; i++) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const pw = patchWeight(x, y);
+        if (pw < rng() * 0.85) continue;
+        const m = sampleMask(x, y);
+        if (m > 0.46) continue;
+        const edge = sampleEdge(x, y);
+        const edgeFrame = edge > 0.32;
+        const scaleH = Math.min(1.08, Math.max(0.55, h / 176));
+        const len = (edgeFrame ? (6 + rng() * 6) : (10 + rng() * 14)) * scaleH * (0.72 + pw * 0.28);
+        blades.push({
+          x,
+          y,
+          len,
+          thick: edgeFrame ? (1.0 + rng() * 0.8) : (1.2 + rng() * 1.3),
+          angle0: (rng() - 0.5) * 0.72,
+          colorIdx: Math.floor(rng() * pal.blades.length),
+          phase: rng() * Math.PI * 2,
+          pw,
+          edgeFrame,
+          bend: 0,
+          vBend: 0,
+          mow: 0
+        });
+      }
+      blades.sort((a, b) => a.y - b.y);
+
+      return { w, h, polarity, includeMowedTitle, baseLayer, blades, pal };
+    }
+
+    function drawMeadowSceneFrame(canvas, scene, ts, pointer) {
+      const ctx = canvas.getContext("2d");
+      if (!ctx || !scene) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.floor(scene.w * dpr);
+      const targetH = Math.floor(scene.h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const { w, h, baseLayer, blades, pal } = scene;
+      const t = ts * 0.001;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      // 1) Blit cached painterly turf + mowed "RLA" base
+      ctx.drawImage(baseLayer, 0, 0, w, h);
+
+      // 2) Draw swaying interactive foreground blades
+      ctx.lineCap = "round";
+      const hasPtr = pointer && pointer.active;
+      const px = hasPtr ? pointer.x : -9999;
+      const py = hasPtr ? pointer.y : -9999;
+
+      for (let i = 0; i < blades.length; i++) {
+        const b = blades[i];
+        const wind = Math.sin(t * 1.45 + b.x * 0.022 + b.y * 0.014 + b.phase * 0.3) * 0.14
+          + Math.cos(t * 2.1 - b.x * 0.015) * 0.05;
+
+        let targetBend = 0;
+        if (hasPtr) {
+          const dx = b.x - px;
+          const dy = b.y - py;
+          const dist2 = dx * dx + dy * dy;
+          if (dist2 < 1764) {
+            const dist = Math.sqrt(dist2) || 1;
+            const push = (1 - dist / 42);
+            targetBend = (dx >= 0 ? 1 : -1) * push * 0.95;
+            if (pointer.down && dist < 24 && !b.edgeFrame) {
+              b.mow = Math.min(1, b.mow + 0.55);
+            }
+          }
+        }
+
+        b.vBend = (b.vBend + (targetBend - b.bend) * 0.24) * 0.72;
+        b.bend += b.vBend;
+        if (b.mow > 0.002) b.mow *= 0.994;
+        else b.mow = 0;
+
+        const len = b.len * (1 - b.mow * 0.60);
+        const angle = b.angle0 + wind + b.bend;
+        const tipX = b.x + Math.sin(angle) * len;
+        const tipY = b.y - Math.cos(angle) * len;
+        const ctrlX = b.x + Math.sin(b.angle0 + wind * 0.4) * len * 0.52;
+        const ctrlY = b.y - len * 0.55;
+
+        ctx.strokeStyle = b.mow > 0.25 ? pal.blades[pal.blades.length - 1] : pal.blades[b.colorIdx];
+        ctx.lineWidth = b.thick;
+        ctx.globalAlpha = (b.edgeFrame ? 0.72 : 0.88) * Math.min(1, b.pw * 1.25);
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // 3) Komorebi drifting sunlight & leaf shadows clipped strictly inside painted meadow!
+      ctx.globalCompositeOperation = "source-atop";
+      const dapples = [
+        { cx: w * 0.26 + Math.sin(t * 0.35) * 28, cy: h * 0.42 + Math.cos(t * 0.28) * 14, rx: w * 0.20, ry: h * 0.26, light: true },
+        { cx: w * 0.72 + Math.cos(t * 0.31) * 30, cy: h * 0.56 + Math.sin(t * 0.24) * 16, rx: w * 0.22, ry: h * 0.28, light: true },
+        { cx: w * 0.48 + Math.sin(t * 0.22 + 1.4) * 34, cy: h * 0.34 + Math.cos(t * 0.19) * 18, rx: w * 0.26, ry: h * 0.24, light: false },
+        { cx: w * 0.18 + Math.cos(t * 0.27 + 2.1) * 24, cy: h * 0.70 + Math.sin(t * 0.33) * 14, rx: w * 0.22, ry: h * 0.22, light: false }
+      ];
+      for (let i = 0; i < dapples.length; i++) {
+        const dp = dapples[i];
+        const g = ctx.createRadialGradient(dp.cx, dp.cy, 2, dp.cx, dp.cy, Math.max(dp.rx, dp.ry));
+        g.addColorStop(0, dp.light ? pal.dappleLight : pal.dappleShade);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(dp.cx, dp.cy, dp.rx, dp.ry, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = "source-over";
+      ctx.restore();
+    }
+
+    function syncMeadowHero() {
+      const wrap = document.getElementById("meadow-hero-wrap");
+      const canvas = document.getElementById("meadow-hero-canvas");
+      const active =
+        state.visualTheme === "meadow" &&
+        state.view === "studio" &&
+        !isFieldActive() &&
+        !document.hidden &&
+        Boolean(wrap && canvas);
+
+      if (!active) {
+        if (meadowRafId !== null) {
+          cancelAnimationFrame(meadowRafId);
+          meadowRafId = null;
+        }
+        return;
+      }
+
+      if (meadowRafId === null) {
+        meadowLastFrameMs = 0;
+        meadowRafId = requestAnimationFrame(tickMeadowHero);
+      }
+    }
+
+    function tickMeadowHero(ts) {
+      const wrap = document.getElementById("meadow-hero-wrap");
+      const canvas = document.getElementById("meadow-hero-canvas");
+      const active =
+        state.visualTheme === "meadow" &&
+        state.view === "studio" &&
+        !isFieldActive() &&
+        !document.hidden &&
+        Boolean(wrap && canvas);
+
+      if (!active) {
+        meadowRafId = null;
+        return;
+      }
+
+      if (ts - meadowLastFrameMs >= 33) {
+        meadowLastFrameMs = ts;
+        const w = Math.max(260, Math.round(wrap.clientWidth || 480));
+        const h = Math.max(120, Math.round(wrap.clientHeight || 176));
+        if (!meadowHeroCache || meadowHeroCache.w !== w || meadowHeroCache.h !== h || meadowHeroCache.polarity !== state.theme) {
+          meadowHeroCache = buildMeadowPatchScene(w, h, state.theme, true);
+        }
+        drawMeadowSceneFrame(canvas, meadowHeroCache, ts, meadowPointer);
+      }
+      meadowRafId = requestAnimationFrame(tickMeadowHero);
+    }
+
+    (function bindMeadowPointerEvents() {
+      const canvas = document.getElementById("meadow-hero-canvas");
+      if (!canvas) return;
+      const updatePos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        meadowPointer.x = e.clientX - rect.left;
+        meadowPointer.y = e.clientY - rect.top;
+        meadowPointer.active = true;
+      };
+      canvas.addEventListener("pointerenter", updatePos);
+      canvas.addEventListener("pointermove", updatePos);
+      canvas.addEventListener("pointerdown", (e) => {
+        updatePos(e);
+        meadowPointer.down = true;
+        meadowPointer.downX = e.clientX;
+        meadowPointer.downY = e.clientY;
+      });
+      window.addEventListener("pointerup", () => {
+        meadowPointer.down = false;
+      });
+      canvas.addEventListener("pointerleave", () => {
+        meadowPointer.active = false;
+        meadowPointer.down = false;
+      });
+      canvas.addEventListener("click", (e) => {
+        const moved = Math.hypot(e.clientX - meadowPointer.downX, e.clientY - meadowPointer.downY);
+        if (moved < 6) {
+          showToast("轻拂或拖动可梳理草叶 · 晴日草地已覆盖全应用");
+        }
+      });
+    })();
 
     let asciiRafId = null;
     let asciiLastFrameMs = 0;
@@ -5052,7 +5694,7 @@
     function syncLivingAscii() {
       const canvas = document.getElementById("living-ascii-canvas");
       if (!canvas) return;
-      const shouldRun = state.visualTheme !== "paper" && state.asciiOpacity > 0;
+      const shouldRun = state.visualTheme !== "paper" && state.asciiOpacity > 0 && !document.hidden;
       if (!shouldRun) {
         if (asciiRafId !== null) {
           cancelAnimationFrame(asciiRafId);
@@ -5063,8 +5705,9 @@
         if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
         return;
       }
-      const effOpacity = state.fieldMode === "home" && state.view === "studio" ? state.asciiOpacity : state.asciiOpacity * 0.55;
-      canvas.style.opacity = String(effOpacity);
+      const baseEff = state.visualTheme === "meadow" ? Math.max(0.28, state.asciiOpacity * 1.35) : state.asciiOpacity;
+      const effOpacity = state.fieldMode === "home" && state.view === "studio" ? baseEff : baseEff * 0.58;
+      canvas.style.opacity = String(Math.min(0.65, effOpacity));
       if (asciiRafId === null) {
         asciiLastFrameMs = 0;
         asciiRafId = requestAnimationFrame(tickGlobalAscii);
@@ -5072,14 +5715,14 @@
     }
 
     function tickGlobalAscii(ts) {
-      if (state.visualTheme === "paper" || state.asciiOpacity <= 0) {
+      if (state.visualTheme === "paper" || state.asciiOpacity <= 0 || document.hidden) {
         asciiRafId = null;
         return;
       }
       if (ts - asciiLastFrameMs >= 42) {
         asciiLastFrameMs = ts;
         const canvas = document.getElementById("living-ascii-canvas");
-        renderAsciiCanvas(canvas, state.visualTheme, state.theme, ts, state.view === "home");
+        renderAsciiCanvas(canvas, state.visualTheme, state.theme, ts, state.view === "studio" && state.fieldMode === "home");
       }
       asciiRafId = requestAnimationFrame(tickGlobalAscii);
     }
@@ -5100,7 +5743,7 @@
         }
         return;
       }
-      canvas.style.opacity = String(d.asciiOpacity);
+      canvas.style.opacity = String(d.visualTheme === "meadow" ? Math.min(0.85, Math.max(0.36, d.asciiOpacity * 1.9)) : d.asciiOpacity);
       if (previewRafId === null) {
         previewLastFrameMs = 0;
         previewRafId = requestAnimationFrame(tickPreviewAscii);
@@ -5122,8 +5765,94 @@
       previewRafId = requestAnimationFrame(tickPreviewAscii);
     }
 
+    function renderAmbientMeadow(canvas, polarity, ts, isRestingHome) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      if (w <= 0 || h <= 0) return;
+
+      // In Appearance settings preview card: show a crisp mini sunlit meadow patch with mowed RLA!
+      if (canvas.id === "preview-ascii-canvas") {
+        const lw = Math.max(180, Math.round(w));
+        const lh = Math.max(110, Math.round(h));
+        if (!meadowPreviewCache || meadowPreviewCache.w !== lw || meadowPreviewCache.h !== lh || meadowPreviewCache.polarity !== polarity) {
+          meadowPreviewCache = buildMeadowPatchScene(lw, lh, polarity, true);
+        }
+        drawMeadowSceneFrame(canvas, meadowPreviewCache, ts, null);
+        return;
+      }
+
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const pal = MEADOW_PALETTES[polarity === "dark" ? "dark" : "light"];
+      const t = ts * 0.001;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      // Gentle full-viewport Komorebi tree canopy pools across all pages
+      const blobs = [
+        { x: w * 0.16 + Math.sin(t * 0.18) * 46, y: h * 0.22 + Math.cos(t * 0.14) * 28, r: Math.max(w, h) * 0.28, light: true },
+        { x: w * 0.84 + Math.cos(t * 0.16) * 52, y: h * 0.28 + Math.sin(t * 0.21) * 32, r: Math.max(w, h) * 0.25, light: true },
+        { x: w * 0.30 + Math.cos(t * 0.15 + 1.2) * 38, y: h * 0.78 + Math.sin(t * 0.17) * 24, r: Math.max(w, h) * 0.26, light: false },
+        { x: w * 0.76 + Math.sin(t * 0.14 + 2.4) * 44, y: h * 0.80 + Math.cos(t * 0.19) * 26, r: Math.max(w, h) * 0.24, light: true }
+      ];
+      for (let i = 0; i < blobs.length; i++) {
+        const bl = blobs[i];
+        const g = ctx.createRadialGradient(bl.x, bl.y, 10, bl.x, bl.y, bl.r);
+        g.addColorStop(0, bl.light ? pal.ambientLight : pal.ambientShade);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(bl.x, bl.y, bl.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft drifting sunlit pollen motes across the workspace
+      for (let i = 0; i < 24; i++) {
+        const seedX = ((i * 193) % 100) / 100;
+        const seedY = ((i * 317) % 100) / 100;
+        const px = (seedX * w + Math.sin(t * 0.45 + i * 1.7) * 32 + t * (i % 3 + 1) * 4) % (w + 20) - 10;
+        const py = (seedY * h + Math.cos(t * 0.38 + i * 2.3) * 24) % h;
+        const distCenter = Math.hypot((px - w * 0.5) / (w * 0.42), (py - h * 0.44) / (h * 0.38));
+        const fade = isRestingHome ? Math.min(1, Math.max(0.18, distCenter * 0.85)) : 0.55;
+        const alpha = (0.28 + Math.sin(t * 1.6 + i) * 0.16) * fade;
+        ctx.fillStyle = `rgba(${pal.moteRgb}, ${Math.max(0.06, alpha).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.3 + (i % 3) * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Delicate translucent meadow blade silhouette fringe along bottom edge on resting Home only
+      if (isRestingHome) {
+        ctx.lineCap = "round";
+        const step = 12;
+        for (let bx = 6; bx < w; bx += step) {
+          const sway = Math.sin(t * 1.4 + bx * 0.03) * 4;
+          const bh = 12 + ((bx * 37) % 14);
+          ctx.strokeStyle = pal.blades[(Math.floor(bx / step)) % pal.blades.length];
+          ctx.lineWidth = 1.6;
+          ctx.globalAlpha = 0.26;
+          ctx.beginPath();
+          ctx.moveTo(bx, h + 2);
+          ctx.quadraticCurveTo(bx + sway * 0.4, h - bh * 0.55, bx + sway, h - bh);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     function renderAsciiCanvas(canvas, visualTheme, polarity, ts, maskCenter) {
       if (!canvas) return;
+      if (visualTheme === "meadow") {
+        renderAmbientMeadow(canvas, polarity, ts, maskCenter);
+        return;
+      }
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
@@ -5183,7 +5912,17 @@
 
     window.addEventListener("resize", () => {
       if (state.visualTheme !== "paper") syncLivingAscii();
+      if (state.visualTheme === "meadow") {
+        meadowHeroCache = null;
+        meadowPreviewCache = null;
+        syncMeadowHero();
+      }
       if (state.view === "studio" && state.fieldMode === "settings" && state.settingsSubView === "detail" && state.settingsTab === "appearance") syncPreviewAscii();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      syncLivingAscii();
+      syncMeadowHero();
     });
 
     function applyGlobalAppearanceVars() {
@@ -5274,6 +6013,7 @@
     renderStudioField();
     syncAgentVisibility();
     syncLivingAscii();
+    syncMeadowHero();
   </script>
 </body>
 </html>

@@ -97,6 +97,7 @@ dev5 可用 `--view note --output paper-note.md` 在 Vault 外创建书目优先
 - **界面灵感致谢**：RLA 独立工作台的暖纸静谧书房美学、居中留白主舞台（大写 `RLA` + 副标）、左右边缘折叠展开的「书桌 / 托盘」浮动小窗，以及西文 + 中文的编辑级衬线排版配对，借鉴自开源原生写作工作台 [caelyreth/incipit](https://github.com/caelyreth/incipit) 的交互哲学。 [首页原型 v3](docs/prototypes/rla-home-v3.html) · [首页规范登记](docs/RUST_WORKBENCH_DESIGN.md#10-首页静谧书房交互与字体规范登记v3-原型)
 - **源码与品牌边界**：`caelyreth/incipit` 源码采用 AGPL-3.0 协议，其官方图标、图形资产及品牌标识（`BRAND.md`、`assets/`）保留全部权利（All Rights Reserved）。RLA 未复制 Incipit 任何源码、图标或品牌素材；全部界面代码、SVG 图标与文档均独立编写。
 - **首页动态氛围致谢**：首页预留的 Living-ASCII 动态字符流氛围主题槽位与原生 WebGL 着色器扩展思路致谢并借鉴自开源项目 [yusen-dev/living-ascii](https://github.com/yusen-dev/living-ascii)（MIT 许可），仅在静谧首页启用且进入文献阅读后自动暂停，以兼顾桌面氛围感与阅读低干扰。
+- **晴日草地全局主题灵感致谢**：`晴日草地 / 月下草坡` 全局主题（互动拂草与林荫光斑氛围、草地割字主标及日/夜整套植物色板）致谢 **Koshish Shrestha**（[garden.koshish.dev](https://garden.koshish.dev)）的林荫草地画布与拂草修剪构思，以及 **Jony（`@JonyChen95`）** 将草地割字视觉融入界面首屏的创意；RLA 原型中的程序化草叶/林荫光斑绘制与全部整套主题 CSS 令牌均从零独立实现，未复用任何外部源码或图片资产。
 - **开放字体许可（SIL OFL-1.1）**：为避免回退到操作系统默认字体，首页交互原型与规划中的独立桌面端离线字体资源打包方案统一选用 SIL Open Font License 1.1（OFL-1.1）开放字体族：西文主展示与正文衬线选用 `Source Serif 4`（[OFL-1.1](https://fonts.google.com/specimen/Source+Serif+4/license)），中文衬线配对选用 `Noto Serif SC`（思源宋体，[OFL-1.1](https://fonts.google.com/specimen/Noto+Serif+SC/license)），无衬线备选采用 `Geist`（[OFL-1.1](https://vercel.com/font)）与 `Noto Sans SC`（思源黑体，[OFL-1.1](https://fonts.google.com/specimen/Noto+Sans+SC/license)），等宽标识采用 `JetBrains Mono`（[OFL-1.1](https://fonts.google.com/specimen/JetBrains+Mono/license)）。
 
 ## 文档导航
