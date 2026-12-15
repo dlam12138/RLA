@@ -2007,14 +2007,15 @@
     <!-- ==================== 2. FULL-SCREEN READING WORKBENCH ==================== -->
     <section class="view view-reading" id="view-reading" aria-label="文献阅读工作台"></section>
 
-    <!-- Collapsible bottom-left single-icon studio launcher (hidden in Reading view) -->
+    <!-- Bottom-left: direct 1-click Settings gear + collapsible more-tools launcher (hidden in Reading view) -->
     <div class="home-corner-nav" id="studio-corner-nav">
-      <button class="corner-toggle-btn" id="corner-toggle-btn" onclick="toggleCornerNav(event)" title="展开控制面板（设置 / 导出 / 历史 / 主题）">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings', true)" title="设置（再次点击返回主页）">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <button class="corner-toggle-btn" id="corner-toggle-btn" onclick="toggleCornerNav(event)" title="更多工具（导出 / 历史 / 主题 / 暗夜）">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
       </button>
       <div class="corner-expand-tray" id="corner-expand-tray">
-        <button class="corner-pill" id="corner-home" onclick="selectFieldMode('home')">主页</button>
-        <button class="corner-pill" id="corner-settings" onclick="selectFieldMode('settings', true)">设置</button>
         <button class="corner-pill" id="corner-export" onclick="selectFieldMode('export', true)">导出</button>
         <button class="corner-pill" id="corner-history" onclick="selectFieldMode('history', true)">历史</button>
         <button class="corner-pill" id="home-ascii-pill" onclick="toggleInlineThemeStrip()">主题：暖纸</button>
@@ -2717,10 +2718,9 @@
         asciiPill.classList.toggle("active", state.inlineThemeStripOpen);
       }
       document.getElementById("home-theme-pill").textContent = state.theme === "dark" ? "日间" : "暗夜";
-      document.getElementById("corner-toggle-btn")?.classList.toggle("active", state.cornerNavOpen || ["settings", "export", "history"].includes(state.fieldMode));
+      document.getElementById("corner-settings-btn")?.classList.toggle("active", state.fieldMode === "settings");
+      document.getElementById("corner-toggle-btn")?.classList.toggle("active", state.cornerNavOpen || ["export", "history"].includes(state.fieldMode));
       document.getElementById("corner-expand-tray")?.classList.toggle("open", state.cornerNavOpen);
-      document.getElementById("corner-home")?.classList.toggle("active", state.fieldMode === "home");
-      document.getElementById("corner-settings")?.classList.toggle("active", state.fieldMode === "settings");
       document.getElementById("corner-export")?.classList.toggle("active", state.fieldMode === "export");
       document.getElementById("corner-history")?.classList.toggle("active", state.fieldMode === "history");
       renderInlineThemeStrip();
