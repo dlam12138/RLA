@@ -413,7 +413,6 @@
       font-family: var(--font-ui);
       font-size: var(--ui-size);
       -webkit-font-smoothing: antialiased;
-      transition: background-color 260ms ease, color 260ms ease;
     }
 
     button,
@@ -443,7 +442,6 @@
       height: 100vh;
       overflow: hidden;
       background: var(--bg-canvas);
-      transition: background-color 260ms ease;
     }
 
     .view {
@@ -480,35 +478,69 @@
       opacity: 1;
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .home-stage {
+    .custom-theme-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0;
+      overflow: hidden;
+      transition: opacity 320ms ease;
+    }
+
+    .custom-theme-bg.active {
+      opacity: 1;
+    }
+
+    .custom-theme-bg img,
+    .custom-theme-bg video,
+    .custom-theme-bg canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+    }
+
+    .custom-theme-veil {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      transition: background-color 220ms ease, opacity 220ms ease;
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .home-stage {
       background: transparent;
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .app-shell::before {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .app-shell::before {
       display: none;
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .overview-card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .paper-card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .edge-card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .settings-nav,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .apply-bar,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-dock,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-flap,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .agent-config-popover,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .corner-toggle-btn {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .card,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .overview-card,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .paper-card,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .edge-card,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .settings-nav,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .apply-bar,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-dock,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-flap,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-config-popover,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .corner-toggle-btn {
       background: color-mix(in srgb, var(--bg-paper) 90%, transparent);
       backdrop-filter: blur(14px);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .corner-toggle-btn.active {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .corner-toggle-btn.active {
       background: color-mix(in srgb, var(--bg-paper) 88%, var(--accent) 20%);
       border-color: var(--tab-active-bd);
       color: var(--tab-active-fg);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .field-toolbar {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .field-toolbar {
       background: color-mix(in srgb, var(--bg-paper) 88%, transparent);
       backdrop-filter: blur(12px);
       padding: 8px 14px;
@@ -516,9 +548,9 @@
       border: 1px solid var(--border);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .card:hover,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .overview-card:hover,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .paper-card:hover {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .card:hover,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .overview-card:hover,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .paper-card:hover {
       border-color: var(--border-strong);
     }
 
@@ -574,11 +606,20 @@
       flex-direction: column;
       align-items: center;
       flex-shrink: 0;
-      transition: padding-top 460ms var(--ease-spring), transform 420ms var(--ease-spring), opacity 280ms ease;
+      transition: padding-top 300ms var(--ease-spring), transform 320ms var(--ease-spring), opacity 240ms ease;
     }
 
     body.field-active .field-header {
       padding-top: 26px;
+    }
+
+    body.field-active.field-search-centered .field-header {
+      padding-top: clamp(148px, 27vh, 250px);
+    }
+
+    body.field-active.field-search-centered .field-stage-body {
+      max-width: 860px;
+      margin-top: 18px;
     }
 
     body.agent-dock-open:not(.field-active) .field-header {
@@ -629,7 +670,7 @@
       display: none;
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) body.field-active .hero-wordmark {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) body.field-active .hero-wordmark {
       background: color-mix(in srgb, var(--bg-paper) 90%, transparent);
       backdrop-filter: blur(12px);
       padding: 4px 14px 4px 18px;
@@ -639,18 +680,21 @@
     }
 
     html:is([data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) body:not(.field-active) .hero-wordmark,
-    html[data-visual-theme="ascii-koi"][data-theme="dark"] body:not(.field-active) .hero-wordmark {
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] body:not(.field-active) .hero-wordmark,
+    html[data-visual-theme="custom"][data-theme="dark"] body:not(.field-active) .hero-wordmark {
       color: #fcfef8;
       text-shadow: 0 3px 18px rgba(8, 18, 12, 0.72), 0 1px 4px rgba(8, 18, 12, 0.56);
     }
 
-    html[data-visual-theme="ascii-koi"]:not([data-theme="dark"]) body:not(.field-active) .hero-wordmark {
+    html[data-visual-theme="ascii-koi"]:not([data-theme="dark"]) body:not(.field-active) .hero-wordmark,
+    html[data-visual-theme="custom"]:not([data-theme="dark"]) body:not(.field-active) .hero-wordmark {
       color: #1e1613;
       text-shadow: 0 2px 12px rgba(246, 242, 234, 0.85);
     }
 
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) body:not(.field-active) .hero-tagline,
-    html[data-visual-theme="ascii-koi"][data-theme="dark"] body:not(.field-active) .hero-tagline {
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] body:not(.field-active) .hero-tagline,
+    html[data-visual-theme="custom"][data-theme="dark"] body:not(.field-active) .hero-tagline {
       color: #fcfef7;
       text-shadow: 0 2px 12px rgba(10, 26, 18, 0.65), 0 1px 3px rgba(8, 18, 12, 0.50);
     }
@@ -660,23 +704,24 @@
       text-shadow: 0 2px 10px rgba(4, 14, 7, 0.72);
     }
 
-    html[data-visual-theme="ascii-koi"]:not([data-theme="dark"]) body:not(.field-active) .hero-tagline {
+    html[data-visual-theme="ascii-koi"]:not([data-theme="dark"]) body:not(.field-active) .hero-tagline,
+    html[data-visual-theme="custom"]:not([data-theme="dark"]) body:not(.field-active) .hero-tagline {
       color: #473830;
       text-shadow: 0 1px 8px rgba(246, 242, 234, 0.90);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) body:not(.field-active) .field-search-bar {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) body:not(.field-active) .field-search-bar {
       background: color-mix(in srgb, var(--bg-paper) 91%, transparent);
       backdrop-filter: blur(14px);
       border-color: rgba(255, 255, 255, 0.68);
       box-shadow: 0 16px 38px -10px rgba(14, 34, 24, 0.28);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"])[data-theme="dark"] body:not(.field-active) .field-search-bar {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"])[data-theme="dark"] body:not(.field-active) .field-search-bar {
       border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) body:not(.field-active) .hero-whisper {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) body:not(.field-active) .hero-whisper {
       background: color-mix(in srgb, var(--bg-paper) 84%, transparent);
       backdrop-filter: blur(10px);
       color: var(--ink);
@@ -691,6 +736,7 @@
       letter-spacing: 0.22em;
       padding-left: 0.22em;
       line-height: 1.05;
+      color: var(--ink);
       cursor: pointer;
       transition: font-size 380ms var(--ease-spring), letter-spacing 380ms var(--ease-spring);
       user-select: none;
@@ -742,6 +788,11 @@
       padding: 5px 7px 5px 12px;
     }
 
+    body.field-active.field-search-centered .field-search-bar {
+      width: min(500px, 86vw);
+      padding: 7px 8px 7px 14px;
+    }
+
     .field-search-bar:focus-within {
       border-color: var(--accent);
     }
@@ -782,7 +833,7 @@
       border-color: var(--accent);
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"]) .mode-filter-chip {
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .mode-filter-chip {
       background: color-mix(in srgb, var(--bg-paper) 92%, var(--accent) 18%);
       backdrop-filter: blur(16px);
       border: 1.5px solid color-mix(in srgb, var(--accent) 62%, var(--border-strong));
@@ -831,14 +882,14 @@
     }
 
     .field-animated-pane {
-      animation: panel-glide 320ms var(--ease-spring);
+      animation: panel-glide 200ms var(--ease-spring);
     }
 
     .settings-tab-pane {
       display: flex;
       flex-direction: column;
       gap: 14px;
-      animation: tab-enter 260ms var(--ease-spring);
+      animation: tab-enter 180ms var(--ease-spring);
     }
 
     .dynamic-subpanel {
@@ -848,26 +899,26 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
-      animation: subpanel-enter 240ms var(--ease-spring);
+      animation: subpanel-enter 160ms var(--ease-spring);
     }
 
     @keyframes panel-glide {
-      from { opacity: 0; transform: translateY(14px) scale(0.985); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
+      from { opacity: 0.92; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
     @keyframes tab-enter {
-      from { opacity: 0; transform: translateX(10px); }
+      from { opacity: 0.94; transform: translateX(6px); }
       to { opacity: 1; transform: translateX(0); }
     }
 
     @keyframes subpanel-enter {
-      from { opacity: 0; transform: translateY(-6px); }
+      from { opacity: 0.94; transform: translateY(-4px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
     @keyframes chip-pop {
-      from { opacity: 0; transform: scale(0.9); }
+      from { opacity: 0.92; transform: scale(0.96); }
       to { opacity: 1; transform: scale(1); }
     }
 
@@ -934,6 +985,7 @@
       border-radius: 14px;
       background: var(--bg-paper);
       border: 1px solid var(--border);
+      color: var(--ink);
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -965,6 +1017,363 @@
     .overview-item:hover {
       background: var(--bg-subtle);
       transform: translateX(2px);
+    }
+
+    .overview-card.theme-overview-card {
+      overflow: visible;
+      position: relative;
+      z-index: 30;
+    }
+
+    .sys-theme-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--bg-canvas) 65%, transparent);
+      border: 1px dashed var(--border-strong);
+      font-size: 12px;
+    }
+
+    .theme-branch-row {
+      position: relative;
+    }
+
+    .theme-branch-row > .overview-item.active-theme-row {
+      background: var(--accent-soft);
+      border: 1px solid var(--tab-active-bd);
+    }
+
+    .theme-polarity-branch {
+      position: absolute;
+      left: calc(100% + 2px);
+      top: 50%;
+      transform: translateY(-50%) translateX(-4px);
+      display: flex;
+      align-items: center;
+      gap: 0;
+      padding-left: 8px;
+      margin-left: -6px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 40;
+      transition: opacity 180ms ease, transform 220ms var(--ease-spring);
+    }
+
+    .theme-branch-row.branch-open .theme-polarity-branch,
+    .theme-branch-row:hover .theme-polarity-branch {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    .sketch-branch-svg {
+      width: 44px;
+      height: 64px;
+      flex-shrink: 0;
+      overflow: visible;
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.28));
+    }
+
+    .branch-polarity-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-left: 2px;
+    }
+
+    .branch-polarity-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      background: color-mix(in srgb, var(--bg-paper) 94%, transparent);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-strong);
+      color: var(--ink);
+      box-shadow: var(--shadow-sheet);
+      transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+    }
+
+    .branch-polarity-btn:hover {
+      transform: translateX(2px);
+      border-color: var(--accent);
+    }
+
+    .branch-polarity-btn.active {
+      background: var(--btn-primary-bg);
+      color: var(--btn-primary-fg);
+      border-color: var(--btn-primary-bg);
+      font-weight: 600;
+    }
+
+    @media (max-width: 1280px) {
+      .theme-polarity-branch {
+        left: auto;
+        right: 6px;
+        background: color-mix(in srgb, var(--bg-paper) 95%, transparent);
+        backdrop-filter: blur(14px);
+        padding: 6px 8px;
+        border-radius: 12px;
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-float);
+      }
+      .sketch-branch-svg {
+        width: 28px;
+        height: 52px;
+      }
+    }
+
+    /* GitHub-style Reading Heatmap & WeRead Period Summary */
+    .stats-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .stats-kpi-card {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .stats-kpi-val {
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.15;
+    }
+
+    .stats-kpi-sub {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .heatmap-scroll {
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+
+    .heatmap-wrap {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: max-content;
+    }
+
+    .heatmap-months {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 12px;
+      gap: 3px;
+      margin-left: 26px;
+      font-size: 10.5px;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+    }
+
+    .heatmap-body {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .heatmap-weekdays {
+      display: grid;
+      grid-template-rows: repeat(7, 12px);
+      gap: 3px;
+      font-size: 10px;
+      color: var(--ink-faint);
+      line-height: 12px;
+      width: 20px;
+      text-align: right;
+    }
+
+    .heatmap-grid {
+      display: grid;
+      grid-template-rows: repeat(7, 12px);
+      grid-auto-flow: column;
+      grid-auto-columns: 12px;
+      gap: 3px;
+    }
+
+    .hm-cell {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+      transition: transform 120ms ease, border-color 120ms ease;
+      cursor: pointer;
+    }
+
+    .hm-cell.empty {
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .hm-lv-0 { background: color-mix(in srgb, var(--bg-subtle) 88%, transparent); }
+    .hm-lv-1 { background: color-mix(in srgb, var(--accent) 26%, var(--bg-subtle)); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+    .hm-lv-2 { background: color-mix(in srgb, var(--accent) 48%, var(--bg-subtle)); border-color: color-mix(in srgb, var(--accent) 52%, transparent); }
+    .hm-lv-3 { background: color-mix(in srgb, var(--accent) 72%, var(--bg-subtle)); border-color: color-mix(in srgb, var(--accent) 76%, transparent); }
+    .hm-lv-4 { background: var(--accent); border-color: var(--accent); }
+
+    .hm-cell:hover,
+    .hm-cell.selected {
+      transform: scale(1.22);
+      border-color: var(--ink);
+      z-index: 2;
+    }
+
+    .heatmap-legend {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-top: 6px;
+    }
+
+    .stats-report-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    .stats-topic-track {
+      height: 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+    }
+
+    .stats-topic-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    /* Selection Comment Composer & WYSIWYG PDF Export Preview & Custom Theme Controls */
+    .hl-popover.comment-composer {
+      width: min(356px, calc(100% - 20px));
+    }
+
+    .comment-textarea {
+      width: 100%;
+      min-height: 72px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      line-height: 1.55;
+      resize: vertical;
+    }
+
+    .comment-textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .color-dot-btn {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      transition: transform 120ms ease, border-color 120ms ease;
+    }
+
+    .color-dot-btn.active {
+      border-color: var(--ink);
+      transform: scale(1.14);
+    }
+
+    .pdf-export-preview-stage {
+      padding: 20px;
+      border-radius: 10px;
+      background: var(--bg-pdf-desk);
+      border: 1px solid var(--border);
+      max-height: 460px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .pdf-export-sheet {
+      width: min(100%, 640px);
+      background: #ffffff;
+      color: #1c1917;
+      border-radius: 6px;
+      padding: 34px 42px 38px;
+      box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.22);
+      line-height: 1.72;
+      position: relative;
+    }
+
+    .pdf-export-sheet h1 {
+      font-size: 1.45em;
+      line-height: 1.3;
+      margin-bottom: 6px;
+      color: #141210;
+    }
+
+    .pdf-export-sheet .pdf-exp-meta {
+      font-size: 0.84em;
+      color: #6b635a;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #e6dfd5;
+      margin-bottom: 14px;
+    }
+
+    .pdf-export-sheet h2 {
+      font-size: 1.06em;
+      color: #3d352e;
+      margin: 14px 0 6px;
+    }
+
+    .pdf-export-quote {
+      border-left: 3px solid #c98f0c;
+      padding: 6px 10px;
+      margin: 8px 0;
+      background: #faf7f2;
+      border-radius: 0 6px 6px 0;
+      font-size: 0.94em;
+    }
+
+    .custom-swatch-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .custom-swatch-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 2px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+      transition: transform 120ms ease;
+    }
+
+    .custom-swatch-btn.active {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+      transform: scale(1.1);
     }
 
     .field-input,
@@ -1031,7 +1440,36 @@
       font-weight: 500;
     }
 
+    .effort-track-shell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 22px;
+    }
+
+    .effort-notches {
+      position: absolute;
+      left: 7px;
+      right: 7px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .effort-notch {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 1.5px solid var(--border-strong);
+      opacity: 0.85;
+    }
+
     .effort-slider {
+      position: relative;
+      z-index: 1;
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
@@ -1046,7 +1484,7 @@
         var(--border-strong) var(--pct, 50%),
         var(--border-strong) 100%
       );
-      margin: 4px 0 2px;
+      margin: 0;
     }
 
     .effort-slider::-webkit-slider-thumb {
@@ -1141,7 +1579,17 @@
       flex-direction: column;
       gap: 18px;
       z-index: 25;
+      pointer-events: none;
       transition: opacity 220ms ease, transform 300ms var(--ease-spring);
+    }
+
+    body.suppress-right-rail .edge-rail.right {
+      opacity: 0.32;
+    }
+
+    body.suppress-right-rail .edge-rail.right .edge-card {
+      pointer-events: none;
+      transform: translateX(calc(100% - 44px));
     }
 
     .view-studio:not(.active) .edge-rail {
@@ -1161,14 +1609,13 @@
       color: var(--ink-muted);
       box-shadow: 0 10px 28px -10px rgba(29, 26, 22, 0.14);
       cursor: pointer;
+      pointer-events: auto;
       display: flex;
       flex-direction: column;
       gap: 9px;
       transition:
         transform 340ms var(--ease-spring),
-        color 180ms ease,
-        border-color 180ms ease,
-        background-color 180ms ease;
+        border-color 180ms ease;
     }
 
     .edge-rail.left .edge-card {
@@ -1779,7 +2226,7 @@
     }
 
     @keyframes overlay-pop {
-      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      from { opacity: 0.92; transform: translateY(-3px) scale(0.985); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
@@ -2400,6 +2847,8 @@
       .radio-grid { grid-template-columns: 1fr; }
       .ascii-slot-grid { grid-template-columns: 1fr; }
       .form-grid-2 { grid-template-columns: 1fr; }
+      .stats-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stats-report-grid { grid-template-columns: 1fr; }
       .dock-meta { grid-template-columns: 1fr; gap: 6px; }
       .dock-meta-center { order: -1; }
       .agent-flap-wrap { width: calc(100vw - 24px); }
@@ -2414,6 +2863,12 @@
   <div class="app-shell">
     <canvas id="living-meadow-canvas" class="living-meadow-bg" aria-hidden="true"></canvas>
     <canvas id="living-ascii-canvas" class="living-ascii-bg" aria-hidden="true"></canvas>
+    <div id="custom-theme-bg" class="custom-theme-bg" aria-hidden="true">
+      <img id="custom-theme-img" alt="" />
+      <video id="custom-theme-video" muted loop playsinline></video>
+      <canvas id="custom-theme-ascii-canvas"></canvas>
+      <div id="custom-theme-veil" class="custom-theme-veil"></div>
+    </div>
     <!-- ==================== 1. UNIFIED SPATIAL STUDIO FIELD ==================== -->
     <section class="view view-studio active home-stage" id="view-studio" aria-label="工作台空间">
       <div class="studio-scroll" id="studio-scroll">
@@ -2558,6 +3013,24 @@
     const SVG_STAR_ON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
     const SVG_STAR_OFF = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
     const SVG_CHEVRON_SM = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
+    const SVG_SUN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+    const SVG_MOON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+    const SVG_SKETCH_BRANCH = '<svg class="sketch-branch-svg" viewBox="0 0 44 64" fill="none" aria-hidden="true"><path d="M 2 32 C 14 31, 20 15, 42 14" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.92"/><path d="M 2 32 C 15 33, 21 49, 42 50" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.88"/><circle cx="3" cy="32" r="2.2" fill="var(--accent)" opacity="0.95"/></svg>';
+
+    const CUSTOM_GRADIENT_PRESETS = {
+      dusk: { label: "暮山暖霞", light: ["#f6efe4", "#edd3be", "#dfb295"], dark: ["#111521", "#1e273d", "#3a2731"], defaultAccent: "#b55d35" },
+      pine: { label: "深林暮青", light: ["#eff5ea", "#d5e7cb", "#b2d1a6"], dark: ["#0b1410", "#13261c", "#1d3828"], defaultAccent: "#4c8233" },
+      terracotta: { label: "陶土书案", light: ["#f7f0e8", "#ead8c6", "#d9b99e"], dark: ["#181310", "#261c17", "#3a271d"], defaultAccent: "#c93818" },
+      nebula: { label: "星云深海", light: ["#eef3fa", "#d3e1f2", "#b3cde8"], dark: ["#090d1a", "#141d38", "#232145"], defaultAccent: "#18688c" }
+    };
+
+    const EXPORT_PDF_FONTS = {
+      serif: { label: "思源宋体 + Source Serif 4", css: '"Source Serif 4", "Noto Serif SC", serif' },
+      sans: { label: "思源黑体 + Geist", css: '"Geist", "Noto Sans SC", sans-serif' },
+      kai: { label: "楷体手札", css: '"LXGW WenKai", "KaiTi", "STKaiti", "Noto Serif SC", serif' },
+      mono: { label: "等宽学术", css: '"JetBrains Mono", "Consolas", "Noto Sans SC", monospace' },
+      custom: { label: "自定义字体", css: '"Source Serif 4", "Noto Serif SC", serif' }
+    };
 
     const THEME_TOKENS = {
       meadow: {
@@ -2584,8 +3057,40 @@
         label: "墨池游鲤",
         light: { canvas: "#f6f2ea", paper: "#fcf9f3", sheet: "#ffffff", sheetInk: "#1f1714", ink: "#1f1714", inkMuted: "#69564b", border: "#e1d5c6", accent: "#c93818", tabBg: "#f9e3d7", tabFg: "#9a270e", btnBg: "#c43515", btnFg: "#fff9f5", rgb: "214, 78, 28" },
         dark: { canvas: "#06070a", paper: "#12141a", sheet: "#13151b", sheetInk: "#f2ede7", ink: "#f2ede7", inkMuted: "#a69d94", border: "#272b35", accent: "#ff6b26", tabBg: "rgba(255,107,38,0.22)", tabFg: "#ffd3b8", btnBg: "#e8561a", btnFg: "#fff8f3", rgb: "255, 118, 46" }
+      },
+      custom: {
+        label: "自定义主题",
+        light: { canvas: "#f4efe6", paper: "#fcfaf5", sheet: "#ffffff", sheetInk: "#1d1a16", ink: "#1d1a16", inkMuted: "#6a5f54", border: "#ddd3c4", accent: "#b55d35", tabBg: "#f3e4da", tabFg: "#8c3f1e", btnBg: "#b55d35", btnFg: "#fffaf5", rgb: "181, 93, 53" },
+        dark: { canvas: "#12161e", paper: "#191f2a", sheet: "#171c26", sheetInk: "#eae6df", ink: "#eae6df", inkMuted: "#9ba3b0", border: "#2c3442", accent: "#d8835a", tabBg: "rgba(216,131,90,0.22)", tabFg: "#f4c4a8", btnBg: "#d8835a", btnFg: "#14161a", rgb: "216, 131, 90" }
       }
     };
+
+    function hexToRgbTriplet(hex) {
+      const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+      if (!m) return [181, 93, 53];
+      const v = parseInt(m[1], 16);
+      return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+    }
+
+    function getThemePalette(visualTheme, polarity, customCfg = null) {
+      if (visualTheme === "custom") {
+        const cfg = customCfg || state.customTheme;
+        const base = THEME_TOKENS.custom[polarity] || THEME_TOKENS.custom.light;
+        const [r, g, b] = hexToRgbTriplet(cfg.accentHex || base.accent);
+        const dark = polarity === "dark";
+        return {
+          ...base,
+          canvas: dark ? (cfg.bgHexDark || base.canvas) : (cfg.bgHexLight || base.canvas),
+          accent: cfg.accentHex || base.accent,
+          btnBg: cfg.accentHex || base.btnBg,
+          btnFg: dark && r * 0.299 + g * 0.587 + b * 0.114 > 155 ? "#14161a" : "#ffffff",
+          tabBg: `rgba(${r}, ${g}, ${b}, ${dark ? 0.24 : 0.15})`,
+          tabFg: dark ? `rgb(${Math.min(255, r + 75)}, ${Math.min(255, g + 75)}, ${Math.min(255, b + 75)})` : `rgb(${Math.max(0, Math.round(r * 0.72))}, ${Math.max(0, Math.round(g * 0.72))}, ${Math.max(0, Math.round(b * 0.72))})`,
+          rgb: `${r}, ${g}, ${b}`
+        };
+      }
+      return (THEME_TOKENS[visualTheme] || THEME_TOKENS.paper)[polarity];
+    }
 
     // Aligned with Zotero Local API v3 collections schema ({ key, name, parentCollection })
     const ZOTERO_COLLECTIONS = [
@@ -2961,9 +3466,18 @@
       absExpanded: false,
       pdfSearch: "",
       pendingSelection: null, // { page, quote, rects, anchor }
+      pendingCommentOpen: false,
+      pendingCommentColor: "amber",
       selectedHighlightId: null,
+      returnToReading: null, // { paperId, readMode, origPage, mirrorPage, origScrollTop, mirrorScrollTop }
 
       libCollectionKey: "ALL",
+      toolsThemeBranchKey: null,
+      followSystemTheme: false,
+      statsPeriod: "week", // week | month | year
+      statsOffset: 0,
+      statsSelectedDate: null,
+      readingActivity: null,
 
       agentDockOpen: false,
       agentChatOpen: false,
@@ -2984,7 +3498,7 @@
       // Live applied appearance (committed globally only via "应用到全局" or 工具箱主题切换)
       settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
-      visualTheme: "meadow", // meadow | paper | bamboo | starflow | custom
+      visualTheme: "meadow", // meadow | paper | ascii-grass | ascii-ocean | ascii-koi | custom
       asciiOpacity: 0.22,
       latinFont: "Source Serif 4",
       cjkFont: "Noto Serif SC",
@@ -2992,6 +3506,19 @@
       readLeading: 1.72,
       panguSpacing: true,
       pdfWarmPaperInDark: false,
+      customTheme: {
+        name: "我的自定主题",
+        preset: "dusk",
+        mediaType: "gradient", // gradient | image | video
+        mediaUrl: "",
+        mediaName: "",
+        filterMode: "veil", // veil | ascii | crayon
+        accentHex: "#b55d35",
+        bgHexLight: "#f4efe6",
+        bgHexDark: "#12161e",
+        blurPx: 4,
+        veilOpacity: 0.34
+      },
 
       aiMode: "acp", // acp | local_llm | custom_api
       acpRunner: "dsh", // dsh | claude_acp | codex_acp | custom_acp
@@ -3048,9 +3575,13 @@
       notionFields: { title: true, doi: true, venue: true, params: true },
 
       exportScope: "tray", // current | tray | all
-      exportFormat: "md", // md | html | bib | csl
+      exportFormat: "md", // md | pdf | html | bib | csl
       exportOwnership: "merged", // merged | handwritten | generated
-      exportWikiLinks: true
+      exportWikiLinks: true,
+      exportPdfFont: "serif", // serif | sans | kai | mono | custom
+      exportPdfCustomFont: "Source Serif 4, Noto Serif SC",
+      exportPdfSize: "A4",
+      exportPdfFontSize: 11.5
     };
 
     const EFFORT_STOPS = [
@@ -3265,9 +3796,19 @@
       let sourceLabel = "";
 
       try {
+        const isAcp = bucket.startsWith("acp:");
         const isOllama = bucket === "local:ollama" || bucket === "pdf2zh:ollama";
         const isLocalOpenAi = bucket === "local:llamacpp" || bucket === "local:lmstudio";
-        if (isOllama) {
+        if (isAcp) {
+          // ACP mode negotiates capabilities/models exposed by the active Agent session (session/list_models) rather than external models.dev API
+          const runnerNames = { dsh: "DSH ACP", claude_acp: "Claude Code ACP", codex_acp: "Codex CLI ACP", custom_acp: "自定义 ACP" };
+          const runnerKey = bucket.split(":")[1] || "dsh";
+          loaded = (OFFICIAL_MODEL_CATALOGS[bucket] || OFFICIAL_MODEL_CATALOGS["acp:dsh"]).map((m) => ({
+            ...m,
+            providerTag: runnerNames[runnerKey] || "ACP Agent"
+          }));
+          sourceLabel = `${runnerNames[runnerKey] || "ACP Agent"} 会话提供 (${loaded.length} 项 · ${nowClock()})`;
+        } else if (isOllama) {
           const base = (bucket === "pdf2zh:ollama" ? state.pdf2zhOllamaUrl : state.localEndpointUrl).replace(/\/$/, "");
           const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
           if (res.ok) {
@@ -3391,11 +3932,14 @@
       showToast(sourceLabel);
     }
 
-    function buildModelPickerHtml({ bucket, selectedId, onSelectCode, onCustomInputCode, buttonText = "拉取官网列表" }) {
+    function buildModelPickerHtml({ bucket, selectedId, onSelectCode, onCustomInputCode, buttonText = null }) {
       const models = getBucketModels(bucket);
       const inList = models.some((m) => m.id === selectedId);
       const isFetching = state.fetchingBucket === bucket;
-      const metaText = state.modelFetchMeta[bucket] || "内置官方目录（点击可实时拉取）";
+      const isAcp = bucket.startsWith("acp:");
+      const isLocal = bucket.startsWith("local:") || bucket === "pdf2zh:ollama";
+      const btnLbl = buttonText || (isAcp ? "同步 Agent 模型" : isLocal ? "拉取本地列表" : "拉取官网列表");
+      const metaText = state.modelFetchMeta[bucket] || (isAcp ? "由当前 ACP Agent 运行时提供（点击同步）" : "内置官方目录（点击可实时拉取）");
       const curMeta = getModelMeta(bucket, selectedId);
       const manualOpen = Boolean(state.customModelInputOpen[bucket]);
 
@@ -3406,7 +3950,7 @@
               ${inList ? "" : `<option value="${escapeAttr(selectedId)}" selected>${escapeHtml(selectedId)}（当前）</option>`}
               ${models.map((m) => `<option value="${escapeAttr(m.id)}" ${selectedId === m.id ? "selected" : ""}>${escapeHtml(m.id)}${m.ctx ? ` · ${escapeHtml(m.ctx)}` : ""}${m.reasoning ? " · 推理" : ""}</option>`).join("")}
             </select>
-            <button type="button" class="btn sm" style="flex-shrink:0;" ${isFetching ? "disabled" : ""} onclick="fetchOfficialModels('${bucket}')">${isFetching ? "拉取中..." : buttonText}</button>
+            <button type="button" class="btn sm" style="flex-shrink:0;" ${isFetching ? "disabled" : ""} onclick="fetchOfficialModels('${bucket}')">${isFetching ? (isAcp ? "同步中..." : "拉取中...") : btnLbl}</button>
           </div>
           ${manualOpen ? `
             <div style="margin-top:6px;">
@@ -3445,17 +3989,24 @@
             </div>
             <span class="effort-readout" id="${idPrefix}-effort-val">${stop.label} · reasoning_effort=${stop.param}</span>
           </div>
-          <input
-            type="range"
-            id="${idPrefix}-effort-range"
-            class="effort-slider"
-            min="0"
-            max="4"
-            step="1"
-            value="${idx}"
-            style="--pct:${idx * 25}%;"
-            oninput="onThinkingEffortSlide(this.value)"
-          />
+          <div class="effort-track-shell">
+            <div class="effort-notches" aria-hidden="true">
+              <span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span>
+            </div>
+            <input
+              type="range"
+              id="${idPrefix}-effort-range"
+              class="effort-slider"
+              min="0"
+              max="4"
+              step="0.01"
+              value="${idx}"
+              style="--pct:${idx * 25}%;"
+              oninput="onThinkingEffortSlide(this.value, '${idPrefix}')"
+              onchange="onThinkingEffortRelease(this.value, '${idPrefix}')"
+              onpointerup="onThinkingEffortRelease(this.value, '${idPrefix}')"
+            />
+          </div>
           <div class="effort-ticks" id="${idPrefix}-effort-ticks">
             ${EFFORT_STOPS.map((s, i) => `
               <button type="button" class="effort-tick ${i === idx ? "active" : ""}" data-idx="${i}" onclick="setThinkingEffortIndex(${i})">${s.label}</button>
@@ -3465,15 +4016,18 @@
       `;
     }
 
-    function onThinkingEffortSlide(rawVal) {
-      const idx = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(rawVal) || 0));
+    let effortSettleRaf = null;
+    function syncEffortVisuals(val, sourcePrefix = null) {
+      const clamped = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(val) || 0));
+      const idx = Math.round(clamped);
       const stop = EFFORT_STOPS[idx];
       state.thinkingEffort = stop.key;
+      const pct = (clamped / (EFFORT_STOPS.length - 1)) * 100;
       ["popover", "settings"].forEach((prefix) => {
         const range = document.getElementById(`${prefix}-effort-range`);
         if (range) {
-          if (String(range.value) !== String(idx)) range.value = String(idx);
-          range.style.setProperty("--pct", `${idx * 25}%`);
+          if (sourcePrefix !== prefix) range.value = String(clamped);
+          range.style.setProperty("--pct", `${pct.toFixed(2)}%`);
         }
         const readout = document.getElementById(`${prefix}-effort-val`);
         if (readout) {
@@ -3489,16 +4043,369 @@
       syncDockPrivacyBadgeText();
     }
 
-    function setThinkingEffortIndex(idx) {
-      onThinkingEffortSlide(idx);
+    function onThinkingEffortSlide(rawVal, sourcePrefix = null) {
+      if (effortSettleRaf !== null) {
+        cancelAnimationFrame(effortSettleRaf);
+        effortSettleRaf = null;
+      }
+      syncEffortVisuals(rawVal, sourcePrefix);
     }
 
-    /* ==================== NAVIGATION & SPATIAL FIELD ==================== */
+    function animateEffortToStop(fromVal, targetIdx) {
+      if (effortSettleRaf !== null) cancelAnimationFrame(effortSettleRaf);
+      const startVal = Number(fromVal);
+      if (Math.abs(startVal - targetIdx) < 0.005) {
+        syncEffortVisuals(targetIdx, null);
+        return;
+      }
+      const startTime = performance.now();
+      const duration = 150;
+      const stepFrame = (now) => {
+        const p = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const cur = startVal + (targetIdx - startVal) * eased;
+        syncEffortVisuals(cur, null);
+        if (p < 1) {
+          effortSettleRaf = requestAnimationFrame(stepFrame);
+        } else {
+          effortSettleRaf = null;
+          syncEffortVisuals(targetIdx, null);
+        }
+      };
+      effortSettleRaf = requestAnimationFrame(stepFrame);
+    }
+
+    function onThinkingEffortRelease(rawVal, sourcePrefix = null) {
+      const clamped = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(rawVal) || 0));
+      const targetIdx = Math.round(clamped);
+      animateEffortToStop(clamped, targetIdx);
+    }
+
+    function setThinkingEffortIndex(idx) {
+      const range = document.getElementById("popover-effort-range") || document.getElementById("settings-effort-range");
+      const fromVal = range ? Number(range.value) : getEffortIndex();
+      const clampedIdx = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(idx) || 0));
+      animateEffortToStop(fromVal, clampedIdx);
+    }
+
+    /* ==================== READING FOOTPRINT & STATS ENGINE ==================== */
+    function formatLocalYmd(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function ensureReadingActivity() {
+      if (state.readingActivity) return state.readingActivity;
+      const map = {};
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const ids = state.papers.map((p) => p.id);
+      for (let back = 364; back >= 0; back--) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - back);
+        const ymd = formatLocalYmd(d);
+        const dow = d.getDay();
+        const seed = (d.getFullYear() * 37 + (d.getMonth() + 1) * 19 + d.getDate() * 13 + back * 7) % 100;
+        const isStreakTail = back <= 6;
+        const active = isStreakTail || (dow >= 1 && dow <= 5 ? seed > 24 : seed > 48);
+        if (active) {
+          const minutes = isStreakTail ? (28 + (seed % 46)) : (seed > 78 ? 55 + (seed % 50) : seed > 48 ? 25 + (seed % 32) : 12 + (seed % 18));
+          const pCount = minutes >= 55 ? 2 : 1;
+          const touched = [];
+          for (let j = 0; j < pCount; j++) {
+            const pid = ids[(back + j * 3 + seed) % ids.length];
+            if (pid && !touched.includes(pid)) touched.push(pid);
+          }
+          const ann = (seed % 11 === 0 || isStreakTail && back % 2 === 0) ? 1 + (seed % 3) : 0;
+          map[ymd] = { minutes, papers: touched, annotations: ann };
+        }
+      }
+      state.readingActivity = map;
+      state.statsSelectedDate = formatLocalYmd(today);
+      return map;
+    }
+
+    function recordReadingActivity({ minutes = 0, paperId = null, annotations = 0 } = {}) {
+      const map = ensureReadingActivity();
+      const ymd = formatLocalYmd(new Date());
+      if (!map[ymd]) map[ymd] = { minutes: 0, papers: [], annotations: 0 };
+      map[ymd].minutes += Math.max(0, minutes);
+      map[ymd].annotations += Math.max(0, annotations);
+      if (paperId && !map[ymd].papers.includes(paperId)) map[ymd].papers.push(paperId);
+    }
+
+    function getActivityLevel(minutes) {
+      if (!minutes || minutes <= 0) return 0;
+      if (minutes < 20) return 1;
+      if (minutes < 45) return 2;
+      if (minutes < 75) return 3;
+      return 4;
+    }
+
+    function computeReadingStreaks() {
+      const map = ensureReadingActivity();
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      let current = 0;
+      for (let i = 0; i < 365; i++) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - i);
+        const rec = map[formatLocalYmd(d)];
+        if (rec && rec.minutes > 0) current++;
+        else if (i === 0) continue;
+        else break;
+      }
+      let longest = 0;
+      let run = 0;
+      let totalMinutes = 0;
+      let totalDays = 0;
+      let totalAnnotations = 0;
+      for (let back = 364; back >= 0; back--) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - back);
+        const rec = map[formatLocalYmd(d)];
+        if (rec && rec.minutes > 0) {
+          run++;
+          longest = Math.max(longest, run);
+          totalMinutes += rec.minutes;
+          totalDays++;
+          totalAnnotations += rec.annotations || 0;
+        } else {
+          run = 0;
+        }
+      }
+      const completedPapers = state.papers.filter((p) => p.reading === "已读" || p.reading === "精读").length;
+      const intensivePapers = state.papers.filter((p) => p.reading === "精读").length;
+      return { current, longest, totalMinutes, totalDays, totalAnnotations, completedPapers, intensivePapers };
+    }
+
+    function getStatsPeriodData(period, offset = 0) {
+      const map = ensureReadingActivity();
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const safeOffset = Math.min(0, Math.round(offset || 0));
+      const bars = [];
+      let totalMinutes = 0;
+      let activeDays = 0;
+      let totalAnnotations = 0;
+      const paperSet = new Set();
+      let title = "";
+
+      if (period === "week") {
+        const dow = (today.getDay() + 6) % 7; // Mon=0..Sun=6
+        const mon = new Date(today);
+        mon.setDate(today.getDate() - dow + safeOffset * 7);
+        const sun = new Date(mon);
+        sun.setDate(mon.getDate() + 6);
+        title = safeOffset === 0
+          ? `本周 (${mon.getMonth() + 1}/${mon.getDate()} - ${sun.getMonth() + 1}/${sun.getDate()})`
+          : `${mon.getFullYear()} · ${mon.getMonth() + 1}/${mon.getDate()} - ${sun.getMonth() + 1}/${sun.getDate()}`;
+        const dayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(mon);
+          d.setDate(mon.getDate() + i);
+          const rec = map[formatLocalYmd(d)];
+          const mins = rec ? rec.minutes : 0;
+          if (mins > 0) activeDays++;
+          totalMinutes += mins;
+          totalAnnotations += rec ? (rec.annotations || 0) : 0;
+          (rec?.papers || []).forEach((pid) => paperSet.add(pid));
+          bars.push({ label: dayNames[i], minutes: mins, ymd: formatLocalYmd(d) });
+        }
+      } else if (period === "month") {
+        const ref = new Date(today.getFullYear(), today.getMonth() + safeOffset, 1);
+        const y = ref.getFullYear();
+        const m = ref.getMonth();
+        const daysInMonth = new Date(y, m + 1, 0).getDate();
+        title = `${y} 年 ${m + 1} 月总结`;
+        const bins = [
+          { label: "1-7日", start: 1, end: 7, minutes: 0 },
+          { label: "8-14日", start: 8, end: 14, minutes: 0 },
+          { label: "15-21日", start: 15, end: 21, minutes: 0 },
+          { label: "22-28日", start: 22, end: 28, minutes: 0 },
+          { label: "29-末", start: 29, end: daysInMonth, minutes: 0 }
+        ].filter((b) => b.start <= daysInMonth);
+        for (let day = 1; day <= daysInMonth; day++) {
+          const d = new Date(y, m, day);
+          const rec = map[formatLocalYmd(d)];
+          const mins = rec ? rec.minutes : 0;
+          if (mins > 0) activeDays++;
+          totalMinutes += mins;
+          totalAnnotations += rec ? (rec.annotations || 0) : 0;
+          (rec?.papers || []).forEach((pid) => paperSet.add(pid));
+          const b = bins.find((it) => day >= it.start && day <= it.end);
+          if (b) b.minutes += mins;
+        }
+        bins.forEach((b) => bars.push({ label: b.label, minutes: b.minutes }));
+      } else {
+        const y = today.getFullYear() + safeOffset;
+        title = `${y} 年度阅读报告`;
+        for (let m = 0; m < 12; m++) {
+          const dim = new Date(y, m + 1, 0).getDate();
+          let mMins = 0;
+          for (let day = 1; day <= dim; day++) {
+            const d = new Date(y, m, day);
+            const rec = map[formatLocalYmd(d)];
+            const mins = rec ? rec.minutes : 0;
+            if (mins > 0) activeDays++;
+            mMins += mins;
+            totalMinutes += mins;
+            totalAnnotations += rec ? (rec.annotations || 0) : 0;
+            (rec?.papers || []).forEach((pid) => paperSet.add(pid));
+          }
+          bars.push({ label: `${m + 1}月`, minutes: mMins });
+        }
+      }
+
+      const topicCounts = {};
+      paperSet.forEach((pid) => {
+        const p = state.papers.find((x) => x.id === pid);
+        if (!p) return;
+        const label = (p.collectionKeys && p.collectionKeys[0] ? getCollectionPath(p.collectionKeys[0]) : p.category) || "收件箱";
+        topicCounts[label] = (topicCounts[label] || 0) + 1;
+      });
+      const topics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]);
+      const hoursStr = (totalMinutes / 60).toFixed(1);
+      const topTopic = topics[0] ? topics[0][0] : "催化与表面化学";
+      const insight = `本${period === "week" ? "周" : period === "month" ? "月" : "年"}累计沉浸阅读 ${hoursStr} 小时（${activeDays} 天活跃），触及 ${paperSet.size} 篇文献并沉淀 ${totalAnnotations} 条高亮/注释，专注焦点集中在「${topTopic}」。`;
+
+      return { title, bars, totalMinutes, hoursStr, activeDays, paperCount: paperSet.size, paperIds: Array.from(paperSet), totalAnnotations, topics, insight };
+    }
+
+    function exportReadingStatsMarkdown() {
+      const streaks = computeReadingStreaks();
+      const rep = getStatsPeriodData(state.statsPeriod, state.statsOffset);
+      const md = `# RLA 阅读足迹统计报告 (${rep.title})\n\n- 累计阅读：${(streaks.totalMinutes / 60).toFixed(1)} 小时（近 365 天活跃 ${streaks.totalDays} 天）\n- 连读记录：当前 ${streaks.current} 天 / 历史最长 ${streaks.longest} 天\n- 周期摘要：${rep.insight}\n`;
+      copyText(md);
+      state.historyLogs.unshift({
+        id: `op-stats-${Date.now().toString().slice(-4)}`,
+        title: `导出阅读统计简报 · ${rep.title}`,
+        detail: `${rep.hoursStr} 小时 · ${rep.paperCount} 篇文献`,
+        status: "已应用",
+        time: nowClock(),
+        canUndo: false
+      });
+      showToast("已复制阅读统计 Markdown 报告至剪贴板");
+    }
+
+    /* ==================== SYSTEM THEME & NAVIGATION ==================== */
+    const systemDarkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    function getSystemPolarity() {
+      return systemDarkQuery && systemDarkQuery.matches ? "dark" : "light";
+    }
+    if (systemDarkQuery && systemDarkQuery.addEventListener) {
+      systemDarkQuery.addEventListener("change", () => {
+        if (state.followSystemTheme) {
+          state.theme = getSystemPolarity();
+          syncDraftFromApplied();
+          applyGlobalAppearanceVars();
+          updateGlobalBadges();
+          syncLivingAscii();
+          syncMeadowHero();
+          if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
+        }
+      });
+    }
+
+    function toggleFollowSystemTheme(nextVal, fromSettings = false) {
+      const enabled = Boolean(nextVal);
+      state.followSystemTheme = enabled;
+      if (enabled) {
+        state.theme = getSystemPolarity();
+      }
+      if (fromSettings && draftAppearance) {
+        draftAppearance.followSystemTheme = enabled;
+        if (enabled) draftAppearance.theme = getSystemPolarity();
+      } else {
+        syncDraftFromApplied();
+      }
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      syncMeadowHero();
+      if (state.view === "studio") renderFieldStageOnly();
+      showToast(enabled ? `已开启跟随系统明暗（当前：${state.theme === "dark" ? "暗夜" : "日间"}）` : "已切换为手动控制日间 / 暗夜");
+    }
+
+    function setToolsThemeBranch(k) {
+      if (state.followSystemTheme) return;
+      state.toolsThemeBranchKey = k;
+      document.querySelectorAll(".theme-branch-row[data-theme-key]").forEach((row) => {
+        row.classList.toggle("branch-open", row.getAttribute("data-theme-key") === k);
+      });
+    }
+
+    function selectVisualThemeWithPolarity(k, polarity) {
+      state.visualTheme = k;
+      state.toolsThemeBranchKey = k;
+      if (!state.followSystemTheme && polarity) {
+        state.theme = polarity;
+      }
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      syncMeadowHero();
+      if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
+      const polLabel = state.theme === "dark" ? "暗夜" : "日间";
+      showToast(`已切换：${THEME_TOKENS[k].label} · ${polLabel}`);
+    }
+
+    function captureReadingReturnContext() {
+      const origSc = document.getElementById("pdf-scroll-orig");
+      const mirrorSc = document.getElementById("pdf-scroll-mirror");
+      state.returnToReading = {
+        paperId: state.activePaperId,
+        readMode: state.readMode,
+        origPage: state.origPage,
+        mirrorPage: state.mirrorPage,
+        origScrollTop: origSc ? origSc.scrollTop : 0,
+        mirrorScrollTop: mirrorSc ? mirrorSc.scrollTop : 0
+      };
+    }
+
+    function openStudioFromReading(targetMode) {
+      captureReadingReturnContext();
+      if (targetMode === "export") {
+        state.exportScope = "current";
+      } else if (targetMode === "settings") {
+        state.settingsSubView = "overview";
+        syncDraftFromApplied();
+      }
+      switchView(targetMode);
+    }
+
+    function returnToReadingFromStudio() {
+      const ctx = state.returnToReading;
+      state.returnToReading = null;
+      if (!ctx) {
+        selectFieldMode("home");
+        return;
+      }
+      state.activePaperId = ctx.paperId;
+      state.readMode = ctx.readMode || "notes";
+      state.origPage = ctx.origPage || 1;
+      state.mirrorPage = ctx.mirrorPage || 1;
+      switchView("reading");
+      requestAnimationFrame(() => {
+        const origSc = document.getElementById("pdf-scroll-orig");
+        const mirrorSc = document.getElementById("pdf-scroll-mirror");
+        if (origSc && ctx.origScrollTop) origSc.scrollTop = ctx.origScrollTop;
+        if (mirrorSc && ctx.mirrorScrollTop) mirrorSc.scrollTop = ctx.mirrorScrollTop;
+        positionPdfFloatOverlay();
+      });
+    }
+
     function isFieldActive() {
       return state.fieldMode !== "home" || state.fieldSearch.trim().length > 0;
     }
 
     function selectFieldMode(mode) {
+      if (["home", "library", "inbox", "desk", "tray"].includes(mode)) {
+        state.returnToReading = null;
+      }
       if (["library", "inbox", "desk", "tray"].includes(mode) && state.fieldMode === mode && state.view === "studio") {
         state.fieldMode = "home";
       } else if (mode === "settings" && state.fieldMode === "settings" && state.view === "studio") {
@@ -3550,9 +4457,12 @@
       if (state.view !== "studio" || !isFieldActive()) return;
       if (state.fieldMode === "settings" && state.settingsSubView === "detail") {
         backToSettingsOverview();
-      } else if (state.fieldMode === "export" || state.fieldMode === "history") {
+      } else if (state.returnToReading && ["export", "settings", "tools", "stats"].includes(state.fieldMode)) {
+        returnToReadingFromStudio();
+      } else if (state.fieldMode === "export" || state.fieldMode === "history" || state.fieldMode === "stats") {
         selectFieldMode("tools");
       } else {
+        state.returnToReading = null;
         state.fieldSearch = "";
         const inp = document.getElementById("field-search-input");
         if (inp) inp.value = "";
@@ -3568,7 +4478,7 @@
       const activeSel = window.getSelection();
       if (activeSel && activeSel.toString().trim().length > 0) return;
       const blocker = e.target.closest(
-        ".paper-item, .card, .overview-card, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
+        ".paper-item, .card, .overview-card, .stats-kpi-card, .theme-polarity-branch, .hm-cell, .pdf-export-sheet, .custom-theme-panel, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
       );
       if (blocker) return;
       navigateStudioBack();
@@ -3577,7 +4487,7 @@
     document.getElementById("studio-scroll")?.addEventListener("click", handleStudioBackdropClick);
 
     function syncAgentVisibility() {
-      const hide = state.view === "studio" && ["settings", "tools", "export", "history"].includes(state.fieldMode);
+      const hide = state.view === "studio" && ["settings", "tools", "export", "history", "stats"].includes(state.fieldMode);
       document.body.classList.toggle("agent-hidden", hide);
       if (hide && (state.agentDockOpen || state.agentChatOpen || state.agentConfigOpen)) {
         collapseAgentDock();
@@ -3585,7 +4495,7 @@
     }
 
     function switchView(next) {
-      if (["home", "library", "inbox", "desk", "tray", "settings", "tools", "export", "history"].includes(next)) {
+      if (["home", "library", "inbox", "desk", "tray", "settings", "tools", "export", "history", "stats"].includes(next)) {
         if (next === "settings") syncDraftFromApplied();
         state.fieldMode = next;
         next = "studio";
@@ -3601,16 +4511,20 @@
       syncLivingAscii();
       syncPreviewAscii();
       syncMeadowHero();
+      syncCustomThemeBg();
     }
 
     function openPaperInReader(id, mode = "notes") {
+      state.returnToReading = null;
       state.activePaperId = id;
       state.readMode = mode;
       state.origPage = 1;
       state.mirrorPage = 1;
       state.pendingSelection = null;
+      state.pendingCommentOpen = false;
       state.selectedHighlightId = null;
       state.absExpanded = false;
+      recordReadingActivity({ minutes: 8, paperId: id });
       switchView("reading");
     }
 
@@ -3684,12 +4598,13 @@
       syncDockPrivacyBadgeText();
 
       document.getElementById("corner-settings-btn")?.classList.toggle("active", state.fieldMode === "settings");
-      document.getElementById("corner-tools-btn")?.classList.toggle("active", ["tools", "export", "history"].includes(state.fieldMode));
+      document.getElementById("corner-tools-btn")?.classList.toggle("active", ["tools", "export", "history", "stats"].includes(state.fieldMode));
       if (state.agentConfigOpen) renderAgentConfigPopover();
     }
 
     function selectInlineVisualTheme(k) {
       state.visualTheme = k;
+      state.toolsThemeBranchKey = k;
       syncDraftFromApplied();
       applyGlobalAppearanceVars();
       updateGlobalBadges();
@@ -3700,6 +4615,7 @@
     }
 
     function setThemePolarity(nextTheme) {
+      if (state.followSystemTheme) return;
       if (state.theme === nextTheme) return;
       state.theme = nextTheme;
       syncDraftFromApplied();
@@ -3717,9 +4633,9 @@
       if (input) {
         input.placeholder =
           state.fieldMode === "settings"
-            ? "搜索设置项（字体 / ACP / pdf2zh / API）..."
+            ? "搜索设置项（字体 / ACP / pdf2zh / API / 自定义）..."
             : state.fieldMode === "tools"
-              ? "搜索工具（导出 / 历史 / 主题 / 暗夜）..."
+              ? "搜索工具（导出 / PDF / 统计热力图 / 历史 / 主题）..."
               : "搜索所有文献、DOI、作者...";
       }
       renderFieldStageOnly();
@@ -3728,11 +4644,16 @@
       syncLivingAscii();
       syncPreviewAscii();
       syncMeadowHero();
+      syncCustomThemeBg();
     }
+
+    let lastFieldPaneKey = "";
 
     function renderFieldStageOnly() {
       const active = isFieldActive();
+      const isPureSearch = state.fieldMode === "home" && state.fieldSearch.trim().length > 0;
       document.body.classList.toggle("field-active", active);
+      document.body.classList.toggle("field-search-centered", isPureSearch);
 
       document.getElementById("tab-library")?.classList.toggle("active", state.fieldMode === "library");
       document.getElementById("tab-inbox")?.classList.toggle("active", state.fieldMode === "inbox");
@@ -3748,6 +4669,7 @@
           tray: `托盘 (${trayPapers().length})`,
           settings: "设置",
           tools: "工具箱",
+          stats: "工具箱 · 阅读足迹统计",
           export: "工具箱 · 导出中心",
           history: "工具箱 · 操作历史"
         };
@@ -3766,9 +4688,11 @@
           const chipAction =
             state.fieldMode === "settings" && state.settingsSubView === "detail"
               ? "backToSettingsOverview()"
-              : (state.fieldMode === "export" || state.fieldMode === "history")
-                ? "selectFieldMode('tools')"
-                : "selectFieldMode('home')";
+              : (state.returnToReading && ["export", "settings", "tools", "stats"].includes(state.fieldMode))
+                ? "returnToReadingFromStudio()"
+                : (state.fieldMode === "export" || state.fieldMode === "history" || state.fieldMode === "stats")
+                  ? "selectFieldMode('tools')"
+                  : "selectFieldMode('home')";
           chips.push(`<button class="mode-filter-chip" onclick="${chipAction}"><span>${escapeHtml(lbl)}</span>${SVG_CLOSE}</button>`);
         }
         if (state.fieldSearch.trim()) {
@@ -3783,20 +4707,29 @@
       const prevScrollTop = scrollEl ? scrollEl.scrollTop : 0;
 
       if (!active) {
+        lastFieldPaneKey = "";
+        document.body.classList.remove("suppress-right-rail");
         stage.innerHTML = "";
         return;
       }
+      if (state.fieldMode !== "tools") document.body.classList.remove("suppress-right-rail");
+
+      const paneKey = state.fieldMode === "settings" ? `settings:${state.settingsSubView}` : state.fieldMode;
+      const paneClass = paneKey !== lastFieldPaneKey ? "field-animated-pane" : "field-static-pane";
+      lastFieldPaneKey = paneKey;
 
       if (state.fieldMode === "settings") {
-        stage.innerHTML = `<div class="field-animated-pane">${buildSettingsFieldHtml()}</div>`;
+        stage.innerHTML = `<div class="${paneClass}">${buildSettingsFieldHtml()}</div>`;
       } else if (state.fieldMode === "tools") {
-        stage.innerHTML = `<div class="field-animated-pane">${buildToolsFieldHtml()}</div>`;
+        stage.innerHTML = `<div class="${paneClass}">${buildToolsFieldHtml()}</div>`;
+      } else if (state.fieldMode === "stats") {
+        stage.innerHTML = `<div class="${paneClass}">${buildStatsFieldHtml()}</div>`;
       } else if (state.fieldMode === "export") {
-        stage.innerHTML = `<div class="field-animated-pane">${buildExportFieldHtml()}</div>`;
+        stage.innerHTML = `<div class="${paneClass}">${buildExportFieldHtml()}</div>`;
       } else if (state.fieldMode === "history") {
-        stage.innerHTML = `<div class="field-animated-pane">${buildHistoryFieldHtml()}</div>`;
+        stage.innerHTML = `<div class="${paneClass}">${buildHistoryFieldHtml()}</div>`;
       } else {
-        stage.innerHTML = `<div class="field-animated-pane">${buildPaperCollectionFieldHtml()}</div>`;
+        stage.innerHTML = `<div class="${paneClass}">${buildPaperCollectionFieldHtml()}</div>`;
       }
 
       if (scrollEl && state.fieldMode === "settings" && state.settingsSubView === "detail") {
@@ -4022,8 +4955,8 @@
               <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
               <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
               <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
-              <button class="btn sm" onclick="state.exportScope='current'; switchView('export')">导出</button>
-              <button class="btn sm" onclick="switchView('settings')">设置</button>
+              <button class="btn sm" onclick="openStudioFromReading('export')">导出</button>
+              <button class="btn sm" onclick="openStudioFromReading('settings')">设置</button>
             </div>
           </header>
 
@@ -4106,7 +5039,27 @@
       const p = currentPaper();
       const selHighlight = p.highlights.find((h) => h.id === state.selectedHighlightId);
 
-      if (state.pendingSelection) {
+      if (state.pendingSelection && state.pendingCommentOpen) {
+        const dotMap = { amber: "#e5a918", sage: "#3f9366", sky: "#3b82d6", rose: "#d65173" };
+        const names = { amber: "黄", sage: "绿", sky: "蓝", rose: "粉" };
+        floatLayer.innerHTML = `
+          <div class="float-overlay hl-popover comment-composer" onmousedown="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+              <span style="font-size:12px; font-weight:600;">添加选段注释 · P${state.pendingSelection.page}</span>
+              <div style="display:flex; align-items:center; gap:5px;" id="sel-comment-dots">
+                ${["amber", "sage", "sky", "rose"].map((c) => `<button type="button" class="color-dot-btn ${state.pendingCommentColor === c ? "active" : ""}" data-color="${c}" style="background:${dotMap[c]};" title="${names[c]}" onclick="setSelectionCommentColor('${c}')"></button>`).join("")}
+                <button class="icon-btn" style="width:22px;height:22px;" onclick="cancelSelectionCommentBox()">${SVG_CLOSE}</button>
+              </div>
+            </div>
+            <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">"${escapeHtml(state.pendingSelection.quote)}"</div>
+            <textarea id="sel-comment-input" class="comment-textarea" placeholder="写下你的批注、质疑或实验对照想法 (Ctrl+Enter 保存)..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();saveSelectionComment();}"></textarea>
+            <div style="display:flex; justify-content:flex-end; gap:6px;">
+              <button class="btn sm" onclick="cancelSelectionCommentBox()">返回</button>
+              <button class="btn sm primary" onclick="saveSelectionComment()">保存注释</button>
+            </div>
+          </div>`;
+        setTimeout(() => document.getElementById("sel-comment-input")?.focus(), 20);
+      } else if (state.pendingSelection) {
         floatLayer.innerHTML = `
           <div class="float-overlay sel-bar" onmousedown="event.preventDefault(); event.stopPropagation();">
             <button class="btn sm primary" onclick="copyPendingSelection()">复制</button>
@@ -4114,6 +5067,7 @@
             <button class="btn sm" onclick="createHighlightFromSelection('sage')">绿</button>
             <button class="btn sm" onclick="createHighlightFromSelection('sky')">蓝</button>
             <button class="btn sm" onclick="createHighlightFromSelection('rose')">粉</button>
+            <button class="btn sm" onclick="openSelectionCommentBox()">注释</button>
             <button class="btn sm" onclick="quoteSelectionToNote()">记入笔记</button>
             <button class="btn sm accent" onclick="askAgentAboutSelection()">问 Agent</button>
             <button class="icon-btn" style="width:22px;height:22px;" onclick="dismissPendingSelection()">${SVG_CLOSE}</button>
@@ -4207,8 +5161,52 @@
 
     function dismissPendingSelection() {
       state.pendingSelection = null;
+      state.pendingCommentOpen = false;
       window.getSelection()?.removeAllRanges();
       renderPdfFloatOverlaysOnly();
+    }
+
+    function openSelectionCommentBox() {
+      if (!state.pendingSelection) return;
+      state.pendingCommentOpen = true;
+      renderPdfFloatOverlaysOnly();
+    }
+
+    function cancelSelectionCommentBox() {
+      state.pendingCommentOpen = false;
+      renderPdfFloatOverlaysOnly();
+    }
+
+    function setSelectionCommentColor(c) {
+      state.pendingCommentColor = c;
+      document.querySelectorAll("#sel-comment-dots .color-dot-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-color") === c);
+      });
+    }
+
+    function saveSelectionComment() {
+      if (!state.pendingSelection) return;
+      const input = document.getElementById("sel-comment-input");
+      const comment = (input ? input.value : "").trim();
+      if (!comment) {
+        showToast("请输入注释内容");
+        input?.focus();
+        return;
+      }
+      const p = currentPaper();
+      p.highlights.push({
+        id: `hl-${Date.now()}`,
+        page: state.pendingSelection.page,
+        color: state.pendingCommentColor || "amber",
+        quote: state.pendingSelection.quote,
+        note: comment
+      });
+      recordReadingActivity({ minutes: 4, paperId: p.id, annotations: 1 });
+      state.pendingSelection = null;
+      state.pendingCommentOpen = false;
+      window.getSelection()?.removeAllRanges();
+      renderReadingView();
+      showToast("已保存选段注释");
     }
 
     function dismissHighlightPopover() {
@@ -4363,11 +5361,11 @@
           <!-- Highlights List with Notes -->
           <div class="card">
             <div class="card-head">
-              <span style="font-size:12.5px; font-weight:600;">高亮 (${p.highlights.length})</span>
+              <span style="font-size:12.5px; font-weight:600;">高亮与注释 (${p.highlights.length})</span>
             </div>
             ${
               p.highlights.length === 0
-                ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 正文上拖拽划词可添加多色高亮</div>`
+                ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 正文上拖拽划词可添加高亮或注释</div>`
                 : p.highlights.map((hl) => {
                     const dotColor = { amber: "#e5a918", sage: "#3f9366", sky: "#3b82d6", rose: "#d65173" }[hl.color];
                     return `
@@ -4377,7 +5375,10 @@
                             <span style="width:8px;height:8px;border-radius:999px;background:${dotColor};flex-shrink:0;"></span>
                             <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">P${hl.page}</span>
                           </div>
-                          <button class="icon-btn" style="width:20px;height:20px;" onclick="event.stopPropagation(); deleteHighlight('${hl.id}')">${SVG_CLOSE}</button>
+                          <div style="display:flex; align-items:center; gap:4px;">
+                            <button class="btn sm" style="padding:1px 6px; font-size:11px;" onclick="event.stopPropagation(); selectHighlight('${hl.id}')">${hl.note ? "编辑注释" : "+ 注释"}</button>
+                            <button class="icon-btn" style="width:20px;height:20px;" onclick="event.stopPropagation(); deleteHighlight('${hl.id}')">${SVG_CLOSE}</button>
+                          </div>
                         </div>
                         <div style="font-size:12px; line-height:1.5;">${escapeHtml(hl.quote)}</div>
                         ${hl.note ? `<div class="paper-item-quote" style="border-color:${dotColor};">${escapeHtml(hl.note)}</div>` : ""}
@@ -4399,7 +5400,7 @@
     }
 
     function setReadMode(mode) { state.readMode = mode; renderReadingView(); }
-    function setReadingStatus(id, st) { const p = state.papers.find((x) => x.id === id); if (p) { p.reading = st; renderReadingView(); showToast(`状态：${st}`); } }
+    function setReadingStatus(id, st) { const p = state.papers.find((x) => x.id === id); if (p) { p.reading = st; recordReadingActivity({ minutes: st === "精读" ? 15 : 5, paperId: id }); renderReadingView(); showToast(`状态：${st}`); } }
     function toggleStar(id) { const p = state.papers.find((x) => x.id === id); if (p) { p.starred = !p.starred; renderReadingView(); showToast(p.starred ? "已收藏" : "已取消收藏"); } }
     function adjustZoom(delta) { state.readZoom = Math.min(145, Math.max(75, state.readZoom + delta)); renderReadingView(); }
 
@@ -4546,6 +5547,7 @@
 
       document.querySelectorAll("#pdf-scroll-orig .hl-mark.selected").forEach((m) => m.classList.remove("selected"));
       state.selectedHighlightId = null;
+      state.pendingCommentOpen = false;
       state.pendingSelection = {
         page,
         quote,
@@ -4570,7 +5572,9 @@
         quote: state.pendingSelection.quote,
         note: ""
       });
+      recordReadingActivity({ minutes: 3, paperId: p.id, annotations: 1 });
       state.pendingSelection = null;
+      state.pendingCommentOpen = false;
       window.getSelection()?.removeAllRanges();
       renderReadingView();
       showToast("已高亮");
@@ -4636,6 +5640,7 @@
       const hl = currentPaper().highlights.find((h) => h.id === hlId);
       if (hl && input) {
         hl.note = input.value.trim();
+        recordReadingActivity({ paperId: currentPaper().id, annotations: 1 });
         state.selectedHighlightId = null;
         renderReadingView();
         showToast("已保存高亮注释");
@@ -4655,6 +5660,7 @@
       const p = state.papers.find((x) => x.id === id);
       if (p && ta) {
         p.note = ta.value;
+        recordReadingActivity({ minutes: 6, paperId: p.id, annotations: 1 });
         state.historyLogs.unshift({
           id: `op-note-${Date.now().toString().slice(-4)}`,
           title: `保存笔记 · ${p.id.toUpperCase()}`,
@@ -4717,7 +5723,8 @@
 
     function getAppliedAppearance() {
       return {
-        theme: state.theme,
+        followSystemTheme: state.followSystemTheme,
+        theme: state.followSystemTheme ? getSystemPolarity() : state.theme,
         visualTheme: state.visualTheme,
         asciiOpacity: state.asciiOpacity,
         pdfWarmPaperInDark: state.pdfWarmPaperInDark,
@@ -4725,7 +5732,8 @@
         cjkFont: state.cjkFont,
         uiSize: state.uiSize,
         readLeading: state.readLeading,
-        panguSpacing: state.panguSpacing
+        panguSpacing: state.panguSpacing,
+        customTheme: JSON.parse(JSON.stringify(state.customTheme))
       };
     }
 
@@ -4736,7 +5744,11 @@
     function isAppearanceDirty() {
       if (!draftAppearance) return false;
       const cur = getAppliedAppearance();
-      return Object.keys(cur).some((k) => cur[k] !== draftAppearance[k]);
+      return Object.keys(cur).some((k) =>
+        k === "customTheme"
+          ? JSON.stringify(cur.customTheme) !== JSON.stringify(draftAppearance.customTheme)
+          : cur[k] !== draftAppearance[k]
+      );
     }
 
     function resetAppearanceDraft() {
@@ -4746,11 +5758,15 @@
 
     function applyAppearanceDraft() {
       if (!draftAppearance) return;
-      Object.assign(state, draftAppearance);
+      const customCopy = JSON.parse(JSON.stringify(draftAppearance.customTheme || state.customTheme));
+      Object.assign(state, draftAppearance, { customTheme: customCopy });
+      if (state.followSystemTheme) state.theme = getSystemPolarity();
+      state.toolsThemeBranchKey = state.visualTheme;
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
       syncMeadowHero();
+      syncCustomThemeBg();
       renderSettingsView();
       showToast("外观与主题已应用到全局");
     }
@@ -4764,6 +5780,10 @@
       if (sizeLbl) sizeLbl.textContent = `界面字号：${d.uiSize} px`;
       const leadLbl = document.getElementById("draft-leading-label");
       if (leadLbl) leadLbl.textContent = `正文行高：${d.readLeading.toFixed(2)}`;
+      const blurLbl = document.getElementById("custom-blur-label");
+      if (blurLbl && d.customTheme) blurLbl.textContent = `背景柔焦：${d.customTheme.blurPx}px`;
+      const veilLbl = document.getElementById("custom-veil-label");
+      if (veilLbl && d.customTheme) veilLbl.textContent = `护眼薄纱浓度：${Math.round(d.customTheme.veilOpacity * 100)}%`;
       const excerpt = document.getElementById("preview-paper-excerpt");
       if (excerpt) {
         excerpt.style.fontSize = `${d.uiSize}px`;
@@ -4838,10 +5858,17 @@
           }))
           .filter((g) => g.items.length > 0);
 
+        const returnBtnHtml = state.returnToReading
+          ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>`
+          : "";
+
         return `
           <div class="field-toolbar">
-            <span style="font-size:12.5px; color:var(--ink-muted);">选择设置模块（支持上方搜索栏即时过滤）</span>
-            <button class="btn sm" onclick="selectFieldMode('home')">返回主页</button>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              ${returnBtnHtml}
+              <span style="font-size:12.5px; color:var(--ink-muted);">选择设置模块（支持上方搜索栏即时过滤）</span>
+            </div>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">返回主页</button>
           </div>
           ${
             visibleGroups.length === 0
@@ -4878,11 +5905,12 @@
       ];
       return `
         <div class="field-toolbar">
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
             <button class="btn sm" onclick="backToSettingsOverview()">← 全部设置</button>
             <span class="pill">${state.settingsTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效"}</span>
           </div>
-          <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
+          <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
         </div>
         <div class="settings-detail-layout">
           <nav class="settings-nav">
@@ -4897,6 +5925,18 @@
 
     function buildToolsFieldHtml() {
       const q = state.fieldSearch.trim().toLowerCase();
+      const streaks = computeReadingStreaks();
+      const weekRep = getStatsPeriodData("week", 0);
+      const branchKey = state.toolsThemeBranchKey || state.visualTheme;
+      const themeDesc = {
+        meadow: "彩铅草坡、弧形割字 RLA 与全应用林荫氛围",
+        paper: "无背景动画，经典暖陶土纸面色板",
+        "ascii-grass": "yusen-dev/living-ascii 随风摇曳转角字符草海",
+        "ascii-ocean": "多向涌浪、波峰碎沫与旋转字符海面",
+        "ascii-koi": "方形格网池塘与荧光游弋锦鲤",
+        custom: state.customTheme.mediaName ? `已载入 ${state.customTheme.mediaName}` : "自定义图片/视频背景、渐变滤镜与强调色"
+      };
+
       const groups = [
         {
           title: "导出中心",
@@ -4908,10 +5948,34 @@
               action: "state.exportFormat='md'; selectFieldMode('export');"
             },
             {
+              title: "PDF 排版导出",
+              desc: "所见即所得分页预览、自选字体与导出",
+              badge: "PDF",
+              action: "state.exportFormat='pdf'; selectFieldMode('export');"
+            },
+            {
               title: "HTML / BibTeX / CSL JSON",
-              desc: "排他创建新文件 · 打印级离线排版",
+              desc: "排他创建新文件 · 离线可打印格式",
               badge: "3 种",
-              action: "selectFieldMode('export');"
+              action: "state.exportFormat='html'; selectFieldMode('export');"
+            }
+          ]
+        },
+        {
+          title: "阅读足迹与统计",
+          items: [
+            {
+              title: "年度阅读热力图",
+              desc: `近 365 天活跃格网 · 历史最长 ${streaks.longest} 天连读`,
+              badge: `${streaks.current} 天连读`,
+              active: true,
+              action: "state.statsPeriod='week'; state.statsOffset=0; selectFieldMode('stats');"
+            },
+            {
+              title: "周 / 月 / 年阅读总结",
+              desc: `本周已读 ${weekRep.hoursStr} 小时 · 触及 ${weekRep.paperCount} 篇文献`,
+              badge: `${weekRep.totalMinutes} 分`,
+              action: "state.statsPeriod='year'; state.statsOffset=0; selectFieldMode('stats');"
             }
           ]
         },
@@ -4928,41 +5992,15 @@
         },
         {
           title: "全局视觉主题",
+          isThemeGroup: true,
           items: Object.entries(THEME_TOKENS).map(([k, tok]) => ({
+            key: k,
             title: tok.label,
-            desc:
-              k === "meadow"
-                ? "彩铅草坡、弧形割字 RLA 与全应用林荫氛围（支持日/夜）"
-                : k === "paper"
-                  ? "无背景动画，经典暖陶土纸面色板"
-                  : k === "ascii-grass"
-                    ? "yusen-dev/living-ascii 随风摇曳转角字符草海"
-                    : k === "ascii-ocean"
-                      ? "多向涌浪、波峰碎沫与旋转字符海面"
-                      : "方形格网池塘与荧光游弋锦鲤（支持日/夜）",
-            badge: state.visualTheme === k ? "当前" : "",
+            desc: themeDesc[k] || "",
+            badge: state.visualTheme === k ? "当前" : (k === "custom" ? "配置" : ""),
             active: state.visualTheme === k,
-            action: `selectInlineVisualTheme('${k}');`
+            action: k === "custom" ? "selectInlineVisualTheme('custom');" : `selectInlineVisualTheme('${k}');`
           }))
-        },
-        {
-          title: "明暗极性",
-          items: [
-            {
-              title: "日间模式",
-              desc: "低蓝光清透阅读纸面对比度",
-              badge: state.theme === "light" ? "当前" : "",
-              active: state.theme === "light",
-              action: "setThemePolarity('light');"
-            },
-            {
-              title: "暗夜护眼",
-              desc: "深夜低眩光沉静阅读色调",
-              badge: state.theme === "dark" ? "当前" : "",
-              active: state.theme === "dark",
-              action: "setThemePolarity('dark');"
-            }
-          ]
         }
       ];
 
@@ -4971,40 +6009,375 @@
           ...g,
           items: q ? g.items.filter((it) => `${g.title} ${it.title} ${it.desc}`.toLowerCase().includes(q)) : g.items
         }))
-        .filter((g) => g.items.length > 0);
+        .filter((g) => g.items.length > 0 || (g.isThemeGroup && !q));
 
       return `
         <div class="field-toolbar">
-          <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（与设置一致，支持顶部实时过滤与直接点选）</span>
-          <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
+            <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（鼠标移入右侧主题可经手绘虚线直切日间/暗夜）</span>
+          </div>
+          <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
         </div>
         ${
           visibleGroups.length === 0
             ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的工具项</div>`
             : `<div class="settings-overview-grid">
-                ${visibleGroups.map((g) => `
-                  <div class="overview-card">
-                    <div class="overview-card-head">
-                      <span>${g.title}</span>
-                      <span class="tab-badge">${g.items.length}</span>
-                    </div>
-                    ${g.items.map((it) => `
-                      <button class="overview-item" onclick="${it.action}">
+                ${visibleGroups.map((g) => {
+                  if (!g.isThemeGroup) {
+                    return `
+                      <div class="overview-card">
+                        <div class="overview-card-head">
+                          <span>${g.title}</span>
+                          <span class="tab-badge">${g.items.length}</span>
+                        </div>
+                        ${g.items.map((it) => `
+                          <button class="overview-item" onclick="${it.action}">
+                            <div style="min-width:0;">
+                              <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                              <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                              ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
+                              ${SVG_CHEVRON_SM}
+                            </div>
+                          </button>
+                        `).join("")}
+                      </div>`;
+                  }
+                  return `
+                    <div class="overview-card theme-overview-card" onmouseenter="document.body.classList.add('suppress-right-rail')" onmouseleave="document.body.classList.remove('suppress-right-rail')">
+                      <div class="overview-card-head">
+                        <span>${g.title}</span>
+                        <span class="tab-badge">${g.items.length}</span>
+                      </div>
+                      <div class="sys-theme-row">
                         <div style="min-width:0;">
-                          <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                          <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                          <div style="font-weight:500;">跟随系统浅色/暗色主题</div>
+                          <div style="font-size:11px; color:var(--ink-muted);">${state.followSystemTheme ? `已自动同步 (${state.theme === "dark" ? "暗夜" : "日间"})` : "关闭后可自选日间 / 暗夜"}</div>
                         </div>
-                        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                          ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
-                          ${SVG_CHEVRON_SM}
-                        </div>
-                      </button>
-                    `).join("")}
-                  </div>
-                `).join("")}
+                        <button type="button" class="switch ${state.followSystemTheme ? "on" : ""}" id="tools-follow-sys-switch" aria-pressed="${state.followSystemTheme}" onclick="toggleFollowSystemTheme(!state.followSystemTheme)"></button>
+                      </div>
+                      ${g.items.map((it) => {
+                        const isBranchOpen = !state.followSystemTheme && branchKey === it.key;
+                        return `
+                          <div class="theme-branch-row ${isBranchOpen ? "branch-open" : ""}" data-theme-key="${it.key}" onmouseenter="setToolsThemeBranch('${it.key}')">
+                            <button class="overview-item ${it.active ? "active-theme-row" : ""}" onclick="${it.action}">
+                              <div style="min-width:0;">
+                                <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                                <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                              </div>
+                              <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                ${it.key === "custom" ? `<span class="pill" onclick="event.stopPropagation(); openSettingsDetail('appearance'); draftAppearance.visualTheme='custom'; renderSettingsView();" title="打开外观自定义面板">自定义</span>` : ""}
+                                ${it.badge && it.key !== "custom" ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : it.active ? `<span class="pill sage">当前</span>` : ""}
+                                ${SVG_CHEVRON_SM}
+                              </div>
+                            </button>
+                            ${state.followSystemTheme ? "" : `
+                              <div class="theme-polarity-branch">
+                                ${SVG_SKETCH_BRANCH}
+                                <div class="branch-polarity-col">
+                                  <button type="button" class="branch-polarity-btn ${it.active && state.theme === "light" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'light')">
+                                    ${SVG_SUN}<span>日间</span>
+                                  </button>
+                                  <button type="button" class="branch-polarity-btn ${it.active && state.theme === "dark" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'dark')">
+                                    ${SVG_MOON}<span>暗夜</span>
+                                  </button>
+                                </div>
+                              </div>`}
+                          </div>`;
+                      }).join("")}
+                    </div>`;
+                }).join("")}
               </div>`
         }
       `;
+    }
+
+    function selectHeatmapDay(ymd) {
+      state.statsSelectedDate = ymd;
+      renderFieldStageOnly();
+    }
+
+    function buildStatsFieldHtml() {
+      const map = ensureReadingActivity();
+      const streaks = computeReadingStreaks();
+      const rep = getStatsPeriodData(state.statsPeriod, state.statsOffset);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const totalDaysSpan = 365;
+      const start = new Date(today);
+      start.setDate(today.getDate() - (totalDaysSpan - 1));
+      const padFront = (start.getDay() + 6) % 7; // Mon=0..Sun=6
+      const cells = [];
+      for (let i = 0; i < padFront; i++) cells.push({ empty: true });
+      for (let i = 0; i < totalDaysSpan; i++) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + i);
+        const ymd = formatLocalYmd(d);
+        const rec = map[ymd];
+        const mins = rec ? rec.minutes : 0;
+        cells.push({
+          empty: false,
+          ymd,
+          lv: getActivityLevel(mins),
+          mins,
+          ann: rec ? (rec.annotations || 0) : 0,
+          papers: rec ? (rec.papers || []) : [],
+          dateObj: d
+        });
+      }
+      const colsCount = Math.ceil(cells.length / 7);
+      const monthLabels = Array(colsCount).fill("");
+      let prevM = -1;
+      for (let c = 0; c < colsCount; c++) {
+        for (let r = 0; r < 7; r++) {
+          const item = cells[c * 7 + r];
+          if (item && !item.empty) {
+            const m = item.dateObj.getMonth();
+            if (m !== prevM) {
+              monthLabels[c] = `${m + 1}月`;
+              prevM = m;
+            }
+            break;
+          }
+        }
+      }
+
+      const selYmd = state.statsSelectedDate || formatLocalYmd(today);
+      const selRec = map[selYmd] || { minutes: 0, papers: [], annotations: 0 };
+      const selPapers = (selRec.papers || []).map((pid) => state.papers.find((p) => p.id === pid)).filter(Boolean);
+
+      const maxBarMin = Math.max(15, ...rep.bars.map((b) => b.minutes));
+      const svgW = 540;
+      const svgH = 164;
+      const slotW = svgW / Math.max(1, rep.bars.length);
+      const barW = Math.min(28, Math.max(12, slotW * 0.56));
+      const barChartSvg = `
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:172px; overflow:visible;" aria-label="阅读时长分布图">
+          ${[0.25, 0.5, 0.75, 1.0].map((frac) => {
+            const y = 128 - frac * 102;
+            return `<line x1="0" y1="${y}" x2="${svgW}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="1"/>`;
+          }).join("")}
+          ${rep.bars.map((b, idx) => {
+            const h = Math.max(b.minutes > 0 ? 4 : 1.5, (b.minutes / maxBarMin) * 102);
+            const x = idx * slotW + (slotW - barW) * 0.5;
+            const y = 128 - h;
+            return `
+              <g>
+                <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${b.minutes > 0 ? "var(--accent)" : "var(--border)"}" opacity="${b.minutes > 0 ? "0.88" : "0.45"}"/>
+                ${b.minutes > 0 ? `<text x="${(x + barW * 0.5).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="var(--ink-muted)" font-family="var(--font-mono)">${b.minutes}</text>` : ""}
+                <text x="${(x + barW * 0.5).toFixed(1)}" y="148" text-anchor="middle" font-size="10.5" fill="var(--ink-faint)">${escapeHtml(b.label)}</text>
+              </g>`;
+          }).join("")}
+        </svg>
+      `;
+
+      const touchedList = rep.paperIds.map((pid) => state.papers.find((p) => p.id === pid)).filter(Boolean);
+      const maxTopicCnt = Math.max(1, ...(rep.topics.map((t) => t[1])));
+
+      return `
+        <div class="field-toolbar">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
+            <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
+            <span style="font-size:12.5px; color:var(--ink-muted);">个人阅读足迹 · 本地统计零外发</span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn sm" onclick="exportReadingStatsMarkdown()">导出统计简报 (.md)</button>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:14px;">
+          <div class="stats-kpi-grid">
+            <div class="stats-kpi-card">
+              <span style="font-size:11.5px; color:var(--ink-muted);">近 365 天累计阅读</span>
+              <span class="stats-kpi-val">${(streaks.totalMinutes / 60).toFixed(1)} h</span>
+              <span class="stats-kpi-sub">活跃 ${streaks.totalDays} 天</span>
+            </div>
+            <div class="stats-kpi-card">
+              <span style="font-size:11.5px; color:var(--ink-muted);">连续阅读 Streak</span>
+              <span class="stats-kpi-val">${streaks.current} 天</span>
+              <span class="stats-kpi-sub">历史最长 ${streaks.longest} 天</span>
+            </div>
+            <div class="stats-kpi-card">
+              <span style="font-size:11.5px; color:var(--ink-muted);">已读 / 精读文献</span>
+              <span class="stats-kpi-val">${streaks.completedPapers} 篇</span>
+              <span class="stats-kpi-sub">其中精读 ${streaks.intensivePapers} 篇</span>
+            </div>
+            <div class="stats-kpi-card">
+              <span style="font-size:11.5px; color:var(--ink-muted);">沉淀高亮与注释</span>
+              <span class="stats-kpi-val">${streaks.totalAnnotations} 条</span>
+              <span class="stats-kpi-sub">含批注与随笔记录</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <span style="font-size:14px; font-weight:600;">年度阅读热力图</span>
+                <span style="font-size:11.5px; color:var(--ink-muted); margin-left:8px;">点击任意日期格查看当日阅读详情</span>
+              </div>
+              <span class="pill sage">${streaks.totalDays} / 365 活跃日</span>
+            </div>
+            <div class="heatmap-scroll">
+              <div class="heatmap-wrap">
+                <div class="heatmap-months">${monthLabels.map((lbl) => `<span>${lbl}</span>`).join("")}</div>
+                <div class="heatmap-body">
+                  <div class="heatmap-weekdays"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>
+                  <div class="heatmap-grid" id="reading-heatmap-grid">
+                    ${cells.map((c) => c.empty
+                      ? `<span class="hm-cell empty"></span>`
+                      : `<button type="button" class="hm-cell hm-lv-${c.lv} ${c.ymd === selYmd ? "selected" : ""}" title="${c.ymd} · ${c.mins} 分钟 · ${c.ann} 条批注" onclick="selectHeatmapDay('${c.ymd}')"></button>`
+                    ).join("")}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="heatmap-legend">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="pill" style="font-family:var(--font-mono);">${selYmd}</span>
+                <span>阅读 <strong>${selRec.minutes}</strong> 分钟 · 批注 <strong>${selRec.annotations || 0}</strong> 条</span>
+                ${selPapers.map((sp) => `<button class="btn sm" onclick="openPaperInReader('${sp.id}')">${escapeHtml(sp.id.toUpperCase())} · ${escapeHtml(sp.venue)}</button>`).join("")}
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <span>少</span>
+                <span class="hm-cell hm-lv-0"></span><span class="hm-cell hm-lv-1"></span><span class="hm-cell hm-lv-2"></span><span class="hm-cell hm-lv-3"></span><span class="hm-cell hm-lv-4"></span>
+                <span>多</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap; gap:8px;">
+              <div class="segmented" role="tablist">
+                ${[["week", "周总结"], ["month", "月总结"], ["year", "年总结"]].map(([pk, pl]) => `<button class="seg-btn ${state.statsPeriod === pk ? "active" : ""}" onclick="state.statsPeriod='${pk}'; state.statsOffset=0; renderFieldStageOnly();">${pl}</button>`).join("")}
+              </div>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button class="btn sm" onclick="state.statsOffset-=1; renderFieldStageOnly();">‹ 上一期</button>
+                <span style="font-size:13px; font-weight:600; min-width:160px; text-align:center;">${escapeHtml(rep.title)}</span>
+                <button class="btn sm" ${state.statsOffset >= 0 ? "disabled style='opacity:0.4; cursor:not-allowed;'" : ""} onclick="state.statsOffset=Math.min(0, state.statsOffset+1); renderFieldStageOnly();">下一期 ›</button>
+              </div>
+            </div>
+
+            <div class="stats-report-grid">
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <div style="font-size:12px; color:var(--ink-muted);">阅读时长分布（分钟）</div>
+                ${barChartSvg}
+              </div>
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                <div style="padding:10px 12px; border-radius:9px; background:var(--bg-canvas); border:1px solid var(--border); font-size:12.5px; line-height:1.6;">
+                  ${escapeHtml(rep.insight)}
+                </div>
+                <div style="font-size:12px; font-weight:600;">专题阅读比重</div>
+                ${rep.topics.length === 0
+                  ? `<div style="font-size:12px; color:var(--ink-faint);">该周期暂无专题阅读记录</div>`
+                  : rep.topics.slice(0, 4).map(([topic, cnt]) => `
+                      <div style="display:flex; flex-direction:column; gap:3px;">
+                        <div style="display:flex; justify-content:space-between; font-size:11.5px;">
+                          <span>${escapeHtml(topic)}</span>
+                          <span style="color:var(--ink-muted); font-family:var(--font-mono);">${cnt} 篇</span>
+                        </div>
+                        <div class="stats-topic-track"><div class="stats-topic-fill" style="width:${Math.round((cnt / maxTopicCnt) * 100)}%;"></div></div>
+                      </div>`).join("")}
+                ${touchedList.length ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">${touchedList.slice(0, 4).map((tp) => `<button class="btn sm" onclick="openPaperInReader('${tp.id}')">${escapeHtml(tp.id.toUpperCase())} · ${escapeHtml(tp.reading)}</button>`).join("")}</div>` : ""}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function getExportPdfFontCss() {
+      if (state.exportPdfFont === "custom") {
+        const custom = (state.exportPdfCustomFont || "").trim();
+        return custom ? `${custom}, "Source Serif 4", "Noto Serif SC", serif` : EXPORT_PDF_FONTS.serif.css;
+      }
+      return (EXPORT_PDF_FONTS[state.exportPdfFont] || EXPORT_PDF_FONTS.serif).css;
+    }
+
+    function buildPdfExportPreviewHtml(list) {
+      const fontCss = escapeAttr(getExportPdfFontCss());
+      const dotColor = { amber: "#c98f0c", sage: "#368258", sky: "#2d76c6", rose: "#be425f" };
+      return `
+        <div class="pdf-export-preview-stage" id="pdf-export-preview-stage">
+          ${list.map((p, idx) => {
+            const colPaths = (p.collectionKeys || []).map((k) => getCollectionPath(k)).filter(Boolean);
+            const topicText = colPaths.length ? colPaths.join(" · ") : (p.category || "收件箱");
+            const showHandwritten = state.exportOwnership !== "generated";
+            const showGenerated = state.exportOwnership !== "handwritten";
+            return `
+              <article class="pdf-export-sheet" style="font-family:${fontCss}; font-size:${state.exportPdfFontSize}pt;">
+                <div style="display:flex; justify-content:space-between; font-size:0.78em; color:#787067; margin-bottom:6px;">
+                  <span>RLA 离线学术导出 · ${escapeHtml(state.exportPdfSize)}</span>
+                  <span>第 ${idx + 1} / ${list.length} 页</span>
+                </div>
+                <h1>${escapeHtml(p.title)}</h1>
+                <div class="pdf-exp-meta">
+                  ${escapeHtml(p.authors)} · ${escapeHtml(p.venue)} (${p.year}) · DOI: ${escapeHtml(p.doi)}<br/>
+                  专题归档：${escapeHtml(topicText)} · 状态：${escapeHtml(p.reading)}
+                </div>
+                ${showHandwritten && p.note ? `<h2>手写研究笔记</h2><p style="white-space:pre-wrap;">${escapeHtml(p.note)}</p>` : ""}
+                ${showGenerated && p.highlights.length ? `<h2>高亮摘录与注释 (${p.highlights.length})</h2>${p.highlights.map((h) => `
+                  <div class="pdf-export-quote" style="border-left-color:${dotColor[h.color] || "#c98f0c"};">
+                    <div style="font-size:0.8em; color:#6b635a; margin-bottom:2px;">P${h.page} 原文引文</div>
+                    <div>"${escapeHtml(h.quote)}"</div>
+                    ${h.note ? `<div style="margin-top:4px; color:#2b211a; font-weight:500;">注释：${escapeHtml(h.note)}</div>` : ""}
+                  </div>`).join("")}` : ""}
+                ${(!showHandwritten || !p.note) && (!showGenerated || !p.highlights.length) ? `<p style="color:#787067;">（当前所有权过滤下该文献暂无笔记或高亮摘要）</p>` : ""}
+              </article>`;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function executeExportAction() {
+      const targetPapers =
+        state.exportScope === "current"
+          ? [currentPaper()]
+          : state.exportScope === "tray" && trayPapers().length > 0
+            ? trayPapers()
+            : state.papers;
+      const fmtLabels = { md: "Markdown (.md)", pdf: "PDF 排版 (.pdf)", html: "打印排版 (.html)", bib: "BibTeX (.bib)", csl: "CSL JSON (.json)" };
+      const opTitle = `导出 ${targetPapers.length} 篇文献为 ${fmtLabels[state.exportFormat] || state.exportFormat}`;
+      state.historyLogs.unshift({
+        id: `op-exp-${Date.now().toString().slice(-4)}`,
+        title: opTitle,
+        detail: `${state.exportFormat === "pdf" ? `字体 ${(EXPORT_PDF_FONTS[state.exportPdfFont] || EXPORT_PDF_FONTS.serif).label} · ${state.exportPdfSize}` : state.exportOwnership}`,
+        status: "已应用",
+        time: nowClock(),
+        canUndo: false
+      });
+
+      if (state.exportFormat === "pdf") {
+        if (!window.__skipNativePrint) {
+          const printWin = window.open("", "_blank", "width=840,height=920");
+          if (printWin) {
+            const fontCss = getExportPdfFontCss();
+            printWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>RLA Export PDF</title><style>@page{size:${state.exportPdfSize};margin:16mm;}body{font-family:${fontCss};font-size:${state.exportPdfFontSize}pt;color:#1c1917;line-height:1.72;}article{page-break-after:always;}article:last-child{page-break-after:auto;}h1{font-size:1.45em;margin-bottom:4px;}.pdf-exp-meta{font-size:0.85em;color:#666;border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:12px;}.pdf-export-quote{border-left:3px solid #c98f0c;padding:6px 10px;margin:8px 0;background:#faf7f2;}</style></head><body>${targetPapers.map((p) => `<article><h1>${escapeHtml(p.title)}</h1><div class="pdf-exp-meta">${escapeHtml(p.authors)} · ${escapeHtml(p.venue)} (${p.year}) · DOI: ${escapeHtml(p.doi)}</div>${state.exportOwnership !== "generated" && p.note ? `<h2>手写研究笔记</h2><p>${escapeHtml(p.note)}</p>` : ""}${state.exportOwnership !== "handwritten" && p.highlights.length ? `<h2>高亮摘录与注释</h2>${p.highlights.map((h) => `<div class="pdf-export-quote"><strong>P${h.page}</strong>: "${escapeHtml(h.quote)}"${h.note ? `<br/><em>注释：${escapeHtml(h.note)}</em>` : ""}</div>`).join("")}` : ""}</article>`).join("")}</body></html>`);
+            printWin.document.close();
+            printWin.focus();
+            printWin.print();
+          }
+        }
+        showToast(`已生成 ${targetPapers.length} 篇 PDF 排版文件（所选字体已应用）`);
+        return;
+      }
+
+      const content = buildExportPreviewText(targetPapers);
+      const extMap = { md: "md", html: "html", bib: "bib", csl: "json" };
+      const ext = extMap[state.exportFormat] || "txt";
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rla-export-${Date.now()}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`已安全导出新文件 rla-export-*.${ext}（不覆盖已有文件）`);
     }
 
     function buildExportFieldHtml() {
@@ -5014,16 +6387,21 @@
           : state.exportScope === "tray" && trayPapers().length > 0
             ? trayPapers()
             : state.papers;
-      const preview = buildExportPreviewText(targetPapers);
+      const isPdf = state.exportFormat === "pdf";
+      const preview = isPdf ? "" : buildExportPreviewText(targetPapers);
+      const returnBtnHtml = state.returnToReading
+        ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>`
+        : "";
       return `
         <div class="field-toolbar">
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${returnBtnHtml}
             <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
             <span style="font-size:12.5px; color:var(--ink-muted);">排他创建新文件 · 不覆盖已有文件</span>
           </div>
           <div style="display:flex; gap:8px;">
-            <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
-            <button class="btn sm primary" onclick="showToast('已安全导出新文件（不覆盖已有文件 · SHA-256 已校验）')">导出新文件...</button>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
+            <button class="btn sm primary" onclick="executeExportAction()">${isPdf ? "生成 / 保存 PDF..." : "导出新文件..."}</button>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:14px;">
@@ -5039,26 +6417,46 @@
             <div class="setting-row">
               <div class="setting-label">目标格式</div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${[["md", "Markdown (.md)"], ["html", "打印排版 (.html)"], ["bib", "BibTeX (.bib)"], ["csl", "CSL JSON (.json)"]].map(([k, l]) => `<button class="btn sm ${state.exportFormat === k ? "primary" : ""}" onclick="state.exportFormat='${k}'; renderFieldStageOnly();">${l}</button>`).join("")}
+                ${[["md", "Markdown (.md)"], ["pdf", "PDF 排版 (.pdf)"], ["html", "打印排版 (.html)"], ["bib", "BibTeX (.bib)"], ["csl", "CSL JSON (.json)"]].map(([k, l]) => `<button class="btn sm ${state.exportFormat === k ? "primary" : ""}" onclick="state.exportFormat='${k}'; renderFieldStageOnly();">${l}</button>`).join("")}
               </div>
             </div>
+            ${isPdf ? `
+              <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <div class="setting-label">PDF 排版字体</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    ${Object.entries(EXPORT_PDF_FONTS).map(([fk, fv]) => `<button class="btn sm ${state.exportPdfFont === fk ? "primary" : ""}" onclick="state.exportPdfFont='${fk}'; renderFieldStageOnly();">${fv.label}</button>`).join("")}
+                  </div>
+                </div>
+                ${state.exportPdfFont === "custom" ? `<input type="text" class="field-input" spellcheck="false" placeholder="输入本机字体名，如 Times New Roman, FangSong" value="${escapeAttr(state.exportPdfCustomFont)}" oninput="state.exportPdfCustomFont=this.value; renderFieldStageOnly();" />` : ""}
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">纸张与正文字号</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  ${["A4", "Letter"].map((sz) => `<button class="btn sm ${state.exportPdfSize === sz ? "primary" : ""}" onclick="state.exportPdfSize='${sz}'; renderFieldStageOnly();">${sz}</button>`).join("")}
+                  ${[10.5, 11.5, 12.5].map((pt) => `<button class="btn sm ${state.exportPdfFontSize === pt ? "primary" : ""}" onclick="state.exportPdfFontSize=${pt}; renderFieldStageOnly();">${pt}pt</button>`).join("")}
+                </div>
+              </div>
+            ` : ""}
             <div class="setting-row">
               <div class="setting-label">所有权过滤</div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 ${[["merged", "全部合并（笔记置顶）"], ["handwritten", "仅手写笔记"], ["generated", "仅自动整理与高亮"]].map(([k, l]) => `<button class="btn sm ${state.exportOwnership === k ? "primary" : ""}" onclick="state.exportOwnership='${k}'; renderFieldStageOnly();">${l}</button>`).join("")}
               </div>
             </div>
-            <div class="setting-row">
-              <div class="setting-label">使用 Obsidian [[双链]] 格式</div>
-              <button class="switch ${state.exportWikiLinks ? "on" : ""}" onclick="state.exportWikiLinks=!state.exportWikiLinks; renderFieldStageOnly();"></button>
-            </div>
+            ${!isPdf && state.exportFormat === "md" ? `
+              <div class="setting-row">
+                <div class="setting-label">使用 Obsidian [[双链]] 格式</div>
+                <button class="switch ${state.exportWikiLinks ? "on" : ""}" onclick="state.exportWikiLinks=!state.exportWikiLinks; renderFieldStageOnly();"></button>
+              </div>
+            ` : ""}
           </div>
           <div class="card">
             <div class="card-head">
-              <span style="font-size:13px; font-weight:600;">实时预览（${targetPapers.length} 篇）</span>
-              <button class="btn sm" onclick="copyText(buildExportPreviewText(${state.exportScope === "current" ? "[currentPaper()]" : state.exportScope === "tray" ? "trayPapers()" : "state.papers"}))">复制预览</button>
+              <span style="font-size:13px; font-weight:600;">${isPdf ? `PDF 分页预览（${targetPapers.length} 篇 · ${escapeHtml((EXPORT_PDF_FONTS[state.exportPdfFont] || EXPORT_PDF_FONTS.serif).label)}）` : `实时预览（${targetPapers.length} 篇）`}</span>
+              ${isPdf ? `<span class="pill sage">${escapeHtml(state.exportPdfSize)} · ${state.exportPdfFontSize}pt</span>` : `<button class="btn sm" onclick="copyText(buildExportPreviewText(${state.exportScope === "current" ? "[currentPaper()]" : state.exportScope === "tray" ? "trayPapers()" : "state.papers"}))">复制预览</button>`}
             </div>
-            <pre class="code-preview">${escapeHtml(preview)}</pre>
+            ${isPdf ? buildPdfExportPreviewHtml(targetPapers) : `<pre class="code-preview">${escapeHtml(preview)}</pre>`}
           </div>
         </div>
       `;
@@ -5071,7 +6469,7 @@
             <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
             <span style="font-size:12.5px; color:var(--ink-muted);">写前 SHA-256 快照可随时回滚</span>
           </div>
-          <button class="btn sm" onclick="selectFieldMode('home')">回到主页</button>
+          <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:12px;">
           ${state.historyLogs.map((log, i) => `
@@ -5097,7 +6495,7 @@
     function buildSettingsTabBody() {
       if (state.settingsTab === "appearance") {
         const d = draftAppearance || getAppliedAppearance();
-        const pal = (THEME_TOKENS[d.visualTheme] || THEME_TOKENS.paper)[d.theme];
+        const pal = getThemePalette(d.visualTheme, d.theme, d.customTheme);
         const fallback = d.latinFont === "Geist" && d.cjkFont === "Noto Sans SC" ? "sans-serif" : "serif";
         const previewFont = `"${d.latinFont}", "${d.cjkFont}", ${fallback}`;
         const previewSheetBg = d.theme === "dark" && d.pdfWarmPaperInDark ? "#f7f4ec" : pal.sheet;
@@ -5107,19 +6505,30 @@
         const previewBarBg = hasAnimPreview ? `color-mix(in srgb, ${pal.paper} 88%, transparent)` : pal.paper;
         const previewCardBg = hasAnimPreview ? `color-mix(in srgb, ${previewSheetBg} 92%, transparent)` : previewSheetBg;
         const previewFrost = hasAnimPreview ? " backdrop-filter:blur(8px);" : "";
+        const ct = d.customTheme || state.customTheme;
+        const customSwatches = ["#b55d35", "#4c8233", "#18688c", "#c93818", "#7b52ab", "#8c6d2c"];
 
         return `
           <div class="appearance-split">
             <div class="appearance-controls-col">
               <div class="card">
-                <div style="font-size:14px; font-weight:600;">全局主题与 Living-ASCII</div>
+                <div style="font-size:14px; font-weight:600;">全局主题与自定义视觉</div>
                 <div class="setting-row">
-                  <div class="setting-label">明暗极性</div>
-                  <div style="display:flex; gap:6px;">
-                    <button class="btn sm ${d.theme === "light" ? "primary" : ""}" onclick="draftAppearance.theme='light'; renderSettingsView();">日间</button>
-                    <button class="btn sm ${d.theme === "dark" ? "primary" : ""}" onclick="draftAppearance.theme='dark'; renderSettingsView();">暗夜</button>
+                  <div>
+                    <div class="setting-label">跟随系统浅色/暗色主题</div>
+                    <div class="setting-desc">${d.followSystemTheme ? `当前自动跟随系统（${getSystemPolarity() === "dark" ? "暗夜" : "日间"}）` : "开启后自动匹配操作系统深浅模式并隐藏手动开关"}</div>
                   </div>
+                  <button class="switch ${d.followSystemTheme ? "on" : ""}" id="settings-follow-sys-switch" onclick="draftAppearance.followSystemTheme=!draftAppearance.followSystemTheme; if(draftAppearance.followSystemTheme){draftAppearance.theme=getSystemPolarity();} renderSettingsView();"></button>
                 </div>
+                ${d.followSystemTheme ? "" : `
+                  <div class="setting-row">
+                    <div class="setting-label">明暗极性</div>
+                    <div style="display:flex; gap:6px;">
+                      <button class="btn sm ${d.theme === "light" ? "primary" : ""}" onclick="draftAppearance.theme='light'; renderSettingsView();">日间</button>
+                      <button class="btn sm ${d.theme === "dark" ? "primary" : ""}" onclick="draftAppearance.theme='dark'; renderSettingsView();">暗夜</button>
+                    </div>
+                  </div>
+                `}
                 <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
                   <div class="setting-label">全局视觉主题</div>
                   <div class="ascii-slot-grid">
@@ -5128,13 +6537,55 @@
                       ["paper", "静默暖纸", "无背景动画，经典暖陶土色板", false],
                       ["ascii-grass", "草丝微风 · Living-ASCII", "yusen-dev/living-ascii 鱼群式摆动草丝与转角字符画（日/夜）", false],
                       ["ascii-ocean", "潮涌海洋 · Living-ASCII", "Gerstner 涌浪、浪花碎沫与转角字符海面（日/夜）", false],
-                      ["ascii-koi", "墨池游鲤 · Living-ASCII", "仿 @kail_designs 像素网格池塘与单尾游弋荧光锦鲤（日/夜）", false]
+                      ["ascii-koi", "墨池游鲤 · Living-ASCII", "仿 @kail_designs 像素网格池塘与单尾游弋荧光锦鲤（日/夜）", false],
+                      ["custom", "+ 自定义视觉主题", "导入本地图片/视频或自定渐变、Living-ASCII 字符矩阵与强调色", true]
                     ].map(([k, t, desc, feat]) => `
                       <button class="radio-card ${feat ? "featured " : ""}${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
                         <span style="font-size:13px; font-weight:600;">${t}</span>
                         <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
                       </button>`).join("")}
                   </div>
+                  ${d.visualTheme === "custom" ? `
+                    <div class="dynamic-subpanel custom-theme-panel" style="margin-top:8px;">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <span style="font-size:12.5px; font-weight:600;">自定义视觉工作台</span>
+                        <span class="pill sage">${ct.mediaType === "gradient" ? `渐变 · ${CUSTOM_GRADIENT_PRESETS[ct.preset]?.label || ""}` : `本地${ct.mediaType === "video" ? "视频" : "图片"} · ${escapeHtml(ct.mediaName || "已加载")}`}</span>
+                      </div>
+                      <div class="form-field">
+                        <label class="form-label">背景源（本地图片 / MP4 / WebM 或预设渐变）</label>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                          <label class="btn sm primary" style="cursor:pointer;">
+                            导入本地图片/视频
+                            <input type="file" id="custom-theme-file-input" accept="image/*,video/mp4,video/webm" style="display:none;" onchange="handleCustomThemeFileUpload(this)" />
+                          </label>
+                          ${Object.entries(CUSTOM_GRADIENT_PRESETS).map(([pk, pv]) => `<button type="button" class="btn sm ${ct.mediaType === "gradient" && ct.preset === pk ? "primary" : ""}" onclick="draftAppearance.customTheme.mediaType='gradient'; draftAppearance.customTheme.preset='${pk}'; draftAppearance.customTheme.accentHex='${pv.defaultAccent}'; renderSettingsView();">${pv.label}</button>`).join("")}
+                          ${ct.mediaType !== "gradient" ? `<button type="button" class="btn sm" onclick="draftAppearance.customTheme.mediaType='gradient'; draftAppearance.customTheme.mediaUrl=''; draftAppearance.customTheme.mediaName=''; renderSettingsView();">恢复渐变</button>` : ""}
+                        </div>
+                      </div>
+                      <div class="setting-row" style="padding:4px 0;">
+                        <div class="setting-label" style="font-size:12.5px;">背景渲染滤镜</div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                          ${[["veil", "原图静谧薄纱"], ["ascii", "Living-ASCII 字符矩阵"], ["crayon", "冷压彩铅纸纹"]].map(([mk, ml]) => `<button type="button" class="btn sm ${ct.filterMode === mk ? "primary" : ""}" onclick="draftAppearance.customTheme.filterMode='${mk}'; renderSettingsView();">${ml}</button>`).join("")}
+                        </div>
+                      </div>
+                      <div class="setting-row" style="padding:4px 0;">
+                        <div class="setting-label" style="font-size:12.5px;">全局强调色</div>
+                        <div class="custom-swatch-row">
+                          ${customSwatches.map((hex) => `<button type="button" class="custom-swatch-btn ${ct.accentHex.toLowerCase() === hex ? "active" : ""}" style="background:${hex};" onclick="draftAppearance.customTheme.accentHex='${hex}'; renderSettingsView();"></button>`).join("")}
+                          <input type="color" value="${escapeAttr(ct.accentHex)}" onchange="draftAppearance.customTheme.accentHex=this.value; renderSettingsView();" title="自选任意十六进制强调色" style="width:28px; height:24px; border-radius:6px; cursor:pointer;" />
+                        </div>
+                      </div>
+                      <div class="form-grid-2">
+                        <div class="form-field">
+                          <label class="form-label" id="custom-blur-label">背景柔焦：${ct.blurPx}px</label>
+                          <input type="range" min="0" max="14" step="1" value="${ct.blurPx}" oninput="draftAppearance.customTheme.blurPx=Number(this.value); refreshAppearancePreviewOnly();" />
+                        </div>
+                        <div class="form-field">
+                          <label class="form-label" id="custom-veil-label">护眼薄纱浓度：${Math.round(ct.veilOpacity * 100)}%</label>
+                          <input type="range" min="0.10" max="0.70" step="0.02" value="${ct.veilOpacity}" oninput="draftAppearance.customTheme.veilOpacity=Number(this.value); refreshAppearancePreviewOnly();" />
+                        </div>
+                      </div>
+                    </div>` : ""}
                 </div>
                 <div class="setting-row">
                   <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.asciiOpacity * 100)}%</div>
@@ -5241,7 +6692,7 @@
                   <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.acpCliCmd)}" oninput="state.acpCliCmd=this.value" />
                 </div>
                 <div class="form-field">
-                  <label class="form-label">会话模型（官方列表）</label>
+                  <label class="form-label">Agent 提供模型（ACP 会话列表）</label>
                   ${buildModelPickerHtml({
                     bucket: acpBucket,
                     selectedId: state.agentModel,
@@ -5696,13 +7147,12 @@
           </div>
         </div>
         <div>
-          <div class="popover-sec-label">模型选择（官方 / 端点列表）</div>
+          <div class="popover-sec-label">${activeBucket.startsWith("acp:") ? "Agent 提供模型（ACP 会话能力）" : "模型选择（官方 / 端点列表）"}</div>
           ${buildModelPickerHtml({
             bucket: activeBucket,
             selectedId: activeModel,
             onSelectCode: "setActiveAgentModelId(this.value); renderAgentConfigPopover();",
-            onCustomInputCode: "setActiveAgentModelId(this.value);",
-            buttonText: activeBucket.startsWith("local:") ? "拉取本地列表" : "拉取官网列表"
+            onCustomInputCode: "setActiveAgentModelId(this.value);"
           })}
         </div>
         <div>
@@ -9160,6 +10610,13 @@ void main() {
 
     function renderAsciiCanvas(canvas, visualTheme, polarity, ts, _maskCenter) {
       if (!canvas) return;
+      if (visualTheme === "custom") {
+        const cfg = (draftAppearance && state.view === "studio" && state.fieldMode === "settings")
+          ? draftAppearance.customTheme
+          : state.customTheme;
+        drawCustomSceneToCtx(canvas, cfg, polarity, ts, true);
+        return;
+      }
       if (visualTheme === "meadow") {
         drawFlowingMeadow2D(canvas, polarity, ts, 0.0, true);
         return;
@@ -9296,9 +10753,233 @@ void main() {
       ctx.restore();
     }
 
+    /* ==================== CUSTOM VISUAL THEME RUNTIME ==================== */
+    let customBgRafId = null;
+    let customLoadedMediaEl = null;
+    let customLoadedMediaUrl = "";
+
+    function ensureCustomMediaElement(cfg) {
+      if (!cfg || !cfg.mediaUrl || cfg.mediaType === "gradient") {
+        customLoadedMediaEl = null;
+        customLoadedMediaUrl = "";
+        return null;
+      }
+      if (customLoadedMediaUrl === cfg.mediaUrl && customLoadedMediaEl) return customLoadedMediaEl;
+      customLoadedMediaUrl = cfg.mediaUrl;
+      if (cfg.mediaType === "video") {
+        const v = document.getElementById("custom-theme-video");
+        if (v) {
+          if (v.src !== cfg.mediaUrl) v.src = cfg.mediaUrl;
+          v.play().catch(() => {});
+          customLoadedMediaEl = v;
+        }
+      } else {
+        const im = new Image();
+        im.onload = () => {
+          if (state.visualTheme === "custom") syncCustomThemeBg();
+          if (state.fieldMode === "settings") syncPreviewAscii();
+        };
+        im.src = cfg.mediaUrl;
+        customLoadedMediaEl = im;
+      }
+      return customLoadedMediaEl;
+    }
+
+    function handleCustomThemeFileUpload(input) {
+      const file = input?.files && input.files[0];
+      if (!file) return;
+      const cfg = (draftAppearance && draftAppearance.customTheme) ? draftAppearance.customTheme : state.customTheme;
+      if (cfg.mediaUrl && cfg.mediaUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(cfg.mediaUrl);
+      }
+      const url = URL.createObjectURL(file);
+      cfg.mediaType = file.type && file.type.startsWith("video/") ? "video" : "image";
+      cfg.mediaUrl = url;
+      cfg.mediaName = file.name || "本地媒体";
+      if (draftAppearance) draftAppearance.visualTheme = "custom";
+      ensureCustomMediaElement(cfg);
+      renderSettingsView();
+      syncPreviewAscii();
+      showToast(`已载入自定义媒体：${cfg.mediaName}`);
+    }
+
+    function drawCustomSceneToCtx(canvas, cfg, polarity, ts, isPreview = false) {
+      if (!canvas || !cfg) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth || (isPreview ? 320 : window.innerWidth);
+      const h = canvas.clientHeight || (isPreview ? 180 : window.innerHeight);
+      if (w <= 0 || h <= 0) return;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const dark = polarity === "dark";
+      const t = (ts || performance.now()) * 0.001;
+      const preset = CUSTOM_GRADIENT_PRESETS[cfg.preset] || CUSTOM_GRADIENT_PRESETS.dusk;
+      const stops = dark ? preset.dark : preset.light;
+      const mediaEl = ensureCustomMediaElement(cfg);
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      if (cfg.filterMode === "ascii") {
+        const cell = isPreview ? 9 : 12;
+        const cols = Math.max(1, Math.ceil(w / cell));
+        const rows = Math.max(1, Math.ceil(h / cell));
+        const offCv = document.createElement("canvas");
+        offCv.width = cols;
+        offCv.height = rows;
+        const octx = offCv.getContext("2d");
+        let pxData = null;
+        if (octx) {
+          if (mediaEl && ((cfg.mediaType === "image" && mediaEl.complete && mediaEl.naturalWidth > 0) || (cfg.mediaType === "video" && mediaEl.readyState >= 2))) {
+            octx.drawImage(mediaEl, 0, 0, cols, rows);
+          } else {
+            const og = octx.createLinearGradient(0, 0, cols, rows);
+            og.addColorStop(0, stops[0]);
+            og.addColorStop(0.55, stops[1]);
+            og.addColorStop(1, stops[2]);
+            octx.fillStyle = og;
+            octx.fillRect(0, 0, cols, rows);
+          }
+          pxData = octx.getImageData(0, 0, cols, rows).data;
+        }
+        ctx.fillStyle = dark ? "#07090d" : "#f6f2ea";
+        ctx.fillRect(0, 0, w, h);
+        const glyphs = " .':;!toxX%S8#@W";
+        ctx.font = `500 ${Math.max(7, cell - 3)}px "JetBrains Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const i = (r * cols + c) * 4;
+          const cr = pxData ? pxData[i] : 120;
+          const cg = pxData ? pxData[i + 1] : 110;
+          const cb = pxData ? pxData[i + 2] : 100;
+          const wave = 0.06 * Math.sin(c * 0.28 + r * 0.19 - t * 1.1);
+          const lum = Math.max(0, Math.min(1, (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255 + wave));
+          const gCh = glyphs[Math.min(glyphs.length - 1, Math.max(1, Math.floor(lum * (glyphs.length - 1))))];
+          if (dark) {
+            ctx.fillStyle = `rgba(${cr},${cg},${cb},${(0.32 + lum * 0.62).toFixed(2)})`;
+          } else {
+            ctx.fillStyle = `rgba(${Math.round(cr * 0.62)},${Math.round(cg * 0.62)},${Math.round(cb * 0.62)},${(0.38 + (1 - lum) * 0.48).toFixed(2)})`;
+          }
+          ctx.fillText(gCh, (c + 0.5) * cell, (r + 0.5) * cell);
+        }
+      } else {
+        if (mediaEl && ((cfg.mediaType === "image" && mediaEl.complete && mediaEl.naturalWidth > 0) || (cfg.mediaType === "video" && mediaEl.readyState >= 2))) {
+          ctx.save();
+          if (cfg.blurPx > 0 && isPreview) ctx.filter = `blur(${Math.min(8, cfg.blurPx)}px)`;
+          const ar = (mediaEl.naturalWidth || mediaEl.videoWidth || w) / Math.max(1, mediaEl.naturalHeight || mediaEl.videoHeight || h);
+          const car = w / h;
+          let dw = w, dh = h, dx = 0, dy = 0;
+          if (ar > car) { dw = h * ar; dx = (w - dw) * 0.5; }
+          else { dh = w / ar; dy = (h - dh) * 0.5; }
+          ctx.drawImage(mediaEl, dx, dy, dw, dh);
+          ctx.restore();
+        } else {
+          const sx = Math.sin(t * 0.18) * w * 0.14;
+          const sy = Math.cos(t * 0.14) * h * 0.14;
+          const grad = ctx.createLinearGradient(sx, 0, w - sx, h + sy);
+          grad.addColorStop(0, stops[0]);
+          grad.addColorStop(0.55, stops[1]);
+          grad.addColorStop(1, stops[2]);
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, w, h);
+        }
+        if (cfg.filterMode === "crayon") {
+          ctx.fillStyle = dark ? "rgba(255,255,255,0.035)" : "rgba(60,44,28,0.04)";
+          for (let i = 0; i < (isPreview ? 90 : 320); i++) {
+            const gx = ((i * 73 + Math.sin(i * 1.7) * 41) % w + w) % w;
+            const gy = ((i * 137 + Math.cos(i * 2.3) * 53) % h + h) % h;
+            ctx.fillRect(gx, gy, 1.5, 1.5);
+          }
+        }
+        if (isPreview) {
+          ctx.fillStyle = dark ? `rgba(10,12,18,${(cfg.veilOpacity * 0.85).toFixed(2)})` : `rgba(250,247,242,${(cfg.veilOpacity * 0.72).toFixed(2)})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+      }
+      ctx.restore();
+    }
+
+    function syncCustomThemeBg() {
+      const wrap = document.getElementById("custom-theme-bg");
+      if (!wrap) return;
+      const active = state.visualTheme === "custom" && !document.hidden;
+      wrap.classList.toggle("active", active);
+      const imgEl = document.getElementById("custom-theme-img");
+      const vidEl = document.getElementById("custom-theme-video");
+      const cvEl = document.getElementById("custom-theme-ascii-canvas");
+      const veilEl = document.getElementById("custom-theme-veil");
+
+      if (!active) {
+        if (customBgRafId !== null) {
+          cancelAnimationFrame(customBgRafId);
+          customBgRafId = null;
+        }
+        if (vidEl && !vidEl.paused) vidEl.pause();
+        return;
+      }
+
+      const cfg = state.customTheme;
+      const dark = state.theme === "dark";
+      const isAscii = cfg.filterMode === "ascii";
+      const useMediaTag = !isAscii && cfg.mediaType !== "gradient" && Boolean(cfg.mediaUrl);
+
+      if (imgEl) {
+        imgEl.style.display = useMediaTag && cfg.mediaType === "image" ? "block" : "none";
+        if (useMediaTag && cfg.mediaType === "image") {
+          if (imgEl.src !== cfg.mediaUrl) imgEl.src = cfg.mediaUrl;
+          imgEl.style.filter = cfg.blurPx > 0 ? `blur(${cfg.blurPx}px)` : "none";
+          imgEl.style.transform = cfg.blurPx > 0 ? "scale(1.04)" : "none";
+        }
+      }
+      if (vidEl) {
+        vidEl.style.display = useMediaTag && cfg.mediaType === "video" ? "block" : "none";
+        if (useMediaTag && cfg.mediaType === "video") {
+          if (vidEl.src !== cfg.mediaUrl) vidEl.src = cfg.mediaUrl;
+          vidEl.style.filter = cfg.blurPx > 0 ? `blur(${cfg.blurPx}px)` : "none";
+          vidEl.style.transform = cfg.blurPx > 0 ? "scale(1.04)" : "none";
+          vidEl.play().catch(() => {});
+        } else if (!vidEl.paused) {
+          vidEl.pause();
+        }
+      }
+      if (cvEl) {
+        cvEl.style.display = useMediaTag ? "none" : "block";
+      }
+      if (veilEl) {
+        const vAlpha = isAscii ? Math.min(0.45, cfg.veilOpacity * 0.55) : cfg.veilOpacity;
+        veilEl.style.background = dark
+          ? `rgba(10, 12, 18, ${vAlpha.toFixed(2)})`
+          : `rgba(250, 246, 240, ${vAlpha.toFixed(2)})`;
+      }
+
+      if (!useMediaTag && customBgRafId === null) {
+        const loop = (ts) => {
+          if (state.visualTheme !== "custom" || document.hidden) {
+            customBgRafId = null;
+            return;
+          }
+          const c = document.getElementById("custom-theme-ascii-canvas");
+          if (c && c.style.display !== "none") {
+            drawCustomSceneToCtx(c, state.customTheme, state.theme, ts, false);
+          }
+          customBgRafId = requestAnimationFrame(loop);
+        };
+        customBgRafId = requestAnimationFrame(loop);
+      } else if (useMediaTag && customBgRafId !== null) {
+        cancelAnimationFrame(customBgRafId);
+        customBgRafId = null;
+      }
+    }
+
     window.addEventListener("resize", () => {
-      if (!["paper", "meadow"].includes(state.visualTheme)) syncLivingAscii();
+      if (!["paper", "meadow", "custom"].includes(state.visualTheme)) syncLivingAscii();
       if (state.visualTheme === "meadow") syncMeadowHero();
+      if (state.visualTheme === "custom") syncCustomThemeBg();
       if (state.view === "studio" && state.fieldMode === "settings" && state.settingsSubView === "detail" && state.settingsTab === "appearance") syncPreviewAscii();
       if (state.view === "reading") {
         equalizeBilingualPageHeights();
@@ -9310,14 +10991,34 @@ void main() {
       if (!document.hidden) asciiRuntime.smoothReset = true;
       syncLivingAscii();
       syncMeadowHero();
+      syncCustomThemeBg();
     });
 
     function applyGlobalAppearanceVars() {
       const root = document.documentElement;
+      if (state.followSystemTheme) state.theme = getSystemPolarity();
       root.setAttribute("data-theme", state.theme);
       root.setAttribute("data-visual-theme", state.visualTheme);
       root.classList.toggle("has-global-ascii", state.visualTheme !== "paper");
       root.classList.toggle("pdf-warm-paper", state.pdfWarmPaperInDark);
+      const customProps = ["--accent", "--accent-soft", "--tab-active-bg", "--tab-active-fg", "--tab-active-bd", "--btn-primary-bg", "--btn-primary-hover", "--btn-primary-fg", "--chip-active-bg", "--chip-active-fg", "--chip-active-bd", "--bg-canvas"];
+      if (state.visualTheme === "custom") {
+        const pal = getThemePalette("custom", state.theme, state.customTheme);
+        root.style.setProperty("--accent", pal.accent);
+        root.style.setProperty("--accent-soft", `rgba(${pal.rgb}, ${state.theme === "dark" ? 0.18 : 0.12})`);
+        root.style.setProperty("--tab-active-bg", pal.tabBg);
+        root.style.setProperty("--tab-active-fg", pal.tabFg);
+        root.style.setProperty("--tab-active-bd", `rgba(${pal.rgb}, 0.50)`);
+        root.style.setProperty("--btn-primary-bg", pal.btnBg);
+        root.style.setProperty("--btn-primary-hover", pal.accent);
+        root.style.setProperty("--btn-primary-fg", pal.btnFg);
+        root.style.setProperty("--chip-active-bg", pal.tabBg);
+        root.style.setProperty("--chip-active-fg", pal.tabFg);
+        root.style.setProperty("--chip-active-bd", `rgba(${pal.rgb}, 0.48)`);
+        root.style.setProperty("--bg-canvas", pal.canvas);
+      } else {
+        customProps.forEach((p) => root.style.removeProperty(p));
+      }
       const isSansLatin = state.latinFont === "Geist";
       const latinStack = `"${state.latinFont}"`;
       const cjkStack = `"${state.cjkFont}"`;
@@ -9326,6 +11027,7 @@ void main() {
       root.style.setProperty("--font-display", `${latinStack}, ${cjkStack}, ${fallback}`);
       root.style.setProperty("--ui-size", `${state.uiSize}px`);
       root.style.setProperty("--read-leading", String(state.readLeading));
+      syncCustomThemeBg();
     }
 
     let toastTimer = null;
@@ -9399,7 +11101,9 @@ void main() {
     else if (previewHash === "#preview=settings-meadow") { state.visualTheme = "meadow"; state.theme = "light"; state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "appearance"; }
     else if (previewHash === "#preview=settings-grass") { state.visualTheme = "ascii-grass"; state.theme = "light"; state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "appearance"; }
     else if (previewHash === "#preview=settings-ocean") { state.visualTheme = "ascii-ocean"; state.theme = "light"; state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "appearance"; }
+    else if (previewHash === "#preview=stats") { state.fieldMode = "stats"; }
 
+    ensureReadingActivity();
     applyGlobalAppearanceVars();
     syncDraftFromApplied();
     if (state.view === "reading") switchView("reading");
@@ -9407,6 +11111,7 @@ void main() {
     syncAgentVisibility();
     syncLivingAscii();
     syncMeadowHero();
+    syncCustomThemeBg();
   </script>
 </body>
 </html>
