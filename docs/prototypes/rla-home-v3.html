@@ -524,7 +524,6 @@
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .overview-card,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .paper-card,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .edge-card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .settings-nav,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .apply-bar,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-dock,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-flap,
@@ -606,7 +605,7 @@
       flex-direction: column;
       align-items: center;
       flex-shrink: 0;
-      transition: padding-top 300ms var(--ease-spring), transform 320ms var(--ease-spring), opacity 240ms ease;
+      transition: transform 320ms var(--ease-spring), opacity 240ms ease;
     }
 
     body.field-active .field-header {
@@ -614,12 +613,16 @@
     }
 
     body.field-active.field-search-centered .field-header {
-      padding-top: clamp(148px, 27vh, 250px);
+      padding-top: clamp(210px, 34vh, 320px);
+    }
+
+    body.field-active.field-search-centered .studio-scroll {
+      padding-bottom: 56px;
     }
 
     body.field-active.field-search-centered .field-stage-body {
-      max-width: 860px;
-      margin-top: 18px;
+      max-width: 680px;
+      margin-top: 14px;
     }
 
     body.agent-dock-open:not(.field-active) .field-header {
@@ -640,10 +643,15 @@
       width: 100%;
     }
 
-    body.field-active .field-brand-row {
+    body.field-active:not(.field-search-centered) .field-brand-row {
       flex-direction: row;
       gap: 14px;
       flex-wrap: wrap;
+    }
+
+    body.field-active.field-search-centered .field-brand-row {
+      flex-direction: column;
+      gap: 0;
     }
 
     .meadow-title-spacer {
@@ -652,6 +660,7 @@
       height: clamp(112px, 16vh, 152px);
       pointer-events: none;
       user-select: none;
+      transition: height 340ms var(--ease-spring), opacity 220ms ease;
     }
 
     html[data-visual-theme="meadow"] body:not(.field-active) .field-header {
@@ -668,6 +677,17 @@
 
     html[data-visual-theme="meadow"] body.field-active .meadow-title-spacer {
       display: none;
+    }
+
+    body.field-active.field-search-centered .hero-wordmark {
+      max-height: 0;
+      height: 0;
+      opacity: 0;
+      margin: 0;
+      padding: 0 !important;
+      border-width: 0 !important;
+      overflow: hidden;
+      pointer-events: none;
     }
 
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) body.field-active .hero-wordmark {
@@ -736,9 +756,10 @@
       letter-spacing: 0.22em;
       padding-left: 0.22em;
       line-height: 1.05;
+      max-height: 110px;
       color: var(--ink);
       cursor: pointer;
-      transition: font-size 380ms var(--ease-spring), letter-spacing 380ms var(--ease-spring);
+      transition: font-size 380ms var(--ease-spring), letter-spacing 380ms var(--ease-spring), max-height 340ms var(--ease-spring), opacity 240ms ease;
       user-select: none;
     }
 
@@ -789,8 +810,86 @@
     }
 
     body.field-active.field-search-centered .field-search-bar {
-      width: min(500px, 86vw);
-      padding: 7px 8px 7px 14px;
+      width: min(540px, 86vw);
+      padding: 8px 10px 8px 16px;
+      box-shadow: 0 18px 42px -12px rgba(14, 30, 20, 0.26);
+    }
+
+    .search-results-drawer {
+      width: min(640px, 88vw);
+      margin: 0 auto;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-float);
+      overflow: hidden;
+    }
+
+    .search-results-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--bg-subtle) 55%, transparent);
+    }
+
+    .search-results-scroll {
+      max-height: clamp(205px, 31vh, 285px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .search-results-scroll::-webkit-scrollbar { width: 6px; }
+    .search-results-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    .search-result-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      border: 1px solid var(--border);
+      transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-spring);
+    }
+
+    .search-result-row:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-paper);
+      transform: translateY(-1px);
+    }
+
+    .search-result-main {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .search-result-note {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding-left: 8px;
+      border-left: 2px solid var(--accent);
+    }
+
+    .search-result-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
     }
 
     .field-search-bar:focus-within {
@@ -889,7 +988,33 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
-      animation: tab-enter 180ms var(--ease-spring);
+    }
+
+    .settings-tab-pane.slide-forward {
+      animation: settings-slide-forward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .settings-tab-pane.slide-backward {
+      animation: settings-slide-backward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @keyframes settings-slide-forward {
+      from { opacity: 0; transform: translateX(22px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes settings-slide-backward {
+      from { opacity: 0; transform: translateX(-22px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes reading-pane-enter {
+      from { opacity: 0; transform: translateX(14px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .reading-pane-anim {
+      animation: reading-pane-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     .dynamic-subpanel {
@@ -980,6 +1105,15 @@
       gap: 14px;
     }
 
+    .tools-overview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      width: 100%;
+      max-width: 940px;
+      margin: 0 auto;
+    }
+
     .overview-card {
       padding: 14px;
       border-radius: 14px;
@@ -1000,6 +1134,16 @@
       border-bottom: 1px solid var(--border);
       font-size: 13.5px;
       font-weight: 600;
+    }
+
+    .overview-section-divider {
+      height: 0;
+      border-top: 1px dashed var(--border-strong);
+      margin: 4px 0 2px;
+    }
+
+    .overview-card-subhead {
+      padding-top: 2px;
     }
 
     .overview-item {
@@ -1062,8 +1206,7 @@
       transition: opacity 180ms ease, transform 220ms var(--ease-spring);
     }
 
-    .theme-branch-row.branch-open .theme-polarity-branch,
-    .theme-branch-row:hover .theme-polarity-branch {
+    .theme-branch-row.branch-open > .theme-polarity-branch {
       opacity: 1;
       pointer-events: auto;
       transform: translateY(-50%) translateX(0);
@@ -1077,11 +1220,58 @@
       filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.28));
     }
 
-    .branch-polarity-col {
+    .sketch-branch-svg.three-way {
+      width: 42px;
+      height: 104px;
+    }
+
+    .sketch-branch-svg.compact {
+      width: 30px;
+      height: 54px;
+    }
+
+    .branch-polarity-col,
+    .branch-ascii-col {
       display: flex;
       flex-direction: column;
       gap: 10px;
       margin-left: 2px;
+    }
+
+    .branch-ascii-col {
+      gap: 7px;
+    }
+
+    .branch-polarity-col.compact {
+      gap: 6px;
+    }
+
+    .ascii-branch-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .theme-sub-polarity-branch {
+      position: absolute;
+      left: calc(100% + 2px);
+      top: 50%;
+      transform: translateY(-50%) translateX(-4px);
+      display: flex;
+      align-items: center;
+      gap: 0;
+      padding-left: 6px;
+      margin-left: -4px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 46;
+      transition: opacity 180ms ease, transform 220ms var(--ease-spring);
+    }
+
+    .ascii-branch-item.sub-open > .theme-sub-polarity-branch {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(-50%) translateX(0);
     }
 
     .branch-polarity-btn {
@@ -1101,6 +1291,11 @@
       transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease;
     }
 
+    .branch-polarity-btn.sm {
+      padding: 3px 9px;
+      font-size: 11.5px;
+    }
+
     .branch-polarity-btn:hover {
       transform: translateX(2px);
       border-color: var(--accent);
@@ -1113,7 +1308,30 @@
       font-weight: 600;
     }
 
-    @media (max-width: 1280px) {
+    @media (max-width: 1380px) {
+      .theme-sub-polarity-branch {
+        left: auto;
+        right: 0;
+        top: calc(100% + 5px);
+        transform: translateY(-4px);
+        padding: 5px 7px;
+        margin-left: 0;
+        border-radius: 11px;
+        background: color-mix(in srgb, var(--bg-paper) 96%, transparent);
+        backdrop-filter: blur(14px);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-float);
+      }
+      .ascii-branch-item.sub-open > .theme-sub-polarity-branch {
+        transform: translateY(0);
+      }
+      .sketch-branch-svg.compact {
+        width: 24px;
+        height: 44px;
+      }
+    }
+
+    @media (max-width: 1180px) {
       .theme-polarity-branch {
         left: auto;
         right: 6px;
@@ -1127,6 +1345,10 @@
       .sketch-branch-svg {
         width: 28px;
         height: 52px;
+      }
+      .sketch-branch-svg.three-way {
+        width: 30px;
+        height: 86px;
       }
     }
 
@@ -2013,6 +2235,7 @@
     }
 
     .segmented {
+      position: relative;
       display: inline-flex;
       padding: 3px;
       border-radius: 9px;
@@ -2021,19 +2244,49 @@
       gap: 2px;
     }
 
+    .seg-thumb {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 0;
+      border-radius: 6px;
+      background: var(--bg-paper);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.10);
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    }
+
     .seg-btn {
+      position: relative;
+      z-index: 1;
       padding: 4px 11px;
       border-radius: 6px;
       font-size: 12px;
       font-weight: 500;
       color: var(--ink-muted);
-      transition: all 160ms ease;
+      transition: color 180ms ease, background-color 160ms ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--ink);
     }
 
     .seg-btn.active {
       background: var(--bg-paper);
       color: var(--ink);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .segmented.has-thumb .seg-btn,
+    .segmented.has-thumb .seg-btn.active {
+      background: transparent;
+      box-shadow: none;
+    }
+
+    .segmented.has-thumb .seg-btn.active {
+      font-weight: 600;
     }
 
     .reading-top-right {
@@ -2049,6 +2302,44 @@
       display: flex;
       gap: 12px;
       padding: 12px;
+      transition: gap 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .reading-workspace[data-read-mode="focus"] {
+      gap: 0;
+    }
+
+    .reading-secondary-slot {
+      position: relative;
+      height: 100%;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: flex 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+    }
+
+    .reading-secondary-slot.mode-notes {
+      flex: 0 0 376px;
+      width: 376px;
+      opacity: 1;
+    }
+
+    .reading-secondary-slot.mode-bilingual {
+      flex: 1 1 0;
+      width: auto;
+      opacity: 1;
+    }
+
+    .reading-secondary-slot.mode-focus {
+      flex: 0 0 0px;
+      width: 0px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .reading-secondary-slot.mode-notes .reading-sidebar {
+      width: 100%;
     }
 
     .pdf-stage {
@@ -2061,6 +2352,7 @@
       border-radius: 12px;
       overflow: hidden;
       background: var(--bg-paper);
+      transition: flex 320ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .pdf-toolbar {
@@ -2310,36 +2602,58 @@
     }
 
     .settings-detail-layout {
-      display: grid;
-      grid-template-columns: 184px 1fr;
-      gap: 20px;
-      align-items: start;
+      display: block;
       width: 100%;
     }
 
+    .field-toolbar.settings-detail-toolbar {
+      gap: 10px;
+    }
+
     .settings-nav {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 6px;
+      position: relative;
+      display: inline-flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
       border-radius: 12px;
-      background: var(--bg-paper);
+      background: color-mix(in srgb, var(--bg-subtle) 86%, transparent);
       border: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .settings-nav-thumb {
+      position: absolute;
+      top: 0;
+      left: 0;
+      border-radius: 9px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
     }
 
     .settings-nav-btn {
-      text-align: left;
-      padding: 9px 12px;
+      position: relative;
+      z-index: 1;
+      text-align: center;
+      padding: 6px 12px;
       border-radius: 9px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 500;
       color: var(--ink-muted);
       border: 1px solid transparent;
-      transition: all 150ms ease;
+      background: transparent;
+      white-space: nowrap;
+      transition: color 180ms ease;
     }
 
-    .settings-nav-btn:hover { background: var(--bg-subtle); color: var(--ink); }
-    .settings-nav-btn.active { background: var(--bg-subtle); color: var(--ink); border-color: var(--border-strong); font-weight: 600; }
+    .settings-nav-btn:hover { color: var(--ink); }
+    .settings-nav-btn.active { color: var(--ink); font-weight: 600; }
 
     .settings-content {
       min-width: 0;
@@ -2833,7 +3147,8 @@
     .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
     @media (max-width: 1040px) {
-      .settings-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .settings-overview-grid,
+      .tools-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
     @media (max-width: 980px) {
@@ -2841,7 +3156,9 @@
       .edge-rail { display: none; }
       .reading-workspace { flex-direction: column; }
       .reading-sidebar { width: 100%; height: 280px; }
-      .settings-detail-layout { grid-template-columns: 1fr; }
+      .reading-secondary-slot.mode-notes { flex: 0 0 280px; width: 100%; height: 280px; }
+      .reading-secondary-slot.mode-bilingual { flex: 1 1 0; width: 100%; height: auto; }
+      .reading-secondary-slot.mode-focus { flex: 0 0 0px; width: 100%; height: 0px; }
       .appearance-split { grid-template-columns: 1fr; }
       .appearance-preview-col { position: sticky; top: 0; z-index: 12; order: -1; }
       .radio-grid { grid-template-columns: 1fr; }
@@ -2855,7 +3172,9 @@
     }
 
     @media (max-width: 640px) {
-      .settings-overview-grid { grid-template-columns: 1fr; }
+      .settings-overview-grid,
+      .tools-overview-grid { grid-template-columns: 1fr; }
+      .search-result-row { flex-direction: column; align-items: stretch; }
     }
   </style>
 </head>
@@ -2945,7 +3264,7 @@
       <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings')" title="设置（再次点击返回主页）">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
-      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode(['tools','export','history'].includes(state.fieldMode) ? 'home' : 'tools')" title="工具箱（导出 / 历史 / 主题 / 暗夜，再次点击返回主页）">
+      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode(['tools','export','history','stats'].includes(state.fieldMode) ? 'home' : 'tools')" title="工具箱（导出 / 统计 / 历史 / 主题，再次点击返回主页）">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
       </button>
     </div>
@@ -3016,6 +3335,8 @@
     const SVG_SUN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
     const SVG_MOON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
     const SVG_SKETCH_BRANCH = '<svg class="sketch-branch-svg" viewBox="0 0 44 64" fill="none" aria-hidden="true"><path d="M 2 32 C 14 31, 20 15, 42 14" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.92"/><path d="M 2 32 C 15 33, 21 49, 42 50" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.88"/><circle cx="3" cy="32" r="2.2" fill="var(--accent)" opacity="0.95"/></svg>';
+    const SVG_SKETCH_BRANCH_3 = '<svg class="sketch-branch-svg three-way" viewBox="0 0 42 104" fill="none" aria-hidden="true"><path d="M 3 52 C 15 49, 20 19, 40 16" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.92"/><path d="M 3 52 C 16 51, 26 53, 40 52" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.88"/><path d="M 3 52 C 15 55, 20 85, 40 88" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.90"/><circle cx="3.5" cy="52" r="2.3" fill="var(--accent)" opacity="0.95"/></svg>';
+    const SVG_SKETCH_BRANCH_SM = '<svg class="sketch-branch-svg compact" viewBox="0 0 30 54" fill="none" aria-hidden="true"><path d="M 2 27 C 10 26, 15 13, 29 12" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 3.5" opacity="0.92"/><path d="M 2 27 C 10 28, 15 41, 29 42" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 3.5" opacity="0.88"/><circle cx="2.5" cy="27" r="2" fill="var(--accent)" opacity="0.95"/></svg>';
 
     const CUSTOM_GRADIENT_PRESETS = {
       dusk: { label: "暮山暖霞", light: ["#f6efe4", "#edd3be", "#dfb295"], dark: ["#111521", "#1e273d", "#3a2731"], defaultAccent: "#b55d35" },
@@ -3473,6 +3794,7 @@
 
       libCollectionKey: "ALL",
       toolsThemeBranchKey: null,
+      toolsAsciiSubBranchKey: null,
       followSystemTheme: false,
       statsPeriod: "week", // week | month | year
       statsOffset: 0,
@@ -3498,7 +3820,7 @@
       // Live applied appearance (committed globally only via "应用到全局" or 工具箱主题切换)
       settingsTab: "appearance", // appearance | ai | connectors | doctor | about
       theme: "light",
-      visualTheme: "meadow", // meadow | paper | ascii-grass | ascii-ocean | ascii-koi | custom
+      visualTheme: "ascii-grass", // meadow | paper | ascii-grass | ascii-ocean | ascii-koi | custom
       asciiOpacity: 0.22,
       latinFont: "Source Serif 4",
       cjkFont: "Noto Serif SC",
@@ -4312,6 +4634,8 @@
     function toggleFollowSystemTheme(nextVal, fromSettings = false) {
       const enabled = Boolean(nextVal);
       state.followSystemTheme = enabled;
+      state.toolsThemeBranchKey = null;
+      state.toolsAsciiSubBranchKey = null;
       if (enabled) {
         state.theme = getSystemPolarity();
       }
@@ -4329,17 +4653,77 @@
       showToast(enabled ? `已开启跟随系统明暗（当前：${state.theme === "dark" ? "暗夜" : "日间"}）` : "已切换为手动控制日间 / 暗夜");
     }
 
-    function setToolsThemeBranch(k) {
-      if (state.followSystemTheme) return;
-      state.toolsThemeBranchKey = k;
+    const ASCII_THEME_KEYS = ["ascii-grass", "ascii-ocean", "ascii-koi"];
+
+    function syncToolsBranchDomClasses() {
       document.querySelectorAll(".theme-branch-row[data-theme-key]").forEach((row) => {
-        row.classList.toggle("branch-open", row.getAttribute("data-theme-key") === k);
+        const key = row.getAttribute("data-theme-key");
+        row.classList.toggle("branch-open", key === state.toolsThemeBranchKey);
       });
+      document.querySelectorAll(".ascii-branch-item[data-ascii-key]").forEach((item) => {
+        const akey = item.getAttribute("data-ascii-key");
+        item.classList.toggle("sub-open", !state.followSystemTheme && akey === state.toolsAsciiSubBranchKey);
+      });
+      const anyOpen = Boolean(state.toolsThemeBranchKey || state.toolsAsciiSubBranchKey);
+      document.body.classList.toggle("suppress-right-rail", state.view === "studio" && state.fieldMode === "tools" && anyOpen);
+    }
+
+    function closeToolsThemeBranch() {
+      if (!state.toolsThemeBranchKey && !state.toolsAsciiSubBranchKey) return;
+      state.toolsThemeBranchKey = null;
+      state.toolsAsciiSubBranchKey = null;
+      syncToolsBranchDomClasses();
+    }
+
+    function toggleToolsThemeBranch(rowKey, ev) {
+      if (ev) ev.stopPropagation();
+      if (rowKey === "ascii-group") {
+        const next = state.toolsThemeBranchKey === "ascii-group" ? null : "ascii-group";
+        state.toolsThemeBranchKey = next;
+        state.toolsAsciiSubBranchKey = null;
+        syncToolsBranchDomClasses();
+        return;
+      }
+      if (state.followSystemTheme) {
+        state.toolsThemeBranchKey = null;
+        state.toolsAsciiSubBranchKey = null;
+        selectInlineVisualTheme(rowKey);
+        return;
+      }
+      state.toolsThemeBranchKey = state.toolsThemeBranchKey === rowKey ? null : rowKey;
+      state.toolsAsciiSubBranchKey = null;
+      syncToolsBranchDomClasses();
+    }
+
+    function onToolsAsciiSubClick(themeKey, ev) {
+      if (ev) ev.stopPropagation();
+      state.visualTheme = themeKey;
+      state.toolsThemeBranchKey = "ascii-group";
+      if (!state.followSystemTheme) {
+        state.toolsAsciiSubBranchKey = state.toolsAsciiSubBranchKey === themeKey ? null : themeKey;
+      } else {
+        state.toolsAsciiSubBranchKey = null;
+      }
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      syncMeadowHero();
+      if (state.view === "studio" && state.fieldMode === "tools") {
+        renderFieldStageOnly();
+      }
+      showToast(`已切换：${THEME_TOKENS[themeKey].label}`);
     }
 
     function selectVisualThemeWithPolarity(k, polarity) {
       state.visualTheme = k;
-      state.toolsThemeBranchKey = k;
+      if (ASCII_THEME_KEYS.includes(k)) {
+        state.toolsThemeBranchKey = "ascii-group";
+        state.toolsAsciiSubBranchKey = state.followSystemTheme ? null : k;
+      } else {
+        state.toolsThemeBranchKey = state.followSystemTheme ? null : k;
+        state.toolsAsciiSubBranchKey = null;
+      }
       if (!state.followSystemTheme && polarity) {
         state.theme = polarity;
       }
@@ -4417,6 +4801,10 @@
           state.settingsSubView = "overview";
           syncDraftFromApplied();
         }
+        if (mode === "tools") {
+          state.toolsThemeBranchKey = null;
+          state.toolsAsciiSubBranchKey = null;
+        }
         state.fieldMode = mode;
       }
       if (state.view !== "studio") {
@@ -4455,6 +4843,10 @@
         return;
       }
       if (state.view !== "studio" || !isFieldActive()) return;
+      if (state.fieldMode === "tools" && (state.toolsThemeBranchKey || state.toolsAsciiSubBranchKey)) {
+        closeToolsThemeBranch();
+        return;
+      }
       if (state.fieldMode === "settings" && state.settingsSubView === "detail") {
         backToSettingsOverview();
       } else if (state.returnToReading && ["export", "settings", "tools", "stats"].includes(state.fieldMode)) {
@@ -4475,10 +4867,14 @@
       const scrollEl = document.getElementById("studio-scroll");
       if (scrollEl && e.target === scrollEl && e.offsetX > scrollEl.clientWidth) return;
       if (!isFieldActive() && !state.agentDockOpen && !state.agentChatOpen && !state.agentConfigOpen) return;
+      if (state.fieldMode === "tools" && (state.toolsThemeBranchKey || state.toolsAsciiSubBranchKey)) {
+        closeToolsThemeBranch();
+        return;
+      }
       const activeSel = window.getSelection();
       if (activeSel && activeSel.toString().trim().length > 0) return;
       const blocker = e.target.closest(
-        ".paper-item, .card, .overview-card, .stats-kpi-card, .theme-polarity-branch, .hm-cell, .pdf-export-sheet, .custom-theme-panel, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
+        ".paper-item, .card, .overview-card, .stats-kpi-card, .theme-polarity-branch, .theme-sub-polarity-branch, .ascii-branch-item, .hm-cell, .pdf-export-sheet, .custom-theme-panel, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
       );
       if (blocker) return;
       navigateStudioBack();
@@ -4604,7 +5000,8 @@
 
     function selectInlineVisualTheme(k) {
       state.visualTheme = k;
-      state.toolsThemeBranchKey = k;
+      state.toolsThemeBranchKey = null;
+      state.toolsAsciiSubBranchKey = null;
       syncDraftFromApplied();
       applyGlobalAppearanceVars();
       updateGlobalBadges();
@@ -4648,10 +5045,28 @@
     }
 
     let lastFieldPaneKey = "";
+    let lastSearchUiMode = "idle"; // idle | search | panel
+    let searchFlipTimer = null;
 
     function renderFieldStageOnly() {
       const active = isFieldActive();
       const isPureSearch = state.fieldMode === "home" && state.fieldSearch.trim().length > 0;
+      const nextSearchUiMode = !active ? "idle" : isPureSearch ? "search" : "panel";
+      const modeChanged = nextSearchUiMode !== lastSearchUiMode;
+      const searchBar = document.querySelector(".field-search-bar");
+      let prevSearchRect = null;
+      if (modeChanged && searchBar) {
+        if (searchFlipTimer) {
+          clearTimeout(searchFlipTimer);
+          searchFlipTimer = null;
+        }
+        searchBar.style.transition = "none";
+        searchBar.style.transform = "";
+        prevSearchRect = searchBar.getBoundingClientRect();
+        searchBar.style.transition = "";
+      }
+      lastSearchUiMode = nextSearchUiMode;
+
       document.body.classList.toggle("field-active", active);
       document.body.classList.toggle("field-search-centered", isPureSearch);
 
@@ -4708,35 +5123,64 @@
 
       if (!active) {
         lastFieldPaneKey = "";
+        state.toolsThemeBranchKey = null;
+        state.toolsAsciiSubBranchKey = null;
         document.body.classList.remove("suppress-right-rail");
         stage.innerHTML = "";
-        return;
-      }
-      if (state.fieldMode !== "tools") document.body.classList.remove("suppress-right-rail");
-
-      const paneKey = state.fieldMode === "settings" ? `settings:${state.settingsSubView}` : state.fieldMode;
-      const paneClass = paneKey !== lastFieldPaneKey ? "field-animated-pane" : "field-static-pane";
-      lastFieldPaneKey = paneKey;
-
-      if (state.fieldMode === "settings") {
-        stage.innerHTML = `<div class="${paneClass}">${buildSettingsFieldHtml()}</div>`;
-      } else if (state.fieldMode === "tools") {
-        stage.innerHTML = `<div class="${paneClass}">${buildToolsFieldHtml()}</div>`;
-      } else if (state.fieldMode === "stats") {
-        stage.innerHTML = `<div class="${paneClass}">${buildStatsFieldHtml()}</div>`;
-      } else if (state.fieldMode === "export") {
-        stage.innerHTML = `<div class="${paneClass}">${buildExportFieldHtml()}</div>`;
-      } else if (state.fieldMode === "history") {
-        stage.innerHTML = `<div class="${paneClass}">${buildHistoryFieldHtml()}</div>`;
       } else {
-        stage.innerHTML = `<div class="${paneClass}">${buildPaperCollectionFieldHtml()}</div>`;
+        if (state.fieldMode !== "tools") {
+          state.toolsThemeBranchKey = null;
+          state.toolsAsciiSubBranchKey = null;
+          document.body.classList.remove("suppress-right-rail");
+        } else {
+          const anyOpen = Boolean(state.toolsThemeBranchKey || state.toolsAsciiSubBranchKey);
+          document.body.classList.toggle("suppress-right-rail", anyOpen);
+        }
+
+        const paneKey = isPureSearch ? "home:search" : (state.fieldMode === "settings" ? `settings:${state.settingsSubView}` : state.fieldMode);
+        const paneClass = paneKey !== lastFieldPaneKey ? "field-animated-pane" : "field-static-pane";
+        lastFieldPaneKey = paneKey;
+
+        if (state.fieldMode === "settings") {
+          stage.innerHTML = `<div class="${paneClass}">${buildSettingsFieldHtml()}</div>`;
+        } else if (state.fieldMode === "tools") {
+          stage.innerHTML = `<div class="${paneClass}">${buildToolsFieldHtml()}</div>`;
+        } else if (state.fieldMode === "stats") {
+          stage.innerHTML = `<div class="${paneClass}">${buildStatsFieldHtml()}</div>`;
+        } else if (state.fieldMode === "export") {
+          stage.innerHTML = `<div class="${paneClass}">${buildExportFieldHtml()}</div>`;
+        } else if (state.fieldMode === "history") {
+          stage.innerHTML = `<div class="${paneClass}">${buildHistoryFieldHtml()}</div>`;
+        } else {
+          stage.innerHTML = `<div class="${paneClass}">${buildPaperCollectionFieldHtml()}</div>`;
+        }
+
+        if (scrollEl && state.fieldMode === "settings" && state.settingsSubView === "detail") {
+          scrollEl.scrollTop = prevScrollTop;
+          syncSettingsNavThumb(false);
+          requestAnimationFrame(() => syncSettingsNavThumb(false));
+        }
+        syncPreviewAscii();
+        syncMeadowHero();
       }
 
-      if (scrollEl && state.fieldMode === "settings" && state.settingsSubView === "detail") {
-        scrollEl.scrollTop = prevScrollTop;
+      if (modeChanged && prevSearchRect && searchBar && prevSearchRect.width > 0) {
+        const nextRect = searchBar.getBoundingClientRect();
+        const dx = prevSearchRect.left - nextRect.left;
+        const dy = prevSearchRect.top - nextRect.top;
+        if (Math.hypot(dx, dy) > 1.5) {
+          searchBar.style.transition = "none";
+          searchBar.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+          void searchBar.offsetWidth;
+          searchBar.style.transition = "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), width 380ms var(--ease-spring), padding 320ms ease, border-color 180ms ease, box-shadow 320ms ease";
+          searchBar.style.transform = "translate3d(0, 0, 0)";
+          searchFlipTimer = setTimeout(() => {
+            searchBar.style.transition = "";
+            searchBar.style.transform = "";
+            searchFlipTimer = null;
+          }, 480);
+        }
       }
-      syncPreviewAscii();
-      syncMeadowHero();
     }
 
     function buildPaperCollectionFieldHtml() {
@@ -4760,6 +5204,50 @@
       });
 
       const filtered = searchFiltered.filter((p) => state.fieldMode !== "library" || paperMatchesCollection(p, state.libCollectionKey));
+
+      if (state.fieldMode === "home" && q) {
+        return `
+          <div class="search-results-drawer">
+            <div class="search-results-head">
+              <span style="font-size:12.5px; color:var(--ink-muted);">找到 <strong style="color:var(--ink);">${filtered.length}</strong> 篇匹配文献</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="pill">滚轮浏览</span>
+                <button type="button" class="btn sm" onclick="selectFieldMode('library')">文献库全览 →</button>
+              </div>
+            </div>
+            ${
+              filtered.length === 0
+                ? `<div style="text-align:center; padding:26px; font-size:13px; color:var(--ink-muted);">暂无匹配文献</div>`
+                : `<div class="search-results-scroll" id="search-results-scroll">
+                     ${filtered.map((p) => {
+                       const colKeys = p.collectionKeys || [];
+                       const colPills = colKeys.length
+                         ? colKeys.slice(0, 2).map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此 Zotero 分级分类筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
+                         : `<span class="pill accent">待整理</span>`;
+                       return `
+                         <div class="search-result-row">
+                           <div class="search-result-main">
+                             <div class="paper-item-title" onclick="openPaperInReader('${p.id}')">${escapeHtml(p.title)}</div>
+                             <div class="paper-item-meta">
+                               <span>${escapeHtml(p.venue)} · ${p.year}</span>
+                               ${colPills}
+                               <span class="pill">${escapeHtml(p.progress)}</span>
+                             </div>
+                             ${p.note ? `<div class="search-result-note">${escapeHtml(p.note)}</div>` : ""}
+                           </div>
+                           <div class="search-result-actions">
+                             <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
+                             <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+                             <button class="btn sm" onclick="openPaperInReader('${p.id}', 'bilingual')">双语</button>
+                             <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">打开</button>
+                           </div>
+                         </div>`;
+                     }).join("")}
+                   </div>`
+            }
+          </div>
+        `;
+      }
 
       const toolbarRight =
         state.fieldMode === "inbox"
@@ -4943,14 +5431,15 @@
               ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">书桌:</span>${deskSwitcher}</div>` : ""}
             </div>
 
-            <div class="segmented" role="tablist">
-              <button class="seg-btn ${state.readMode === "notes" ? "active" : ""}" onclick="setReadMode('notes')">原文 + 笔记</button>
-              <button class="seg-btn ${state.readMode === "bilingual" ? "active" : ""}" onclick="setReadMode('bilingual')">pdf2zh 双语对照</button>
-              <button class="seg-btn ${state.readMode === "focus" ? "active" : ""}" onclick="setReadMode('focus')">专注阅读</button>
+            <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn ${state.readMode === "notes" ? "active" : ""}" data-mode="notes" onclick="setReadMode('notes')">原文 + 笔记</button>
+              <button type="button" class="seg-btn ${state.readMode === "bilingual" ? "active" : ""}" data-mode="bilingual" onclick="setReadMode('bilingual')">pdf2zh 双语对照</button>
+              <button type="button" class="seg-btn ${state.readMode === "focus" ? "active" : ""}" data-mode="focus" onclick="setReadMode('focus')">专注阅读</button>
             </div>
 
             <div class="reading-top-right">
-              ${state.readMode === "bilingual" ? `<button class="btn sm ${state.syncScroll ? "toggled" : ""}" onclick="state.syncScroll=!state.syncScroll; renderReadingView();">同步翻页</button>` : ""}
+              <button type="button" class="btn sm ${state.syncScroll ? "toggled" : ""}" id="reading-sync-scroll-btn" style="display:${state.readMode === "bilingual" ? "" : "none"};" onclick="state.syncScroll=!state.syncScroll; renderReadingView();">同步翻页</button>
               ${["未读", "已读", "精读"].map((st) => `<button class="btn sm ${p.reading === st ? "primary" : ""}" onclick="setReadingStatus('${p.id}', '${st}')">${st}</button>`).join("")}
               <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
               <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
@@ -4960,15 +5449,17 @@
             </div>
           </header>
 
-          <div class="reading-workspace">
+          <div class="reading-workspace" id="reading-workspace" data-read-mode="${state.readMode}">
             ${buildPdfPaneHtml(p, false)}
-            ${
-              state.readMode === "bilingual"
-                ? buildPdfPaneHtml(p, true)
-                : state.readMode === "notes"
-                  ? buildReadingSidebarHtml(p)
-                  : ""
-            }
+            <div class="reading-secondary-slot mode-${state.readMode}" id="reading-secondary-slot">
+              ${
+                state.readMode === "bilingual"
+                  ? buildPdfPaneHtml(p, true)
+                  : state.readMode === "notes"
+                    ? buildReadingSidebarHtml(p)
+                    : ""
+              }
+            </div>
           </div>
         </div>
       `;
@@ -4976,12 +5467,14 @@
       const nextOrig = document.getElementById("pdf-scroll-orig");
       const nextMirror = document.getElementById("pdf-scroll-mirror");
       const nextSidebar = document.querySelector(".reading-sidebar");
+      syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
       equalizeBilingualPageHeights();
       if (nextOrig) nextOrig.scrollTop = prevOrigTop;
       if (nextMirror) nextMirror.scrollTop = prevMirrorTop;
       if (nextSidebar) nextSidebar.scrollTop = prevSidebarTop;
       renderPdfFloatOverlaysOnly();
       requestAnimationFrame(() => {
+        syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
         equalizeBilingualPageHeights();
         if (nextOrig && prevOrigTop) nextOrig.scrollTop = prevOrigTop;
         if (nextMirror && prevMirrorTop) nextMirror.scrollTop = prevMirrorTop;
@@ -4989,8 +5482,9 @@
       });
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(() => {
-          if (state.view === "reading" && state.readMode === "bilingual") {
-            equalizeBilingualPageHeights();
+          if (state.view === "reading") {
+            syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
+            if (state.readMode === "bilingual") equalizeBilingualPageHeights();
             positionPdfFloatOverlay();
           }
         });
@@ -5223,7 +5717,7 @@
       const selHighlight = !isMirror ? p.highlights.find((h) => h.id === state.selectedHighlightId) : null;
 
       return `
-        <div class="pdf-stage">
+        <div class="pdf-stage" id="${isMirror ? "pdf-pane-mirror" : "pdf-pane-orig"}">
           <div class="pdf-toolbar">
             <div style="display:flex; align-items:center; gap:5px;">
               <button class="btn sm" onclick="stepPdfPage(-1, ${isMirror})" title="上一页">${SVG_LEFT}</button>
@@ -5393,13 +5887,103 @@
               <span style="font-size:12.5px; font-weight:600;">笔记</span>
               <button class="btn sm primary" onclick="savePaperNote('${p.id}')">保存</button>
             </div>
-            <textarea class="note-area" id="reading-note-textarea" placeholder="记录你的思考、推导与关键结论...">${escapeHtml(p.note)}</textarea>
+            <textarea class="note-area" id="reading-note-textarea" oninput="const cp=currentPaper(); if(cp) cp.note=this.value;" placeholder="记录你的思考、推导与关键结论...">${escapeHtml(p.note)}</textarea>
           </div>
         </aside>
       `;
     }
 
-    function setReadMode(mode) { state.readMode = mode; renderReadingView(); }
+    function syncSegmentedThumb(container, animate = true) {
+      if (!container) return;
+      const thumb = container.querySelector(".seg-thumb");
+      const activeBtn = container.querySelector(".seg-btn.active");
+      if (!thumb || !activeBtn) {
+        if (thumb) thumb.style.opacity = "0";
+        return;
+      }
+      if (!animate) thumb.style.transition = "none";
+      thumb.style.width = `${activeBtn.offsetWidth}px`;
+      thumb.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+      thumb.style.opacity = "1";
+      if (!animate) {
+        void thumb.offsetWidth;
+        thumb.style.transition = "";
+      }
+    }
+
+    let readingFocusClearTimer = null;
+
+    function setReadMode(mode) {
+      if (state.readMode === mode) return;
+      const ta = document.getElementById("reading-note-textarea");
+      if (ta) {
+        const cp = currentPaper();
+        if (cp) cp.note = ta.value;
+      }
+      state.readMode = mode;
+
+      const seg = document.getElementById("reading-mode-segmented");
+      const slot = document.getElementById("reading-secondary-slot");
+      const workspace = document.getElementById("reading-workspace");
+      if (!seg || !slot || !workspace) {
+        renderReadingView();
+        return;
+      }
+
+      if (readingFocusClearTimer) {
+        clearTimeout(readingFocusClearTimer);
+        readingFocusClearTimer = null;
+      }
+
+      seg.querySelectorAll(".seg-btn[data-mode]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-mode") === mode);
+      });
+      syncSegmentedThumb(seg, true);
+
+      const syncBtn = document.getElementById("reading-sync-scroll-btn");
+      if (syncBtn) {
+        syncBtn.style.display = mode === "bilingual" ? "" : "none";
+        syncBtn.classList.toggle("toggled", Boolean(state.syncScroll));
+      }
+
+      workspace.setAttribute("data-read-mode", mode);
+      slot.className = `reading-secondary-slot mode-${mode}`;
+
+      const p = currentPaper();
+      if (mode === "bilingual") {
+        slot.innerHTML = `<div class="reading-pane-anim" style="display:flex; flex-direction:column; flex:1; min-height:0; width:100%; height:100%;">${buildPdfPaneHtml(p, true)}</div>`;
+        equalizeBilingualPageHeights();
+        const mirrorSc = document.getElementById("pdf-scroll-mirror");
+        const origSc = document.getElementById("pdf-scroll-orig");
+        if (mirrorSc && origSc) {
+          const info = findActiveSheetInfo(origSc);
+          const mSheet = mirrorSc.querySelector(`[data-page="${info.page}"]`);
+          if (mSheet) {
+            mirrorSc.scrollTop = Math.max(0, (mSheet.offsetTop - 20) + info.frac * (mSheet.offsetHeight + 18));
+          }
+        }
+        setTimeout(() => {
+          if (state.view === "reading" && state.readMode === "bilingual") {
+            equalizeBilingualPageHeights();
+            positionPdfFloatOverlay();
+          }
+        }, 340);
+      } else if (mode === "notes") {
+        slot.innerHTML = `<div class="reading-pane-anim" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">${buildReadingSidebarHtml(p)}</div>`;
+        equalizeBilingualPageHeights();
+      } else {
+        equalizeBilingualPageHeights();
+        readingFocusClearTimer = setTimeout(() => {
+          if (state.readMode === "focus" && slot) slot.innerHTML = "";
+          readingFocusClearTimer = null;
+        }, 320);
+      }
+
+      requestAnimationFrame(() => {
+        equalizeBilingualPageHeights();
+        positionPdfFloatOverlay();
+      });
+    }
     function setReadingStatus(id, st) { const p = state.papers.find((x) => x.id === id); if (p) { p.reading = st; recordReadingActivity({ minutes: st === "精读" ? 15 : 5, paperId: id }); renderReadingView(); showToast(`状态：${st}`); } }
     function toggleStar(id) { const p = state.papers.find((x) => x.id === id); if (p) { p.starred = !p.starred; renderReadingView(); showToast(p.starred ? "已收藏" : "已取消收藏"); } }
     function adjustZoom(delta) { state.readZoom = Math.min(145, Math.max(75, state.readZoom + delta)); renderReadingView(); }
@@ -5761,7 +6345,8 @@
       const customCopy = JSON.parse(JSON.stringify(draftAppearance.customTheme || state.customTheme));
       Object.assign(state, draftAppearance, { customTheme: customCopy });
       if (state.followSystemTheme) state.theme = getSystemPolarity();
-      state.toolsThemeBranchKey = state.visualTheme;
+      state.toolsThemeBranchKey = null;
+      state.toolsAsciiSubBranchKey = null;
       applyGlobalAppearanceVars();
       updateGlobalBadges();
       syncLivingAscii();
@@ -5904,192 +6489,340 @@
         ["about", "关于"]
       ];
       return `
-        <div class="field-toolbar">
+        <div class="field-toolbar settings-detail-toolbar">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
             <button class="btn sm" onclick="backToSettingsOverview()">← 全部设置</button>
-            <span class="pill">${state.settingsTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效"}</span>
           </div>
-          <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
+          <nav class="settings-nav" id="settings-detail-nav" role="tablist" aria-label="设置分类">
+            <span class="settings-nav-thumb" aria-hidden="true"></span>
+            ${tabs.map(([k, lbl]) => `<button type="button" class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" data-settings-tab="${k}" onclick="switchSettingsTab('${k}')">${lbl}</button>`).join("")}
+          </nav>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="pill" id="settings-mode-status-pill">${state.settingsTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效"}</span>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
+          </div>
         </div>
         <div class="settings-detail-layout">
-          <nav class="settings-nav">
-            ${tabs.map(([k, lbl]) => `<button class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" onclick="state.settingsTab='${k}'; renderFieldStageOnly();">${lbl}</button>`).join("")}
-          </nav>
-          <div class="settings-content">
+          <div class="settings-content" id="settings-content">
             <div class="settings-tab-pane">${buildSettingsTabBody()}</div>
           </div>
         </div>
       `;
     }
 
+    const SETTINGS_TAB_ORDER = ["appearance", "ai", "connectors", "doctor", "about"];
+
+    function syncSettingsNavThumb(animate = true) {
+      const nav = document.getElementById("settings-detail-nav");
+      if (!nav) return;
+      const thumb = nav.querySelector(".settings-nav-thumb");
+      const activeBtn = nav.querySelector(".settings-nav-btn.active");
+      if (!thumb || !activeBtn) {
+        if (thumb) thumb.style.opacity = "0";
+        return;
+      }
+      if (!animate) thumb.style.transition = "none";
+      thumb.style.width = `${activeBtn.offsetWidth}px`;
+      thumb.style.height = `${activeBtn.offsetHeight}px`;
+      thumb.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+      thumb.style.opacity = "1";
+      if (!animate) {
+        void thumb.offsetWidth;
+        thumb.style.transition = "";
+      }
+    }
+
+    function switchSettingsTab(nextTab) {
+      if (state.settingsTab === nextTab) return;
+      const oldIdx = SETTINGS_TAB_ORDER.indexOf(state.settingsTab);
+      const newIdx = SETTINGS_TAB_ORDER.indexOf(nextTab);
+      const dir = newIdx >= oldIdx ? "forward" : "backward";
+      state.settingsTab = nextTab;
+
+      const nav = document.getElementById("settings-detail-nav");
+      const content = document.getElementById("settings-content");
+      if (!nav || !content) {
+        renderFieldStageOnly();
+        return;
+      }
+
+      nav.querySelectorAll(".settings-nav-btn[data-settings-tab]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === nextTab);
+      });
+      syncSettingsNavThumb(true);
+
+      const statusPill = document.getElementById("settings-mode-status-pill");
+      if (statusPill) {
+        statusPill.textContent = nextTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效";
+      }
+
+      const tabNames = {
+        appearance: "外观与排版",
+        ai: "Agent 接入与分类",
+        connectors: "pdf2zh / Zotero",
+        doctor: "工作区体检",
+        about: "关于"
+      };
+      const firstChipText = document.querySelector("#field-mode-chips .mode-filter-chip span");
+      if (firstChipText && state.fieldMode === "settings" && state.settingsSubView === "detail") {
+        firstChipText.textContent = `设置 · ${tabNames[nextTab] || ""}`;
+      }
+
+      content.innerHTML = `<div class="settings-tab-pane slide-${dir}">${buildSettingsTabBody()}</div>`;
+      syncPreviewAscii();
+    }
+
     function buildToolsFieldHtml() {
       const q = state.fieldSearch.trim().toLowerCase();
       const streaks = computeReadingStreaks();
       const weekRep = getStatsPeriodData("week", 0);
-      const branchKey = state.toolsThemeBranchKey || state.visualTheme;
-      const themeDesc = {
-        meadow: "彩铅草坡、弧形割字 RLA 与全应用林荫氛围",
-        paper: "无背景动画，经典暖陶土纸面色板",
-        "ascii-grass": "yusen-dev/living-ascii 随风摇曳转角字符草海",
-        "ascii-ocean": "多向涌浪、波峰碎沫与旋转字符海面",
-        "ascii-koi": "方形格网池塘与荧光游弋锦鲤",
-        custom: state.customTheme.mediaName ? `已载入 ${state.customTheme.mediaName}` : "自定义图片/视频背景、渐变滤镜与强调色"
-      };
+      const branchKey = state.toolsThemeBranchKey;
+      const subBranchKey = state.toolsAsciiSubBranchKey;
+      const isAsciiActive = ASCII_THEME_KEYS.includes(state.visualTheme);
+      const activeAsciiLabel = isAsciiActive ? THEME_TOKENS[state.visualTheme].label : "";
 
-      const groups = [
+      const exportItems = [
         {
-          title: "导出中心",
-          items: [
-            {
-              title: "Markdown 笔记导出",
-              desc: "支持 Obsidian [[双链]] 与所有权过滤",
-              badge: "MD",
-              action: "state.exportFormat='md'; selectFieldMode('export');"
-            },
-            {
-              title: "PDF 排版导出",
-              desc: "所见即所得分页预览、自选字体与导出",
-              badge: "PDF",
-              action: "state.exportFormat='pdf'; selectFieldMode('export');"
-            },
-            {
-              title: "HTML / BibTeX / CSL JSON",
-              desc: "排他创建新文件 · 离线可打印格式",
-              badge: "3 种",
-              action: "state.exportFormat='html'; selectFieldMode('export');"
-            }
-          ]
+          title: "Markdown 笔记导出",
+          desc: "支持 Obsidian [[双链]] 与所有权过滤",
+          badge: "MD",
+          action: "state.exportFormat='md'; selectFieldMode('export');"
         },
         {
-          title: "阅读足迹与统计",
-          items: [
-            {
-              title: "年度阅读热力图",
-              desc: `近 365 天活跃格网 · 历史最长 ${streaks.longest} 天连读`,
-              badge: `${streaks.current} 天连读`,
-              active: true,
-              action: "state.statsPeriod='week'; state.statsOffset=0; selectFieldMode('stats');"
-            },
-            {
-              title: "周 / 月 / 年阅读总结",
-              desc: `本周已读 ${weekRep.hoursStr} 小时 · 触及 ${weekRep.paperCount} 篇文献`,
-              badge: `${weekRep.totalMinutes} 分`,
-              action: "state.statsPeriod='year'; state.statsOffset=0; selectFieldMode('stats');"
-            }
-          ]
+          title: "PDF 排版导出",
+          desc: "所见即所得分页预览、自选字体与导出",
+          badge: "PDF",
+          action: "state.exportFormat='pdf'; selectFieldMode('export');"
         },
         {
-          title: "操作历史与快照",
-          items: [
-            {
-              title: "变更审计与一键撤销",
-              desc: "查看写前 SHA-256 快照与人工批准记录",
-              badge: `${state.historyLogs.length} 条`,
-              action: "selectFieldMode('history');"
-            }
-          ]
-        },
-        {
-          title: "全局视觉主题",
-          isThemeGroup: true,
-          items: Object.entries(THEME_TOKENS).map(([k, tok]) => ({
-            key: k,
-            title: tok.label,
-            desc: themeDesc[k] || "",
-            badge: state.visualTheme === k ? "当前" : (k === "custom" ? "配置" : ""),
-            active: state.visualTheme === k,
-            action: k === "custom" ? "selectInlineVisualTheme('custom');" : `selectInlineVisualTheme('${k}');`
-          }))
+          title: "HTML / BibTeX / CSL JSON",
+          desc: "排他创建新文件 · 离线可打印格式",
+          badge: "3 种",
+          action: "state.exportFormat='html'; selectFieldMode('export');"
         }
       ];
 
-      const visibleGroups = groups
-        .map((g) => ({
-          ...g,
-          items: q ? g.items.filter((it) => `${g.title} ${it.title} ${it.desc}`.toLowerCase().includes(q)) : g.items
-        }))
-        .filter((g) => g.items.length > 0 || (g.isThemeGroup && !q));
+      const statsItems = [
+        {
+          title: "阅读热力图与周期总结",
+          desc: `近 365 天活跃格网（最长 ${streaks.longest} 天）· 本周已读 ${weekRep.hoursStr} 小时 (${weekRep.paperCount} 篇)`,
+          badge: `${streaks.current} 天连读`,
+          active: true,
+          action: "state.statsPeriod='week'; state.statsOffset=0; selectFieldMode('stats');"
+        }
+      ];
+
+      const historyItems = [
+        {
+          title: "变更审计与一键撤销",
+          desc: "查看写前 SHA-256 快照与人工批准记录",
+          badge: `${state.historyLogs.length} 条`,
+          action: "selectFieldMode('history');"
+        }
+      ];
+
+      const themeItems = [
+        {
+          key: "meadow",
+          title: THEME_TOKENS.meadow.label,
+          desc: "彩铅草坡、弧形割字 RLA 与全应用林荫氛围",
+          badge: state.visualTheme === "meadow" ? "当前" : "",
+          active: state.visualTheme === "meadow"
+        },
+        {
+          key: "paper",
+          title: THEME_TOKENS.paper.label,
+          desc: "无背景动画，经典暖陶土纸面色板",
+          badge: state.visualTheme === "paper" ? "当前" : "",
+          active: state.visualTheme === "paper"
+        },
+        {
+          key: "ascii-group",
+          title: "ASCII 风格",
+          desc: "草丝微风 / 潮涌海洋 / 墨池游鲤 · Living-ASCII",
+          badge: isAsciiActive ? activeAsciiLabel : "",
+          active: isAsciiActive,
+          isAsciiGroup: true
+        },
+        {
+          key: "custom",
+          title: THEME_TOKENS.custom.label,
+          desc: state.customTheme.mediaName ? `已载入 ${state.customTheme.mediaName}` : "自定义图片/视频背景、渐变滤镜与强调色",
+          badge: state.visualTheme === "custom" ? "当前" : "配置",
+          active: state.visualTheme === "custom"
+        }
+      ];
+
+      const asciiSubItems = [
+        { key: "ascii-grass", label: "草丝微风" },
+        { key: "ascii-ocean", label: "潮涌海洋" },
+        { key: "ascii-koi", label: "墨池游鲤" }
+      ];
+
+      const filterByQuery = (groupTitle, items) =>
+        q ? items.filter((it) => `${groupTitle} ${it.title} ${it.desc}`.toLowerCase().includes(q)) : items;
+
+      const visExport = filterByQuery("导出中心", exportItems);
+      const visStats = filterByQuery("阅读足迹与统计", statsItems);
+      const visHistory = filterByQuery("操作历史与快照", historyItems);
+      const visThemes = q
+        ? themeItems.filter((it) => `全局视觉主题 ${it.title} ${it.desc}`.toLowerCase().includes(q))
+        : themeItems;
+
+      const columns = [];
+      if (visExport.length > 0) {
+        columns.push(`
+          <div class="overview-card">
+            <div class="overview-card-head">
+              <span>导出中心</span>
+              <span class="tab-badge">${visExport.length}</span>
+            </div>
+            ${visExport.map((it) => `
+              <button class="overview-item" onclick="${it.action}">
+                <div style="min-width:0;">
+                  <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                  <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                  ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
+                  ${SVG_CHEVRON_SM}
+                </div>
+              </button>
+            `).join("")}
+          </div>`);
+      }
+
+      if (visStats.length > 0 || visHistory.length > 0) {
+        columns.push(`
+          <div class="overview-card">
+            ${visStats.length > 0 ? `
+              <div class="overview-card-head">
+                <span>阅读足迹与统计</span>
+                <span class="tab-badge">${visStats.length}</span>
+              </div>
+              ${visStats.map((it) => `
+                <button class="overview-item" onclick="${it.action}">
+                  <div style="min-width:0;">
+                    <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                    <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
+                    ${SVG_CHEVRON_SM}
+                  </div>
+                </button>
+              `).join("")}` : ""}
+            ${visStats.length > 0 && visHistory.length > 0 ? `<div class="overview-section-divider"></div>` : ""}
+            ${visHistory.length > 0 ? `
+              <div class="overview-card-head ${visStats.length > 0 ? "overview-card-subhead" : ""}">
+                <span>操作历史与快照</span>
+                <span class="tab-badge">${visHistory.length}</span>
+              </div>
+              ${visHistory.map((it) => `
+                <button class="overview-item" onclick="${it.action}">
+                  <div style="min-width:0;">
+                    <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                    <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    ${it.badge ? `<span class="pill">${it.badge}</span>` : ""}
+                    ${SVG_CHEVRON_SM}
+                  </div>
+                </button>
+              `).join("")}` : ""}
+          </div>`);
+      }
+
+      if (visThemes.length > 0 || !q) {
+        columns.push(`
+          <div class="overview-card theme-overview-card">
+            <div class="overview-card-head">
+              <span>全局视觉主题</span>
+              <span class="tab-badge">${visThemes.length}</span>
+            </div>
+            <div class="sys-theme-row">
+              <div style="min-width:0;">
+                <div style="font-weight:500;">跟随系统浅色/暗色主题</div>
+                <div style="font-size:11px; color:var(--ink-muted);">${state.followSystemTheme ? `已自动同步 (${state.theme === "dark" ? "暗夜" : "日间"})` : "关闭后点击主题展开日间 / 暗夜"}</div>
+              </div>
+              <button type="button" class="switch ${state.followSystemTheme ? "on" : ""}" id="tools-follow-sys-switch" aria-pressed="${state.followSystemTheme}" onclick="toggleFollowSystemTheme(!state.followSystemTheme)"></button>
+            </div>
+            ${visThemes.map((it) => {
+              const isBranchOpen = it.isAsciiGroup
+                ? branchKey === "ascii-group"
+                : (!state.followSystemTheme && branchKey === it.key);
+              const branchHtml = it.isAsciiGroup
+                ? `<div class="theme-polarity-branch">
+                     ${SVG_SKETCH_BRANCH_3}
+                     <div class="branch-ascii-col">
+                       ${asciiSubItems.map((sub) => {
+                         const isSubActive = state.visualTheme === sub.key;
+                         const isSubOpen = !state.followSystemTheme && subBranchKey === sub.key;
+                         return `
+                           <div class="ascii-branch-item ${isSubOpen ? "sub-open" : ""}" data-ascii-key="${sub.key}">
+                             <button type="button" class="branch-polarity-btn ${isSubActive ? "active" : ""}" onclick="onToolsAsciiSubClick('${sub.key}', event)">
+                               <span>${sub.label}</span>
+                             </button>
+                             ${state.followSystemTheme ? "" : `
+                               <div class="theme-sub-polarity-branch">
+                                 ${SVG_SKETCH_BRANCH_SM}
+                                 <div class="branch-polarity-col compact">
+                                   <button type="button" class="branch-polarity-btn sm ${isSubActive && state.theme === "light" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${sub.key}', 'light')">
+                                     ${SVG_SUN}<span>日间</span>
+                                   </button>
+                                   <button type="button" class="branch-polarity-btn sm ${isSubActive && state.theme === "dark" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${sub.key}', 'dark')">
+                                     ${SVG_MOON}<span>暗夜</span>
+                                   </button>
+                                 </div>
+                               </div>`}
+                           </div>`;
+                       }).join("")}
+                     </div>
+                   </div>`
+                : (state.followSystemTheme ? "" : `
+                  <div class="theme-polarity-branch">
+                    ${SVG_SKETCH_BRANCH}
+                    <div class="branch-polarity-col">
+                      <button type="button" class="branch-polarity-btn ${it.active && state.theme === "light" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'light')">
+                        ${SVG_SUN}<span>日间</span>
+                      </button>
+                      <button type="button" class="branch-polarity-btn ${it.active && state.theme === "dark" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'dark')">
+                        ${SVG_MOON}<span>暗夜</span>
+                      </button>
+                    </div>
+                  </div>`);
+              return `
+                <div class="theme-branch-row ${isBranchOpen ? "branch-open" : ""}" data-theme-key="${it.key}">
+                  <button type="button" class="overview-item ${it.active ? "active-theme-row" : ""}" onclick="toggleToolsThemeBranch('${it.key}', event)">
+                    <div style="min-width:0;">
+                      <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                      <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                      ${it.key === "custom" ? `<span class="pill" onclick="event.stopPropagation(); closeToolsThemeBranch(); openSettingsDetail('appearance'); draftAppearance.visualTheme='custom'; renderSettingsView();" title="打开外观自定义面板">自定义</span>` : ""}
+                      ${it.badge && it.key !== "custom" ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : it.active ? `<span class="pill sage">当前</span>` : ""}
+                      ${SVG_CHEVRON_SM}
+                    </div>
+                  </button>
+                  ${branchHtml}
+                </div>`;
+            }).join("")}
+          </div>`);
+      }
 
       return `
         <div class="field-toolbar">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
-            <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（鼠标移入右侧主题可经手绘虚线直切日间/暗夜）</span>
+            <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（点击右侧主题项展开手绘虚线二级选择）</span>
           </div>
           <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
         </div>
         ${
-          visibleGroups.length === 0
+          columns.length === 0
             ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的工具项</div>`
-            : `<div class="settings-overview-grid">
-                ${visibleGroups.map((g) => {
-                  if (!g.isThemeGroup) {
-                    return `
-                      <div class="overview-card">
-                        <div class="overview-card-head">
-                          <span>${g.title}</span>
-                          <span class="tab-badge">${g.items.length}</span>
-                        </div>
-                        ${g.items.map((it) => `
-                          <button class="overview-item" onclick="${it.action}">
-                            <div style="min-width:0;">
-                              <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                              <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                              ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
-                              ${SVG_CHEVRON_SM}
-                            </div>
-                          </button>
-                        `).join("")}
-                      </div>`;
-                  }
-                  return `
-                    <div class="overview-card theme-overview-card" onmouseenter="document.body.classList.add('suppress-right-rail')" onmouseleave="document.body.classList.remove('suppress-right-rail')">
-                      <div class="overview-card-head">
-                        <span>${g.title}</span>
-                        <span class="tab-badge">${g.items.length}</span>
-                      </div>
-                      <div class="sys-theme-row">
-                        <div style="min-width:0;">
-                          <div style="font-weight:500;">跟随系统浅色/暗色主题</div>
-                          <div style="font-size:11px; color:var(--ink-muted);">${state.followSystemTheme ? `已自动同步 (${state.theme === "dark" ? "暗夜" : "日间"})` : "关闭后可自选日间 / 暗夜"}</div>
-                        </div>
-                        <button type="button" class="switch ${state.followSystemTheme ? "on" : ""}" id="tools-follow-sys-switch" aria-pressed="${state.followSystemTheme}" onclick="toggleFollowSystemTheme(!state.followSystemTheme)"></button>
-                      </div>
-                      ${g.items.map((it) => {
-                        const isBranchOpen = !state.followSystemTheme && branchKey === it.key;
-                        return `
-                          <div class="theme-branch-row ${isBranchOpen ? "branch-open" : ""}" data-theme-key="${it.key}" onmouseenter="setToolsThemeBranch('${it.key}')">
-                            <button class="overview-item ${it.active ? "active-theme-row" : ""}" onclick="${it.action}">
-                              <div style="min-width:0;">
-                                <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                                <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
-                              </div>
-                              <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                                ${it.key === "custom" ? `<span class="pill" onclick="event.stopPropagation(); openSettingsDetail('appearance'); draftAppearance.visualTheme='custom'; renderSettingsView();" title="打开外观自定义面板">自定义</span>` : ""}
-                                ${it.badge && it.key !== "custom" ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : it.active ? `<span class="pill sage">当前</span>` : ""}
-                                ${SVG_CHEVRON_SM}
-                              </div>
-                            </button>
-                            ${state.followSystemTheme ? "" : `
-                              <div class="theme-polarity-branch">
-                                ${SVG_SKETCH_BRANCH}
-                                <div class="branch-polarity-col">
-                                  <button type="button" class="branch-polarity-btn ${it.active && state.theme === "light" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'light')">
-                                    ${SVG_SUN}<span>日间</span>
-                                  </button>
-                                  <button type="button" class="branch-polarity-btn ${it.active && state.theme === "dark" ? "active" : ""}" onclick="event.stopPropagation(); selectVisualThemeWithPolarity('${it.key}', 'dark')">
-                                    ${SVG_MOON}<span>暗夜</span>
-                                  </button>
-                                </div>
-                              </div>`}
-                          </div>`;
-                      }).join("")}
-                    </div>`;
-                }).join("")}
-              </div>`
+            : `<div class="tools-overview-grid">${columns.join("")}</div>`
         }
       `;
     }
@@ -6533,9 +7266,9 @@
                   <div class="setting-label">全局视觉主题</div>
                   <div class="ascii-slot-grid">
                     ${[
-                      ["meadow", "晴日草地 / 月下草坡", "首页互动拂草与微弧割字 RLA + 全应用日光/暗夜彩铅草木配色", true],
+                      ["meadow", "晴日草地 / 月下草坡", "首页互动拂草与微弧割字 RLA + 全应用日光/暗夜彩铅草木配色", false],
                       ["paper", "静默暖纸", "无背景动画，经典暖陶土色板", false],
-                      ["ascii-grass", "草丝微风 · Living-ASCII", "yusen-dev/living-ascii 鱼群式摆动草丝与转角字符画（日/夜）", false],
+                      ["ascii-grass", "草丝微风 · Living-ASCII（默认）", "yusen-dev/living-ascii 鱼群式摆动草丝与转角字符画（日/夜）", true],
                       ["ascii-ocean", "潮涌海洋 · Living-ASCII", "Gerstner 涌浪、浪花碎沫与转角字符海面（日/夜）", false],
                       ["ascii-koi", "墨池游鲤 · Living-ASCII", "仿 @kail_designs 像素网格池塘与单尾游弋荧光锦鲤（日/夜）", false],
                       ["custom", "+ 自定义视觉主题", "导入本地图片/视频或自定渐变、Living-ASCII 字符矩阵与强调色", true]
@@ -7370,7 +8103,9 @@
       }
     };
 
-    const MEADOW_BLADES = 82000;
+    const MEADOW_REF_ASPECT = 0.53;
+    const MEADOW_REF_BLADES = 82000;
+    const MEADOW_MAX_BLADES = 200000;
     const MEADOW_CHALK_BLADES = 12800;
     const MEADOW_SEGS = 6;
     const MEADOW_SIM_DT = 1 / 60;
@@ -7469,7 +8204,7 @@ in vec2 a_root;
 in vec4 a_rand;
 in vec4 a_state;
 uniform sampler2D u_canopy;
-uniform float u_t, u_amp, u_aspect, u_pxH, u_titleAlpha;
+uniform float u_t, u_amp, u_aspect, u_pxH, u_titleAlpha, u_densityComp;
 uniform vec4 u_titleRect;
 uniform vec3 u_d, u_m, u_l;
 uniform vec2 u_ptrPos;
@@ -7541,12 +8276,15 @@ void main() {
   vec2 nrm = vec2(dir.y, -dir.x);
   float s = a_sv.x;
   float sc = s - 0.5;
-  float len = 0.082 * lenMul * (0.54 + 0.82 * a_rand.z);
+  float comp = max(1.0, u_densityComp);
+  float lenComp = pow(comp, 0.36);
+  float widComp = pow(comp, 0.52);
+  float len = 0.082 * lenMul * lenComp * (0.54 + 0.82 * a_rand.z);
   vec2 posM = rootM + dir * sc * len + nrm * (a_rand.w - 0.5) * 2.0 * 0.095 * archMul * len * (sc * sc * 4.0);
   vec2 bent = lean * bend * bendMul * 2.6 * (0.58 + 0.84 * a_rand.z) * s * s * (3.0 - s) * 0.5;
   posM += bent - dir * 0.6 * dot(bent, bent) / max(len, 0.001);
   float taper = (0.28 + 0.72 * smoothstep(0.0, 0.18, s)) * pow(max(1.0 - s, 0.001), 0.78);
-  float wid = max(0.0052 * widMul * (0.55 + 0.75 * a_rand.x), 1.15 / max(u_pxH, 1.0)) * taper;
+  float wid = max(0.0052 * widMul * widComp * (0.55 + 0.75 * a_rand.x), 1.15 / max(u_pxH, 1.0)) * taper;
   posM += nrm * a_sv.y * wid * 0.5;
 
   vec2 scrUv = vec2(posM.x / max(u_aspect, 0.1), posM.y);
@@ -7565,7 +8303,7 @@ in vec2 v_screenUv;
 in float v_ptrBrush;
 uniform sampler2D u_textMask;
 uniform vec4 u_titleRect;
-uniform float u_titleAlpha, u_dpr;
+uniform float u_titleAlpha, u_dpr, u_densityComp;
 out vec4 o;
 float hash2(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -7583,14 +8321,17 @@ float noise2(vec2 p) {
   );
 }
 void main() {
-  float alpha = 0.84 * smoothstep(1.0, 0.48, abs(v_svr.y));
+  float comp = max(1.0, u_densityComp);
+  float baseAlpha = clamp(0.84 + (comp - 1.0) * 0.12, 0.84, 0.96);
+  float alpha = baseAlpha * smoothstep(1.0, 0.48, abs(v_svr.y));
   // Fixed screen-space fine cotton paper tooth + 2-octave along-stroke colored-pencil bristle streaks
   vec2 tp = gl_FragCoord.xy / max(u_dpr, 1.0);
   float bumps = noise2(tp * 0.82) * 0.54 + noise2(tp * 1.95) * 0.46;
   float streak = noise2(vec2(v_svr.y * 4.2 + v_svr.z * 53.0, v_svr.x * 7.5)) * 0.68
                + noise2(vec2(v_svr.y * 9.0 + v_svr.z * 19.0, v_svr.x * 16.0)) * 0.32;
   float tooth = smoothstep(0.24, 0.60, bumps * 0.56 + streak * 0.44);
-  alpha *= mix(0.08, 1.0, tooth);
+  float toothFloor = mix(0.08, 0.20, clamp((comp - 1.0) * 0.8, 0.0, 1.0));
+  alpha *= mix(toothFloor, 1.0, tooth);
 
   // Stroke-space RLA letter carving with crayon tooth fringe & interactive cursor brush flicks
   if (u_titleAlpha > 0.01 && u_titleRect.z > 0.01) {
@@ -7733,6 +8474,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       lastTimeSec: null,
       rafId: null,
       lastTitleRect: { left: 450, top: 126, width: 500, height: 144 },
+      lastActiveBlades: 0,
       calmCur: 0.0,
       titleAlphaCur: 1.0,
       ptrNorm: { x: 0.5, y: 0.5, prevX: 0.5, prevY: 0.5, vx: 0, vy: 0, active: 0 }
@@ -7930,8 +8672,8 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       // Deterministic full-viewport meadow blades with 0.08 overscan on every edge
       let seed = 20261203;
       const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-      const blades = new Float32Array(MEADOW_BLADES * 6);
-      for (let i = 0; i < MEADOW_BLADES; i++) {
+      const blades = new Float32Array(MEADOW_MAX_BLADES * 6);
+      for (let i = 0; i < MEADOW_MAX_BLADES; i++) {
         blades.set([
           -0.08 + rnd() * 1.16,
           -0.08 + rnd() * 1.16,
@@ -7959,7 +8701,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       const stateBuf = [0, 1].map(() => {
         const b = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(MEADOW_BLADES * 4), gl.DYNAMIC_COPY);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(MEADOW_MAX_BLADES * 4), gl.DYNAMIC_COPY);
         return b;
       });
 
@@ -8034,7 +8776,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       meadowRuntime.canopyTex = canopyTex;
       meadowRuntime.textTex = textTex;
       meadowRuntime.simU = U(simProg, ["u_t", "u_dt", "u_amp", "u_aspect", "u_ptrPos", "u_ptrVel", "u_ptrActive"]);
-      meadowRuntime.drawU = U(drawProg, ["u_canopy", "u_textMask", "u_t", "u_amp", "u_aspect", "u_pxH", "u_titleAlpha", "u_titleRect", "u_d", "u_m", "u_l", "u_ptrPos", "u_ptrActive", "u_dpr"]);
+      meadowRuntime.drawU = U(drawProg, ["u_canopy", "u_textMask", "u_t", "u_amp", "u_aspect", "u_pxH", "u_titleAlpha", "u_titleRect", "u_d", "u_m", "u_l", "u_ptrPos", "u_ptrActive", "u_dpr", "u_densityComp"]);
       meadowRuntime.chalkU = U(chalkProg, ["u_textMask", "u_titleRect", "u_chalk", "u_t", "u_aspect", "u_pxH", "u_titleAlpha", "u_ptrPos", "u_ptrActive", "u_dpr"]);
       meadowRuntime.washU = U(washProg, ["u_veil", "u_veilAlpha"]);
 
@@ -8046,9 +8788,10 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       return true;
     }
 
-    function stepMeadowSim(steps, aspect, amp, ptrM, ptrVelM, ptrActive) {
+    function stepMeadowSim(steps, aspect, amp, ptrM, ptrVelM, ptrActive, bladeCount) {
       const gl = meadowRuntime.gl;
       if (!gl || steps <= 0) return;
+      const count = Math.max(1, Math.min(MEADOW_MAX_BLADES, bladeCount || MEADOW_MAX_BLADES));
       gl.useProgram(meadowRuntime.simProg);
       const S = meadowRuntime.simU;
       gl.uniform1f(S.u_dt, MEADOW_SIM_DT);
@@ -8063,7 +8806,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         gl.bindVertexArray(meadowRuntime.simVao[meadowRuntime.curState]);
         gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, meadowRuntime.stateBuf[1 - meadowRuntime.curState]);
         gl.beginTransformFeedback(gl.POINTS);
-        gl.drawArrays(gl.POINTS, 0, MEADOW_BLADES);
+        gl.drawArrays(gl.POINTS, 0, count);
         gl.endTransformFeedback();
         gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
         meadowRuntime.curState = 1 - meadowRuntime.curState;
@@ -8088,7 +8831,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
       if (!drawFlowingMeadow2D._blades) {
         let s = 918273;
         const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-        drawFlowingMeadow2D._blades = Array.from({ length: 3600 }, () => ({
+        drawFlowingMeadow2D._blades = Array.from({ length: 7200 }, () => ({
           x: rnd(),
           y: rnd(),
           r0: rnd(),
@@ -8109,9 +8852,10 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
 
       // Discrete diagonal colored-pencil strokes with dappled Komorebi light
       const blades = drawFlowingMeadow2D._blades;
+      const active2dCount = Math.max(2400, Math.min(blades.length, Math.round(3600 * ((w / h) / MEADOW_REF_ASPECT))));
       const diagLen = Math.max(12, Math.min(w, h) * 0.095);
       ctx.lineCap = "round";
-      for (let i = 0; i < blades.length; i++) {
+      for (let i = 0; i < active2dCount; i++) {
         const b = blades[i];
         const bx = b.x * w;
         const by = b.y * h;
@@ -8253,22 +8997,30 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         }
         gl.viewport(0, 0, cw, ch);
 
+        const idealBlades = Math.round(MEADOW_REF_BLADES * (aspect / MEADOW_REF_ASPECT));
+        const activeBlades = Math.max(48000, Math.min(MEADOW_MAX_BLADES, idealBlades));
+        const densityComp = Math.max(1.0, Math.min(2.4, idealBlades / activeBlades));
+
         if (meadowRuntime.simT === null) {
           meadowRuntime.simT = 0;
           meadowRuntime.clockSec = 0;
           meadowRuntime.simAcc = 0;
-          stepMeadowSim(45, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active);
+          stepMeadowSim(38, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, MEADOW_MAX_BLADES);
           meadowRuntime.clockSec = meadowRuntime.simT;
         } else {
+          if (meadowRuntime.lastActiveBlades > 0 && activeBlades > meadowRuntime.lastActiveBlades * 1.1) {
+            stepMeadowSim(12, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, activeBlades);
+          }
           const stepFdt = Math.min(0.05, fdt);
           meadowRuntime.clockSec += stepFdt;
           meadowRuntime.simAcc = Math.min(meadowRuntime.simAcc + stepFdt, MEADOW_SIM_DT * 4);
           const steps = Math.floor(meadowRuntime.simAcc / MEADOW_SIM_DT);
           if (steps > 0) {
-            stepMeadowSim(steps, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active);
+            stepMeadowSim(steps, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, activeBlades);
             meadowRuntime.simAcc -= steps * MEADOW_SIM_DT;
           }
         }
+        meadowRuntime.lastActiveBlades = activeBlades;
 
         const pal = MEADOW_PALETTES[state.theme === "dark" ? "dark" : "light"];
         gl.clearColor(pal.clearRgb[0], pal.clearRgb[1], pal.clearRgb[2], 1.0);
@@ -8291,6 +9043,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         gl.uniform1f(D.u_aspect, aspect);
         gl.uniform1f(D.u_pxH, ch);
         gl.uniform1f(D.u_dpr, dpr);
+        gl.uniform1f(D.u_densityComp, densityComp);
         gl.uniform1f(D.u_titleAlpha, meadowRuntime.titleAlphaCur);
         gl.uniform4f(D.u_titleRect, trNorm[0], trNorm[1], trNorm[2], trNorm[3]);
         gl.uniform3fv(D.u_d, pal.d);
@@ -8299,7 +9052,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         gl.uniform2f(D.u_ptrPos, ptrM.x, ptrM.y);
         gl.uniform1f(D.u_ptrActive, ptr.active);
         gl.bindVertexArray(meadowRuntime.drawVao[meadowRuntime.curState]);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (MEADOW_SEGS + 1) * 2, MEADOW_BLADES);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (MEADOW_SEGS + 1) * 2, activeBlades);
 
         // Pass 2: Crisp carved white/moonlit chalk strokes for centered RLA
         if (meadowRuntime.titleAlphaCur > 0.01) {
@@ -10980,8 +11733,12 @@ void main() {
       if (!["paper", "meadow", "custom"].includes(state.visualTheme)) syncLivingAscii();
       if (state.visualTheme === "meadow") syncMeadowHero();
       if (state.visualTheme === "custom") syncCustomThemeBg();
-      if (state.view === "studio" && state.fieldMode === "settings" && state.settingsSubView === "detail" && state.settingsTab === "appearance") syncPreviewAscii();
+      if (state.view === "studio" && state.fieldMode === "settings" && state.settingsSubView === "detail") {
+        syncSettingsNavThumb(false);
+        if (state.settingsTab === "appearance") syncPreviewAscii();
+      }
       if (state.view === "reading") {
+        syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
         equalizeBilingualPageHeights();
         positionPdfFloatOverlay();
       }
@@ -11064,6 +11821,10 @@ void main() {
           closeAgentConfigPopover();
         }
       }
+      if (state.view === "studio" && state.fieldMode === "tools" && (state.toolsThemeBranchKey || state.toolsAsciiSubBranchKey)) {
+        const insideBranch = e.target.closest && e.target.closest(".theme-branch-row, .theme-polarity-branch, .theme-sub-polarity-branch, .ascii-branch-item");
+        if (!insideBranch) closeToolsThemeBranch();
+      }
     });
 
     document.addEventListener("keydown", (e) => {
@@ -11089,6 +11850,8 @@ void main() {
     else if (previewHash === "#preview=reading") { state.view = "reading"; state.readMode = "bilingual"; }
     else if (previewHash === "#preview=settings") { state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "appearance"; }
     else if (previewHash === "#preview=tools") state.fieldMode = "tools";
+    else if (previewHash === "#preview=meadow") { state.visualTheme = "meadow"; state.theme = "light"; }
+    else if (previewHash === "#preview=meadow-dark") { state.visualTheme = "meadow"; state.theme = "dark"; }
     else if (previewHash === "#preview=grass") { state.visualTheme = "ascii-grass"; state.theme = "light"; }
     else if (previewHash === "#preview=grass-dark") { state.visualTheme = "ascii-grass"; state.theme = "dark"; }
     else if (previewHash === "#preview=ocean") { state.visualTheme = "ascii-ocean"; state.theme = "light"; }
