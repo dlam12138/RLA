@@ -5945,24 +5945,28 @@
       vec2 noiseVec2(vec2 p) {
         return vec2(noise2(p), noise2(p + vec2(31.7, 11.3))) - 0.5;
       }
-      const vec2 WDIR = vec2(0.970, 0.243);
       float gust01(vec2 p, float t) {
-        float al = dot(p, WDIR);
-        float ac = dot(p, vec2(-WDIR.y, WDIR.x));
-        float g1 = noise2(vec2(al * 1.45 - t * 0.13, ac * 0.72 + t * 0.008));
-        float g2 = noise2(vec2(al * 3.60 - t * 0.32, ac * 1.90 - t * 0.02) + 17.0);
-        return smoothstep(0.24, 0.86, g1 * 0.72 + g2 * 0.28);
+        float wa = 0.22 + 0.72 * sin(t * 0.11) + 0.38 * cos(t * 0.047 + 1.3);
+        vec2 wdir = vec2(cos(wa), sin(wa));
+        float al = dot(p, wdir);
+        float ac = dot(p, vec2(-wdir.y, wdir.x));
+        float g1 = noise2(vec2(al * 1.45 - t * 0.15, ac * 0.88 + t * 0.012));
+        float g2 = noise2(vec2(al * 3.40 - t * 0.36, ac * 2.10 - t * 0.025) + 17.0);
+        return smoothstep(0.24, 0.86, g1 * 0.68 + g2 * 0.32);
       }
       vec2 windAt(vec2 p, float t) {
+        float wa = 0.22 + 0.72 * sin(t * 0.11) + 0.38 * cos(t * 0.047 + 1.3);
+        vec2 wdir = vec2(cos(wa), sin(wa));
         float lull = 0.82 + 0.18 * sin(t * 0.07 + 1.3 * sin(t * 0.025));
-        float sp = (0.16 + 0.52 * gust01(p, t)) * lull;
-        float veer = (noise2(p * 1.1 + vec2(-t * 0.06, t * 0.016) + 40.0) - 0.5) * 0.65;
+        float sp = (0.18 + 0.56 * gust01(p, t)) * lull;
+        float veer = (noise2(p * 1.1 + vec2(-t * 0.06, t * 0.016) + 40.0) - 0.5) * 2.30;
         float cv = cos(veer);
         float sv = sin(veer);
-        vec2 d = vec2(WDIR.x * cv - WDIR.y * sv, WDIR.x * sv + WDIR.y * cv);
-        vec2 eddy = noiseVec2(p * 12.0 - WDIR * t * 0.68 + vec2(0.0, t * 0.10))
-                  + 0.50 * noiseVec2(p * 26.0 - WDIR * t * 1.35 - vec2(t * 0.14, 0.0));
-        return (d + eddy * 0.28) * sp;
+        vec2 d = vec2(wdir.x * cv - wdir.y * sv, wdir.x * sv + wdir.y * cv);
+        vec2 e = noiseVec2(p * 12.0 - wdir * t * 0.68 + vec2(0.0, t * 0.10))
+               + 0.50 * noiseVec2(p * 26.0 - wdir * t * 1.35 - vec2(t * 0.14, 0.0));
+        vec2 curl = vec2(-e.y, e.x) * 0.42;
+        return (d + e * 0.28 + curl) * sp;
       }
     `;
 
@@ -5987,7 +5991,7 @@ void main() {
     vec2 dv = rootM - u_ptrPos;
     float dist = length(dv);
     if (dist < 0.14) {
-      float fall = smoothstep(0.14, 0.0, dist) * u_ptrActive;
+      float fall = (1.0 - smoothstep(0.0, 0.14, dist)) * u_ptrActive;
       vec2 radial = dv / max(dist, 0.008);
       brushForce = (u_ptrVel * 1.55 + radial * 1.15) * fall;
     }
@@ -6057,8 +6061,21 @@ void main() {
     vec2 zoneCenter = vec2(u_titleRect.x + u_titleRect.z * 0.5, u_titleRect.y + u_titleRect.w * 0.92);
     float edgeScallop = (noise2(rootM * 2.4 + vec2(u_t * 0.03, 0.0)) - 0.5) * 0.44;
     float dZone = length((a_root - zoneCenter) / vec2(0.30, 0.24));
-    float pocket = smoothstep(1.32, 0.34, dZone + edgeScallop) * u_titleAlpha;
+    float pocket = (1.0 - smoothstep(0.34, 1.32, dZone + edgeScallop)) * u_titleAlpha;
     L = mix(L, min(L, 0.33 + (a_rand.x - 0.5) * 0.15), pocket * 0.86);
+  }
+
+  float kind = fract(a_rand.x * 7.31 + a_rand.w * 3.17);
+  float lenMul, widMul, archMul, bendMul;
+  if (kind < 0.44) {
+    lenMul = 0.68; widMul = 0.76; archMul = 0.85; bendMul = 0.88;
+  } else if (kind < 0.74) {
+    lenMul = 1.04; widMul = 1.00; archMul = 1.35; bendMul = 1.05;
+  } else if (kind < 0.91) {
+    lenMul = 1.14; widMul = 1.42; archMul = 1.85; bendMul = 0.92;
+    L = clamp(L + 0.08 * a_sv.x, 0.0, 1.0);
+  } else {
+    lenMul = 1.58; widMul = 0.66; archMul = 2.10; bendMul = 1.45;
   }
 
   vec2 lean = a_state.xy;
@@ -6068,23 +6085,25 @@ void main() {
   L = clamp((floor(L * 6.0 + (a_rand.y - 0.5) * 0.58) + 0.5) / 6.0, 0.0, 1.0);
   v_col = (L < 0.5 ? mix(u_d, u_m, L * 2.0) : mix(u_m, u_l, L * 2.0 - 1.0)) * (0.93 + 0.14 * a_rand.z);
 
-  float ang = 0.78 + (a_rand.y - 0.5) * 2.0 * 0.42 + (noise2(rootM * 2.1 + 5.0) - 0.5) * 0.86;
+  float clump = (noise2(rootM * 7.5 + 3.1) - 0.5) * 1.45;
+  float ang = 0.76 + clump + (a_rand.y - 0.5) * 1.15 + (noise2(rootM * 2.1 + 5.0) - 0.5) * 0.72;
   vec2 dir = vec2(sin(ang), -cos(ang));
   vec2 nrm = vec2(dir.y, -dir.x);
   float s = a_sv.x;
   float sc = s - 0.5;
-  float len = 0.082 * (0.54 + 0.82 * a_rand.z);
-  vec2 posM = rootM + dir * sc * len + nrm * (a_rand.w - 0.5) * 2.0 * 0.095 * len * (sc * sc * 4.0);
-  vec2 bent = lean * bend * 2.4 * (0.58 + 0.84 * a_rand.z) * s * s * (3.0 - s) * 0.5;
+  float len = 0.082 * lenMul * (0.54 + 0.82 * a_rand.z);
+  vec2 posM = rootM + dir * sc * len + nrm * (a_rand.w - 0.5) * 2.0 * 0.095 * archMul * len * (sc * sc * 4.0);
+  vec2 bent = lean * bend * bendMul * 2.6 * (0.58 + 0.84 * a_rand.z) * s * s * (3.0 - s) * 0.5;
   posM += bent - dir * 0.6 * dot(bent, bent) / max(len, 0.001);
-  float wid = max(0.0052 * (0.55 + 0.75 * a_rand.x), 1.15 / max(u_pxH, 1.0)) * (1.0 - pow(abs(sc * 2.0), 1.85));
+  float taper = (0.28 + 0.72 * smoothstep(0.0, 0.18, s)) * pow(max(1.0 - s, 0.001), 0.78);
+  float wid = max(0.0052 * widMul * (0.55 + 0.75 * a_rand.x), 1.15 / max(u_pxH, 1.0)) * taper;
   posM += nrm * a_sv.y * wid * 0.5;
 
   vec2 scrUv = vec2(posM.x / max(u_aspect, 0.1), posM.y);
   v_svr = vec3(s, a_sv.y, a_rand.w);
   v_screenUv = scrUv;
   float pDist = length(rootM - u_ptrPos);
-  v_ptrBrush = u_ptrActive > 0.01 ? smoothstep(0.09, 0.0, pDist) * u_ptrActive : 0.0;
+  v_ptrBrush = u_ptrActive > 0.01 ? (1.0 - smoothstep(0.0, 0.09, pDist)) * u_ptrActive : 0.0;
   gl_Position = vec4(scrUv.x * 2.0 - 1.0, 1.0 - scrUv.y * 2.0, 0.0, 1.0);
 }`;
 
@@ -6954,14 +6973,19 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
         const cov = new Float32Array(gw * gh);
         const dx = Math.cos(theta), dy = Math.sin(theta);
         const cx = 2.0, cy = 3.5;
-        const innerLen = Math.max(0, halfLen - halfThick);
+        const innerLen = Math.max(0.25, halfLen - halfThick);
         for (let y = 0; y < gh; y++) {
           const py = (y + 0.5) / SS - cy;
           for (let x = 0; x < gw; x++) {
             const px = (x + 0.5) / SS - cx;
-            const along = Math.max(0, Math.abs(px * dx + py * dy) - innerLen);
-            const across = Math.abs(-px * dy + py * dx);
-            const dist = Math.hypot(along, across) - halfThick;
+            const proj = px * dx + py * dy;
+            const clAlong = Math.max(-innerLen, Math.min(innerLen, proj));
+            const uT = clAlong / Math.max(innerLen, 0.01);
+            const bow = 0.22 * (1.0 - uT * uT);
+            const along = Math.max(0, Math.abs(proj) - innerLen);
+            const across = Math.abs((-px * dy + py * dx) - bow);
+            const localThick = halfThick * (1.06 - 0.24 * (uT * 0.5 + 0.5));
+            const dist = Math.hypot(along, across) - localThick;
             cov[y * gw + x] = clamp01(0.5 - dist / 0.24) * borderFade(x, y);
           }
         }
@@ -7090,7 +7114,7 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
           const u = x / size;
           const ridge = 0.5 + 0.30 * Math.sin(TAU * (u * 2.0 + v * 1.0)) + 0.18 * Math.cos(TAU * (u * 1.0 - v * 2.0 + 0.3));
           const tuft = 0.5 + 0.28 * Math.sin(TAU * (u * 7.0 - v * 5.0)) + 0.20 * Math.cos(TAU * (u * 5.0 + v * 8.0));
-          const ang = 0.96 + 0.22 * Math.sin(TAU * (u * 2.0 - v * 1.0)) + 0.14 * Math.cos(TAU * (u * 1.0 + v * 2.0));
+          const ang = 0.65 + 0.85 * Math.sin(TAU * (u * 2.0 - v * 1.0)) + 0.58 * Math.cos(TAU * (u * 1.0 + v * 2.0)) + 0.35 * Math.sin(TAU * (u * 3.0 + v * 2.0) + 1.1);
           const vx = Math.cos(2 * ang), vy = Math.sin(2 * ang);
           const idx = (y * size + x) * 4;
           d[idx] = Math.round(Math.max(0, Math.min(1, ridge)) * 255);
@@ -7185,17 +7209,20 @@ void main() {
   vec2 sv = m.ba * 2.0 - 1.0;
   float th = 0.5 * atan(sv.y, sv.x);
   vec2 d = vec2(cos(th), sin(th));
-  if (dot(d, u_wind) < 0.0) d = -d;
+  if (dot(d, u_wind) < -0.25) d = -d;
   float windAng = atan(u_wind.y, u_wind.x);
   float combed = length(sv) > 1e-4 ? atan(d.y, d.x) : windAng;
-  float base = mix(windAng + (fract(a_param.z * 0.731) - 0.5) * 0.9, combed, smoothstep(0.04, 0.3, length(sv)));
+  float rosette = (fract(a_param.z * 1.731) - 0.5) * 1.35 + (fract(a_param.w * 2.41) - 0.5) * 0.65;
+  float base = mix(windAng + rosette, combed + rosette * 0.35, smoothstep(0.04, 0.32, length(sv)));
 
+  float swirl = (pfbm(q * 1.65 + vec2(u_t * 1.8, -u_t * 1.3), vec2(4.0, 4.0)) - 0.5) * 1.35;
   float sub = pfbm(rq * 2.2 - vec2(6.0 * u_t, 0.0), vec2(4.0, 1000.0)) * 2.0 - 1.0;
-  float lean = 0.28 * sin(TAU * u_t);
-  float gust = smoothstep(0.25, 0.9, (0.5 + 0.5 * sin(TAU * 1.6 * rq.x - TAU * 2.0 * u_t))
+  float lean = 0.26 * sin(TAU * u_t);
+  float wave2 = sin(TAU * (0.95 * rq.y - 0.65 * rq.x) - TAU * 1.6 * u_t + sub * 1.4);
+  float gust = smoothstep(0.22, 0.90, (0.5 + 0.5 * sin(TAU * 1.6 * rq.x - TAU * 2.0 * u_t + swirl * 0.7))
                * (0.5 + 0.9 * pfbm(rq * 4.0 - vec2(6.0 * u_t, 0.0), vec2(8.0, 1000.0))));
-  float amp = (1.0 + 0.55 * gust) * u_amp;
-  float own = 0.11 * sin(TAU * 4.0 * u_t + a_param.z) + 0.05 * sin(TAU * 7.0 * u_t + a_param.z * 1.7);
+  float amp = (1.0 + 0.58 * gust) * u_amp;
+  float own = 0.14 * sin(TAU * 4.0 * u_t + a_param.z) + 0.07 * sin(TAU * 7.0 * u_t + a_param.z * 1.7);
 
   // Gentle cursor breeze bend
   float ptrBend = 0.0;
@@ -7203,12 +7230,14 @@ void main() {
   if (u_ptrActive > 0.01) {
     vec2 dv = q - isoOf(u_ptrUv);
     float dist = length(dv);
-    if (dist < 0.18) ptrBend = (1.0 - smoothstep(0.0, 0.18, dist)) * u_ptrActive * 0.65 * sign(dv.x + 0.001);
+    if (dist < 0.18) ptrBend = (1.0 - smoothstep(0.0, 0.18, dist)) * u_ptrActive * 0.75 * sign(dv.x + 0.001);
     if (dist < 0.22) ptrProx = (1.0 - smoothstep(0.0, 0.22, dist)) * u_ptrActive;
   }
 
-  float L = a_param.x * 1.35 * (0.8 + 0.5 * m.g);
-  float W = max(a_param.y * 2.15, 2.2 / max(u_res.y, 1.0));
+  float varKind = fract(a_param.z * 7.13 + a_param.x * 13.7);
+  float lenScale = mix(0.65, 1.55, varKind);
+  float L = a_param.x * 1.32 * lenScale * (0.78 + 0.52 * m.g);
+  float W = max(a_param.y * (2.35 - 0.55 * varKind), 2.2 / max(u_res.y, 1.0));
   int seg = int(a_strand.y + 0.5);
   float sHere = a_strand.y / float(SEG);
   vec2 posUv = a_root, restUv = a_root;
@@ -7216,9 +7245,9 @@ void main() {
   for (int i = 0; i <= SEG; i++) {
     float s = i == seg ? sHere : (float(i) + 0.5) / float(SEG);
     float wave = sin(TAU * (1.25 * rq.x + 0.3 * rq.y) - TAU * 2.0 * (u_t - 0.03 * s) + 2.0 * sub);
-    float heading = 0.62 * wave + 0.38 * sub + lean;
-    float bend = clamp(heading * amp * 0.72 + own * 0.75 + ptrBend, -1.10, 1.10) * pow(max(s, 1e-4), 1.1);
-    float ra = base + a_param.w * s;
+    float heading = 0.46 * wave + 0.26 * wave2 + 0.28 * sub + swirl + lean;
+    float bend = clamp(heading * amp * 0.78 + own * 0.80 + ptrBend, -1.35, 1.35) * pow(max(s, 1e-4), 1.15);
+    float ra = base + a_param.w * 1.65 * s;
     if (i == seg) { angHere = ra + bend; restHere = ra; break; }
     posUv += vec2(cos(ra + bend) / u_aspect, sin(ra + bend)) * (L / float(SEG));
     restUv += vec2(cos(ra) / u_aspect, sin(ra)) * (L / float(SEG));
@@ -7562,16 +7591,16 @@ float sdSegment(vec2 p, vec2 a, vec2 b, out float segT, out float signedU) {
 }
 
 float koiWidth(float s) {
-  if (s < 0.14) {
-    float t = clamp(s / 0.14, 0.0, 1.0);
-    return 0.0235 * pow(max(sin(t * 1.570796), 0.001), 0.65);
+  if (s < 0.24) {
+    float t = clamp(s / 0.24, 0.0, 1.0);
+    return 0.046 * pow(max(sin(t * 1.570796), 0.001), 0.58);
   }
-  if (s < 0.76) {
-    float t = (s - 0.14) / 0.62;
-    float shoulder = exp(-pow((s - 0.20) / 0.11, 2.0)) * 0.0028;
-    return mix(0.0235, 0.0055, smoothstep(0.0, 1.0, t) * 0.94) + shoulder;
+  if (s < 0.96) {
+    float t = (s - 0.24) / 0.72;
+    float belly = exp(-pow((s - 0.32) / 0.18, 2.0)) * 0.0045;
+    return mix(0.046, 0.0105, pow(smoothstep(0.0, 1.0, t), 1.12)) + belly;
   }
-  return 0.0055 * max(0.0, 1.0 - (s - 0.76) / 0.20);
+  return 0.0105 * max(0.0, 1.0 - (s - 0.96) / 0.06);
 }
 
 void main() {
@@ -7591,70 +7620,74 @@ void main() {
 
   float w = koiWidth(bestS);
   float distOut = bestD - w;
-  float bodyCore = smoothstep(0.006, -0.004, distOut);
-  float bodyHalo = exp(-max(0.0, distOut) * 44.0) * 0.42;
+  float bodyCore = 1.0 - smoothstep(-0.004, 0.006, distOut);
+  float bodyHalo = exp(-max(0.0, distOut) * 44.0) * 0.38;
 
-  // Swept-back translucent pectoral fins near node 5 + delicate pelvic fins near node 11
-  vec2 fDir = normalize(u_spine[6] - u_spine[4]);
+  // Rounded paddle pectoral fins near node 6 + compact pelvic fins near node 13
+  vec2 fDir = normalize(u_spine[7] - u_spine[5]);
   vec2 fNrm = vec2(-fDir.y, fDir.x);
-  vec2 fAnchor = u_spine[5];
-  vec2 fDir2 = normalize(u_spine[12] - u_spine[10]);
+  vec2 fAnchor = u_spine[6];
+  vec2 fDir2 = normalize(u_spine[14] - u_spine[12]);
   vec2 fNrm2 = vec2(-fDir2.y, fDir2.x);
-  vec2 fAnchor2 = u_spine[11];
+  vec2 fAnchor2 = u_spine[13];
   float finGlow = 0.0;
   for (int side = -1; side <= 1; side += 2) {
     float sgn = float(side);
-    float finFlut = sin(u_timeSec * 1.9 + sgn * 0.55) * 0.005;
-    vec2 fs = fAnchor + fNrm * (sgn * 0.014) + fDir * 0.003;
-    vec2 fm = fAnchor + fNrm * (sgn * 0.044) + fDir * (0.032 + finFlut);
-    vec2 fe = fAnchor + fNrm * (sgn * 0.054) + fDir * (0.086 + finFlut * 1.4);
+    float finFlut = sin(u_timeSec * 2.2 + sgn * 0.55) * 0.004;
+    vec2 fs = fAnchor + fNrm * (sgn * 0.032) - fDir * 0.004;
+    vec2 fm = fAnchor + fNrm * (sgn * 0.064) + fDir * (0.018 + finFlut);
+    vec2 fe = fAnchor + fNrm * (sgn * 0.072) + fDir * (0.044 + finFlut * 1.2);
     float ft1 = 0.0, fu1 = 0.0, ft2 = 0.0, fu2 = 0.0;
     float fd1 = sdSegment(pM, fs, fm, ft1, fu1);
     float fd2 = sdSegment(pM, fm, fe, ft2, fu2);
     float fd = min(fd1, fd2);
     float ft = fd1 < fd2 ? ft1 * 0.5 : 0.5 + ft2 * 0.5;
-    float fw = 0.010 * sin(clamp(ft, 0.05, 0.95) * 3.14159);
-    finGlow = max(finGlow, smoothstep(0.008, -0.002, fd - fw) * (1.0 - ft * 0.45) * 0.72);
+    float fw = 0.019 * sin(clamp(ft, 0.08, 0.95) * 3.14159);
+    finGlow = max(finGlow, (1.0 - smoothstep(-0.002, 0.008, fd - fw)) * (1.0 - ft * 0.40) * 0.72);
 
-    float pelFlut = sin(u_timeSec * 2.1 + sgn * 0.75 + 1.2) * 0.003;
-    vec2 pfs = fAnchor2 + fNrm2 * (sgn * 0.008) + fDir2 * 0.002;
-    vec2 pfm = fAnchor2 + fNrm2 * (sgn * 0.022) + fDir2 * (0.018 + pelFlut);
-    vec2 pfe = fAnchor2 + fNrm2 * (sgn * 0.027) + fDir2 * (0.040 + pelFlut * 1.2);
+    float pelFlut = sin(u_timeSec * 2.3 + sgn * 0.75 + 1.2) * 0.003;
+    vec2 pfs = fAnchor2 + fNrm2 * (sgn * 0.020) + fDir2 * 0.002;
+    vec2 pfm = fAnchor2 + fNrm2 * (sgn * 0.034) + fDir2 * (0.014 + pelFlut);
+    vec2 pfe = fAnchor2 + fNrm2 * (sgn * 0.038) + fDir2 * (0.028 + pelFlut * 1.1);
     float pt1 = 0.0, pu1 = 0.0, pt2 = 0.0, pu2 = 0.0;
     float pd1 = sdSegment(pM, pfs, pfm, pt1, pu1);
     float pd2 = sdSegment(pM, pfm, pfe, pt2, pu2);
     float pd = min(pd1, pd2);
     float pt = pd1 < pd2 ? pt1 * 0.5 : 0.5 + pt2 * 0.5;
-    float pfw = 0.0065 * sin(clamp(pt, 0.05, 0.95) * 3.14159);
-    finGlow = max(finGlow, smoothstep(0.007, -0.002, pd - pfw) * (1.0 - pt * 0.50) * 0.56);
+    float pfw = 0.0105 * sin(clamp(pt, 0.08, 0.95) * 3.14159);
+    finGlow = max(finGlow, (1.0 - smoothstep(-0.002, 0.007, pd - pfw)) * (1.0 - pt * 0.45) * 0.58);
   }
 
-  // Long silky forked twin-lobe ribbon tail
-  vec2 tDir = normalize(u_spine[23] - u_spine[18]);
+  // Compact joined forked fan caudal fin (~22% of total koi length)
+  vec2 tDir = normalize(u_spine[23] - u_spine[20]);
   vec2 tNrm = vec2(-tDir.y, tDir.x);
-  vec2 tAnchor = u_spine[18];
+  vec2 tAnchor = u_spine[21];
   float tailGlow = 0.0;
   for (int lobe = -1; lobe <= 1; lobe += 2) {
     float ls = float(lobe);
-    float sw = sin(u_timeSec * 2.0 - 4.4 + ls * 0.55) * 0.014;
-    vec2 tm = u_spine[22] + tDir * 0.036 + tNrm * (ls * 0.020 + sw * 0.5);
-    vec2 te = u_spine[23] + tDir * 0.110 + tNrm * (ls * 0.038 + sw);
+    float sw = sin(u_timeSec * 2.3 - 3.6 + ls * 0.45) * 0.010;
+    vec2 tm = u_spine[23] + tDir * 0.034 + tNrm * (ls * 0.022 + sw * 0.5);
+    vec2 te = u_spine[23] + tDir * 0.076 + tNrm * (ls * 0.042 + sw);
     float tt1 = 0.0, tu1 = 0.0, tt2 = 0.0, tu2 = 0.0;
     float td1 = sdSegment(pM, tAnchor, tm, tt1, tu1);
     float td2 = sdSegment(pM, tm, te, tt2, tu2);
     float td = min(td1, td2);
     float tt = td1 < td2 ? tt1 * 0.5 : 0.5 + tt2 * 0.5;
-    float tw = 0.011 * (0.45 + 0.55 * tt) * (1.0 - pow(tt, 2.2) * 0.58);
-    tailGlow = max(tailGlow, smoothstep(0.007, -0.002, td - tw) * (0.82 - tt * 0.52));
+    float tw = 0.018 * (0.45 + 0.55 * tt) * (1.0 - pow(tt, 2.5) * 0.42);
+    tailGlow = max(tailGlow, (1.0 - smoothstep(-0.002, 0.007, td - tw)) * (0.86 - tt * 0.44));
   }
+  float ct = 0.0, cu = 0.0;
+  float cd = sdSegment(pM, u_spine[22], u_spine[23] + tDir * 0.048, ct, cu);
+  float cw = 0.015 * (0.5 + 0.5 * ct);
+  tailGlow = max(tailGlow, (1.0 - smoothstep(-0.002, 0.007, cd - cw)) * (0.68 - ct * 0.36));
 
   float ridge = exp(-pow(abs(bestU) / max(w * 0.48, 0.004), 2.0));
-  float nPatch = noise2(vec2(bestS * 6.2, bestU * 38.0) + 12.4);
-  float whitePatch = smoothstep(0.60, 0.84, exp(-pow((bestS - 0.24) / 0.068, 2.0)) * 0.88 + (nPatch - 0.36) * 0.55)
-                   + 0.55 * exp(-pow((bestS - 0.50) / 0.038, 2.0)) * smoothstep(0.48, 0.72, nPatch);
+  float nPatch = noise2(vec2(bestS * 5.2, bestU * 26.0) + 12.4);
+  float whitePatch = smoothstep(0.58, 0.84, exp(-pow((bestS - 0.34) / 0.085, 2.0)) * 0.88 + (nPatch - 0.36) * 0.55)
+                   + 0.55 * exp(-pow((bestS - 0.64) / 0.048, 2.0)) * smoothstep(0.46, 0.72, nPatch);
   whitePatch = clamp(whitePatch, 0.0, 1.0) * bodyCore;
 
-  float tailDim = 1.0 - smoothstep(0.65, 1.0, bestS) * 0.36;
+  float tailDim = 1.0 - smoothstep(0.76, 1.0, bestS) * 0.28;
   float energy = clamp(max(bodyCore * (0.50 + 0.50 * ridge) * tailDim, max(finGlow * 0.68, tailGlow * 0.72)), 0.0, 1.0);
   energy = max(energy, bodyHalo * 0.58);
 
@@ -7676,13 +7709,13 @@ void main() {
     vec4 rm = u_rippleMeta[i];
     if (rm.z > 0.005) {
       float dr = abs(length(pM - u_ripples[i]) - rm.x);
-      rippleLit = max(rippleLit, smoothstep(0.014, 0.001, dr) * rm.z);
+      rippleLit = max(rippleLit, (1.0 - smoothstep(0.001, 0.014, dr)) * rm.z);
     }
   }
   vec2 sparkleCell = floor(v_uv * vec2(120.0, 76.0));
   float sparkleSeed = hash2(sparkleCell + vec2(19.7, 43.1));
   vec2 spLocal = fract(v_uv * vec2(120.0, 76.0)) - 0.5;
-  float spPin = sparkleSeed > 0.9992 ? smoothstep(0.36, 0.08, length(spLocal)) * (0.35 + 0.45 * sin(u_timeSec * 1.2 + sparkleSeed * 70.0)) : 0.0;
+  float spPin = sparkleSeed > 0.9992 ? (1.0 - smoothstep(0.08, 0.36, length(spLocal))) * (0.35 + 0.45 * sin(u_timeSec * 1.2 + sparkleSeed * 70.0)) : 0.0;
 
   vec3 radiance = koiCol * energy;
   float alpha = energy;
@@ -7987,8 +8020,8 @@ void main() {
         return { x: cx, y: cy };
       };
 
-      // Build 24 smooth spine nodes backward along curve + graceful S-wave swimming undulation
-      const totalLen = 0.62;
+      // Build 24 smooth spine nodes backward along curve + natural Nishikigoi S-wave swimming
+      const totalLen = 0.34;
       const segLen = totalLen / (KOI_NODES - 1);
       let curPh = K.phase;
       let prev = pathPos(curPh);
@@ -8008,8 +8041,8 @@ void main() {
         ty /= tLen;
         const nx = -ty, ny = tx;
         const s = i / (KOI_NODES - 1);
-        const waveAmp = 0.032 * Math.pow(s, 1.4);
-        const sway = Math.sin(K.swimPhase - s * 4.8) * waveAmp;
+        const waveAmp = 0.024 * Math.pow(s, 1.85);
+        const sway = Math.sin(K.swimPhase - s * 3.8) * waveAmp;
         K.spine[i * 2] = raw.x + nx * sway;
         K.spine[i * 2 + 1] = raw.y + ny * sway;
       }
@@ -8596,7 +8629,8 @@ void main() {
               gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.grassMapTex);
               gl.uniform1i(gl.getUniformLocation(prog, "u_map"), 3);
               gl.uniform2f(gl.getUniformLocation(prog, "u_res"), gw, gh);
-              gl.uniform2f(gl.getUniformLocation(prog, "u_wind"), 0.58, 0.81);
+              const wAng = 0.78 + 0.65 * Math.sin(asciiRuntime.clockSec * 0.14) + 0.32 * Math.cos(asciiRuntime.clockSec * 0.062 + 1.1);
+              gl.uniform2f(gl.getUniformLocation(prog, "u_wind"), Math.cos(wAng), Math.sin(wAng));
               gl.uniform3f(gl.getUniformLocation(prog, "u_sheen"), 0.16, 0.22, 0.11);
               gl.uniform1f(gl.getUniformLocation(prog, "u_t"), tLoop);
               gl.uniform1f(gl.getUniformLocation(prog, "u_light"), 2.27);
@@ -8804,24 +8838,24 @@ void main() {
           if (isPreview) {
             const hx = w * (0.52 + 0.24 * Math.sin(ph));
             const dirX = Math.cos(ph) >= 0 ? 1 : -1;
-            const lenPx = Math.min(w * 0.48, 175);
+            const lenPx = Math.min(w * 0.36, 128);
             const sx = hx - dirX * s * lenPx;
-            const sy = 38 + Math.sin(t * 2.4 - s * 4.5) * cell * 0.78 * Math.pow(s, 1.15);
+            const sy = 38 + Math.sin(t * 2.4 - s * 3.8) * cell * 0.62 * Math.pow(s, 1.65);
             return { x: sx, y: sy };
           }
-          const p = ph - s * 1.15;
+          const p = ph - s * 0.72;
           return {
-            x: w * (0.50 + 0.30 * Math.cos(p + 0.4)),
-            y: h * (0.52 + 0.24 * Math.sin(p * 2.0 - 1.6)) + Math.sin(t * 2.2 - s * 4.5) * cell * 1.1 * s
+            x: w * (0.50 + 0.28 * Math.cos(p + 0.4)),
+            y: h * (0.52 + 0.22 * Math.sin(p * 2.0 - 1.6)) + Math.sin(t * 2.2 - s * 3.8) * cell * 0.85 * Math.pow(s, 1.6)
           };
         });
-        const fAnchor = spine[3];
-        const fdx = spine[4].x - spine[2].x, fdy = spine[4].y - spine[2].y;
+        const fAnchor = spine[4];
+        const fdx = spine[5].x - spine[3].x, fdy = spine[5].y - spine[3].y;
         const fl = Math.hypot(fdx, fdy) || 1;
         const fDirX = fdx / fl, fDirY = fdy / fl;
         const fNrmX = -fDirY, fNrmY = fDirX;
-        const tAnchor = spine[12];
-        const tdx = spine[15].x - spine[12].x, tdy = spine[15].y - spine[12].y;
+        const tAnchor = spine[14];
+        const tdx = spine[15].x - spine[13].x, tdy = spine[15].y - spine[13].y;
         const tl = Math.hypot(tdx, tdy) || 1;
         const tDirX = tdx / tl, tDirY = tdy / tl;
         const tNrmX = -tDirY, tNrmY = tDirX;
@@ -8838,22 +8872,22 @@ void main() {
             const [d, u] = segDist(px, py, spine[i].x, spine[i].y, spine[i + 1].x, spine[i + 1].y);
             if (d < minD) { minD = d; bestS = (i + u) / 15; }
           }
-          const radius = cell * (1.42 - bestS * 0.92);
+          const radius = cell * (0.45 + 1.25 * Math.pow(Math.sin(Math.min(1, bestS / 0.28) * Math.PI * 0.5), 0.6) * (1 - Math.max(0, (bestS - 0.25) / 0.80) * 0.72));
           const bodyLit = minD < radius ? 0.94 : Math.exp(-Math.max(0, minD - radius) / (cell * 0.95)) * 0.58;
           let finLit = 0;
           for (const sgn of [-1, 1]) {
             const [fd, fu] = segDist(
               px, py,
-              fAnchor.x + fNrmX * sgn * cell * 0.55, fAnchor.y + fNrmY * sgn * cell * 0.55,
-              fAnchor.x + fNrmX * sgn * cell * 1.85 + fDirX * cell * 2.0, fAnchor.y + fNrmY * sgn * cell * 1.85 + fDirY * cell * 2.0
+              fAnchor.x + fNrmX * sgn * cell * 0.85, fAnchor.y + fNrmY * sgn * cell * 0.85,
+              fAnchor.x + fNrmX * sgn * cell * 2.25 + fDirX * cell * 1.4, fAnchor.y + fNrmY * sgn * cell * 2.25 + fDirY * cell * 1.4
             );
-            if (fd < cell * 0.65) finLit = Math.max(finLit, (1 - fu * 0.45) * 0.72);
+            if (fd < cell * 0.85) finLit = Math.max(finLit, (1 - fu * 0.42) * 0.74);
             const [td, tu] = segDist(
               px, py,
               tAnchor.x, tAnchor.y,
-              spine[15].x + tDirX * cell * 2.2 + tNrmX * sgn * cell * 1.25, spine[15].y + tDirY * cell * 2.2 + tNrmY * sgn * cell * 1.25
+              spine[15].x + tDirX * cell * 1.5 + tNrmX * sgn * cell * 1.15, spine[15].y + tDirY * cell * 1.5 + tNrmY * sgn * cell * 1.15
             );
-            if (td < cell * 0.65) finLit = Math.max(finLit, (0.85 - tu * 0.45) * 0.74);
+            if (td < cell * 0.78) finLit = Math.max(finLit, (0.86 - tu * 0.42) * 0.76);
           }
           const lit = Math.max(bodyLit, finLit);
           if (lit < 0.08) continue;
