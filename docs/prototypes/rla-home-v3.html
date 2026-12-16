@@ -7747,13 +7747,18 @@ void main() {
     const KOI_SOURCE_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_koiSprite;
-uniform vec2 u_res, u_spine[24], u_ripples[4];
+uniform vec2 u_res, u_gridPx, u_spine[24], u_ripples[4];
 uniform vec4 u_rippleMeta[4];
 uniform float u_timeSec, u_totalLen;
 in vec2 v_uv;
 out vec4 o;
 
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+
+vec2 safeNorm(vec2 v) {
+  float l = length(v);
+  return l > 1e-5 ? v / l : vec2(1.0, 0.0);
+}
 
 float sdSegment(vec2 p, vec2 a, vec2 b, out float segT, out float signedU) {
   vec2 ab = b - a;
@@ -7775,8 +7780,7 @@ vec4 sampleKoi(float sNorm, float uFrac) {
 }
 
 void main() {
-  float aspect = u_res.x / max(u_res.y, 1.0);
-  vec2 pM = vec2(v_uv.x * aspect, v_uv.y);
+  vec2 pM = (v_uv * u_gridPx) / max(u_res.y, 1.0);
 
   float bestD = 99.0, bestS = 0.0, bestU = 0.0;
   int bestIdx = 0;
@@ -7796,13 +7800,13 @@ void main() {
   float sNorm = bestS;
   float uSigned = bestU;
   if (bestIdx == 0 && bestSegT < 0.0001) {
-    vec2 t0 = normalize(u_spine[1] - u_spine[0]);
+    vec2 t0 = safeNorm(u_spine[1] - u_spine[0]);
     vec2 n0 = vec2(-t0.y, t0.x);
     vec2 dv0 = pM - u_spine[0];
     sNorm = dot(dv0, t0) / max(u_totalLen, 0.01);
     uSigned = dot(dv0, n0);
   } else if (bestIdx == 22 && bestSegT > 0.9999) {
-    vec2 tE = normalize(u_spine[23] - u_spine[22]);
+    vec2 tE = safeNorm(u_spine[23] - u_spine[22]);
     vec2 nE = vec2(-tE.y, tE.x);
     vec2 dvE = pM - u_spine[23];
     sNorm = 1.0 + dot(dvE, tE) / max(u_totalLen, 0.01);
@@ -7814,8 +7818,8 @@ void main() {
   float flankDist = smoothstep(0.055, 0.095, abs(uFrac));
   float finWave = sin(u_timeSec * 2.4 + (uFrac > 0.0 ? 0.55 : -0.55)) * 0.008;
 
-  vec2 segTail = normalize(u_spine[23] - u_spine[19]);
-  vec2 segBody = normalize(u_spine[19] - u_spine[15]);
+  vec2 segTail = safeNorm(u_spine[23] - u_spine[19]);
+  vec2 segBody = safeNorm(u_spine[19] - u_spine[15]);
   float tailTurn = segBody.x * segTail.y - segBody.y * segTail.x;
   float tailZone = smoothstep(0.80, 0.98, sNorm);
 
@@ -7860,9 +7864,14 @@ void main() {
     const KOI_MATRIX_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_srcTex, u_koiAtlas;
-uniform vec2 u_res;
+uniform vec2 u_res, u_gridCells;
 uniform float u_cellPx, u_atlasCount, u_dark;
 out vec4 o;
+
+vec4 sampleSrcSafe(vec2 uv) {
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) return vec4(0.0);
+  return texture(u_srcTex, uv);
+}
 
 void main() {
   vec2 fc = gl_FragCoord.xy;
@@ -7871,10 +7880,11 @@ void main() {
   vec2 localPx = mod(fc, u_cellPx);
   vec2 p = local - 0.5;
 
-  vec4 s00 = texture(u_srcTex, ((cell + vec2(0.28, 0.28)) * u_cellPx) / u_res);
-  vec4 s10 = texture(u_srcTex, ((cell + vec2(0.72, 0.28)) * u_cellPx) / u_res);
-  vec4 s01 = texture(u_srcTex, ((cell + vec2(0.28, 0.72)) * u_cellPx) / u_res);
-  vec4 s11 = texture(u_srcTex, ((cell + vec2(0.72, 0.72)) * u_cellPx) / u_res);
+  vec2 gCells = max(u_gridCells, vec2(1.0));
+  vec4 s00 = sampleSrcSafe((cell + vec2(0.25, 0.25)) / gCells);
+  vec4 s10 = sampleSrcSafe((cell + vec2(0.75, 0.25)) / gCells);
+  vec4 s01 = sampleSrcSafe((cell + vec2(0.25, 0.75)) / gCells);
+  vec4 s11 = sampleSrcSafe((cell + vec2(0.75, 0.75)) / gCells);
   vec4 srcSample = (s00 + s10 + s01 + s11) * 0.25;
 
   float luma = clamp(max(dot(srcSample.rgb, vec3(0.2126, 0.7152, 0.0722)), max(srcSample.r, max(srcSample.g, srcSample.b)) * 0.84), 0.0, 1.0);
@@ -7895,7 +7905,7 @@ void main() {
   if (luma > 0.025) {
     vec2 q = abs(p) - vec2(0.37);
     float dTile = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.05;
-    float tileMask = smoothstep(0.05, -0.05, dTile);
+    float tileMask = 1.0 - smoothstep(-0.05, 0.05, dTile);
     float innerGlow = 0.86 + 0.18 * clamp(1.0 - length(p) * 1.6, 0.0, 1.0);
 
     float gIdx = clamp(floor(pow(luma, 0.88) * (u_atlasCount - 1.0) + 0.5), 1.0, u_atlasCount - 1.0);
@@ -7953,6 +7963,7 @@ uniform vec2 u_texel;
 in vec2 v_uv;
 out vec4 o;
 vec3 sampleEm(vec2 uv) {
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
   vec4 s = texture(u_tex, uv);
   return s.rgb * smoothstep(0.05, 0.70, s.a);
 }
@@ -8098,10 +8109,22 @@ void main() {
       calmCur: 0.0,
       ptrNorm: { x: 0.5, y: 0.5, active: 0 },
       koi: {
-        phase: 0.15,
+        initialized: false,
+        lastAspect: 0,
+        lastTotalLen: 0.52,
+        x: 0,
+        y: 0,
+        heading: 0,
+        turnRate: 0,
+        wanderBias: 0,
+        wanderTimer: 0,
+        targetX: 0.5,
+        targetY: 0.5,
+        speedPhase: 0,
         swimPhase: 0.0,
         boost: 0.0,
         lastMoveRippleMs: 0,
+        trail: [],
         spine: new Float32Array(KOI_NODES * 2),
         ripples: [
           { x: 0.9, y: 0.22, r: 0.03, a: 0.0 },
@@ -8114,6 +8137,59 @@ void main() {
       }
     };
 
+    function wrapKoiAngle(a) {
+      return Math.atan2(Math.sin(a), Math.cos(a));
+    }
+
+    function pickKoiWaypoint(K, aspect, minTurnRadius, avoidX, avoidY) {
+      const mx = Math.min(aspect * 0.34, Math.max(0.14, minTurnRadius * 0.42));
+      const my = Math.min(0.32, Math.max(0.16, minTurnRadius * 0.40));
+      const spanX = Math.max(0.08, aspect - mx * 2);
+      const spanY = Math.max(0.08, 1.0 - my * 2);
+      const minDist = Math.min(0.55, Math.max(0.35, minTurnRadius * 1.4));
+      let bestX = mx + Math.random() * spanX;
+      let bestY = my + Math.random() * spanY;
+      let bestScore = -1e9;
+      for (let t = 0; t < 12; t++) {
+        const cx = mx + Math.random() * spanX;
+        const cy = my + Math.random() * spanY;
+        const d = Math.hypot(cx - K.x, cy - K.y);
+        const turnDelta = Math.abs(wrapKoiAngle(Math.atan2(cy - K.y, cx - K.x) - K.heading));
+        const dAvoid = avoidX !== undefined ? Math.hypot(cx - avoidX, cy - avoidY) : 1.0;
+        let score = Math.min(d, 0.95) - Math.max(0, turnDelta - 1.95) * 0.65;
+        if (d < minDist) score -= 1.5;
+        if (avoidX !== undefined && dAvoid < 0.32) score -= 1.2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestY = cy;
+        }
+        if (d >= minDist && turnDelta < 1.95 && (avoidX === undefined || dAvoid >= 0.32)) {
+          bestX = cx;
+          bestY = cy;
+          break;
+        }
+      }
+      K.targetX = bestX;
+      K.targetY = bestY;
+      K.wanderBias = (Math.random() - 0.5) * 0.26;
+      K.wanderTimer = 3.2 + Math.random() * 4.5;
+    }
+
+    function seedKoiTrail(K, totalLen, minTurnRadius) {
+      const count = 72;
+      const step = (totalLen * 1.45) / (count - 1);
+      const curv = (Math.random() - 0.5) * (0.45 / Math.max(minTurnRadius, 0.1));
+      K.trail = [{ x: K.x, y: K.y }];
+      let px = K.x, py = K.y, hd = K.heading;
+      for (let i = 1; i < count; i++) {
+        hd = wrapKoiAngle(hd - curv * step);
+        px -= Math.cos(hd) * step;
+        py -= Math.sin(hd) * step;
+        K.trail.push({ x: px, y: py });
+      }
+    }
+
     function updateAsciiPtr(x, y, stirBoost) {
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
@@ -8124,10 +8200,25 @@ void main() {
       asciiRuntime.ptrNorm.active = Math.max(asciiRuntime.ptrNorm.active, stirBoost ? 1.0 : 0.75);
       if (state.visualTheme === "ascii-koi") {
         const nowMs = performance.now();
-        if (stirBoost) asciiRuntime.koi.boost = Math.min(1.0, asciiRuntime.koi.boost + 0.65);
+        const aspect = w / h;
+        if (stirBoost) {
+          const K = asciiRuntime.koi;
+          K.boost = Math.min(1.0, K.boost + 0.65);
+          if (K.initialized) {
+            const px = nx * aspect;
+            const py = 1.0 - ny;
+            const minR = Math.max(0.24, Math.min(0.38, K.lastTotalLen * 0.52, Math.max(0.18, aspect * 0.34)));
+            if (Math.hypot(px - K.x, py - K.y) >= 0.26) {
+              K.targetX = Math.max(0.16 * aspect, Math.min(0.84 * aspect, px));
+              K.targetY = Math.max(0.16, Math.min(0.84, py));
+              K.wanderTimer = 4.5;
+            } else {
+              pickKoiWaypoint(K, aspect, minR, px, py);
+            }
+          }
+        }
         if (stirBoost || nowMs - asciiRuntime.koi.lastMoveRippleMs > 380) {
           if (!stirBoost) asciiRuntime.koi.lastMoveRippleMs = nowMs;
-          const aspect = w / h;
           const rk = asciiRuntime.koi.ripples[asciiRuntime.koi.nextRippleIdx];
           rk.x = nx * aspect;
           rk.y = 1.0 - ny;
@@ -8140,42 +8231,169 @@ void main() {
 
     function stepKoiState(dt, aspect, calm, totalLen = 0.52) {
       const K = asciiRuntime.koi;
+      K.lastTotalLen = totalLen;
+      const minTurnRadius = Math.max(0.24, Math.min(0.38, totalLen * 0.52, Math.max(0.18, aspect * 0.34)));
+
+      if (!K.initialized) {
+        K.x = aspect * (0.24 + Math.random() * 0.52);
+        K.y = Math.random() < 0.55 ? (0.18 + Math.random() * 0.18) : (0.66 + Math.random() * 0.16);
+        const acrossX = K.x < aspect * 0.5 ? aspect * 0.82 : aspect * 0.18;
+        const acrossY = K.y < 0.5 ? 0.68 : 0.30;
+        K.heading = wrapKoiAngle(Math.atan2(acrossY - K.y, acrossX - K.x) + (Math.random() - 0.5) * 0.75);
+        K.turnRate = 0;
+        K.speedPhase = Math.random() * Math.PI * 2;
+        K.swimPhase = Math.random() * Math.PI * 2;
+        K.lastAspect = aspect;
+        seedKoiTrail(K, totalLen, minTurnRadius);
+        pickKoiWaypoint(K, aspect, minTurnRadius);
+        K.initialized = true;
+      } else if (K.lastAspect > 0 && Math.abs(aspect - K.lastAspect) > 0.015) {
+        const padR = Math.min(0.24 * aspect, Math.max(0.14, minTurnRadius * 0.52));
+        const clampedX = Math.max(padR, Math.min(aspect - padR, K.x));
+        const dx = clampedX - K.x;
+        K.x = clampedX;
+        for (let i = 0; i < K.trail.length; i++) K.trail[i].x += dx;
+        K.targetX = Math.max(0.12 * aspect, Math.min(0.88 * aspect, K.targetX * (aspect / K.lastAspect)));
+        K.lastAspect = aspect;
+      }
+
       K.boost *= Math.exp(-dt * 1.4);
+      K.speedPhase += dt * 0.42;
+      const speedBreath = 0.90 + 0.16 * Math.sin(K.speedPhase) + 0.08 * Math.sin(K.speedPhase * 0.37 + 1.3);
       const speedScale = (1.0 - calm * 0.45) * (1.0 + K.boost * 0.85);
-      K.phase += dt * 0.135 * speedScale;
-      K.swimPhase += dt * 2.25 * speedScale;
+      const baseSpeed = Math.max(0.115, Math.min(0.185, totalLen * 0.24));
+      const curSpeed = baseSpeed * speedBreath * speedScale;
+      K.swimPhase += dt * (2.15 + K.boost * 1.8) * speedScale;
 
-      // Wide open-pond diagonal cruise trajectory (turns softly near edges so body stays slender & graceful)
-      const pathPos = (ph) => {
-        const cx = 0.50 * aspect + 0.52 * aspect * Math.sin(ph + 0.55);
-        const cy = 0.52 - 0.28 * Math.sin(ph * 0.5 + 0.40) - 0.08 * Math.cos(ph + 0.2);
-        return { x: cx, y: cy };
+      K.wanderTimer -= dt;
+      if (K.wanderTimer <= 0 || Math.hypot(K.targetX - K.x, K.targetY - K.y) < Math.max(0.20, minTurnRadius * 0.85)) {
+        pickKoiWaypoint(K, aspect, minTurnRadius);
+      }
+
+      const targetErr = wrapKoiAngle(Math.atan2(K.targetY - K.y, K.targetX - K.x) - K.heading);
+      let desiredTurn = targetErr * 0.75 + K.wanderBias;
+
+      // Predictive boundary avoidance with bounded curvature (prevents hairpin spine fold)
+      const lookAhead = Math.min(0.42, minTurnRadius * 1.25);
+      const fx = K.x + Math.cos(K.heading) * lookAhead;
+      const fy = K.y + Math.sin(K.heading) * lookAhead;
+      const padX = Math.min(0.24 * aspect, Math.max(0.14, minTurnRadius * 0.52));
+      const padY = Math.min(0.24, Math.max(0.14, minTurnRadius * 0.52));
+      let repX = 0, repY = 0;
+      const wallPush = (px, py, w) => {
+        if (px < padX) repX += ((padX - px) / Math.max(padX, 0.05)) * w;
+        else if (px > aspect - padX) repX -= ((px - (aspect - padX)) / Math.max(padX, 0.05)) * w;
+        if (py < padY) repY += ((padY - py) / Math.max(padY, 0.05)) * w;
+        else if (py > 1.0 - padY) repY -= ((py - (1.0 - padY)) / Math.max(padY, 0.05)) * w;
       };
+      wallPush(fx, fy, 1.0);
+      wallPush(K.x, K.y, 1.35);
+      const repMag = Math.hypot(repX, repY);
+      if (repMag > 0.001) {
+        let wallErr = wrapKoiAngle(Math.atan2(repY, repX) - K.heading);
+        if (Math.abs(wallErr) > 2.88) {
+          const centerErr = wrapKoiAngle(Math.atan2(0.5 - K.y, aspect * 0.5 - K.x) - K.heading);
+          const sign = Math.abs(centerErr) > 0.08 ? Math.sign(centerErr) : (Math.abs(K.turnRate) > 0.02 ? Math.sign(K.turnRate) : 1);
+          wallErr = sign * 2.95;
+        }
+        const wallWeight = Math.min(1.0, repMag * 0.85);
+        desiredTurn = desiredTurn * (1.0 - wallWeight) + wallErr * 2.1 * wallWeight;
+        if (fx < 0.05 * aspect || fx > 0.95 * aspect || fy < 0.05 || fy > 0.95) {
+          K.wanderTimer = Math.min(K.wanderTimer, 0.4);
+        }
+      }
 
-      // Build 24 smooth spine nodes backward along curve + slender S-wave swimming
+      const maxTurnRate = curSpeed / Math.max(minTurnRadius, 0.1);
+      desiredTurn = Math.max(-maxTurnRate, Math.min(maxTurnRate, desiredTurn));
+      const turnLerp = 1.0 - Math.exp(-Math.max(dt, 0.001) * 3.8);
+      K.turnRate += (desiredTurn - K.turnRate) * turnLerp;
+      K.turnRate = Math.max(-maxTurnRate, Math.min(maxTurnRate, K.turnRate));
+      K.heading = wrapKoiAngle(K.heading + K.turnRate * dt);
+
+      K.x += Math.cos(K.heading) * curSpeed * dt;
+      K.y += Math.sin(K.heading) * curSpeed * dt;
+
+      if (!Number.isFinite(K.x) || !Number.isFinite(K.y) || K.x < -totalLen || K.x > aspect + totalLen || K.y < -totalLen || K.y > 1.0 + totalLen) {
+        K.x = aspect * 0.5;
+        K.y = 0.32;
+        K.heading = wrapKoiAngle(K.heading + Math.PI);
+        K.turnRate = 0;
+        seedKoiTrail(K, totalLen, minTurnRadius);
+        pickKoiWaypoint(K, aspect, minTurnRadius);
+      } else {
+        if (!K.trail.length) seedKoiTrail(K, totalLen, minTurnRadius);
+        if (K.trail.length > 1) {
+          const dSeg = Math.hypot(K.x - K.trail[1].x, K.y - K.trail[1].y);
+          if (dSeg >= totalLen / 70) {
+            K.trail.unshift({ x: K.x, y: K.y });
+          } else {
+            K.trail[0].x = K.x;
+            K.trail[0].y = K.y;
+          }
+        } else {
+          K.trail.unshift({ x: K.x, y: K.y });
+        }
+        let cum = 0;
+        const keepLen = totalLen * 1.45;
+        for (let i = 1; i < K.trail.length; i++) {
+          cum += Math.hypot(K.trail[i].x - K.trail[i - 1].x, K.trail[i].y - K.trail[i - 1].y);
+          if (cum > keepLen && i > 26) {
+            K.trail.length = i + 1;
+            break;
+          }
+        }
+      }
+
+      // Uniform arc-length resampling along recorded trail + turn-damped S-wave
+      const rawX = new Float32Array(KOI_NODES);
+      const rawY = new Float32Array(KOI_NODES);
       const segLen = totalLen / (KOI_NODES - 1);
-      let curPh = K.phase;
-      let prev = pathPos(curPh);
-      K.spine[0] = prev.x;
-      K.spine[1] = prev.y;
-
+      rawX[0] = K.trail[0].x;
+      rawY[0] = K.trail[0].y;
+      let trIdx = 0;
+      let segDone = 0;
       for (let i = 1; i < KOI_NODES; i++) {
-        const pAhead = pathPos(curPh + 0.008);
-        const pBehind = pathPos(curPh - 0.008);
-        let tx = pAhead.x - pBehind.x;
-        let ty = pAhead.y - pBehind.y;
-        const tLen = Math.hypot(tx, ty) || 1.0;
-        const dPh = (segLen / tLen) * 0.016;
-        curPh -= dPh;
-        const raw = pathPos(curPh);
-        tx /= tLen;
-        ty /= tLen;
+        const targetArc = i * segLen;
+        let found = false;
+        while (trIdx < K.trail.length - 1) {
+          const a = K.trail[trIdx], b = K.trail[trIdx + 1];
+          const segL = Math.hypot(b.x - a.x, b.y - a.y);
+          if (segL < 1e-6) { trIdx++; continue; }
+          if (segDone + segL >= targetArc) {
+            const t = (targetArc - segDone) / segL;
+            rawX[i] = a.x + (b.x - a.x) * t;
+            rawY[i] = a.y + (b.y - a.y) * t;
+            found = true;
+            break;
+          }
+          segDone += segL;
+          trIdx++;
+        }
+        if (!found) {
+          const n = K.trail.length;
+          const a = n >= 2 ? K.trail[n - 2] : K.trail[0];
+          const b = K.trail[n - 1];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const l = Math.hypot(dx, dy) || 1.0;
+          const rem = targetArc - segDone;
+          rawX[i] = b.x + (dx / l) * rem;
+          rawY[i] = b.y + (dy / l) * rem;
+        }
+      }
+      const turnCalm = 1.0 - 0.30 * Math.min(1.0, Math.abs(K.turnRate) / Math.max(maxTurnRate, 1e-4));
+      for (let i = 0; i < KOI_NODES; i++) {
+        const pPrev = i > 0 ? i - 1 : 0;
+        const pNext = i < KOI_NODES - 1 ? i + 1 : KOI_NODES - 1;
+        let tx = rawX[pPrev] - rawX[pNext];
+        let ty = rawY[pPrev] - rawY[pNext];
+        const tl = Math.hypot(tx, ty) || 1.0;
+        tx /= tl; ty /= tl;
         const nx = -ty, ny = tx;
         const s = i / (KOI_NODES - 1);
-        const waveAmp = totalLen * 0.048 * Math.pow(s, 1.85);
+        const waveAmp = totalLen * 0.044 * Math.pow(s, 1.85) * turnCalm;
         const sway = Math.sin(K.swimPhase - s * 4.0) * waveAmp;
-        K.spine[i * 2] = raw.x + nx * sway;
-        K.spine[i * 2 + 1] = raw.y + ny * sway;
+        K.spine[i * 2] = rawX[i] + nx * sway;
+        K.spine[i * 2 + 1] = rawY[i] + ny * sway;
       }
 
       // Periodic subtle tail ripples
@@ -8631,6 +8849,7 @@ void main() {
           gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiSpriteTex);
           gl.uniform1i(gl.getUniformLocation(sp, "u_koiSprite"), 9);
           gl.uniform2f(gl.getUniformLocation(sp, "u_res"), cw, ch);
+          gl.uniform2f(gl.getUniformLocation(sp, "u_gridPx"), cols * cellPx, rows * cellPx);
           gl.uniform1f(gl.getUniformLocation(sp, "u_totalLen"), koiTotalLen);
           gl.uniform2fv(gl.getUniformLocation(sp, "u_spine"), asciiRuntime.koi.spine);
           const rp = new Float32Array(8), rm = new Float32Array(16);
@@ -8656,6 +8875,7 @@ void main() {
           gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAtlasTex);
           gl.uniform1i(gl.getUniformLocation(mp, "u_koiAtlas"), 1);
           gl.uniform2f(gl.getUniformLocation(mp, "u_res"), cw, ch);
+          gl.uniform2f(gl.getUniformLocation(mp, "u_gridCells"), cols, rows);
           gl.uniform1f(gl.getUniformLocation(mp, "u_cellPx"), cellPx);
           gl.uniform1f(gl.getUniformLocation(mp, "u_atlasCount"), asciiRuntime.koiAtlasCount);
           gl.uniform1f(gl.getUniformLocation(mp, "u_dark"), darkF);
