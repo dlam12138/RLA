@@ -6904,7 +6904,6 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
     const ASCII_CELL_W = 5;
     const ASCII_CELL_H = 7;
     const ASCII_BINS = 8;
-    const ASCII_WEIGHTS = [[1.6, 3], [3.6, 6], [3.6, 10], [3.6, 14]];
     const ASCII_RAMP = " .:-+=o*#@";
     const ASCII_BITMAPS_5X7 = {
       " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
@@ -6922,56 +6921,72 @@ void main() { o = vec4(u_veil, u_veilAlpha); }`;
     const KOI_GLYPH_CHARS = " .':;!toxX%S8#@W";
 
     function buildLivingAsciiAtlas() {
-      const strokeGlyph = (theta, halfLen, halfThick) => {
-        const rows = [];
-        const dx = Math.cos(theta), dy = Math.sin(theta);
-        const cx = 1.5, cy = 3.5;
-        for (let y = 0; y < ASCII_CELL_H; y++) {
-          let row = "";
-          for (let x = 0; x < ASCII_CELL_W; x++) {
-            let hit = 0;
-            for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
-              if (x === ASCII_CELL_W - 1 || y === 0) continue;
-              const px = x + (sx + 0.5) / 4 - cx, py = y + (sy + 0.5) / 4 - cy;
-              const along = px * dx + py * dy, across = Math.abs(-px * dy + py * dx);
-              if (across <= halfThick && Math.abs(along) <= halfLen) hit++;
+      const SS = 4;
+      const gw = ASCII_CELL_W * SS;
+      const gh = ASCII_CELL_H * SS;
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const borderFade = (x, y) => (x === 0 || x === gw - 1 || y === 0 || y === gh - 1 ? 0 : 1);
+
+      const rampGlyph = (rows) => {
+        const cov = new Float32Array(gw * gh);
+        for (let y = 0; y < gh; y++) {
+          const v = (y + 0.5) / SS;
+          for (let x = 0; x < gw; x++) {
+            const u = (x + 0.5) / SS;
+            let best = 0;
+            for (let gy = 0; gy < ASCII_CELL_H; gy++) {
+              for (let gx = 0; gx < ASCII_CELL_W; gx++) {
+                if (rows[gy][gx] !== "#") continue;
+                const dx = Math.max(0, Math.abs(u - (gx + 0.5)) - 0.24);
+                const dy = Math.max(0, Math.abs(v - (gy + 0.5)) - 0.24);
+                const dist = Math.hypot(dx, dy) - 0.26;
+                const c = clamp01(0.5 - dist / 0.24);
+                if (c > best) best = c;
+              }
             }
-            row += hit >= 5 ? "#" : ".";
+            cov[y * gw + x] = best * borderFade(x, y);
           }
-          rows.push(row);
         }
-        return rows;
+        return cov;
       };
-      const litCount = (rows) => rows.join("").split("#").length - 1;
-      const fitStroke = (theta, halfLen, target) => {
-        let best = null, bestCost = Infinity;
-        for (let hl = 0.8; hl <= 4.6; hl += 0.1) for (let ht = 0.2; ht <= hl * 0.5; ht += 0.05) {
-          const g = strokeGlyph(theta, hl, ht);
-          const cost = Math.abs(litCount(g) - target) * 10 + Math.abs(hl - halfLen) + ht * 0.1;
-          if (cost < bestCost) { best = g; bestCost = cost; }
+
+      const strokeGlyph = (theta, halfLen, halfThick) => {
+        const cov = new Float32Array(gw * gh);
+        const dx = Math.cos(theta), dy = Math.sin(theta);
+        const cx = 2.0, cy = 3.5;
+        const innerLen = Math.max(0, halfLen - halfThick);
+        for (let y = 0; y < gh; y++) {
+          const py = (y + 0.5) / SS - cy;
+          for (let x = 0; x < gw; x++) {
+            const px = (x + 0.5) / SS - cx;
+            const along = Math.max(0, Math.abs(px * dx + py * dy) - innerLen);
+            const across = Math.abs(-px * dy + py * dx);
+            const dist = Math.hypot(along, across) - halfThick;
+            cov[y * gw + x] = clamp01(0.5 - dist / 0.24) * borderFade(x, y);
+          }
         }
-        return best;
+        return cov;
       };
 
       const glyphs = [];
       const flip = (g) => g.slice().reverse();
-      for (const ch of ASCII_RAMP) glyphs.push(flip(ASCII_BITMAPS_5X7[ch]));
-      for (let w = 0; w < ASCII_WEIGHTS.length; w++) {
+      for (const ch of ASCII_RAMP) glyphs.push(rampGlyph(flip(ASCII_BITMAPS_5X7[ch])));
+      const STROKE_SPECS = [[1.35, 0.34], [2.10, 0.42], [2.50, 0.56], [2.75, 0.74]];
+      for (let w = 0; w < STROKE_SPECS.length; w++) {
         for (let b = 0; b < ASCII_BINS; b++) {
-          glyphs.push(fitStroke((b / ASCII_BINS) * Math.PI, ASCII_WEIGHTS[w][0], ASCII_WEIGHTS[w][1]));
+          glyphs.push(strokeGlyph((b / ASCII_BINS) * Math.PI, STROKE_SPECS[w][0], STROKE_SPECS[w][1]));
         }
       }
-      const covers = new Float32Array(glyphs.map((g) => litCount(g) / (ASCII_CELL_W * ASCII_CELL_H)));
-      const W = ASCII_CELL_W * glyphs.length;
-      const data = new Uint8Array(W * ASCII_CELL_H * 4);
+      const W = gw * glyphs.length;
+      const data = new Uint8Array(W * gh * 4);
       glyphs.forEach((g, gi) => {
-        for (let y = 0; y < ASCII_CELL_H; y++) for (let x = 0; x < ASCII_CELL_W; x++) {
-          if (g[y][x] !== "#") continue;
-          const o = (y * W + gi * ASCII_CELL_W + x) * 4;
-          data[o] = data[o + 1] = data[o + 2] = data[o + 3] = 255;
+        for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+          const byte = Math.round(g[y * gw + x] * 255);
+          const o = (y * W + gi * gw + x) * 4;
+          data[o] = data[o + 1] = data[o + 2] = data[o + 3] = byte;
         }
       });
-      return { data, width: W, height: ASCII_CELL_H, count: glyphs.length, strokes: ASCII_RAMP.length, covers };
+      return { data, width: W, height: gh, glyphW: gw, glyphH: gh, count: glyphs.length, strokes: ASCII_RAMP.length };
     }
 
     function buildKoiHdGlyphAtlas() {
@@ -7126,8 +7141,8 @@ void main() {
         return smoothstep(0.32, 0.72, pfbm(rq * 1.3 + vec2(0.0, 5.1) - vec2(2.0 * u_t, 0.0), vec2(2.0, 1000.0)));
       }
       vec3 poolTint(float sun) {
-        vec3 shade = u_dark > 0.5 ? vec3(0.36, 0.50, 0.44) : vec3(0.74, 0.84, 0.72);
-        vec3 lit = u_dark > 0.5 ? vec3(0.92, 1.04, 0.88) : vec3(1.24, 1.20, 0.98);
+        vec3 shade = u_dark > 0.5 ? vec3(0.24, 0.36, 0.31) : vec3(0.62, 0.74, 0.62);
+        vec3 lit = u_dark > 0.5 ? vec3(0.90, 1.02, 0.86) : vec3(1.18, 1.15, 0.94);
         return mix(shade, lit, sun);
       }
       float relight(vec2 uv) {
@@ -7150,7 +7165,7 @@ void main() {
   vec3 c = toLin(textureLod(u_img, v_uv, 1.5).rgb) * (u_dark > 0.5 ? 0.34 : 0.62);
   c *= poolTint(sunPool(windFrame(isoOf(v_uv))));
   o_col = vec4(clamp(c * 0.5, 0.0, 1.0), 1.0);
-  o_dir = vec4(0.5, 0.5, 0.0, 1.0);
+  o_dir = vec4(0.5, 0.5, 0.0, 0.0);
 }`;
 
     const GRASS_STRAND_VERT = `#version 300 es
@@ -7162,7 +7177,7 @@ in vec4 a_param;
 in float a_depth;
 out vec2 v_restUv;
 out vec2 v_dir;
-out float v_s, v_side, v_gust;
+out float v_s, v_side, v_gust, v_ptrProx;
 const int SEG = 6;
 void main() {
   vec4 m = texture(u_map, a_root);
@@ -7184,10 +7199,12 @@ void main() {
 
   // Gentle cursor breeze bend
   float ptrBend = 0.0;
+  float ptrProx = 0.0;
   if (u_ptrActive > 0.01) {
     vec2 dv = q - isoOf(u_ptrUv);
     float dist = length(dv);
-    if (dist < 0.18) ptrBend = smoothstep(0.18, 0.0, dist) * u_ptrActive * 0.65 * sign(dv.x + 0.001);
+    if (dist < 0.18) ptrBend = (1.0 - smoothstep(0.0, 0.18, dist)) * u_ptrActive * 0.65 * sign(dv.x + 0.001);
+    if (dist < 0.22) ptrProx = (1.0 - smoothstep(0.0, 0.22, dist)) * u_ptrActive;
   }
 
   float L = a_param.x * 1.35 * (0.8 + 0.5 * m.g);
@@ -7215,6 +7232,7 @@ void main() {
   v_s = sHere;
   v_side = a_strand.x;
   v_gust = gust;
+  v_ptrProx = ptrProx;
   float z = 0.9 - 0.85 * (0.65 * m.g + 0.35 * a_depth);
   gl_Position = vec4(posUv * 2.0 - 1.0, z, 1.0);
 }`;
@@ -7224,7 +7242,7 @@ precision highp float;
 ${GRASS_COMMON_GLSL}
 in vec2 v_restUv;
 in vec2 v_dir;
-in float v_s, v_side, v_gust;
+in float v_s, v_side, v_gust, v_ptrProx;
 layout(location = 0) out vec4 o_col;
 layout(location = 1) out vec4 o_dir;
 void main() {
@@ -7241,48 +7259,54 @@ void main() {
   float th = dot(T, H);
   float glint = pow(sqrt(max(0.0, 1.0 - th * th)), 70.0) * smoothstep(0.2, 1.0, s);
   vec3 lightCol = (u_dark > 0.5 ? vec3(0.68, 0.88, 0.72) : vec3(0.96, 0.92, 0.72)) * (0.35 + 0.65 * sun);
-  c += lightCol * glint * (0.14 + 0.34 * v_gust) * (0.24 + dot(c, vec3(1.5)));
+  c += lightCol * glint * (0.10 + 0.24 * v_gust) * (0.24 + dot(c, vec3(1.5)));
   c += u_sheen * v_gust * sun * s * (u_dark > 0.5 ? 0.16 : 0.30);
 
   vec2 d = normalize(v_dir + vec2(1e-5, 0.0));
   float w = 0.4 + s;
+  float reveal = clamp(sun * 0.74 + v_gust * 0.40 + smoothstep(0.40, 1.0, s) * 0.22 + v_ptrProx * 0.65, 0.0, 1.0);
   o_col = vec4(clamp(c * 0.5, 0.0, 1.0), 1.0);
-  o_dir = vec4(0.5 + 0.5 * (d.x * d.x - d.y * d.y), 0.5 + 0.5 * (2.0 * d.x * d.y), clamp(w * 0.5, 0.0, 1.0), 1.0);
+  o_dir = vec4(0.5 + 0.5 * (d.x * d.x - d.y * d.y), 0.5 + 0.5 * (2.0 * d.x * d.y), clamp(w * 0.5, 0.0, 1.0), reveal);
 }`;
 
     const GRASS_REDUCE_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_colTex, u_dirTex;
-out vec4 o;
+layout(location = 0) out vec4 o_col;
+layout(location = 1) out vec4 o_flow;
 void main() {
   ivec2 base = ivec2(floor(gl_FragCoord.xy)) * 3;
   vec3 sum = vec3(0.0), mx = vec3(0.0);
   vec2 dSum = vec2(0.0);
-  float wSum = 0.0;
+  float wSum = 0.0, revSum = 0.0;
   for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
     ivec2 p = base + ivec2(x, y);
     vec3 c = texelFetch(u_colTex, p, 0).rgb * 2.0;
-    vec3 dr = texelFetch(u_dirTex, p, 0).rgb;
+    vec4 dr = texelFetch(u_dirTex, p, 0);
     float w = dr.b * 2.0;
     sum += c;
     mx = max(mx, c);
     dSum += (dr.rg * 2.0 - 1.0) * w;
+    revSum += dr.a * w;
     wSum += w;
   }
   float coh = wSum > 1e-4 ? length(dSum) / wSum : 0.0;
   float cover = wSum / 9.0;
-  float theta = wSum > 1e-4 ? mod(0.5 * atan(dSum.y, dSum.x), 3.14159265) : 0.0;
-  float bin = mod(floor(theta / (3.14159265 / 8.0) + 0.5), 8.0);
-  float conf = clamp(coh * smoothstep(0.15, 0.6, cover), 0.0, 1.0);
-  vec3 col = mix(sum / 9.0, mx, 0.30);
-  o = vec4(clamp(col * 0.5, 0.0, 1.0), (bin + 0.08 + conf * 0.80) / 8.0);
+  vec2 dirUnit = length(dSum) > 1e-4 ? normalize(dSum) : vec2(1.0, 0.0);
+  float conf = clamp(coh * smoothstep(0.15, 0.60, cover), 0.0, 1.0);
+  float avgRev = wSum > 1e-4 ? revSum / wSum : 0.0;
+  float presence = smoothstep(0.24, 0.78, avgRev * (0.55 + 0.45 * smoothstep(0.12, 0.55, cover)));
+  vec3 col = mix(sum / 9.0, mx, 0.06);
+  o_col = vec4(clamp(col * 0.5, 0.0, 1.0), 1.0);
+  o_flow = vec4(dirUnit * 0.5 + 0.5, conf, presence);
 }`;
 
     const OCEAN_CELL_FRAG = `#version 300 es
 precision highp float;
 uniform vec2 u_grid, u_res, u_ptrUv;
 uniform float u_timeSec, u_dark, u_ptrActive;
-out vec4 o;
+layout(location = 0) out vec4 o_col;
+layout(location = 1) out vec4 o_flow;
 
 float hashO(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
 float noiseO(vec2 p) {
@@ -7304,8 +7328,8 @@ vec3 evalWave(vec2 q, float t) {
     if (i == 0) { dir = vec2(0.84, 0.54); freq = 5.2; amp = 0.048; spd = 0.20; }
     else if (i == 1) { dir = vec2(0.94, 0.34); freq = 8.4; amp = 0.032; spd = 0.24; }
     else if (i == 2) { dir = vec2(0.62, 0.78); freq = 12.8; amp = 0.020; spd = 0.28; }
-    else if (i == 3) { dir = vec2(0.36, -0.93); freq = 17.5; amp = 0.010; spd = 0.32; }
-    else { dir = vec2(0.88, 0.47); freq = 28.0; amp = 0.0055; spd = 0.38; }
+    else if (i == 3) { dir = vec2(0.36, -0.93); freq = 17.5; amp = 0.0075; spd = 0.32; }
+    else { dir = vec2(0.88, 0.47); freq = 28.0; amp = 0.0038; spd = 0.38; }
     float ph = dot(qw, dir) * freq - t * spd;
     float s = sin(ph), c = cos(ph);
     float crest = pow(0.5 + 0.5 * s, 1.4);
@@ -7320,7 +7344,7 @@ vec3 evalWave(vec2 q, float t) {
     vec2 dv = q - pq;
     float r = length(dv);
     if (r < 0.26) {
-      float env = smoothstep(0.26, 0.0, r) * u_ptrActive;
+      float env = (1.0 - smoothstep(0.0, 0.26, r)) * u_ptrActive;
       float rph = r * 48.0 - t * 2.4;
       float rDeriv = cos(rph) * 0.25 * env;
       h += sin(rph) * 0.010 * env;
@@ -7337,10 +7361,11 @@ void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec3 sum = vec3(0.0), mx = vec3(0.0);
   vec2 dSum = vec2(0.0);
-  float wSum = 0.0;
+  float wSum = 0.0, revSum = 0.0;
   vec3 sun = normalize(vec3(0.55, 0.65, 0.52));
   vec3 view = vec3(0.0, 0.0, 1.0);
   vec3 H = normalize(sun + view);
+  vec2 pq = vec2(u_ptrUv.x * aspect, u_ptrUv.y);
 
   for (int sy = 0; sy < 3; sy++) for (int sx = 0; sx < 3; sx++) {
     vec2 uv = (cell + (vec2(sx, sy) + 0.5) / 3.0) / u_grid;
@@ -7363,8 +7388,12 @@ void main() {
     vec3 foamCol = u_dark > 0.5 ? vec3(0.38, 0.58, 0.70) : vec3(0.76, 0.89, 0.94);
     vec3 c = mix(deepCol, midCol, smoothstep(-0.065, 0.042, w.x));
     c = mix(c, litCol, diff * 0.64 + fres * 0.34);
-    c += (u_dark > 0.5 ? vec3(0.34, 0.56, 0.70) : vec3(0.84, 0.90, 0.86)) * spec * (u_dark > 0.5 ? 0.18 : 0.24);
-    c = mix(c, foamCol, clamp(foam * 0.44, 0.0, 0.52));
+    c += (u_dark > 0.5 ? vec3(0.34, 0.56, 0.70) : vec3(0.84, 0.90, 0.86)) * spec * (u_dark > 0.5 ? 0.13 : 0.17);
+    c = mix(c, foamCol, clamp(foam * 0.38, 0.0, 0.44));
+
+    float ptrRip = u_ptrActive > 0.01 ? (1.0 - smoothstep(0.0, 0.26, length(q - pq))) * u_ptrActive : 0.0;
+    float sampleRev = clamp(smoothstep(-0.042, 0.058, w.x) * 0.56 + diff * 0.24 + fres * 0.22 + crest * 0.44 + foam * 0.48 + ptrRip * 0.75, 0.0, 1.0);
+    revSum += sampleRev;
 
     sum += c;
     mx = max(mx, c);
@@ -7374,68 +7403,132 @@ void main() {
     wSum += tw;
   }
   float coh = wSum > 1e-4 ? length(dSum) / wSum : 0.0;
-  float theta = wSum > 1e-4 ? mod(0.5 * atan(dSum.y, dSum.x), 3.14159265) : 0.0;
-  float bin = mod(floor(theta / (3.14159265 / 8.0) + 0.5), 8.0);
-  float conf = clamp(coh * 1.15, 0.0, 1.0);
-  vec3 col = mix(sum / 9.0, mx, 0.30);
-  o = vec4(clamp(col * 0.5, 0.0, 1.0), (bin + 0.08 + conf * 0.80) / 8.0);
+  vec2 dirUnit = length(dSum) > 1e-4 ? normalize(dSum) : vec2(1.0, 0.0);
+  float conf = clamp(coh * 1.10, 0.0, 1.0);
+  vec3 col = mix(sum / 9.0, mx, 0.20);
+  float presence = smoothstep(0.26, 0.78, revSum / 9.0);
+  o_col = vec4(clamp(col * 0.5, 0.0, 1.0), 1.0);
+  o_flow = vec4(dirUnit * 0.5 + 0.5, conf, presence);
+}`;
+
+    const ASCII_SMOOTH_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_rawCol, u_rawFlow, u_prevCol, u_prevFlow;
+uniform float u_alpha;
+layout(location = 0) out vec4 o_col;
+layout(location = 1) out vec4 o_flow;
+void main() {
+  ivec2 p = ivec2(floor(gl_FragCoord.xy));
+  vec4 rc = texelFetch(u_rawCol, p, 0);
+  vec4 rf = texelFetch(u_rawFlow, p, 0);
+  if (u_alpha >= 0.999) {
+    o_col = rc;
+    o_flow = rf;
+    return;
+  }
+  vec4 pc = texelFetch(u_prevCol, p, 0);
+  vec4 pf = texelFetch(u_prevFlow, p, 0);
+  vec3 mCol = mix(pc.rgb, rc.rgb, u_alpha);
+  vec2 pVec = (pf.rg * 2.0 - 1.0) * pf.b;
+  vec2 rVec = (rf.rg * 2.0 - 1.0) * rf.b;
+  vec2 mVec = mix(pVec, rVec, u_alpha * 0.78);
+  float mConf = length(mVec);
+  vec2 mDir = mConf > 1e-4 ? mVec / mConf : (rf.rg * 2.0 - 1.0);
+  float mPres = mix(pf.a, rf.a, u_alpha * 0.85);
+  o_col = vec4(mCol, 1.0);
+  o_flow = vec4(mDir * 0.5 + 0.5, clamp(mConf, 0.0, 1.0), clamp(mPres, 0.0, 1.0));
 }`;
 
     const ASCII_DRAW_FRAG = `#version 300 es
 precision highp float;
-uniform sampler2D u_cells, u_atlas;
+uniform sampler2D u_cells, u_flow, u_atlas;
 uniform vec2 u_cellPx, u_res;
-uniform float u_count, u_strokes, u_sat, u_glyphBoost, u_highlightBoost, u_lift;
-uniform float u_cover[42];
+uniform float u_count, u_strokes, u_sat, u_lift;
 uniform vec3 u_veil;
 uniform float u_veilAlpha, u_dark, u_centerCalm;
 out vec4 o;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float sampleGlyph(float idx, vec2 local) {
+  float lx = clamp(local.x, 0.5 / 20.0, 1.0 - 0.5 / 20.0);
+  float ly = clamp(local.y, 0.5 / 28.0, 1.0 - 0.5 / 28.0);
+  return texture(u_atlas, vec2((idx + lx) / u_count, ly)).r;
+}
+vec3 sampleCellLin(ivec2 ic) {
+  ivec2 sz = textureSize(u_cells, 0);
+  ivec2 cl = clamp(ic, ivec2(0), sz - ivec2(1));
+  return pow(max(texelFetch(u_cells, cl, 0).rgb * 2.0, 0.0), vec3(1.0 / 2.2));
+}
 void main() {
   vec2 fc = gl_FragCoord.xy;
   vec2 cell = floor(fc / u_cellPx);
   vec2 local = fract(fc / u_cellPx);
-  vec4 texel = texelFetch(u_cells, ivec2(cell), 0);
-  vec3 c = pow(max(texel.rgb * 2.0, 0.0), vec3(1.0 / 2.2));
+  vec2 cellF = fc / u_cellPx - 0.5;
+  ivec2 c0 = ivec2(floor(cellF));
+  vec2 ct = fract(cellF);
+  ct = ct * ct * (3.0 - 2.0 * ct);
+  vec3 cSmooth = mix(
+    mix(sampleCellLin(c0), sampleCellLin(c0 + ivec2(1, 0)), ct.x),
+    mix(sampleCellLin(c0 + ivec2(0, 1)), sampleCellLin(c0 + ivec2(1, 1)), ct.x),
+    ct.y
+  );
+  vec3 c = mix(sampleCellLin(ivec2(cell)), cSmooth, 0.85);
+  vec4 flow = texelFetch(u_flow, ivec2(cell), 0);
   c = mix(vec3(luma(c)), c, u_sat);
   float l = luma(c);
-  float packedA = texel.a * 8.0;
-  float bin = mod(floor(packedA), 8.0);
-  float conf = clamp((fract(packedA) - 0.08) / 0.80, 0.0, 1.0);
-  float v = smoothstep(0.0, 0.8, l);
-  float idx;
-  if (conf > 0.30 && v > 0.03) {
-    float weight = v < 0.12 ? 0.0 : v < 0.35 ? 1.0 : v < 0.65 ? 2.0 : 3.0;
-    idx = u_strokes + weight * 8.0 + bin;
-  } else {
-    idx = clamp(floor(pow(max(v, 1e-4), 1.3) * u_strokes), 0.0, u_strokes - 1.0);
-  }
-  float m = texture(u_atlas, vec2((idx + local.x) / u_count, local.y)).r;
-  float f = u_cover[int(idx + 0.5)];
+  float v = smoothstep(0.02, 0.80, l);
 
-  float target = l * u_lift * (0.84 + 0.14 * smoothstep(0.15, 0.7, l));
-  float mx = max(c.r, max(c.g, c.b));
-  vec3 hue = c / max(mx, 1e-4);
-  float boost = mix(u_glyphBoost, u_highlightBoost, smoothstep(0.2, 0.7, l));
-  float gv = min(min(1.0, mx * boost), target / max(f * max(luma(hue), 1e-4), 1e-4));
-  vec3 ink = hue * gv;
-  float shoulder = smoothstep(0.75, 1.0, gv);
-  ink = mix(ink, vec3(luma(ink)) * vec3(1.02, 1.0, 0.90), 0.25 * shoulder);
-  float lg = luma(ink);
-  float b = f < 0.999 ? clamp((target - f * lg) / ((1.0 - f) * max(l, 1e-4)), 0.0, 1.0 / max(mx, 1e-4)) : 0.0;
-  float gm = smoothstep(0.32, 0.68, m);
-  vec3 cellBg = mix(c * b, ink, 0.16);
-  vec3 cellFg = mix(c * b, ink, u_dark > 0.5 ? 0.64 : 0.70);
-  vec3 col = mix(cellBg, cellFg, gm);
+  vec2 d2 = flow.rg * 2.0 - 1.0;
+  float conf = flow.b;
+  float presence = flow.a;
+  float theta = length(d2) > 1e-4 ? mod(0.5 * atan(d2.y, d2.x), 3.14159265) : 0.0;
+
+  float binF = mod(theta / (3.14159265 / 8.0), 8.0);
+  float b0 = floor(binF);
+  float b1 = mod(b0 + 1.0, 8.0);
+  float bf = smoothstep(0.20, 0.80, fract(binF));
+
+  float wF = clamp(smoothstep(0.08, 0.74, v) * 3.0, 0.0, 3.0);
+  float w0 = floor(wF);
+  float w1 = min(w0 + 1.0, 3.0);
+  float wf = smoothstep(0.20, 0.80, fract(wF));
+
+  float m00 = sampleGlyph(u_strokes + w0 * 8.0 + b0, local);
+  float m01 = sampleGlyph(u_strokes + w0 * 8.0 + b1, local);
+  float m10 = sampleGlyph(u_strokes + w1 * 8.0 + b0, local);
+  float m11 = sampleGlyph(u_strokes + w1 * 8.0 + b1, local);
+  float mDir = mix(mix(m00, m01, bf), mix(m10, m11, bf), wf);
+
+  float rF = clamp(pow(max(v, 1e-4), 1.15) * (u_strokes - 1.0), 0.0, u_strokes - 1.0);
+  float r0 = floor(rF);
+  float r1 = min(r0 + 1.0, u_strokes - 1.0);
+  float rf = smoothstep(0.20, 0.80, fract(rF));
+  float mRamp = mix(sampleGlyph(r0, local), sampleGlyph(r1, local), rf);
+
+  float m = mix(mRamp, mDir, smoothstep(0.20, 0.48, conf) * smoothstep(0.03, 0.14, v));
+
+  vec3 cSoft = c / (1.0 + max(c - (u_dark > 0.5 ? 0.48 : 0.58), 0.0) * (u_dark > 0.5 ? 1.15 : 0.85));
+  cSoft *= u_lift;
+
   vec2 uv = fc / max(u_res, vec2(1.0));
+  float cZone = 1.0 - smoothstep(0.10, 0.56, length((uv - vec2(0.5, 0.44)) * vec2(0.72, 1.0)));
+  float strokeAmt = mix(0.09, 0.92, presence) * mix(1.0, 0.28, cZone * u_centerCalm);
+
+  vec3 floorCol = cSoft * (u_dark > 0.5 ? 0.84 : 0.87);
+  vec3 inkCol = min(
+    cSoft * (u_dark > 0.5 ? 1.28 : 1.24) + (u_dark > 0.5 ? vec3(0.016, 0.024, 0.024) : vec3(0.018, 0.022, 0.018)),
+    vec3(u_dark > 0.5 ? 0.72 : 0.84)
+  );
+  vec3 col = mix(mix(cSoft, floorCol, strokeAmt), mix(cSoft, inkCol, strokeAmt), m);
+
   vec2 vg = (uv - 0.5) * vec2(1.15, 0.85);
-  col *= 1.0 - (u_dark > 0.5 ? 0.20 : 0.12) * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
+  col *= 1.0 - (u_dark > 0.5 ? 0.18 : 0.10) * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
   if (u_centerCalm > 0.005) {
-    float cZone = smoothstep(0.56, 0.10, length((uv - vec2(0.5, 0.44)) * vec2(0.72, 1.0)));
-    col = mix(col, u_veil, cZone * u_centerCalm);
+    col = u_dark > 0.5
+      ? col * (1.0 - cZone * u_centerCalm * 0.22)
+      : mix(col, u_veil, cZone * u_centerCalm * 0.24);
   }
   if (u_veilAlpha > 0.005) col = mix(col, u_veil, u_veilAlpha);
-  o = vec4(col, 1.0);
+  o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
     const KOI_NODES = 24;
@@ -7784,6 +7877,7 @@ void main() {
       grassStrandProg: null,
       reduceProg: null,
       oceanCellProg: null,
+      asciiSmoothProg: null,
       asciiDrawProg: null,
       koiSrcProg: null,
       koiMatrixProg: null,
@@ -7801,8 +7895,18 @@ void main() {
       colorRT: null,
       dirRT: null,
       depthRB: null,
-      cellFbo: null,
-      cellRT: null,
+      cellRawFbo: null,
+      cellRawColRT: null,
+      cellRawFlowRT: null,
+      cellSmoothFbo0: null,
+      cellSmoothColRT0: null,
+      cellSmoothFlowRT0: null,
+      cellSmoothFbo1: null,
+      cellSmoothColRT1: null,
+      cellSmoothFlowRT1: null,
+      smoothIdx: 0,
+      smoothReset: true,
+      lastSmoothKey: "",
       rtCols: 0,
       rtRows: 0,
       koiSrcFbo: null,
@@ -7972,6 +8076,7 @@ void main() {
       const grassStrandProg = linkProg(GRASS_STRAND_VERT, GRASS_STRAND_FRAG, { a_strand: 0, a_root: 1, a_param: 2, a_depth: 3 });
       const reduceProg = linkProg(ASCII_QUAD_VERT, GRASS_REDUCE_FRAG, { a_pos: 0 });
       const oceanCellProg = linkProg(ASCII_QUAD_VERT, OCEAN_CELL_FRAG, { a_pos: 0 });
+      const asciiSmoothProg = linkProg(ASCII_QUAD_VERT, ASCII_SMOOTH_FRAG, { a_pos: 0 });
       const asciiDrawProg = linkProg(ASCII_QUAD_VERT, ASCII_DRAW_FRAG, { a_pos: 0 });
       const koiSrcProg = linkProg(ASCII_QUAD_VERT, KOI_SOURCE_FRAG, { a_pos: 0 });
       const koiMatrixProg = linkProg(ASCII_QUAD_VERT, KOI_MATRIX_FRAG, { a_pos: 0 });
@@ -7980,7 +8085,7 @@ void main() {
       const koiBloomUpProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_UP_FRAG, { a_pos: 0 });
       const koiCompositeProg = linkProg(ASCII_QUAD_VERT, KOI_COMPOSITE_FRAG, { a_pos: 0 });
 
-      if (!grassGroundProg || !grassStrandProg || !reduceProg || !oceanCellProg || !asciiDrawProg ||
+      if (!grassGroundProg || !grassStrandProg || !reduceProg || !oceanCellProg || !asciiSmoothProg || !asciiDrawProg ||
           !koiSrcProg || !koiMatrixProg || !koiBloomPreProg || !koiBloomDownProg || !koiBloomUpProg || !koiCompositeProg) {
         asciiRuntime.mode = "canvas2d";
         window.__asciiMode = "canvas2d";
@@ -8079,6 +8184,7 @@ void main() {
       asciiRuntime.grassStrandProg = grassStrandProg;
       asciiRuntime.reduceProg = reduceProg;
       asciiRuntime.oceanCellProg = oceanCellProg;
+      asciiRuntime.asciiSmoothProg = asciiSmoothProg;
       asciiRuntime.asciiDrawProg = asciiDrawProg;
       asciiRuntime.koiSrcProg = koiSrcProg;
       asciiRuntime.koiMatrixProg = koiMatrixProg;
@@ -8087,7 +8193,7 @@ void main() {
       asciiRuntime.koiBloomUpProg = koiBloomUpProg;
       asciiRuntime.koiCompositeProg = koiCompositeProg;
       asciiRuntime.atlasMeta = atlasMeta;
-      asciiRuntime.atlasTex = uploadDataTex(0, atlasMeta.data, atlasMeta.width, atlasMeta.height, true);
+      asciiRuntime.atlasTex = uploadDataTex(0, atlasMeta.data, atlasMeta.width, atlasMeta.height, false);
       asciiRuntime.koiAtlasCount = koiAtlas.count;
       asciiRuntime.koiAtlasTex = uploadCanvasTex(1, koiAtlas.canvas, false);
       asciiRuntime.grassImgTex = uploadCanvasTex(2, createGrassPhotoCanvas(), true);
@@ -8157,7 +8263,8 @@ void main() {
     }
 
     function ensureAsciiFbos(gl, cols, rows) {
-      if (asciiRuntime.rtCols === cols && asciiRuntime.rtRows === rows && asciiRuntime.grassFbo && asciiRuntime.cellFbo) {
+      if (asciiRuntime.rtCols === cols && asciiRuntime.rtRows === rows && asciiRuntime.grassFbo &&
+          asciiRuntime.cellRawFbo && asciiRuntime.cellSmoothFbo0 && asciiRuntime.cellSmoothFbo1) {
         return true;
       }
       const makeTex = (w, h) => {
@@ -8170,10 +8277,16 @@ void main() {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         return t;
       };
-      [asciiRuntime.colorRT, asciiRuntime.dirRT, asciiRuntime.cellRT].forEach((t) => t && gl.deleteTexture(t));
-      if (asciiRuntime.depthRB) gl.deleteRenderbuffer(asciiRuntime.depthRB);
-      if (asciiRuntime.grassFbo) gl.deleteFramebuffer(asciiRuntime.grassFbo);
-      if (asciiRuntime.cellFbo) gl.deleteFramebuffer(asciiRuntime.cellFbo);
+      [
+        "colorRT", "dirRT",
+        "cellRawColRT", "cellRawFlowRT",
+        "cellSmoothColRT0", "cellSmoothFlowRT0",
+        "cellSmoothColRT1", "cellSmoothFlowRT1"
+      ].forEach((k) => { if (asciiRuntime[k]) { gl.deleteTexture(asciiRuntime[k]); asciiRuntime[k] = null; } });
+      if (asciiRuntime.depthRB) { gl.deleteRenderbuffer(asciiRuntime.depthRB); asciiRuntime.depthRB = null; }
+      ["grassFbo", "cellRawFbo", "cellSmoothFbo0", "cellSmoothFbo1"].forEach((k) => {
+        if (asciiRuntime[k]) { gl.deleteFramebuffer(asciiRuntime[k]); asciiRuntime[k] = null; }
+      });
 
       const gw = cols * 3, gh = rows * 3;
       const colorRT = makeTex(gw, gh);
@@ -8193,24 +8306,43 @@ void main() {
         return false;
       }
 
-      const cellRT = makeTex(cols, rows);
-      const cellFbo = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, cellFbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cellRT, 0);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        return false;
-      }
+      const makeMrtPair = () => {
+        const colRT = makeTex(cols, rows);
+        const flowRT = makeTex(cols, rows);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colRT, 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, flowRT, 0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          return null;
+        }
+        return { fbo, colRT, flowRT };
+      };
+
+      const raw = makeMrtPair();
+      const s0 = makeMrtPair();
+      const s1 = makeMrtPair();
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      if (!raw || !s0 || !s1) return false;
 
       asciiRuntime.colorRT = colorRT;
       asciiRuntime.dirRT = dirRT;
       asciiRuntime.depthRB = depthRB;
       asciiRuntime.grassFbo = grassFbo;
-      asciiRuntime.cellRT = cellRT;
-      asciiRuntime.cellFbo = cellFbo;
+      asciiRuntime.cellRawFbo = raw.fbo;
+      asciiRuntime.cellRawColRT = raw.colRT;
+      asciiRuntime.cellRawFlowRT = raw.flowRT;
+      asciiRuntime.cellSmoothFbo0 = s0.fbo;
+      asciiRuntime.cellSmoothColRT0 = s0.colRT;
+      asciiRuntime.cellSmoothFlowRT0 = s0.flowRT;
+      asciiRuntime.cellSmoothFbo1 = s1.fbo;
+      asciiRuntime.cellSmoothColRT1 = s1.colRT;
+      asciiRuntime.cellSmoothFlowRT1 = s1.flowRT;
+      asciiRuntime.smoothIdx = 0;
+      asciiRuntime.smoothReset = true;
       asciiRuntime.rtCols = cols;
       asciiRuntime.rtRows = rows;
       return true;
@@ -8222,12 +8354,12 @@ void main() {
       let veilAlpha = Math.max(0, Math.min(0.64, asciiRuntime.calmCur * (0.58 - 0.24 * intenFactor)));
       let veilRgb = [0.96, 0.98, 0.94];
       if (state.visualTheme === "ascii-grass") {
-        veilRgb = dark ? [0.05, 0.08, 0.055] : [0.92, 0.95, 0.88];
+        veilRgb = dark ? [0.032, 0.058, 0.040] : [0.92, 0.95, 0.88];
         const baseHomeVeil = 0.14 + (1.0 - intenFactor) * 0.26;
         const subViewVeil = asciiRuntime.calmCur * (0.64 - 0.18 * intenFactor);
         veilAlpha = Math.max(baseHomeVeil, Math.min(0.70, subViewVeil));
       } else if (state.visualTheme === "ascii-ocean") {
-        veilRgb = dark ? [0.035, 0.080, 0.125] : [0.91, 0.955, 0.975];
+        veilRgb = dark ? [0.024, 0.058, 0.094] : [0.91, 0.955, 0.975];
         const baseHomeVeil = 0.16 + (1.0 - intenFactor) * 0.28;
         const subViewVeil = asciiRuntime.calmCur * (0.66 - 0.18 * intenFactor);
         veilAlpha = Math.max(baseHomeVeil, Math.min(0.72, subViewVeil));
@@ -8488,8 +8620,8 @@ void main() {
             gl.disable(gl.DEPTH_TEST);
             gl.depthMask(false);
 
-            // Reduce 3x3 into cellRT
-            gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellFbo);
+            // Reduce 3x3 into cellRawFbo (o_col + o_flow)
+            gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellRawFbo);
             gl.viewport(0, 0, cols, rows);
             gl.useProgram(asciiRuntime.reduceProg);
             gl.activeTexture(gl.TEXTURE4);
@@ -8501,9 +8633,9 @@ void main() {
             gl.bindVertexArray(asciiRuntime.quadVao);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           } else {
-            // ascii-ocean directly into cellRT
+            // ascii-ocean directly into cellRawFbo (o_col + o_flow)
             gl.disable(gl.DEPTH_TEST);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellFbo);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellRawFbo);
             gl.viewport(0, 0, cols, rows);
             const prog = asciiRuntime.oceanCellProg;
             gl.useProgram(prog);
@@ -8517,14 +8649,55 @@ void main() {
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           }
 
-          // Final ASCII Stroke + Per-cell Colour Solve to screen
+          // Temporal EMA smoothing pass (eliminates discrete frame-to-frame popping)
+          const smoothKey = state.visualTheme + ":" + state.theme;
+          if (asciiRuntime.lastSmoothKey !== smoothKey) {
+            asciiRuntime.smoothReset = true;
+            asciiRuntime.lastSmoothKey = smoothKey;
+          }
+          const prevIdx = asciiRuntime.smoothIdx;
+          const dstIdx = 1 - prevIdx;
+          const dstFbo = dstIdx === 0 ? asciiRuntime.cellSmoothFbo0 : asciiRuntime.cellSmoothFbo1;
+          const prevColRT = prevIdx === 0 ? asciiRuntime.cellSmoothColRT0 : asciiRuntime.cellSmoothColRT1;
+          const prevFlowRT = prevIdx === 0 ? asciiRuntime.cellSmoothFlowRT0 : asciiRuntime.cellSmoothFlowRT1;
+          const dstColRT = dstIdx === 0 ? asciiRuntime.cellSmoothColRT0 : asciiRuntime.cellSmoothColRT1;
+          const dstFlowRT = dstIdx === 0 ? asciiRuntime.cellSmoothFlowRT0 : asciiRuntime.cellSmoothFlowRT1;
+          const alpha = asciiRuntime.smoothReset ? 1.0 : Math.max(0.025, Math.min(0.28, 1.0 - Math.exp(-fdt * 2.6)));
+
+          gl.disable(gl.DEPTH_TEST);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+          gl.viewport(0, 0, cols, rows);
+          const spSmooth = asciiRuntime.asciiSmoothProg;
+          gl.useProgram(spSmooth);
+          gl.activeTexture(gl.TEXTURE4);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.cellRawColRT);
+          gl.uniform1i(gl.getUniformLocation(spSmooth, "u_rawCol"), 4);
+          gl.activeTexture(gl.TEXTURE5);
+          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.cellRawFlowRT);
+          gl.uniform1i(gl.getUniformLocation(spSmooth, "u_rawFlow"), 5);
+          gl.activeTexture(gl.TEXTURE8);
+          gl.bindTexture(gl.TEXTURE_2D, prevColRT);
+          gl.uniform1i(gl.getUniformLocation(spSmooth, "u_prevCol"), 8);
+          gl.activeTexture(gl.TEXTURE9);
+          gl.bindTexture(gl.TEXTURE_2D, prevFlowRT);
+          gl.uniform1i(gl.getUniformLocation(spSmooth, "u_prevFlow"), 9);
+          gl.uniform1f(gl.getUniformLocation(spSmooth, "u_alpha"), alpha);
+          gl.bindVertexArray(asciiRuntime.quadVao);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          asciiRuntime.smoothReset = false;
+          asciiRuntime.smoothIdx = dstIdx;
+
+          // Final Continuous Soft-Crossfade ASCII Stroke Render to screen
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, cw, ch);
           const dp = asciiRuntime.asciiDrawProg;
           gl.useProgram(dp);
           gl.activeTexture(gl.TEXTURE6);
-          gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.cellRT);
+          gl.bindTexture(gl.TEXTURE_2D, dstColRT);
           gl.uniform1i(gl.getUniformLocation(dp, "u_cells"), 6);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, dstFlowRT);
+          gl.uniform1i(gl.getUniformLocation(dp, "u_flow"), 7);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.atlasTex);
           gl.uniform1i(gl.getUniformLocation(dp, "u_atlas"), 0);
@@ -8532,10 +8705,7 @@ void main() {
           gl.uniform2f(gl.getUniformLocation(dp, "u_res"), cw, ch);
           gl.uniform1f(gl.getUniformLocation(dp, "u_count"), asciiRuntime.atlasMeta.count);
           gl.uniform1f(gl.getUniformLocation(dp, "u_strokes"), asciiRuntime.atlasMeta.strokes);
-          gl.uniform1fv(gl.getUniformLocation(dp, "u_cover"), asciiRuntime.atlasMeta.covers);
           gl.uniform1f(gl.getUniformLocation(dp, "u_sat"), state.visualTheme === "ascii-ocean" ? 0.72 : 0.78);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_glyphBoost"), darkF > 0.5 ? 1.42 : 1.36);
-          gl.uniform1f(gl.getUniformLocation(dp, "u_highlightBoost"), 1.10);
           gl.uniform1f(gl.getUniformLocation(dp, "u_lift"), state.visualTheme === "ascii-ocean" ? (darkF > 0.5 ? 0.86 : 0.90) : (darkF > 0.5 ? 0.88 : 0.89));
           gl.uniform3fv(gl.getUniformLocation(dp, "u_veil"), veilRgb);
           gl.uniform1f(gl.getUniformLocation(dp, "u_veilAlpha"), veilAlpha);
@@ -8750,6 +8920,7 @@ void main() {
     });
 
     document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) asciiRuntime.smoothReset = true;
       syncLivingAscii();
       syncMeadowHero();
     });
