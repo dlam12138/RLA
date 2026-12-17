@@ -1844,7 +1844,7 @@
       transform: translateY(-50%);
       display: flex;
       flex-direction: column;
-      gap: 26px;
+      gap: 28px;
       z-index: 28;
       pointer-events: none;
       transition: opacity 240ms ease, transform 320ms var(--ease-spring);
@@ -1859,7 +1859,9 @@
       opacity: 0.22;
     }
 
-    body.suppress-right-rail .edge-rail.right .edge-slot {
+    body.suppress-right-rail .edge-rail.right .edge-slot,
+    body.suppress-right-rail .edge-rail.right .edge-slot-label,
+    body.suppress-right-rail .edge-rail.right .edge-card {
       pointer-events: none;
     }
 
@@ -1879,9 +1881,9 @@
       position: relative;
       display: flex;
       flex-direction: column;
-      gap: 7px;
-      pointer-events: auto;
-      cursor: pointer;
+      gap: 0;
+      pointer-events: none;
+      cursor: default;
       outline: none;
     }
 
@@ -1891,21 +1893,24 @@
     .edge-slot-label {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
+      gap: 7px;
+      padding: 2px 4px 10px;
+      border-radius: 0;
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      pointer-events: auto;
+      cursor: pointer;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: 0.01em;
       color: var(--ink-muted);
-      background: color-mix(in srgb, var(--bg-paper) 74%, transparent);
-      border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
       transition:
-        transform 340ms var(--ease-spring),
+        transform 320ms var(--ease-spring),
         color 180ms ease,
-        background-color 200ms ease,
-        border-color 200ms ease,
-        box-shadow 220ms ease,
-        padding 220ms ease,
+        opacity 180ms ease,
         font-size 220ms ease;
     }
 
@@ -1913,80 +1918,122 @@
     .edge-rail.right .edge-slot-label { margin-right: 14px; }
 
     body.field-active:not(.field-search-centered) .edge-rail.left .edge-slot-label {
-      margin-left: 8px;
-      padding: 4px 8px;
-      font-size: 12px;
+      margin-left: 10px;
+      font-size: 12.5px;
     }
 
     body.field-active:not(.field-search-centered) .edge-rail.right .edge-slot-label {
-      margin-right: 8px;
-      padding: 4px 8px;
-      font-size: 12px;
+      margin-right: 10px;
+      font-size: 12.5px;
     }
 
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .edge-slot-label {
-      background: color-mix(in srgb, var(--bg-paper) 86%, transparent);
-      backdrop-filter: blur(12px);
-      border-color: color-mix(in srgb, var(--border) 88%, transparent);
-      box-shadow: 0 4px 14px -6px rgba(18, 30, 22, 0.22);
-      color: var(--ink);
+    .edge-slot-count {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1;
+      opacity: 0.78;
+      font-variant-numeric: tabular-nums;
+      color: inherit;
+    }
+
+    .edge-slot-count:empty {
+      display: none;
+    }
+
+    .edge-slot-count.accent {
+      color: var(--accent);
+      opacity: 0.96;
     }
 
     .edge-slot-label svg {
-      width: 15px;
-      height: 15px;
+      width: 16px;
+      height: 16px;
       flex-shrink: 0;
     }
 
-    .edge-slot-arrow {
-      width: 12px !important;
-      height: 12px !important;
-      opacity: 0.52;
-      transition: transform 240ms var(--ease-spring), opacity 180ms ease;
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-slot-label,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-slot-label,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-slot-label {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      backdrop-filter: none;
+      color: rgba(252, 254, 248, 0.94);
+      text-shadow: 0 1px 10px rgba(8, 20, 14, 0.74), 0 1px 3px rgba(6, 16, 10, 0.58);
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-slot-label svg,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-slot-label svg,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-slot-label svg {
+      filter: drop-shadow(0 1px 5px rgba(8, 20, 14, 0.62));
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-slot-count.accent,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-slot-count.accent,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-slot-count.accent {
+      color: #ffe0be;
+      text-shadow: 0 1px 10px rgba(8, 20, 14, 0.80);
+    }
+
+    html[data-visual-theme="ascii-koi"]:not([data-theme="dark"]) .edge-slot-label,
+    html[data-visual-theme="custom"]:not([data-theme="dark"]) .edge-slot-label {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      backdrop-filter: none;
+      color: #2b211b;
+      text-shadow: 0 1px 8px rgba(248, 244, 236, 0.92);
     }
 
     .edge-rail.left .edge-slot:hover .edge-slot-label,
     .edge-rail.left .edge-slot:focus-visible .edge-slot-label {
-      transform: translateX(4px);
+      transform: translateX(3px);
       color: var(--ink);
-      border-color: var(--border-strong);
     }
 
     .edge-rail.right .edge-slot:hover .edge-slot-label,
     .edge-rail.right .edge-slot:focus-visible .edge-slot-label {
-      transform: translateX(-4px);
+      transform: translateX(-3px);
       color: var(--ink);
-      border-color: var(--border-strong);
     }
 
-    .edge-slot:hover .edge-slot-arrow,
-    .edge-slot:focus-visible .edge-slot-arrow {
-      opacity: 0.92;
-      transform: translateX(2px);
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-slot:hover .edge-slot-label,
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-slot:focus-visible .edge-slot-label,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-slot:hover .edge-slot-label,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-slot:focus-visible .edge-slot-label,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-slot:hover .edge-slot-label,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-slot:focus-visible .edge-slot-label {
+      color: #ffffff;
     }
 
-    .edge-rail.right .edge-slot:hover .edge-slot-arrow,
-    .edge-rail.right .edge-slot:focus-visible .edge-slot-arrow {
-      transform: translateX(-2px);
+    .edge-rail .edge-slot.active .edge-slot-label {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      font-weight: 600;
+      color: var(--accent);
     }
 
-    .edge-slot.active .edge-slot-label {
-      background: var(--tab-active-bg);
-      color: var(--tab-active-fg);
-      border-color: var(--tab-active-bd);
-      box-shadow: 0 6px 16px -6px rgba(18, 28, 22, 0.24);
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"]) .edge-rail .edge-slot.active .edge-slot-label,
+    html[data-visual-theme="ascii-koi"][data-theme="dark"] .edge-rail .edge-slot.active .edge-slot-label,
+    html[data-visual-theme="custom"][data-theme="dark"] .edge-rail .edge-slot.active .edge-slot-label {
+      color: #ffffff;
+      text-shadow: 0 2px 12px rgba(8, 20, 14, 0.85), 0 0 12px rgba(255, 224, 180, 0.45);
     }
 
     .edge-card {
       width: 316px;
-      min-height: 196px;
-      max-height: 248px;
+      min-height: 204px;
+      max-height: 252px;
       padding: 14px 15px;
       background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
       backdrop-filter: blur(18px);
       border: 1px solid var(--border);
       color: var(--ink-muted);
       box-shadow: 0 12px 32px -12px rgba(24, 24, 20, 0.16);
+      pointer-events: auto;
+      cursor: pointer;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -2002,23 +2049,23 @@
 
     .edge-rail.left .edge-card {
       border-left: none;
-      border-radius: 0 18px 18px 0;
-      transform: translateX(calc(-100% + 74px));
+      border-radius: 0 16px 16px 0;
+      transform: translateX(calc(-100% + 60px));
     }
 
     .edge-rail.right .edge-card {
       border-right: none;
-      border-radius: 18px 0 0 18px;
-      transform: translateX(calc(100% - 74px));
+      border-radius: 16px 0 0 16px;
+      transform: translateX(calc(100% - 60px));
     }
 
     body.field-active:not(.field-search-centered) .edge-rail.left .edge-card {
-      transform: translateX(calc(-100% + 44px));
+      transform: translateX(calc(-100% + 34px));
       opacity: 0.84;
     }
 
     body.field-active:not(.field-search-centered) .edge-rail.right .edge-card {
-      transform: translateX(calc(100% - 44px));
+      transform: translateX(calc(100% - 34px));
       opacity: 0.84;
     }
 
@@ -2039,17 +2086,18 @@
       gap: 7px;
       flex: 1;
       min-height: 0;
-      opacity: 0.34;
-      transition: opacity 260ms ease, transform 340ms var(--ease-spring);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 240ms ease, transform 340ms var(--ease-spring);
     }
 
-    .edge-rail.left .edge-card-preview { transform: translateX(-8px); }
-    .edge-rail.right .edge-card-preview { transform: translateX(8px); }
+    .edge-rail.left .edge-card-preview { transform: translateX(-10px); }
+    .edge-rail.right .edge-card-preview { transform: translateX(10px); }
 
     .edge-slot:hover .edge-card-preview,
-    .edge-slot:focus-visible .edge-card-preview,
-    .edge-slot.active .edge-card-preview {
+    .edge-slot:focus-visible .edge-card-preview {
       opacity: 1;
+      pointer-events: auto;
       transform: translateX(0);
     }
 
@@ -3344,6 +3392,323 @@
 
     .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
+    /* First-run Incipit-inspired Onboarding Overlay */
+    .onboarding-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(18, 22, 18, 0.22);
+      backdrop-filter: blur(7px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 240ms ease;
+    }
+
+    .onboarding-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .onboarding-card {
+      width: min(636px, calc(100vw - 32px));
+      max-height: calc(100vh - 48px);
+      overflow-y: auto;
+      border-radius: 22px;
+      background: color-mix(in srgb, var(--bg-paper) 94%, transparent);
+      backdrop-filter: blur(22px);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 28px 72px -18px rgba(14, 24, 18, 0.34);
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      transform: translateY(10px) scale(0.985);
+      transition: transform 320ms var(--ease-spring);
+    }
+
+    .onboarding-backdrop.open .onboarding-card {
+      transform: translateY(0) scale(1);
+    }
+
+    .onboarding-card::-webkit-scrollbar { width: 6px; }
+    .onboarding-card::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    .onboarding-head {
+      padding: 16px 22px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .onboarding-body {
+      padding: 20px 24px 18px;
+    }
+
+    .onboarding-step-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .onboarding-step-pane.step-forward {
+      animation: ob-slide-forward 260ms var(--ease-spring) both;
+    }
+
+    .onboarding-step-pane.step-backward {
+      animation: ob-slide-backward 260ms var(--ease-spring) both;
+    }
+
+    @keyframes ob-slide-forward {
+      from { opacity: 0; transform: translateX(18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes ob-slide-backward {
+      from { opacity: 0; transform: translateX(-18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .ob-hero-brand {
+      font-family: var(--font-display);
+      font-size: 2.15rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      color: var(--ink);
+      line-height: 1.1;
+    }
+
+    .ob-hero-tag {
+      font-family: var(--font-display);
+      font-style: italic;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .ob-title {
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    .ob-desc {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--ink-muted);
+    }
+
+    .ob-feature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 2px;
+    }
+
+    .ob-feature-card {
+      padding: 12px;
+      border-radius: 13px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .ob-feature-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .ob-feature-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .ob-feature-desc {
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--ink-muted);
+    }
+
+    .ob-theme-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .ob-theme-card {
+      text-align: left;
+      padding: 11px 13px;
+      border-radius: 13px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-spring);
+    }
+
+    .ob-theme-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .ob-theme-card.active {
+      background: var(--tab-active-bg);
+      border-color: var(--tab-active-bd);
+      color: var(--tab-active-fg);
+    }
+
+    .ob-swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .ob-polarity-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--bg-canvas) 75%, transparent);
+      border: 1px dashed var(--border-strong);
+    }
+
+    .ob-spatial-map {
+      padding: 14px;
+      border-radius: 14px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ob-spatial-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.35fr 1fr;
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    .ob-spatial-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ob-spatial-zone {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .ob-spatial-zone strong {
+      display: block;
+      font-size: 12.5px;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+
+    .ob-spatial-zone span {
+      font-size: 11px;
+      color: var(--ink-muted);
+      line-height: 1.4;
+      display: block;
+    }
+
+    .ob-spatial-center {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-paper);
+      border: 1px dashed var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 5px;
+    }
+
+    .ob-spatial-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .ob-pillar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .ob-pillar-row {
+      padding: 10px 13px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+    }
+
+    .onboarding-foot {
+      padding: 14px 22px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .ob-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .ob-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border-strong);
+      transition: width 220ms var(--ease-spring), background-color 180ms ease;
+    }
+
+    .ob-dot.active {
+      width: 20px;
+      background: var(--accent);
+    }
+
     @media (max-width: 1040px) {
       .settings-overview-grid,
       .tools-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -3371,8 +3736,12 @@
 
     @media (max-width: 640px) {
       .settings-overview-grid,
-      .tools-overview-grid { grid-template-columns: 1fr; }
+      .tools-overview-grid,
+      .ob-feature-grid,
+      .ob-theme-grid,
+      .ob-spatial-grid { grid-template-columns: 1fr; }
       .search-result-row { flex-direction: column; align-items: stretch; }
+      .onboarding-body { padding: 16px; }
     }
   </style>
 </head>
@@ -3410,10 +3779,9 @@
       <aside class="edge-rail left" aria-label="左侧空间导航">
         <div class="edge-slot" id="tab-library" role="button" tabindex="0" onclick="selectFieldMode('library')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('library');}">
           <div class="edge-slot-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
             <span>文献库</span>
-            <span class="tab-badge" id="badge-library">8</span>
-            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            <span class="edge-slot-count" id="badge-library">8</span>
           </div>
           <div class="edge-card">
             <div class="edge-card-preview" id="preview-edge-library"></div>
@@ -3421,10 +3789,9 @@
         </div>
         <div class="edge-slot" id="tab-inbox" role="button" tabindex="0" onclick="selectFieldMode('inbox')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('inbox');}">
           <div class="edge-slot-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
             <span>待整理</span>
-            <span class="tab-badge accent" id="badge-inbox">3</span>
-            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            <span class="edge-slot-count accent" id="badge-inbox">3</span>
           </div>
           <div class="edge-card">
             <div class="edge-card-preview" id="preview-edge-inbox"></div>
@@ -3435,10 +3802,9 @@
       <aside class="edge-rail right" aria-label="右侧空间导航">
         <div class="edge-slot" id="tab-desk" role="button" tabindex="0" onclick="selectFieldMode('desk')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('desk');}">
           <div class="edge-slot-label">
-            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
             <span>在读</span>
-            <span class="tab-badge" id="badge-desk">2</span>
+            <span class="edge-slot-count" id="badge-desk">2</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
           </div>
           <div class="edge-card">
             <div class="edge-card-preview" id="preview-edge-desk"></div>
@@ -3446,10 +3812,9 @@
         </div>
         <div class="edge-slot" id="tab-tray" role="button" tabindex="0" onclick="selectFieldMode('tray')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('tray');}">
           <div class="edge-slot-label">
-            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
             <span>精读</span>
-            <span class="tab-badge" id="badge-tray">2</span>
+            <span class="edge-slot-count" id="badge-tray">2</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           </div>
           <div class="edge-card">
             <div class="edge-card-preview" id="preview-edge-tray"></div>
@@ -3524,6 +3889,7 @@
       </button>
     </div>
 
+    <div class="onboarding-backdrop" id="onboarding-overlay" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" aria-hidden="true" onclick="if(event.target===this) closeOnboarding(true)"></div>
     <div class="toast" id="toast"></div>
   </div>
 
@@ -3637,7 +4003,7 @@
         doi: "10.1039/d2ma01076c",
         collectionKeys: ["COL_PHOTO"],
         category: "催化与表面化学 / 光催化与半导体",
-        source: "PDF 自动识别",
+        source: "本地 PDF 识别",
         language: "en",
         keywords: ["SrNbO2N", "3D printing", "Photocatalysis", "Oxynitride"],
         reading: "精读",
@@ -3758,7 +4124,7 @@
         doi: "10.11968/tsyqb.1003-6938.2026039",
         collectionKeys: ["COL_AGENT"],
         category: "智能体与知识工作",
-        source: "Jasminum / Zotero",
+        source: "本地 PDF 识别",
         language: "zh-CN",
         keywords: ["人工智能", "智能体", "情报工作", "认知挑战", "系统性差距"],
         reading: "已读",
@@ -3947,7 +4313,7 @@
         doi: "10.5334/jors.512",
         collectionKeys: [],
         category: null,
-        source: "Jasminum / Zotero",
+        source: "本地导入 / 可选 Zotero",
         language: "en",
         keywords: ["Zotero", "Local API", "Provenance"],
         reading: "未读",
@@ -3998,6 +4364,9 @@
       toolsThemeBranchKey: null,
       toolsAsciiSubBranchKey: null,
       followSystemTheme: false,
+      onboardingOpen: false,
+      onboardingStep: 0,
+      onboardingDir: "forward",
       statsPeriod: "week", // week | month | year
       statsOffset: 0,
       statsSelectedDate: null,
@@ -4076,7 +4445,8 @@
       pdf2zhService: "ollama", // ollama | deepseek | openai | deepl
       pdf2zhOutput: "mono", // mono | dual
       pdf2zhCli: "uv tool run pdf2zh",
-      pdf2zhCliStatus: "未检测",
+      pdf2zhCliStatus: "已内置就绪 (v2)",
+      showAdvancedTranslatorCli: false,
       pdf2zhServiceStatus: "未测试",
       pdf2zhOllamaUrl: "http://127.0.0.1:11434",
       pdf2zhOllamaModel: "qwen2.5:14b",
@@ -4091,6 +4461,7 @@
       showPdf2zhKey: false,
       translatingPaperId: null,
 
+      zoteroEnabled: false,
       zoteroPort: "23119",
       zoteroStatus: "未探测",
       autoJasminum: true,
@@ -5155,13 +5526,13 @@
       const desk = deskPapers().length;
       const tray = trayPapers().length;
 
-      document.getElementById("badge-library").textContent = total;
-      document.getElementById("badge-desk").textContent = desk;
-      document.getElementById("badge-tray").textContent = tray;
+      document.getElementById("badge-library").textContent = total > 0 ? String(total) : "";
+      document.getElementById("badge-desk").textContent = desk > 0 ? String(desk) : "";
+      document.getElementById("badge-tray").textContent = tray > 0 ? String(tray) : "";
 
       const inboxBadge = document.getElementById("badge-inbox");
-      inboxBadge.textContent = inbox;
-      inboxBadge.className = inbox > 0 ? "tab-badge accent" : "tab-badge";
+      inboxBadge.textContent = inbox > 0 ? String(inbox) : "";
+      inboxBadge.className = inbox > 0 ? "edge-slot-count accent" : "edge-slot-count";
 
       const mkEdgePreview = (arr, emptyMsg) =>
         arr.length
@@ -5241,7 +5612,7 @@
       if (input) {
         input.placeholder =
           state.fieldMode === "settings"
-            ? "搜索设置项（字体 / ACP / pdf2zh / API / 自定义）..."
+            ? "搜索设置项（字体 / ACP / 翻译 / 集成 / 自定义）..."
             : state.fieldMode === "tools"
               ? "搜索工具（导出 / PDF / 统计热力图 / 历史 / 主题）..."
               : "搜索所有文献、DOI、作者...";
@@ -5327,7 +5698,7 @@
         const tabNames = {
           appearance: "外观与排版",
           ai: "Agent 接入与分类",
-          connectors: "pdf2zh / Zotero",
+          connectors: "翻译与集成",
           doctor: "工作区体检",
           about: "关于"
         };
@@ -5459,7 +5830,7 @@
                      ${filtered.map((p) => {
                        const colKeys = p.collectionKeys || [];
                        const colPills = colKeys.length
-                         ? colKeys.slice(0, 2).map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此 Zotero 分级分类筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
+                         ? colKeys.slice(0, 2).map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此专题分级筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
                          : `<span class="pill accent">待整理</span>`;
                        return `
                          <div class="search-result-row">
@@ -5499,7 +5870,11 @@
                </div>`
             : state.fieldMode === "library"
               ? `<div style="display:flex; gap:6px; align-items:center;">
-                   <span class="pill sage" title="结构对齐 Zotero Local API v3 collections + parentCollection">Zotero 分级同步</span>
+                   ${
+                     state.zoteroEnabled && state.zoteroStatus === "已连通 (v10)"
+                       ? `<span class="pill sage" title="结构对齐 Zotero Local API v3 collections + parentCollection">Zotero 只读已同步</span>`
+                       : `<span class="pill sage" title="本地独立多级专题树，无需安装 Zotero；兼容可选 Zotero 目录导入">本地多级专题</span>`
+                   }
                    <span class="pill">${filtered.length} 篇</span>
                  </div>`
               : `<span class="pill">${filtered.length} 篇</span>`;
@@ -5565,7 +5940,7 @@
                 ${filtered.map((p) => {
                   const colKeys = p.collectionKeys || [];
                   const colPills = colKeys.length
-                    ? colKeys.map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此 Zotero 分级分类筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
+                    ? colKeys.map((k) => `<button class="pill" style="cursor:pointer;" onclick="event.stopPropagation(); jumpToCollection('${escapeAttr(k)}')" title="按此专题分级筛选">${escapeHtml(getCollectionPath(k))}</button>`).join("")
                     : `<span class="pill accent">待整理</span>`;
                   return `
                   <div class="paper-item">
@@ -5683,7 +6058,7 @@
             <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
               <span class="seg-thumb" aria-hidden="true"></span>
               <button type="button" class="seg-btn ${state.readMode === "notes" ? "active" : ""}" data-mode="notes" onclick="setReadMode('notes')">原文 + 笔记</button>
-              <button type="button" class="seg-btn ${state.readMode === "bilingual" ? "active" : ""}" data-mode="bilingual" onclick="setReadMode('bilingual')">pdf2zh 双语对照</button>
+              <button type="button" class="seg-btn ${state.readMode === "bilingual" ? "active" : ""}" data-mode="bilingual" onclick="setReadMode('bilingual')">双语对照</button>
               <button type="button" class="seg-btn ${state.readMode === "focus" ? "active" : ""}" data-mode="focus" onclick="setReadMode('focus')">专注阅读</button>
             </div>
 
@@ -5997,17 +6372,17 @@
               ${
                 isMirror && state.translatingPaperId === p.id
                   ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
-                       <span class="pill sage">pdf2zh 独立本地引擎运行中（无需 Zotero）</span>
+                       <span class="pill sage">内置双语翻译引擎运行中</span>
                        <div style="font-size:15px; font-weight:600;">正在翻译：${escapeHtml(p.title)}</div>
-                       <div style="font-size:12.5px; color:var(--ink-muted); font-family:var(--font-mono);">引擎：${escapeHtml(state.pdf2zhService)} · 版式：-${escapeHtml(state.pdf2zhOutput)}.pdf · 保留公式与图表</div>
+                       <div style="font-size:12.5px; color:var(--ink-muted); font-family:var(--font-mono);">服务：${escapeHtml(state.pdf2zhService)} · 版式：${state.pdf2zhOutput === "dual" ? "双语混排" : "纯中文对照"} · 自动保留公式与图表</div>
                      </article>`
                   : isMirror && !p.translatedPdfName
                     ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:12px; align-items:flex-start;">
                          <span class="pill">尚未生成中文对照译文</span>
-                         <div style="font-size:15px; font-weight:600;">直接使用内置 pdf2zh 翻译当前文献</div>
-                         <div style="font-size:12.5px; color:var(--ink-muted);">无需启动 Zotero，直接基于本机原文 PDF 保留公式排版生成译文。</div>
+                         <div style="font-size:15px; font-weight:600;">一键生成中文对照译文</div>
+                         <div style="font-size:12.5px; color:var(--ink-muted);">随应用内置版面保留翻译引擎，无需安装外部命令行工具或 Zotero，直接基于本地原文 PDF 保留公式与双栏排版生成译文。</div>
                          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                           <button class="btn primary" onclick="translatePaperWithPdf2zh('${p.id}')">使用 pdf2zh 立即翻译</button>
+                           <button class="btn primary" onclick="translatePaperWithPdf2zh('${p.id}')">立即翻译此文</button>
                            <button class="btn" onclick="attachTranslatedPdf('${p.id}')">选择已有译文 PDF</button>
                          </div>
                        </article>`
@@ -6020,7 +6395,7 @@
                             ${
                               idx === 0
                                 ? `<div class="pdf-paper-header pdf-margin-gutter">
-                                     <div class="pdf-journal-tag">${isMirror ? "pdf2zh 独立译文 · " : ""}${escapeHtml(p.venue)} · ${p.year} · ${escapeHtml(p.doi)}</div>
+                                     <div class="pdf-journal-tag">${isMirror ? "双语对照译文 · " : ""}${escapeHtml(p.venue)} · ${p.year} · ${escapeHtml(p.doi)}</div>
                                      <div class="pdf-paper-h1">${escapeHtml(p.title)}</div>
                                      <div class="pdf-paper-authors">${escapeHtml(p.authors)}</div>
                                    </div>`
@@ -6524,15 +6899,15 @@
         p.translatedPdfName = `${p.id}.zh-CN.${state.pdf2zhOutput}.pdf`;
         state.translatingPaperId = null;
         state.historyLogs.unshift({
-          id: `op-pdf2zh-${Date.now().toString().slice(-4)}`,
-          title: `pdf2zh 独立翻译完成 · ${p.id.toUpperCase()}`,
+          id: `op-trans-${Date.now().toString().slice(-4)}`,
+          title: `内置双语翻译完成 · ${p.id.toUpperCase()}`,
           detail: `${state.pdf2zhService} -> ${p.translatedPdfName}`,
           status: "已应用",
           time: nowClock(),
           canUndo: false
         });
         renderReadingView();
-        showToast(`pdf2zh 本地翻译完成（未调用 Zotero）：${p.translatedPdfName}`);
+        showToast(`双语对照译文已生成：${p.translatedPdfName}`);
       }, 650);
     }
 
@@ -6676,12 +7051,12 @@
             ]
           },
           {
-            title: "pdf2zh 与连接器",
+            title: "翻译与可选集成",
             tab: "connectors",
             items: [
-              { title: "pdf2zh 独立翻译", desc: "无需 Zotero，直接配置服务与 Key" },
-              { title: "Zotero 10 Local API", desc: "127.0.0.1 只读核对与 Jasminum" },
-              { title: "Obsidian / Notion", desc: "Vault 发布与出站字段白名单" }
+              { title: "内置双语翻译引擎", desc: "随应用内置，免装外部工具，可选本地或在线模型" },
+              { title: "Zotero 10 只读连接（可选）", desc: "未安装 Zotero 也可独立使用；按需开启只读核对" },
+              { title: "Obsidian / Notion（可选）", desc: "Vault 发布与出站字段白名单" }
             ]
           },
           {
@@ -6689,7 +7064,8 @@
             tab: "doctor",
             items: [
               { title: "存储体检 (Doctor)", desc: "SQLite WAL + FTS5 + SHA-256 日志" },
-              { title: "关于与开源致谢", desc: "Incipit / Living-ASCII / SIL OFL", targetTab: "about" }
+              { title: "关于与开源致谢", desc: "Incipit / Living-ASCII / SIL OFL", targetTab: "about" },
+              { title: "新手使用引导", desc: "重新查看 4 步空间布局与独立功能引导", action: "openOnboarding(0)" }
             ]
           }
         ];
@@ -6724,7 +7100,7 @@
                         <span class="tab-badge">${g.items.length}</span>
                       </div>
                       ${g.items.map((it) => `
-                        <button class="overview-item" onclick="openSettingsDetail('${it.targetTab || g.tab}')">
+                        <button class="overview-item" onclick="${it.action || `openSettingsDetail('${it.targetTab || g.tab}')`}">
                           <div style="min-width:0;">
                             <div style="font-size:13px; font-weight:500;">${it.title}</div>
                             <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
@@ -6742,7 +7118,7 @@
       const tabs = [
         ["appearance", "外观与排版"],
         ["ai", "Agent 接入与分类"],
-        ["connectors", "pdf2zh / Zotero"],
+        ["connectors", "翻译与集成"],
         ["doctor", "工作区体检"],
         ["about", "关于"]
       ];
@@ -6818,7 +7194,7 @@
       const tabNames = {
         appearance: "外观与排版",
         ai: "Agent 接入与分类",
-        connectors: "pdf2zh / Zotero",
+        connectors: "翻译与集成",
         doctor: "工作区体检",
         about: "关于"
       };
@@ -6877,6 +7253,12 @@
           desc: "查看写前 SHA-256 快照与人工批准记录",
           badge: `${state.historyLogs.length} 条`,
           action: "selectFieldMode('history');"
+        },
+        {
+          title: "初次使用引导",
+          desc: "重温四边空间导航、内置双语与无 Zotero 边界",
+          badge: "4 步",
+          action: "openOnboarding(0);"
         }
       ];
 
@@ -7856,7 +8238,7 @@
               </div>
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <span class="pill sage">纯本地推理 · 无需外发 API Key</span>
-                <button class="btn sm" onclick="state.pdf2zhServiceStatus='Ollama 已连通'; renderFieldStageOnly(); showToast('pdf2zh Ollama 通道就绪');">测试服务</button>
+                <button class="btn sm" onclick="state.pdf2zhServiceStatus='Ollama 已连通'; renderFieldStageOnly(); showToast('Ollama 翻译通道就绪');">测试服务</button>
               </div>
             </div>
           `;
@@ -7884,7 +8266,7 @@
                 <div class="secret-wrap">
                   <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(state.pdf2zhDeepseekKey)}" oninput="state.pdf2zhDeepseekKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepSeek 已连通'; renderFieldStageOnly(); showToast('pdf2zh DeepSeek 配置已验证');">测试服务</button>
+                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepSeek 已连通'; renderFieldStageOnly(); showToast('DeepSeek 翻译配置已验证');">测试服务</button>
                 </div>
               </div>
             </div>
@@ -7913,7 +8295,7 @@
                 <div class="secret-wrap">
                   <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(state.pdf2zhOpenaiKey)}" oninput="state.pdf2zhOpenaiKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='OpenAI 已连通'; renderFieldStageOnly(); showToast('pdf2zh OpenAI 接口就绪');">测试服务</button>
+                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='OpenAI 已连通'; renderFieldStageOnly(); showToast('OpenAI 兼容翻译接口就绪');">测试服务</button>
                 </div>
               </div>
             </div>
@@ -7933,7 +8315,7 @@
                 <div class="secret-wrap">
                   <input type="${state.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(state.pdf2zhDeeplKey)}" oninput="state.pdf2zhDeeplKey=this.value" />
                   <button class="btn sm" onclick="state.showPdf2zhKey=!state.showPdf2zhKey; renderFieldStageOnly();">${state.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepL 已连通'; renderFieldStageOnly(); showToast('pdf2zh DeepL Key 已验证');">测试服务</button>
+                  <button class="btn sm primary" onclick="state.pdf2zhServiceStatus='DeepL 已连通'; renderFieldStageOnly(); showToast('DeepL 翻译 Key 已验证');">测试服务</button>
                 </div>
               </div>
             </div>
@@ -7944,8 +8326,8 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <div style="font-size:14px; font-weight:600;">pdf2zh 独立翻译（无需打开 Zotero）</div>
-                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">直接在工作台内调用本地 pdf2zh 翻译原文，不同引擎对应独立凭据表单。</div>
+                <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（开箱即用 · 无需外部软件）</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">已随应用内置版面与公式保留翻译组件，无需用户手动安装 Python 或外部命令行；可按需切换本地或在线翻译模型。</div>
               </div>
               <button class="switch ${state.pdf2zhEnabled ? "on" : ""}" onclick="state.pdf2zhEnabled=!state.pdf2zhEnabled; renderFieldStageOnly();"></button>
             </div>
@@ -7964,17 +8346,29 @@
             <div class="setting-row">
               <div class="setting-label">译文输出版式</div>
               <div style="display:flex; gap:6px;">
-                <button class="btn sm ${state.pdf2zhOutput === "mono" ? "primary" : ""}" onclick="state.pdf2zhOutput='mono'; renderFieldStageOnly();">纯中文 (-mono)</button>
-                <button class="btn sm ${state.pdf2zhOutput === "dual" ? "primary" : ""}" onclick="state.pdf2zhOutput='dual'; renderFieldStageOnly();">双语混排 (-dual)</button>
+                <button class="btn sm ${state.pdf2zhOutput === "mono" ? "primary" : ""}" onclick="state.pdf2zhOutput='mono'; renderFieldStageOnly();">纯中文对照</button>
+                <button class="btn sm ${state.pdf2zhOutput === "dual" ? "primary" : ""}" onclick="state.pdf2zhOutput='dual'; renderFieldStageOnly();">双语混排</button>
               </div>
             </div>
-            <div class="form-field" style="padding:4px 0 6px;">
-              <label class="form-label">本地 pdf2zh CLI 命令（可直接修改路径或参数）</label>
-              <div class="secret-wrap">
-                <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhCli)}" oninput="state.pdf2zhCli=this.value" />
-                <span class="pill ${state.pdf2zhCliStatus === "可用 (v1.9)" ? "sage" : ""}" style="flex-shrink:0;">${state.pdf2zhCliStatus}</span>
-                <button class="btn sm" style="flex-shrink:0;" onclick="state.pdf2zhCliStatus='可用 (v1.9)'; renderFieldStageOnly(); showToast('已检测到本地 pdf2zh v1.9');">检测引擎</button>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">内置翻译运行时</div>
+                <div class="setting-desc">应用打包自带版面与公式保留引擎，开箱可用</div>
               </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span class="pill sage" style="flex-shrink:0;">${escapeHtml(state.pdf2zhCliStatus)}</span>
+                <button class="btn sm" style="flex-shrink:0;" onclick="state.pdf2zhCliStatus='已内置就绪 (v2 · 公式与双栏保留)'; renderFieldStageOnly(); showToast('内置双语翻译引擎自检通过');">运行自检</button>
+              </div>
+            </div>
+            <div style="padding:2px 0 4px;">
+              <button type="button" class="btn sm" onclick="state.showAdvancedTranslatorCli=!state.showAdvancedTranslatorCli; renderFieldStageOnly();">${state.showAdvancedTranslatorCli ? "收起高级：自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
+              ${state.showAdvancedTranslatorCli ? `
+                <div class="dynamic-subpanel" style="margin-top:8px;">
+                  <div class="form-field">
+                    <label class="form-label">高级：自定义外部翻译命令路径（可选覆盖内置引擎）</label>
+                    <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(state.pdf2zhCli)}" oninput="state.pdf2zhCli=this.value" />
+                  </div>
+                </div>` : ""}
             </div>
             <div class="setting-row">
               <div class="setting-label">同时自动读取同目录已有译文 PDF</div>
@@ -7983,19 +8377,30 @@
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接与元数据</div>
-            <div class="setting-row">
-              <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅通过 127.0.0.1 只读核对，不接触 SQLite</div></div>
-              <div style="display:flex; gap:6px; align-items:center;">
-                <input type="text" class="field-input" spellcheck="false" style="width:84px; text-align:center;" value="${escapeAttr(state.zoteroPort)}" oninput="state.zoteroPort=this.value" />
-                <span class="pill ${state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroStatus}</span>
-                <button class="btn sm" onclick="state.zoteroStatus='已连通 (v10)'; renderFieldStageOnly(); showToast('Zotero Local API 探测成功');">测试连接</button>
+            <div class="card-head">
+              <div>
+                <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选外部集成）</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可 100% 独立使用 RLA 的文献管理、双语阅读与笔记功能；仅在需要与现有 Zotero 库协同核对时开启。</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                <span class="pill ${state.zoteroEnabled && state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroEnabled ? state.zoteroStatus : "独立运行（未启用）"}</span>
+                <button type="button" class="switch ${state.zoteroEnabled ? "on" : ""}" id="zotero-enabled-switch" aria-pressed="${state.zoteroEnabled}" onclick="state.zoteroEnabled=!state.zoteroEnabled; updateGlobalBadges(); renderFieldStageOnly();"></button>
               </div>
             </div>
-            <div class="setting-row">
-              <div><div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div><div class="setting-desc">文献库「主专题 / 子专题」分级结构与 Zotero Local API v3 collections + parentCollection 对齐</div></div>
-              <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderFieldStageOnly();"></button>
-            </div>
+            ${state.zoteroEnabled ? `
+              <div class="dynamic-subpanel">
+                <div class="setting-row" style="padding-top:0;">
+                  <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅通过 127.0.0.1 只读核对，不接触 SQLite</div></div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="text" class="field-input" spellcheck="false" style="width:84px; text-align:center;" value="${escapeAttr(state.zoteroPort)}" oninput="state.zoteroPort=this.value" />
+                    <button class="btn sm" onclick="state.zoteroStatus='已连通 (v10)'; updateGlobalBadges(); renderFieldStageOnly(); showToast('Zotero Local API 探测成功');">测试连接</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div><div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div><div class="setting-desc">将本地「主专题 / 子专题」分级结构与 Zotero Local API v3 collections + parentCollection 只读对齐</div></div>
+                  <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderFieldStageOnly();"></button>
+                </div>
+              </div>` : ""}
           </div>
 
           <div class="card">
@@ -8042,6 +8447,13 @@
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
             致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>Koshish Shrestha</strong>（<span style="font-family:var(--font-mono);">Desmosy/ranch-component</span> MIT / <span style="font-family:var(--font-mono);">koshish.dev/ranch/leaf-shadow</span> Crayon 彩铅笔触与纸纹着色思路、<span style="font-family:var(--font-mono);">garden.koshish.dev</span>）与 <strong>Jony（@JonyChen95）</strong>（草地割字主视觉灵感）；<strong>yusen-dev/living-ascii</strong>（MIT，草丝鱼群摆动与 5×7 旋转笔触字符着色管线，驱动草丝微风与潮涌海洋主题）；<strong>Kailash（@kail_designs · ASCII Magic）</strong>（像素格网发光游鲤字符美学灵感）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
+          </div>
+          <div class="setting-row" style="margin-top:4px;">
+            <div>
+              <div class="setting-label">新手使用引导</div>
+              <div class="setting-desc">随时重新查看四边空间动线、主题氛围与独立使用说明</div>
+            </div>
+            <button type="button" class="btn sm primary" id="about-replay-onboarding-btn" onclick="openOnboarding(0)">重新查看新手引导</button>
           </div>
         </div>
       `;
@@ -8229,7 +8641,7 @@
               target: getCollectionPath(targetKey)
             };
           }),
-          html: `已对照全库 3 个上位专题与 Zotero 分级子目录（防单篇碎片化建类），建议将这 <strong>${pending.length}</strong> 篇待整理文献归入对应子专题：`
+          html: `已对照全库 3 个上位专题与多级子目录（防单篇碎片化建类），建议将这 <strong>${pending.length}</strong> 篇待整理文献归入对应子专题：`
         };
       }
 
@@ -12085,7 +12497,309 @@ void main() {
       }
     });
 
+    /* ==================== FIRST-RUN ONBOARDING GUIDE ==================== */
+    const ONBOARDING_STORAGE_KEY = "rla_v3_onboarded";
+
+    function getOnboardingDone() {
+      try {
+        return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === "1";
+      } catch {
+        return false;
+      }
+    }
+
+    function setOnboardingDone(done) {
+      try {
+        if (done) window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+        else window.localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+      } catch {}
+    }
+
+    function openOnboarding(step = 0) {
+      if (state.agentConfigOpen) closeAgentConfigPopover();
+      if (state.agentDockOpen || state.agentChatOpen) collapseAgentDock();
+      state.onboardingDir = "forward";
+      state.onboardingStep = Math.max(0, Math.min(3, Number(step) || 0));
+      state.onboardingOpen = true;
+      renderOnboardingOverlay(true);
+    }
+
+    function closeOnboarding(markDone = true, afterCb = null) {
+      state.onboardingOpen = false;
+      if (markDone) setOnboardingDone(true);
+      const overlay = document.getElementById("onboarding-overlay");
+      if (overlay) {
+        overlay.classList.remove("open");
+        overlay.setAttribute("aria-hidden", "true");
+      }
+      if (typeof afterCb === "function") afterCb();
+    }
+
+    function goOnboardingStep(nextStep) {
+      const clamped = Math.max(0, Math.min(3, Number(nextStep) || 0));
+      if (clamped === state.onboardingStep) return;
+      state.onboardingDir = clamped > state.onboardingStep ? "forward" : "backward";
+      state.onboardingStep = clamped;
+      renderOnboardingOverlay(true);
+    }
+
+    function selectOnboardingTheme(themeKey) {
+      if (!THEME_TOKENS[themeKey]) return;
+      state.visualTheme = themeKey;
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      syncMeadowHero();
+      syncCustomThemeBg();
+      if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
+      renderOnboardingOverlay(false);
+      showToast(`已切换氛围：${THEME_TOKENS[themeKey].label}`);
+    }
+
+    function setOnboardingPolarity(mode) {
+      state.followSystemTheme = mode === "system";
+      state.theme = mode === "system" ? getSystemPolarity() : mode;
+      syncDraftFromApplied();
+      applyGlobalAppearanceVars();
+      updateGlobalBadges();
+      syncLivingAscii();
+      syncMeadowHero();
+      syncCustomThemeBg();
+      if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
+      renderOnboardingOverlay(false);
+    }
+
+    function renderOnboardingOverlay(animateStep = false) {
+      const overlay = document.getElementById("onboarding-overlay");
+      if (!overlay) return;
+      if (!state.onboardingOpen) {
+        overlay.classList.remove("open");
+        overlay.setAttribute("aria-hidden", "true");
+        return;
+      }
+
+      const step = state.onboardingStep;
+      const stepLabel = `0${step + 1} / 04`;
+      const paneCls = animateStep ? `onboarding-step-pane step-${state.onboardingDir}` : "onboarding-step-pane";
+
+      const themeChoices = [
+        { key: "ascii-grass", name: "草丝微风（默认）", desc: "动态字符微风拂过草坡", color: "#589836" },
+        { key: "meadow", name: "晴日草地", desc: "彩铅草坡与草地割字", color: "#4c8233" },
+        { key: "paper", name: "静默暖纸", desc: "无动态背景，纯净纸面专注", color: "#b55d35" },
+        { key: "ascii-koi", name: "墨池游鲤", desc: "像素格网光影与池面波纹", color: "#d64e1c" }
+      ];
+
+      let bodyHtml = "";
+      if (step === 0) {
+        bodyHtml = `
+          <div class="${paneCls}">
+            <div>
+              <div class="ob-hero-brand">RLA</div>
+              <div class="ob-hero-tag">Keep what you read.</div>
+            </div>
+            <div>
+              <h2 class="ob-title" id="onboarding-title">静谧、本地优先的科研文献研究工作台</h2>
+              <p class="ob-desc" style="margin-top:6px;">
+                在这里管理文献、精读原文与双语对照、沉淀永久属于你自己的批注。所有核心能力开箱即用，无须事先安装其他文献软件或命令行环境。
+              </p>
+            </div>
+            <div class="ob-feature-grid">
+              <div class="ob-feature-card">
+                <div class="ob-feature-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                </div>
+                <div class="ob-feature-title">无需 Zotero 独立使用</div>
+                <div class="ob-feature-desc">本地建库、多级专题管理与 PDF 导入完整独立，Zotero 仅为按需可选连接器。</div>
+              </div>
+              <div class="ob-feature-card">
+                <div class="ob-feature-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+                </div>
+                <div class="ob-feature-title">内置双语翻译引擎</div>
+                <div class="ob-feature-desc">随应用内置版面与公式保留翻译引擎，无需手动装环境，一键生成双语对照。</div>
+              </div>
+              <div class="ob-feature-card">
+                <div class="ob-feature-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </div>
+                <div class="ob-feature-title">笔记归属严格隔离</div>
+                <div class="ob-feature-desc">所有原始 PDF、高亮与手写笔记留在本地；写前生成快照并支持一键撤销。</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (step === 1) {
+        const polarityMode = state.followSystemTheme ? "system" : state.theme;
+        bodyHtml = `
+          <div class="${paneCls}">
+            <div>
+              <h2 class="ob-title" id="onboarding-title">挑选你的书房氛围</h2>
+              <p class="ob-desc" style="margin-top:4px;">点击下方主题或切换日夜极性，背景画布会立即同步响应（稍后也可在工具箱或设置中微调）。</p>
+            </div>
+            <div class="ob-theme-grid">
+              ${themeChoices.map((t) => {
+                const isSel = state.visualTheme === t.key;
+                return `
+                  <button type="button" class="ob-theme-card ${isSel ? "active" : ""}" data-ob-theme="${t.key}" onclick="selectOnboardingTheme('${t.key}')">
+                    <div style="min-width:0;">
+                      <div style="font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;">
+                        <span>${t.name}</span>
+                        ${isSel ? `<span class="pill sage">当前</span>` : ""}
+                      </div>
+                      <div style="font-size:11.5px; color:var(--ink-muted); margin-top:3px;">${t.desc}</div>
+                    </div>
+                    <span class="ob-swatch" style="background:${t.color};"></span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+            <div class="ob-polarity-bar">
+              <div>
+                <div style="font-size:12.5px; font-weight:600;">明暗极性</div>
+                <div style="font-size:11px; color:var(--ink-muted);">支持固定日间/暗夜，或跟随操作系统切换</div>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn sm ${polarityMode === "light" ? "primary" : ""}" onclick="setOnboardingPolarity('light')">${SVG_SUN} 日间晴朗</button>
+                <button type="button" class="btn sm ${polarityMode === "dark" ? "primary" : ""}" onclick="setOnboardingPolarity('dark')">${SVG_MOON} 暗夜微光</button>
+                <button type="button" class="btn sm ${polarityMode === "system" ? "primary" : ""}" onclick="setOnboardingPolarity('system')">跟随系统</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (step === 2) {
+        bodyHtml = `
+          <div class="${paneCls}">
+            <div>
+              <h2 class="ob-title" id="onboarding-title">四边空间与连续画布动线</h2>
+              <p class="ob-desc" style="margin-top:4px;">屏幕四周保持静谧留白：左右边缘收拢着你的研究切片，需要时悬停露边或轻点即开。</p>
+            </div>
+            <div class="ob-spatial-map">
+              <div class="ob-spatial-grid">
+                <div class="ob-spatial-rail">
+                  <div class="ob-spatial-zone">
+                    <strong>文献库 · 全部归档</strong>
+                    <span>按多级专题浏览全库，无需外部同步即可分类筛选。</span>
+                  </div>
+                  <div class="ob-spatial-zone">
+                    <strong>待整理 · 新导入区</strong>
+                    <span>待分类 PDF 与新入库文献，支持拖拽或由 Agent 联合建议归档。</span>
+                  </div>
+                </div>
+                <div class="ob-spatial-center">
+                  <div style="font-family:var(--font-display); font-size:18px; letter-spacing:0.16em;">RLA</div>
+                  <div style="padding:4px 10px; border-radius:999px; background:var(--bg-canvas); border:1px solid var(--border); font-size:11.5px; color:var(--ink-muted);">居中搜索文献、DOI 与作者</div>
+                  <div style="font-size:11px; color:var(--ink-faint); line-height:1.45;">悬停左右露边白纸查看前 3 篇摘要；点击空白或按 Esc 逐级返回静谧主页。</div>
+                </div>
+                <div class="ob-spatial-rail">
+                  <div class="ob-spatial-zone">
+                    <strong>在读 · 案头阅读</strong>
+                    <span>正在研读与跟踪的文献，阅读顶栏支持一键切换。</span>
+                  </div>
+                  <div class="ob-spatial-zone">
+                    <strong>精读 · 重点对比</strong>
+                    <span>放入重点研读论文，随时批量导出或交由 AI 对比机制。</span>
+                  </div>
+                </div>
+              </div>
+              <div class="ob-spatial-bottom">
+                <span>左下角：齿轮进入「设置」 · 三点展开「工具箱（导出 / 热力图统计 / 历史 / 主题）」</span>
+                <span>底边把手 / 快捷键 <span style="font-family:var(--font-mono);">/</span>：可收纳 Agent 对话台</span>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        bodyHtml = `
+          <div class="${paneCls}">
+            <div>
+              <h2 class="ob-title" id="onboarding-title">双语阅读、手写笔记与可选集成</h2>
+              <p class="ob-desc" style="margin-top:4px;">每一篇文献都可以直接在应用内完成研读、双语对照与标注沉淀。</p>
+            </div>
+            <div class="ob-pillar-list">
+              <div class="ob-pillar-row">
+                <div class="ob-feature-icon" style="flex-shrink:0;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+                </div>
+                <div>
+                  <div class="ob-feature-title">三模式阅读与一键双语对照</div>
+                  <div class="ob-feature-desc">在阅读顶栏自由切换「原文 + 笔记 / 双语对照 / 专注阅读」。未翻译文献可直接在右栏点击「立即翻译此文」，内置引擎保留公式与图表。</div>
+                </div>
+              </div>
+              <div class="ob-pillar-row">
+                <div class="ob-feature-icon" style="flex-shrink:0;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+                </div>
+                <div>
+                  <div class="ob-feature-title">划词高亮、多色注释与严格所有权</div>
+                  <div class="ob-feature-desc">正文拖选立即出现复制、四色高亮与直接注释浮层，批注安全落盘本机，且手写内容默认不会外发至外部服务。</div>
+                </div>
+              </div>
+              <div class="ob-pillar-row">
+                <div class="ob-feature-icon" style="flex-shrink:0;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg>
+                </div>
+                <div>
+                  <div class="ob-feature-title">按需接入本地模型或可选 Zotero</div>
+                  <div class="ob-feature-desc">在「设置 · 翻译与集成」中配置 Ollama / API，或按需开启可选的 Zotero Local API 只读核对；以后也可随时在设置「关于」重开本引导。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      const dotsHtml = [0, 1, 2, 3]
+        .map((i) => `<button type="button" class="ob-dot ${step === i ? "active" : ""}" aria-label="第 ${i + 1} 步" onclick="goOnboardingStep(${i})"></button>`)
+        .join("");
+
+      const rightBtnsHtml =
+        step < 3
+          ? `${step > 0 ? `<button type="button" class="btn" id="onboarding-prev-btn" onclick="goOnboardingStep(${step - 1})">上一步</button>` : ""}
+             <button type="button" class="btn primary" id="onboarding-next-btn" onclick="goOnboardingStep(${step + 1})">下一步</button>`
+          : `<button type="button" class="btn" id="onboarding-prev-btn" onclick="goOnboardingStep(${step - 1})">上一步</button>
+             <button type="button" class="btn" id="onboarding-config-btn" onclick="closeOnboarding(true, () => openSettingsDetail('connectors'))">先配置翻译引擎</button>
+             <button type="button" class="btn primary" id="onboarding-finish-btn" onclick="closeOnboarding(true, () => selectFieldMode('home'))">开始使用 RLA</button>`;
+
+      overlay.innerHTML = `
+        <div class="onboarding-card" onclick="event.stopPropagation()">
+          <div class="onboarding-head">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="pill sage" id="onboarding-step-pill">${stepLabel}</span>
+              <span style="font-size:12px; color:var(--ink-muted);">首次使用引导</span>
+            </div>
+            <button type="button" class="icon-btn" id="onboarding-close-btn" aria-label="关闭引导" onclick="closeOnboarding(true)">${SVG_CLOSE}</button>
+          </div>
+          <div class="onboarding-body">${bodyHtml}</div>
+          <div class="onboarding-foot">
+            <button type="button" class="btn sm" id="onboarding-skip-btn" onclick="closeOnboarding(true)">跳过引导</button>
+            <div class="ob-dots">${dotsHtml}</div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+              ${rightBtnsHtml}
+            </div>
+          </div>
+        </div>
+      `;
+
+      overlay.classList.add("open");
+      overlay.setAttribute("aria-hidden", "false");
+    }
+
     document.addEventListener("keydown", (e) => {
+      if (state.onboardingOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeOnboarding(true);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          if (state.onboardingStep < 3) goOnboardingStep(state.onboardingStep + 1);
+          else closeOnboarding(true);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          if (state.onboardingStep > 0) goOnboardingStep(state.onboardingStep - 1);
+        }
+        return;
+      }
       const activeTag = document.activeElement?.tagName;
       if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(activeTag)) {
         e.preventDefault();
@@ -12105,6 +12819,8 @@ void main() {
 
     const previewHash = (window.location.hash || "").toLowerCase();
     if (previewHash === "#preview=dark") state.theme = "dark";
+    else if (previewHash === "#preview=paper") { state.visualTheme = "paper"; state.theme = "light"; }
+    else if (previewHash === "#preview=connectors") { state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "connectors"; }
     else if (previewHash === "#preview=reading") { state.view = "reading"; state.readMode = "bilingual"; }
     else if (previewHash === "#preview=settings") { state.fieldMode = "settings"; state.settingsSubView = "detail"; state.settingsTab = "appearance"; }
     else if (previewHash === "#preview=tools") state.fieldMode = "tools";
@@ -12133,6 +12849,9 @@ void main() {
     syncLivingAscii();
     syncMeadowHero();
     syncCustomThemeBg();
+    if (previewHash === "#preview=onboarding" || (!previewHash && !getOnboardingDone())) {
+      openOnboarding(0);
+    }
   </script>
 </body>
 </html>
