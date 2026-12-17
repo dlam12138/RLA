@@ -523,7 +523,6 @@
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .card,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .overview-card,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .paper-card,
-    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .edge-card,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .apply-bar,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-dock,
     html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .agent-flap,
@@ -981,7 +980,28 @@
     }
 
     .field-animated-pane {
-      animation: panel-glide 200ms var(--ease-spring);
+      animation: panel-glide 280ms var(--ease-spring) both;
+    }
+
+    .field-animated-pane.enter-from-left {
+      animation: pane-enter-left 360ms var(--ease-spring) both;
+    }
+
+    .field-animated-pane.enter-from-right {
+      animation: pane-enter-right 360ms var(--ease-spring) both;
+    }
+
+    .field-animated-pane.enter-from-bottom {
+      animation: pane-enter-bottom 360ms var(--ease-spring) both;
+    }
+
+    .field-animated-pane.enter-search {
+      animation: pane-enter-search 320ms var(--ease-spring) both;
+    }
+
+    body.hero-returning .hero-tagline,
+    body.hero-returning .hero-whisper {
+      animation: hero-return-breathe 360ms var(--ease-spring) both;
     }
 
     .settings-tab-pane {
@@ -1030,6 +1050,31 @@
     @keyframes panel-glide {
       from { opacity: 0.92; transform: translateY(8px); }
       to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes pane-enter-left {
+      from { opacity: 0; transform: translate3d(-32px, 0, 0) scale(0.985); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
+    @keyframes pane-enter-right {
+      from { opacity: 0; transform: translate3d(32px, 0, 0) scale(0.985); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
+    @keyframes pane-enter-bottom {
+      from { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.978); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
+    @keyframes pane-enter-search {
+      from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.988); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
+    @keyframes hero-return-breathe {
+      from { opacity: 0; transform: translateY(8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
     @keyframes tab-enter {
@@ -1799,19 +1844,27 @@
       transform: translateY(-50%);
       display: flex;
       flex-direction: column;
-      gap: 18px;
-      z-index: 25;
+      gap: 26px;
+      z-index: 28;
       pointer-events: none;
-      transition: opacity 220ms ease, transform 300ms var(--ease-spring);
+      transition: opacity 240ms ease, transform 320ms var(--ease-spring);
+    }
+
+    .edge-rail:has(.edge-slot:hover),
+    .edge-rail:has(.edge-slot:focus-visible) {
+      z-index: 38;
     }
 
     body.suppress-right-rail .edge-rail.right {
-      opacity: 0.32;
+      opacity: 0.22;
+    }
+
+    body.suppress-right-rail .edge-rail.right .edge-slot {
+      pointer-events: none;
     }
 
     body.suppress-right-rail .edge-rail.right .edge-card {
-      pointer-events: none;
-      transform: translateX(calc(100% - 44px));
+      transform: translateX(calc(100% - 36px));
     }
 
     .view-studio:not(.active) .edge-rail {
@@ -1822,102 +1875,247 @@
     .edge-rail.left { left: 0; align-items: flex-start; }
     .edge-rail.right { right: 0; align-items: flex-end; }
 
-    .edge-card {
-      width: 212px;
-      min-height: 148px;
-      padding: 13px 15px;
-      background: var(--bg-paper);
-      border: 1px solid var(--border);
-      color: var(--ink-muted);
-      box-shadow: 0 10px 28px -10px rgba(29, 26, 22, 0.14);
-      cursor: pointer;
-      pointer-events: auto;
+    .edge-slot {
+      position: relative;
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 7px;
+      pointer-events: auto;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .edge-rail.left .edge-slot { align-items: flex-start; }
+    .edge-rail.right .edge-slot { align-items: flex-end; }
+
+    .edge-slot-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: color-mix(in srgb, var(--bg-paper) 74%, transparent);
+      border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
       transition:
         transform 340ms var(--ease-spring),
-        border-color 180ms ease;
+        color 180ms ease,
+        background-color 200ms ease,
+        border-color 200ms ease,
+        box-shadow 220ms ease,
+        padding 220ms ease,
+        font-size 220ms ease;
+    }
+
+    .edge-rail.left .edge-slot-label { margin-left: 14px; }
+    .edge-rail.right .edge-slot-label { margin-right: 14px; }
+
+    body.field-active:not(.field-search-centered) .edge-rail.left .edge-slot-label {
+      margin-left: 8px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+
+    body.field-active:not(.field-search-centered) .edge-rail.right .edge-slot-label {
+      margin-right: 8px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+
+    html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="custom"]) .edge-slot-label {
+      background: color-mix(in srgb, var(--bg-paper) 86%, transparent);
+      backdrop-filter: blur(12px);
+      border-color: color-mix(in srgb, var(--border) 88%, transparent);
+      box-shadow: 0 4px 14px -6px rgba(18, 30, 22, 0.22);
+      color: var(--ink);
+    }
+
+    .edge-slot-label svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+
+    .edge-slot-arrow {
+      width: 12px !important;
+      height: 12px !important;
+      opacity: 0.52;
+      transition: transform 240ms var(--ease-spring), opacity 180ms ease;
+    }
+
+    .edge-rail.left .edge-slot:hover .edge-slot-label,
+    .edge-rail.left .edge-slot:focus-visible .edge-slot-label {
+      transform: translateX(4px);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .edge-rail.right .edge-slot:hover .edge-slot-label,
+    .edge-rail.right .edge-slot:focus-visible .edge-slot-label {
+      transform: translateX(-4px);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .edge-slot:hover .edge-slot-arrow,
+    .edge-slot:focus-visible .edge-slot-arrow {
+      opacity: 0.92;
+      transform: translateX(2px);
+    }
+
+    .edge-rail.right .edge-slot:hover .edge-slot-arrow,
+    .edge-rail.right .edge-slot:focus-visible .edge-slot-arrow {
+      transform: translateX(-2px);
+    }
+
+    .edge-slot.active .edge-slot-label {
+      background: var(--tab-active-bg);
+      color: var(--tab-active-fg);
+      border-color: var(--tab-active-bd);
+      box-shadow: 0 6px 16px -6px rgba(18, 28, 22, 0.24);
+    }
+
+    .edge-card {
+      width: 316px;
+      min-height: 196px;
+      max-height: 248px;
+      padding: 14px 15px;
+      background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      box-shadow: 0 12px 32px -12px rgba(24, 24, 20, 0.16);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      overflow: hidden;
+      transition:
+        transform 420ms var(--ease-spring),
+        box-shadow 300ms ease,
+        border-color 180ms ease,
+        opacity 240ms ease,
+        background-color 200ms ease;
     }
 
     .edge-rail.left .edge-card {
       border-left: none;
-      border-radius: 0 16px 16px 0;
-      transform: translateX(calc(-100% + 44px));
+      border-radius: 0 18px 18px 0;
+      transform: translateX(calc(-100% + 74px));
     }
 
     .edge-rail.right .edge-card {
       border-right: none;
-      border-radius: 16px 0 0 16px;
-      transform: translateX(calc(100% - 44px));
+      border-radius: 18px 0 0 18px;
+      transform: translateX(calc(100% - 74px));
     }
 
-    .edge-rail.left .edge-card:hover,
-    .edge-rail.left .edge-card:focus-visible,
-    .edge-rail.right .edge-card:hover,
-    .edge-rail.right .edge-card:focus-visible {
+    body.field-active:not(.field-search-centered) .edge-rail.left .edge-card {
+      transform: translateX(calc(-100% + 44px));
+      opacity: 0.84;
+    }
+
+    body.field-active:not(.field-search-centered) .edge-rail.right .edge-card {
+      transform: translateX(calc(100% - 44px));
+      opacity: 0.84;
+    }
+
+    .edge-rail.left .edge-slot:hover .edge-card,
+    .edge-rail.left .edge-slot:focus-visible .edge-card,
+    .edge-rail.right .edge-slot:hover .edge-card,
+    .edge-rail.right .edge-slot:focus-visible .edge-card {
       transform: translateX(0);
+      opacity: 1;
       border-color: var(--border-strong);
       color: var(--ink);
-    }
-
-    .edge-card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-
-    .edge-rail.left .edge-card-head {
-      flex-direction: row-reverse;
-    }
-
-    .edge-card-head-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
+      box-shadow: 0 22px 48px -14px rgba(18, 28, 22, 0.26);
     }
 
     .edge-card-preview {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      opacity: 0.25;
-      transition: opacity 220ms ease;
+      gap: 7px;
+      flex: 1;
+      min-height: 0;
+      opacity: 0.34;
+      transition: opacity 260ms ease, transform 340ms var(--ease-spring);
     }
 
-    .edge-card:hover .edge-card-preview,
-    .edge-card.active .edge-card-preview {
+    .edge-rail.left .edge-card-preview { transform: translateX(-8px); }
+    .edge-rail.right .edge-card-preview { transform: translateX(8px); }
+
+    .edge-slot:hover .edge-card-preview,
+    .edge-slot:focus-visible .edge-card-preview,
+    .edge-slot.active .edge-card-preview {
       opacity: 1;
+      transform: translateX(0);
     }
 
-    .edge-preview-line {
-      padding: 5px 8px;
-      border-radius: 7px;
-      background: var(--bg-canvas);
+    .edge-preview-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
       border: 1px solid var(--border);
+      transition: border-color 150ms ease, background-color 150ms ease, transform 180ms var(--ease-spring);
+    }
+
+    .edge-preview-item:hover {
+      border-color: var(--accent);
+      background: var(--bg-paper);
+      transform: translateY(-1px);
+    }
+
+    .edge-preview-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.35;
+    }
+
+    .edge-preview-meta {
+      font-size: 10.5px;
+      color: var(--ink-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .edge-card.active,
-    .edge-rail.left .edge-card.active,
-    .edge-rail.right .edge-card.active {
-      background: var(--tab-active-bg);
+    .edge-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 4px;
+      font-size: 11px;
+      color: var(--ink-faint);
+    }
+
+    .edge-preview-empty {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: var(--ink-faint);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+
+    .edge-slot.active .edge-card {
+      background: color-mix(in srgb, var(--tab-active-bg) 90%, var(--bg-paper));
       color: var(--tab-active-fg);
       border-color: var(--tab-active-bd);
     }
-
-    .edge-card.active .edge-card-head {
-      font-weight: 600;
-    }
-
-    .edge-card svg { width: 17px; height: 17px; flex-shrink: 0; }
 
     .tab-badge {
       font-family: var(--font-mono);
@@ -1934,7 +2132,7 @@
       color: var(--accent);
     }
 
-    .edge-card.active .tab-badge {
+    .edge-slot.active .tab-badge {
       background: var(--accent);
       color: #fffaf5;
     }
@@ -3210,48 +3408,52 @@
       </div>
 
       <aside class="edge-rail left" aria-label="左侧空间导航">
-        <div class="edge-card" id="tab-library" role="button" tabindex="0" onclick="selectFieldMode('library')">
-          <div class="edge-card-head">
-            <span class="edge-card-head-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
-              <span>文献库</span>
-            </span>
+        <div class="edge-slot" id="tab-library" role="button" tabindex="0" onclick="selectFieldMode('library')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('library');}">
+          <div class="edge-slot-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>文献库</span>
             <span class="tab-badge" id="badge-library">8</span>
+            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </div>
-          <div class="edge-card-preview" id="preview-edge-library"></div>
+          <div class="edge-card">
+            <div class="edge-card-preview" id="preview-edge-library"></div>
+          </div>
         </div>
-        <div class="edge-card" id="tab-inbox" role="button" tabindex="0" onclick="selectFieldMode('inbox')">
-          <div class="edge-card-head">
-            <span class="edge-card-head-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
-              <span>收件箱</span>
-            </span>
+        <div class="edge-slot" id="tab-inbox" role="button" tabindex="0" onclick="selectFieldMode('inbox')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('inbox');}">
+          <div class="edge-slot-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <span>待整理</span>
             <span class="tab-badge accent" id="badge-inbox">3</span>
+            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </div>
-          <div class="edge-card-preview" id="preview-edge-inbox"></div>
+          <div class="edge-card">
+            <div class="edge-card-preview" id="preview-edge-inbox"></div>
+          </div>
         </div>
       </aside>
 
       <aside class="edge-rail right" aria-label="右侧空间导航">
-        <div class="edge-card" id="tab-desk" role="button" tabindex="0" onclick="selectFieldMode('desk')">
-          <div class="edge-card-head">
-            <span class="edge-card-head-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
-              <span>书桌</span>
-            </span>
+        <div class="edge-slot" id="tab-desk" role="button" tabindex="0" onclick="selectFieldMode('desk')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('desk');}">
+          <div class="edge-slot-label">
+            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+            <span>在读</span>
             <span class="tab-badge" id="badge-desk">2</span>
           </div>
-          <div class="edge-card-preview" id="preview-edge-desk"></div>
+          <div class="edge-card">
+            <div class="edge-card-preview" id="preview-edge-desk"></div>
+          </div>
         </div>
-        <div class="edge-card" id="tab-tray" role="button" tabindex="0" onclick="selectFieldMode('tray')">
-          <div class="edge-card-head">
-            <span class="edge-card-head-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-              <span>托盘</span>
-            </span>
+        <div class="edge-slot" id="tab-tray" role="button" tabindex="0" onclick="selectFieldMode('tray')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFieldMode('tray');}">
+          <div class="edge-slot-label">
+            <svg class="edge-slot-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>精读</span>
             <span class="tab-badge" id="badge-tray">2</span>
           </div>
-          <div class="edge-card-preview" id="preview-edge-tray"></div>
+          <div class="edge-card">
+            <div class="edge-card-preview" id="preview-edge-tray"></div>
+          </div>
         </div>
       </aside>
     </section>
@@ -3287,7 +3489,7 @@
           <div class="agent-config-popover" id="agent-config-popover" onclick="event.stopPropagation()"></div>
           <div class="dock-meta">
             <div class="dock-meta-left">
-              <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：托盘 2 篇</button>
+              <button class="btn sm toggled" id="scope-toggle" onclick="toggleScope()">上下文：精读 2 篇</button>
               <button class="pill sage dock-model-btn" id="dock-privacy-badge" onclick="toggleAgentConfigPopover(event)" title="配置模型、思考强度与操作权限">DSH · claude-sonnet-4-5 · 均衡 · 提议</button>
             </div>
             <div class="dock-meta-center">
@@ -3296,8 +3498,8 @@
               </button>
             </div>
             <div class="dock-meta-right">
-              <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理收件箱')">整理收件箱</button>
-              <button class="chip" onclick="triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">对比文献</button>
+              <button class="chip" onclick="triggerPrompt('请结合已有分类标准，联合整理待整理文献')">整理待整理</button>
+              <button class="chip" onclick="triggerPrompt('对比精读里的这几篇论文的催化剂与核心机制')">对比文献</button>
               <button class="chip" onclick="triggerPrompt('总结过电位与反应能垒证据')">查关键证据</button>
             </div>
           </div>
@@ -3306,7 +3508,7 @@
               type="text"
               class="dock-input"
               id="agent-input"
-              placeholder="向本地证据库提问、对比托盘文献、或让 Agent 联合整理..."
+              placeholder="向本地证据库提问、对比精读文献、或让 Agent 联合整理..."
               onkeydown="if(event.key==='Enter'){submitPrompt();}"
             />
             <button class="btn primary" onclick="submitPrompt()">发送</button>
@@ -3317,7 +3519,7 @@
       <button class="agent-flap" id="agent-flap" onclick="expandAgentDock()" title="展开 Agent 对话台 (快捷键 /)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.4L12 17l-1.9-5.6L4.5 10l5.6-1.4z"/></svg>
         <span>Agent</span>
-        <span class="tab-badge" id="flap-ctx-badge">托盘 2 篇</span>
+        <span class="tab-badge" id="flap-ctx-badge">精读 2 篇</span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
       </button>
     </div>
@@ -4585,7 +4787,7 @@
       paperSet.forEach((pid) => {
         const p = state.papers.find((x) => x.id === pid);
         if (!p) return;
-        const label = (p.collectionKeys && p.collectionKeys[0] ? getCollectionPath(p.collectionKeys[0]) : p.category) || "收件箱";
+        const label = (p.collectionKeys && p.collectionKeys[0] ? getCollectionPath(p.collectionKeys[0]) : p.category) || "待整理";
         topicCounts[label] = (topicCounts[label] || 0) + 1;
       });
       const topics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]);
@@ -4874,7 +5076,7 @@
       const activeSel = window.getSelection();
       if (activeSel && activeSel.toString().trim().length > 0) return;
       const blocker = e.target.closest(
-        ".paper-item, .card, .overview-card, .stats-kpi-card, .theme-polarity-branch, .theme-sub-polarity-branch, .ascii-branch-item, .hm-cell, .pdf-export-sheet, .custom-theme-panel, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
+        ".paper-item, .card, .overview-card, .stats-kpi-card, .theme-polarity-branch, .theme-sub-polarity-branch, .ascii-branch-item, .hm-cell, .pdf-export-sheet, .custom-theme-panel, .field-toolbar, .settings-nav, .apply-bar, .hero-wordmark, .field-search-bar, .mode-filter-chip, .hero-whisper, .edge-slot, .edge-card, .corner-toggle-btn, .agent-flap-wrap, .agent-dock, .agent-sheet, .agent-config-popover, button, input, textarea, select, a, label"
       );
       if (blocker) return;
       navigateStudioBack();
@@ -4963,21 +5165,30 @@
 
       const mkEdgePreview = (arr, emptyMsg) =>
         arr.length
-          ? arr.slice(0, 2).map((p) => `<div class="edge-preview-line">${escapeHtml(p.title)}</div>`).join("")
-          : `<div class="edge-preview-line">${emptyMsg}</div>`;
+          ? `${arr.slice(0, 3).map((p) => {
+              const meta = [p.venue, p.year, p.progress].filter(Boolean).join(" · ");
+              return `<div class="edge-preview-item" onclick="event.stopPropagation(); openPaperInReader('${p.id}')" title="${escapeAttr(p.title)}">
+                <div class="edge-preview-title">${escapeHtml(p.title)}</div>
+                <div class="edge-preview-meta">${escapeHtml(meta)}</div>
+              </div>`;
+            }).join("")}
+            <div class="edge-card-foot"><span>共 ${arr.length} 篇</span><span>展开全部 →</span></div>`
+          : `<div class="edge-preview-empty">${emptyMsg}</div>`;
       const elLibPrev = document.getElementById("preview-edge-library");
       const elInbPrev = document.getElementById("preview-edge-inbox");
       const elDeskPrev = document.getElementById("preview-edge-desk");
       const elTrayPrev = document.getElementById("preview-edge-tray");
       if (elLibPrev) elLibPrev.innerHTML = mkEdgePreview(state.papers, "暂无文献");
-      if (elInbPrev) elInbPrev.innerHTML = mkEdgePreview(inboxPapers(), "收件箱已清空");
+      if (elInbPrev) elInbPrev.innerHTML = mkEdgePreview(inboxPapers(), "暂无待整理");
       if (elDeskPrev) elDeskPrev.innerHTML = mkEdgePreview(deskPapers(), "暂无在读");
-      if (elTrayPrev) elTrayPrev.innerHTML = mkEdgePreview(trayPapers(), "托盘为空");
+      if (elTrayPrev) elTrayPrev.innerHTML = mkEdgePreview(trayPapers(), "暂无精读");
 
       document.getElementById("hero-whisper").innerHTML = `
         <button class="whisper-link" onclick="selectFieldMode('library')">${total} 篇文献</button>
         <span>·</span>
         <button class="whisper-link" onclick="selectFieldMode('desk')">${desk} 篇在读</button>
+        <span>·</span>
+        <button class="whisper-link" onclick="selectFieldMode('tray')">${tray} 篇精读</button>
         <span>·</span>
         <button class="whisper-link" onclick="selectFieldMode('inbox')">${inbox} 篇待整理</button>
       `;
@@ -4986,7 +5197,7 @@
         state.scope === "paper"
           ? `当前：${currentPaper().id.toUpperCase()}`
           : state.scope === "tray"
-            ? `托盘 ${tray} 篇`
+            ? `精读 ${tray} 篇`
             : `全库 ${total} 篇`;
       document.getElementById("scope-toggle").textContent = `上下文：${scopeText}`;
       document.getElementById("flap-ctx-badge").textContent = scopeText;
@@ -5047,12 +5258,21 @@
     let lastFieldPaneKey = "";
     let lastSearchUiMode = "idle"; // idle | search | panel
     let searchFlipTimer = null;
+    let heroReturnTimer = null;
+
+    function getSpatialEnterClass(mode, isPureSearch) {
+      if (isPureSearch) return "enter-search";
+      if (mode === "library" || mode === "inbox") return "enter-from-left";
+      if (mode === "desk" || mode === "tray") return "enter-from-right";
+      return "enter-from-bottom";
+    }
 
     function renderFieldStageOnly() {
       const active = isFieldActive();
       const isPureSearch = state.fieldMode === "home" && state.fieldSearch.trim().length > 0;
       const nextSearchUiMode = !active ? "idle" : isPureSearch ? "search" : "panel";
-      const modeChanged = nextSearchUiMode !== lastSearchUiMode;
+      const prevSearchUiMode = lastSearchUiMode;
+      const modeChanged = nextSearchUiMode !== prevSearchUiMode;
       const searchBar = document.querySelector(".field-search-bar");
       let prevSearchRect = null;
       if (modeChanged && searchBar) {
@@ -5069,6 +5289,22 @@
 
       document.body.classList.toggle("field-active", active);
       document.body.classList.toggle("field-search-centered", isPureSearch);
+      if (modeChanged && nextSearchUiMode === "idle") {
+        if (heroReturnTimer) clearTimeout(heroReturnTimer);
+        document.body.classList.remove("hero-returning");
+        void document.body.offsetWidth;
+        document.body.classList.add("hero-returning");
+        heroReturnTimer = setTimeout(() => {
+          document.body.classList.remove("hero-returning");
+          heroReturnTimer = null;
+        }, 400);
+      } else if (active) {
+        if (heroReturnTimer) {
+          clearTimeout(heroReturnTimer);
+          heroReturnTimer = null;
+        }
+        document.body.classList.remove("hero-returning");
+      }
 
       document.getElementById("tab-library")?.classList.toggle("active", state.fieldMode === "library");
       document.getElementById("tab-inbox")?.classList.toggle("active", state.fieldMode === "inbox");
@@ -5079,9 +5315,9 @@
       if (chipsEl) {
         const modeNames = {
           library: `文献库 (${state.papers.length})`,
-          inbox: `收件箱 (${inboxPapers().length})`,
-          desk: `书桌 (${deskPapers().length})`,
-          tray: `托盘 (${trayPapers().length})`,
+          inbox: `待整理 (${inboxPapers().length})`,
+          desk: `在读 (${deskPapers().length})`,
+          tray: `精读 (${trayPapers().length})`,
           settings: "设置",
           tools: "工具箱",
           stats: "工具箱 · 阅读足迹统计",
@@ -5138,7 +5374,8 @@
         }
 
         const paneKey = isPureSearch ? "home:search" : (state.fieldMode === "settings" ? `settings:${state.settingsSubView}` : state.fieldMode);
-        const paneClass = paneKey !== lastFieldPaneKey ? "field-animated-pane" : "field-static-pane";
+        const enterDir = getSpatialEnterClass(state.fieldMode, isPureSearch);
+        const paneClass = paneKey !== lastFieldPaneKey ? `field-animated-pane ${enterDir}` : "field-static-pane";
         lastFieldPaneKey = paneKey;
 
         if (state.fieldMode === "settings") {
@@ -5236,8 +5473,8 @@
                              ${p.note ? `<div class="search-result-note">${escapeHtml(p.note)}</div>` : ""}
                            </div>
                            <div class="search-result-actions">
-                             <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
-                             <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+                             <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">在读</button>
+                             <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">精读</button>
                              <button class="btn sm" onclick="openPaperInReader('${p.id}', 'bilingual')">双语</button>
                              <button class="btn sm primary" onclick="openPaperInReader('${p.id}')">打开</button>
                            </div>
@@ -5253,12 +5490,12 @@
         state.fieldMode === "inbox"
           ? `<div style="display:flex; gap:8px;">
                <button class="btn sm" onclick="addDemoInboxPaper()">+ 导入 PDF</button>
-               <button class="btn sm accent" onclick="selectFieldMode('home'); triggerPrompt('请结合已有分类标准，联合整理收件箱')">交给 Agent 整理</button>
+               <button class="btn sm accent" onclick="selectFieldMode('home'); triggerPrompt('请结合已有分类标准，联合整理待整理文献')">交给 Agent 整理</button>
              </div>`
           : state.fieldMode === "tray"
             ? `<div style="display:flex; gap:8px;">
                  <button class="btn sm" onclick="state.exportScope='tray'; selectFieldMode('export')">导出 (${filtered.length})</button>
-                 <button class="btn sm accent" onclick="selectFieldMode('home'); state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比托盘里这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
+                 <button class="btn sm accent" onclick="selectFieldMode('home'); state.scope='tray'; updateGlobalBadges(); triggerPrompt('对比精读里的这几篇论文的催化剂与核心机制')">发给 Agent 对比</button>
                </div>`
             : state.fieldMode === "library"
               ? `<div style="display:flex; gap:6px; align-items:center;">
@@ -5341,8 +5578,8 @@
                     ${p.note ? `<div class="paper-item-quote">${escapeHtml(p.note)}</div>` : ""}
                     <div class="paper-item-actions">
                       <div style="display:flex; gap:5px;">
-                        <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
-                        <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+                        <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">在读</button>
+                        <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">精读</button>
                       </div>
                       <div style="display:flex; gap:5px;">
                         <button class="btn sm" onclick="openPaperInReader('${p.id}', 'bilingual')">双语</button>
@@ -5360,10 +5597,22 @@
       const p = state.papers.find((x) => x.id === id);
       if (!p) return;
       p[kind] = !p[kind];
+      if (kind === "tray") {
+        if (p.tray) {
+          p.reading = "精读";
+          recordReadingActivity({ minutes: 10, paperId: id });
+        } else if (p.reading === "精读") {
+          p.reading = "已读";
+        }
+      }
       updateGlobalBadges();
       if (state.view === "studio") renderFieldStageOnly();
       if (state.view === "reading") renderReadingView();
-      showToast(p[kind] ? `已加入${kind === "desk" ? "书桌" : "托盘"}` : `已从${kind === "desk" ? "书桌" : "托盘"}移出`);
+      if (kind === "tray") {
+        showToast(p.tray ? "已标记精读" : "已取消精读");
+      } else {
+        showToast(p.desk ? "已加入在读" : "已移出在读");
+      }
     }
 
     function addDemoInboxPaper() {
@@ -5400,7 +5649,7 @@
       });
       state.historyLogs.unshift({
         id: `op-import-${n}`,
-        title: `导入文献 p0${n} 至收件箱`,
+        title: `导入文献 p0${n} 至待整理`,
         detail: `Nature Chemistry (2026)`,
         status: "已应用",
         time: nowClock(),
@@ -5408,7 +5657,7 @@
       });
       updateGlobalBadges();
       if (state.view === "studio") renderFieldStageOnly();
-      showToast("已导入 1 篇新文献至收件箱");
+      showToast("已导入 1 篇新文献至待整理");
     }
 
     /* ==================== 2. FULL-SCREEN READING VIEW ==================== */
@@ -5428,7 +5677,7 @@
             <div class="reading-top-left">
               <button class="btn sm" onclick="switchView('home')">← 首页</button>
               <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
-              ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">书桌:</span>${deskSwitcher}</div>` : ""}
+              ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">在读:</span>${deskSwitcher}</div>` : ""}
             </div>
 
             <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
@@ -5442,8 +5691,7 @@
               <button type="button" class="btn sm ${state.syncScroll ? "toggled" : ""}" id="reading-sync-scroll-btn" style="display:${state.readMode === "bilingual" ? "" : "none"};" onclick="state.syncScroll=!state.syncScroll; renderReadingView();">同步翻页</button>
               ${["未读", "已读", "精读"].map((st) => `<button class="btn sm ${p.reading === st ? "primary" : ""}" onclick="setReadingStatus('${p.id}', '${st}')">${st}</button>`).join("")}
               <button class="btn sm ${p.starred ? "toggled" : ""}" onclick="toggleStar('${p.id}')" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
-              <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">书桌</button>
-              <button class="btn sm ${p.tray ? "toggled" : ""}" onclick="togglePin('${p.id}', 'tray')">托盘</button>
+              <button class="btn sm ${p.desk ? "toggled" : ""}" onclick="togglePin('${p.id}', 'desk')">在读</button>
               <button class="btn sm" onclick="openStudioFromReading('export')">导出</button>
               <button class="btn sm" onclick="openStudioFromReading('settings')">设置</button>
             </div>
@@ -5984,7 +6232,17 @@
         positionPdfFloatOverlay();
       });
     }
-    function setReadingStatus(id, st) { const p = state.papers.find((x) => x.id === id); if (p) { p.reading = st; recordReadingActivity({ minutes: st === "精读" ? 15 : 5, paperId: id }); renderReadingView(); showToast(`状态：${st}`); } }
+    function setReadingStatus(id, st) {
+      const p = state.papers.find((x) => x.id === id);
+      if (!p) return;
+      p.reading = st;
+      p.tray = st === "精读";
+      if (st === "未读") p.desk = false;
+      recordReadingActivity({ minutes: st === "精读" ? 15 : 5, paperId: id });
+      updateGlobalBadges();
+      renderReadingView();
+      showToast(`状态：${st}`);
+    }
     function toggleStar(id) { const p = state.papers.find((x) => x.id === id); if (p) { p.starred = !p.starred; renderReadingView(); showToast(p.starred ? "已收藏" : "已取消收藏"); } }
     function adjustZoom(delta) { state.readZoom = Math.min(145, Math.max(75, state.readZoom + delta)); renderReadingView(); }
 
@@ -7037,7 +7295,7 @@
         <div class="pdf-export-preview-stage" id="pdf-export-preview-stage">
           ${list.map((p, idx) => {
             const colPaths = (p.collectionKeys || []).map((k) => getCollectionPath(k)).filter(Boolean);
-            const topicText = colPaths.length ? colPaths.join(" · ") : (p.category || "收件箱");
+            const topicText = colPaths.length ? colPaths.join(" · ") : (p.category || "待整理");
             const showHandwritten = state.exportOwnership !== "generated";
             const showGenerated = state.exportOwnership !== "handwritten";
             return `
@@ -7143,7 +7401,7 @@
               <div class="setting-label">导出范围</div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn sm ${state.exportScope === "current" ? "primary" : ""}" onclick="state.exportScope='current'; renderFieldStageOnly();">当前文献 (${currentPaper().id.toUpperCase()})</button>
-                <button class="btn sm ${state.exportScope === "tray" ? "primary" : ""}" onclick="state.exportScope='tray'; renderFieldStageOnly();">托盘 (${trayPapers().length})</button>
+                <button class="btn sm ${state.exportScope === "tray" ? "primary" : ""}" onclick="state.exportScope='tray'; renderFieldStageOnly();">精读 (${trayPapers().length})</button>
                 <button class="btn sm ${state.exportScope === "all" ? "primary" : ""}" onclick="state.exportScope='all'; renderFieldStageOnly();">全库 (${state.papers.length})</button>
               </div>
             </div>
@@ -7811,7 +8069,7 @@
       return list.map((p) => {
         const colPaths = (p.collectionKeys || []).map((k) => getCollectionPath(k)).filter(Boolean);
         const rawTag = colPaths.length ? colPaths.join(" · ") : p.category;
-        const tag = rawTag ? (state.exportWikiLinks ? `[[${rawTag}]]` : rawTag) : "收件箱";
+        const tag = rawTag ? (state.exportWikiLinks ? `[[${rawTag}]]` : rawTag) : "待整理";
         const parts = [`# ${p.title}\n- 来源：${p.venue} (${p.year}) · DOI: ${p.doi}\n- 专题：${tag}`];
         if (state.exportOwnership !== "generated" && p.note) parts.push(`## 笔记\n${p.note}`);
         if (state.exportOwnership !== "handwritten" && p.highlights.length) {
@@ -7958,7 +8216,7 @@
       if (lower.includes("整理") || lower.includes("分类")) {
         const pending = inboxPapers();
         if (pending.length === 0) {
-          return { role: "agent", html: "收件箱暂无待分类文献；库内现有 4 个主专题，保持零碎片分类。" };
+          return { role: "agent", html: "待整理列表暂无待分类文献；库内现有 4 个主专题，保持零碎片分类。" };
         }
         return {
           role: "agent",
@@ -8025,7 +8283,7 @@
       m.applied = true;
       state.historyLogs.unshift({
         id: `op-cls-${Date.now().toString().slice(-4)}`,
-        title: `联合归类 ${m.proposal.length} 篇收件箱文献`,
+        title: `联合归类 ${m.proposal.length} 篇待整理文献`,
         detail: m.proposal.map((x) => `${x.id} → ${x.target}`).join(" ; "),
         status: "已应用",
         time: nowClock(),
