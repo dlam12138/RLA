@@ -1,35 +1,36 @@
-# Phase 1 Desktop Shell (`rust/apps/desktop`) — Tauri 2 + PDF.js
+# 独立 Rust 桌面端（`rust/apps/desktop`）— Tauri 2 + v3 工作台
 
 > [!NOTE]
-> **M2 构建与核心验证已通过（2026-12-14）**：本机 Windows x64（`rustc 1.100.1`、`cargo 1.100.1`、MSVC `14.44.35207`）已完成 `rla-desktop` 桌面构建与端到端控制器测试：`npx tsc --noEmit` 与 `npm run build`（离线打包 `pdfjs-dist 6.5.438` + `vite 8.4.3`，`dist/index.html` 零外部 HTTP/HTTPS 引用）通过；`src-tauri` 下 `cargo test` 2/2 通过（`desktop_controller_e2e_init_pdf_notes_classify_undo_export_and_doctor` 与 `embedded_frontend_assets_and_zero_dev_url_configured`，确认零 `devUrl` 并直接在 debug/release 产物中内嵌 `../dist`）、`cargo clippy --all-targets -- -D warnings` 零警告通过，并生成原生可执行文件 `src-tauri/target/debug/rla-desktop.exe`。交互式 GUI 窗口实机点击与 PDF 视觉检查待用户双击或命令行启动 `rla-desktop.exe` 目视核验。
+> **Phase R1 + R2 构建与核心验证通过（2026-12-17）**：`npm run typecheck`（0 错误）、`npm run build`（44 个模块，220 个离线 WOFF2 字体子集，`dist/` 总计 `12.78 MB`，0 个外部 CDN 匹配）、Rust 无头核心 `cargo test --workspace --locked`（19/19）与 `cargo clippy --workspace --all-targets -- -D warnings`（0 警告）、`src-tauri` `cargo test`（2/2）与 `cargo build`（产出 `target/debug/rla-desktop.exe`），以及无头 Edge SwiftShader WebGL2 验证（0 控制台/页面/外链错误、等宽校验与 PDF.js 画布渲染）均已通过。交互式桌面窗口拖拽、缩放及本地系统对话框体验待实机启动 `rla-desktop.exe` 目视核验。
 
-阶段一桌面展示壳采用 **Tauri 2（`tauri 2.13.1` + `tauri-plugin-dialog 2.9.0`）+ 极简 WebView2 前端 + 本地离线打包 `pdfjs-dist 6.5.438`**，实现 [独立 Rust 架构设计](../../../docs/RUST_WORKBENCH_DESIGN.md#7-双阶段-ui-演进与-pdfjs-pdfium-边界) 中规定的前后端边界。
+本模块采用 **Tauri 2（`tauri 2.13.1` + `tauri-plugin-dialog 2.9.0`）+ 模块化 TypeScript 前端 + 离线 `pdfjs-dist 6.5.438` + 内置 SIL OFL-1.1 可变字体包**，实现 [独立 Rust 架构设计](../../../docs/RUST_WORKBENCH_DESIGN.md#7-双阶段-ui-演进与-pdfjs-pdfium-边界) 中定义的前后端分离架构。
 
-## 架构边界
+## 核心能力与边界
 
-1. **零业务逻辑前端**：前端（`src/main.ts`、`src/pdf_viewer.ts`、`src/styles.css`）仅负责 Incipit 风格 Field 卡片布局、Inbox/Reading/Desk/Tray 分区、Global AI 检索与问答流及 PDF.js 画布渲染；禁止在前端存放数据库逻辑、外部同步请求或直写硬盘代码。
-2. **Typed IPC（无 localhost 端口）**：由于当前 Rust 生态 `tauri-specta` 仍为预发布版本（`2.0.0-rc.30`），M2 采用显式强类型边界替代：`src-tauri/src/lib.rs` 中全部 15 个 `#[tauri::command]` 处理器（含通过 `tauri::ipc::Response` 零端口传输二进制 PDF 的 `read_pdf_bytes`）与前端 `src/ipc.ts` 中的 TypeScript 接口及 `invoke` 包装严格对齐，不开放任何本地 HTTP 端口，且通过独立 `[workspace]` 配置将 WebView 依赖隔离于无头 `rust/crates/*` 之外。
-3. **离线 PDF 协同阅读**：前端加载本地打包的 `pdfjs-dist` 与本地 `pdf.worker.min.mjs` 渲染学术 PDF 并支持选区跳转/引用；Rust 端负责只读有界校验（非符号链接常规 `.pdf` 文件、`<= 64 MiB`、`%PDF-` 文件头验证）、示例两页演示 PDF 初始化及证据引用检索。
-4. **笔记保存与多格式导出**：手写笔记、收藏标记、阅读状态与分类方案（含一键撤销）均持久化到 SQLite；导出支持调用系统原生文件保存对话框（`tauri-plugin-dialog`）并在 Rust 端以排他新建方式写入 Markdown / Print HTML / BibTeX / CSL JSON。
+1. **无边框自定义窗口**：`tauri.conf.json` 设置 `decorations: false` 与严格 CSP（无外部 HTTP/CDN 字体请求），搭配 `capabilities/default.json` 中 8 项窗口控制权限，在 `src/views/windowChrome.ts` 与 `src/styles/window-chrome.css` 实现顶部透明拖拽栏、单色三键及 8 向窗口缩放边框。
+2. **Schema v2 与 Typed IPC**：工作区默认位于 `workbench-v2`，SQLite 升级至 Schema v2（11 张表，含层级专题、`in_reading`/`in_deep_read`、高亮标注、阅读时长记录、偏好设置与 `translation_jobs`）；旧版 v1 工作区需由用户确认后经 `upgrade_workspace_v1_to_v2` 先生成 `.bak` + `.sha256` 备份再迁移。前端 `src/ipc.ts` 通过 25 个 `#[tauri::command]` 与 Rust 控制器通信，不启动本地 HTTP 端口。
+3. **v3 连续画布与视觉引擎**：`src/views/` 与 `src/renderers/` 提供主舞台四边导航（`文献库`/`待整理`/`在读`/`精读`）、3 列等宽工具箱（导出中心、阅读热力图、操作历史与撤销、视觉主题）、5 栏设置面板（外观预设与自定义本地媒体、Agent 配置、Phase R4 独立 Sidecar 翻译预留接口、存储体检及关于）与 4 步首次引导，支持 9 套主题及软件 WebGL 帧率/密度保护。
+4. **离线字体与 PDF 阅读骨架**：通过 `@fontsource-variable/*` 直接打包 `Source Serif 4`、`Noto Serif SC`、`Noto Sans SC`、`Geist` 与 `JetBrains Mono` 的 WOFF2 子集；阅读工作台内保留现有 `src/pdf_viewer.ts` 单页渲染骨架、手写笔记持久化与三模式切换，多页连续文本选区与 Sidecar 翻译进程按计划留在 Phase R3 / R4 交付。
 
-## M2 已锁定依赖与本地运行验证命令
-
-- Rust 桌面宿主（`src-tauri/Cargo.toml`）：`tauri = "2"`（`2.13.1`）、`tauri-build = "2"`（`2.8.1`）、`tauri-plugin-dialog = "2"`（`2.9.0`）、`tracing` / `tracing-subscriber` JSONL 操作日志，共享无头 `rla-domain` / `rla-storage` / `rla-gateway` / `rla-app`
-- 前端构建链（`package.json`）：`vite 8.4.3`、`typescript 7.0.2`、`pdfjs-dist 6.5.438`、`@tauri-apps/api`、`@tauri-apps/plugin-dialog`
+## 构建与运行验证
 
 ```powershell
-# 1. 构建离线前端（生成 dist/ 与本地 pdf.worker）
+# 1. 安装依赖并构建离线前端（生成 dist/ 与本地 WOFF2 字体及 pdf.worker）
 cd E:\RLA\rust\apps\desktop
 npm install
-npx tsc --noEmit
+npm run typecheck
 npm run build
 
-# 2. 运行桌面控制器端到端测试、严格 Clippy 检查并构建原生 .exe
+# 2. 验证 Rust 无头工作区与 Tauri 桌面宿主并生成 rla-desktop.exe
+cd E:\RLA\rust
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets -- -D warnings
+
 cd E:\RLA\rust\apps\desktop\src-tauri
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build
 
-# 3. 启动桌面端（或直接运行生成的 target\debug\rla-desktop.exe）
+# 3. 启动桌面应用
 .\target\debug\rla-desktop.exe
 ```

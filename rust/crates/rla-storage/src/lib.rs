@@ -2,11 +2,15 @@
 
 pub mod sqlite;
 
-use rla_domain::{compute_sha256_hex, Category, ErrorCode, OpId, Paper, PaperId, ReadingStatus, RlaError};
+use rla_domain::{
+    compute_sha256_hex, AppPreferences, Category, CustomMediaMeta, ErrorCode, OpId, Paper, PaperId,
+    PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError, TranslationJob,
+};
 use serde::{Deserialize, Serialize};
 pub use sqlite::SqliteStorage;
 
-pub const EXPECTED_SCHEMA_VERSION: u32 = 1;
+pub const EXPECTED_SCHEMA_VERSION: u32 = 2;
+pub const LEGACY_SCHEMA_VERSION_V1: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
@@ -16,10 +20,12 @@ pub struct WorkspaceSnapshot {
     pub payload_sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotPayload {
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
+    #[serde(default)]
+    pub highlights: Vec<PdfHighlight>,
 }
 
 impl WorkspaceSnapshot {
@@ -28,10 +34,12 @@ impl WorkspaceSnapshot {
         created_at_utc: impl Into<String>,
         categories: &[Category],
         papers: &[Paper],
+        highlights: &[PdfHighlight],
     ) -> Result<Self, RlaError> {
         let payload = SnapshotPayload {
             categories: categories.to_vec(),
             papers: papers.to_vec(),
+            highlights: highlights.to_vec(),
         };
         let payload_json = serde_json::to_string(&payload).map_err(|e| {
             RlaError::new(
@@ -130,6 +138,8 @@ pub trait StoragePort {
         note: &str,
     ) -> Result<Paper, RlaError>;
     fn toggle_starred(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
+    fn toggle_in_reading(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
+    fn toggle_in_deep_read(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
     fn set_pdf_path(
         &mut self,
         paper_id: &PaperId,
@@ -145,6 +155,23 @@ pub trait StoragePort {
     fn append_op_log(&mut self, entry: OpLogEntry) -> Result<(), RlaError>;
     fn list_op_logs(&self) -> Result<Vec<OpLogEntry>, RlaError>;
     fn mark_op_undone(&mut self, op_id: &OpId, undone_at_utc: &str) -> Result<String, RlaError>;
+    fn list_highlights(&self, paper_id: Option<&PaperId>) -> Result<Vec<PdfHighlight>, RlaError>;
+    fn upsert_highlight(&mut self, highlight: PdfHighlight) -> Result<PdfHighlight, RlaError>;
+    fn delete_highlight(&mut self, highlight_id: &str) -> Result<(), RlaError>;
+    fn record_reading_activity(
+        &mut self,
+        date_ymd: &str,
+        add_minutes: u32,
+        paper_id: Option<&PaperId>,
+        add_annotations: u32,
+    ) -> Result<ReadingActivityEntry, RlaError>;
+    fn list_reading_activity(&self) -> Result<Vec<ReadingActivityEntry>, RlaError>;
+    fn get_preferences(&self) -> Result<AppPreferences, RlaError>;
+    fn save_preferences(&mut self, prefs: &AppPreferences) -> Result<AppPreferences, RlaError>;
+    fn list_translation_jobs(&self) -> Result<Vec<TranslationJob>, RlaError>;
+    fn upsert_translation_job(&mut self, job: TranslationJob) -> Result<TranslationJob, RlaError>;
+    fn upsert_media_asset(&mut self, meta: &CustomMediaMeta) -> Result<(), RlaError>;
+    fn get_media_asset(&self, sha256: &str) -> Result<Option<CustomMediaMeta>, RlaError>;
 }
 
 /// Deterministic token filter shared across in-memory and FTS5 SQLite backends.
@@ -182,13 +209,15 @@ pub(crate) fn matches_query_tokens(
             }
         } else {
             let blob = format!(
-                "{} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {}",
                 paper.title,
                 paper.title_zh,
                 paper.authors,
                 paper.venue,
                 paper.doi,
                 paper.tags.join(" "),
+                paper.keywords.join(" "),
+                paper.abstract_text,
                 paper.handwritten_note
             )
             .to_lowercase();
@@ -205,6 +234,11 @@ pub(crate) fn matches_query_tokens(
 pub struct InMemoryStorage {
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
+    pub highlights: Vec<PdfHighlight>,
+    pub reading_activity: Vec<ReadingActivityEntry>,
+    pub preferences: AppPreferences,
+    pub translation_jobs: Vec<TranslationJob>,
+    pub media_assets: Vec<CustomMediaMeta>,
     pub snapshots: Vec<WorkspaceSnapshot>,
     pub logs: Vec<OpLogEntry>,
 }
@@ -276,6 +310,7 @@ impl StoragePort for InMemoryStorage {
             })?;
         paper.reading = status;
         paper.reading_confirmed_at = confirmed_at;
+        paper.in_deep_read = status == ReadingStatus::DeepRead;
         Ok(paper.clone())
     }
 
@@ -315,6 +350,48 @@ impl StoragePort for InMemoryStorage {
         Ok(paper.clone())
     }
 
+    fn toggle_in_reading(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before toggling reading list.",
+                )
+            })?;
+        paper.in_reading = !paper.in_reading;
+        Ok(paper.clone())
+    }
+
+    fn toggle_in_deep_read(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before toggling deep read.",
+                )
+            })?;
+        paper.in_deep_read = !paper.in_deep_read;
+        paper.reading = if paper.in_deep_read {
+            ReadingStatus::DeepRead
+        } else if paper.reading == ReadingStatus::DeepRead {
+            ReadingStatus::Read
+        } else {
+            paper.reading
+        };
+        if paper.reading != ReadingStatus::Unread && paper.reading_confirmed_at.is_none() {
+            paper.reading_confirmed_at = Some(chrono::Utc::now().to_rfc3339());
+        }
+        Ok(paper.clone())
+    }
+
     fn set_pdf_path(
         &mut self,
         paper_id: &PaperId,
@@ -341,6 +418,7 @@ impl StoragePort for InMemoryStorage {
             chrono::Utc::now().to_rfc3339(),
             &self.categories,
             &self.papers,
+            &self.highlights,
         )?;
         self.snapshots.push(snap.clone());
         Ok(snap)
@@ -362,6 +440,7 @@ impl StoragePort for InMemoryStorage {
         let decoded = snap.verify_and_decode()?;
         self.categories = decoded.categories;
         self.papers = decoded.papers;
+        self.highlights = decoded.highlights;
         Ok(())
     }
 
@@ -413,5 +492,120 @@ impl StoragePort for InMemoryStorage {
         entry.status = OpStatus::Undone;
         entry.undone_at_utc = Some(undone_at_utc.to_string());
         Ok(snap_id)
+    }
+
+    fn list_highlights(&self, paper_id: Option<&PaperId>) -> Result<Vec<PdfHighlight>, RlaError> {
+        Ok(match paper_id {
+            Some(pid) => self
+                .highlights
+                .iter()
+                .filter(|h| &h.paper_id == pid)
+                .cloned()
+                .collect(),
+            None => self.highlights.clone(),
+        })
+    }
+
+    fn upsert_highlight(&mut self, highlight: PdfHighlight) -> Result<PdfHighlight, RlaError> {
+        if let Some(pos) = self.highlights.iter().position(|h| h.id == highlight.id) {
+            self.highlights[pos] = highlight.clone();
+        } else {
+            self.highlights.push(highlight.clone());
+        }
+        Ok(highlight)
+    }
+
+    fn delete_highlight(&mut self, highlight_id: &str) -> Result<(), RlaError> {
+        let prev = self.highlights.len();
+        self.highlights.retain(|h| h.id != highlight_id);
+        if self.highlights.len() == prev {
+            return Err(RlaError::new(
+                ErrorCode::NotFound,
+                format!("highlight '{highlight_id}' not found"),
+                "Refresh highlights before deleting.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_reading_activity(
+        &mut self,
+        date_ymd: &str,
+        add_minutes: u32,
+        paper_id: Option<&PaperId>,
+        add_annotations: u32,
+    ) -> Result<ReadingActivityEntry, RlaError> {
+        if let Some(entry) = self
+            .reading_activity
+            .iter_mut()
+            .find(|e| e.date_ymd == date_ymd)
+        {
+            entry.minutes = entry.minutes.saturating_add(add_minutes);
+            entry.annotations = entry.annotations.saturating_add(add_annotations);
+            if let Some(pid) = paper_id {
+                if !entry.paper_ids.contains(pid) {
+                    entry.paper_ids.push(pid.clone());
+                }
+            }
+            Ok(entry.clone())
+        } else {
+            let entry = ReadingActivityEntry {
+                date_ymd: date_ymd.to_string(),
+                minutes: add_minutes,
+                paper_ids: paper_id.cloned().into_iter().collect(),
+                annotations: add_annotations,
+            };
+            self.reading_activity.push(entry.clone());
+            Ok(entry)
+        }
+    }
+
+    fn list_reading_activity(&self) -> Result<Vec<ReadingActivityEntry>, RlaError> {
+        Ok(self.reading_activity.clone())
+    }
+
+    fn get_preferences(&self) -> Result<AppPreferences, RlaError> {
+        Ok(self.preferences.clone())
+    }
+
+    fn save_preferences(&mut self, prefs: &AppPreferences) -> Result<AppPreferences, RlaError> {
+        let mut clean = prefs.clone();
+        clean.sanitize();
+        self.preferences = clean.clone();
+        Ok(clean)
+    }
+
+    fn list_translation_jobs(&self) -> Result<Vec<TranslationJob>, RlaError> {
+        Ok(self.translation_jobs.clone())
+    }
+
+    fn upsert_translation_job(&mut self, job: TranslationJob) -> Result<TranslationJob, RlaError> {
+        if let Some(pos) = self.translation_jobs.iter().position(|j| j.id == job.id) {
+            self.translation_jobs[pos] = job.clone();
+        } else {
+            self.translation_jobs.push(job.clone());
+        }
+        Ok(job)
+    }
+
+    fn upsert_media_asset(&mut self, meta: &CustomMediaMeta) -> Result<(), RlaError> {
+        if let Some(pos) = self
+            .media_assets
+            .iter()
+            .position(|m| m.media_hash == meta.media_hash)
+        {
+            self.media_assets[pos] = meta.clone();
+        } else {
+            self.media_assets.push(meta.clone());
+        }
+        Ok(())
+    }
+
+    fn get_media_asset(&self, sha256: &str) -> Result<Option<CustomMediaMeta>, RlaError> {
+        Ok(self
+            .media_assets
+            .iter()
+            .find(|m| m.media_hash == sha256)
+            .cloned())
     }
 }

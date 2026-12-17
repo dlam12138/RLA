@@ -35,7 +35,7 @@ fn cli_full_m1_e2e_init_doctor_search_organize_undo_export_and_jsonl_logs() {
         .unwrap();
     assert!(doc_out.status.success());
     let doc_json: Value = serde_json::from_slice(&doc_out.stdout).unwrap();
-    assert_eq!(doc_json["schema_version"], 1);
+    assert_eq!(doc_json["schema_version"], 2);
     assert_eq!(doc_json["integrity_ok"], true);
     assert_eq!(doc_json["paper_count"], 8);
 

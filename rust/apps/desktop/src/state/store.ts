@@ -1,0 +1,212 @@
+import { readCustomMediaBytes, type WorkspaceSnapshot } from "../ipc";
+import type { AppearanceDraft, DesktopState } from "./types";
+
+let stateRef: DesktopState | null = null;
+let toastTimer: number | null = null;
+
+export const SVG_CLOSE =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+export const SVG_STAR_ON =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+export const SVG_STAR_OFF =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+export const SVG_SUN =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+export const SVG_MOON =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+export const SVG_LEFT =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>';
+export const SVG_RIGHT =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
+export const SVG_CHEVRON_SM =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
+export const SVG_SKETCH_BRANCH =
+  '<svg class="sketch-branch-svg" viewBox="0 0 44 64" fill="none" aria-hidden="true"><path d="M 2 32 C 14 31, 20 15, 42 14" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.92"/><path d="M 2 32 C 15 33, 21 49, 42 50" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.88"/><circle cx="3" cy="32" r="2.2" fill="var(--accent)" opacity="0.95"/></svg>';
+export const SVG_SKETCH_BRANCH_3 =
+  '<svg class="sketch-branch-svg three-way" viewBox="0 0 42 104" fill="none" aria-hidden="true"><path d="M 3 52 C 15 49, 20 19, 40 16" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.92"/><path d="M 3 52 C 16 51, 26 53, 40 52" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.88"/><path d="M 3 52 C 15 55, 20 85, 40 88" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4.2" opacity="0.90"/><circle cx="3.5" cy="52" r="2.3" fill="var(--accent)" opacity="0.95"/></svg>';
+export const SVG_SKETCH_BRANCH_SM =
+  '<svg class="sketch-branch-svg compact" viewBox="0 0 30 54" fill="none" aria-hidden="true"><path d="M 2 27 C 10 26, 15 13, 29 12" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 3.5" opacity="0.92"/><path d="M 2 27 C 10 28, 15 41, 29 42" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 3.5" opacity="0.88"/><circle cx="2.5" cy="27" r="2" fill="var(--accent)" opacity="0.95"/></svg>';
+
+export function extractAppearanceDraft(snap: WorkspaceSnapshot): AppearanceDraft {
+  const p = snap.preferences;
+  return {
+    theme: p.theme === "dark" ? "dark" : "light",
+    follow_system_theme: p.follow_system_theme,
+    visual_theme: p.visual_theme,
+    bg_motion: p.bg_motion,
+    latin_font: p.latin_font,
+    cjk_font: p.cjk_font,
+    ui_size: p.ui_size,
+    read_leading: p.read_leading,
+    pangu_spacing: p.pangu_spacing,
+    custom_theme: structuredClone(p.custom_theme),
+  };
+}
+
+export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
+  return {
+    workspaceDir: snap.workspace_dir,
+    categories: snap.categories,
+    papers: snap.papers,
+    highlights: snap.highlights,
+    readingActivity: snap.reading_activity,
+    translationJobs: snap.translation_jobs,
+    opLogs: snap.op_logs,
+    doctor: snap.doctor,
+    preferences: structuredClone(snap.preferences),
+    draftAppearance: extractAppearanceDraft(snap),
+    customMediaBlobUrl: null,
+    draftCustomMediaBlobUrl: null,
+    view: "studio",
+    fieldMode: "home",
+    lastSpatialMode: "library",
+    settingsTab: null,
+    activeCategory: "all",
+    activeSubCategory: null,
+    search: "",
+    readingPaperId: snap.papers[0]?.id ?? null,
+    readMode: "notes",
+    returnToReading: null,
+    agentExpanded: false,
+    agentChatOpen: false,
+    agentConfigOpen: false,
+    agentScope: "tray",
+    messages: [],
+    toolsOpenBranch: null,
+    toolsOpenPolarityFor: null,
+    statsPeriod: "week",
+    statsOffset: 0,
+    selectedHeatmapDay: null,
+    exportPaperScope: "tray",
+    exportFormat: "Markdown",
+    exportOwnership: "Merged",
+    exportObsidianLinks: true,
+    exportPdfFont: "serif",
+    exportPdfPaper: "A4",
+    exportPdfFontSize: 11.5,
+    exportPreviewText: "",
+    onboardingOpen: !snap.preferences.onboarding_done,
+    onboardingStep: 0,
+    onboardingDir: "next",
+    pendingMigrationDir: null,
+    pendingMigrationError: "",
+    showAdvancedTranslatorCli: false,
+    showPdf2zhKey: false,
+    showCustomApiKey: false,
+    loadedSnapshot: snap,
+  };
+}
+
+export function setAppState(s: DesktopState): void {
+  stateRef = s;
+}
+
+export function getState(): DesktopState {
+  if (!stateRef) {
+    throw new Error("DesktopState accessed before initialization");
+  }
+  return stateRef;
+}
+
+export function applyWorkspaceSnapshot(snap: WorkspaceSnapshot): void {
+  const s = getState();
+  s.workspaceDir = snap.workspace_dir;
+  s.categories = snap.categories;
+  s.papers = snap.papers;
+  s.highlights = snap.highlights;
+  s.readingActivity = snap.reading_activity;
+  s.translationJobs = snap.translation_jobs;
+  s.opLogs = snap.op_logs;
+  s.doctor = snap.doctor;
+  s.preferences = structuredClone(snap.preferences);
+  s.draftAppearance = extractAppearanceDraft(snap);
+  s.pendingMigrationDir = null;
+  s.pendingMigrationError = "";
+  if (s.readingPaperId && !s.papers.some((p) => p.id === s.readingPaperId)) {
+    s.readingPaperId = s.papers[0]?.id ?? null;
+  }
+}
+
+export async function hydrateStoredCustomMedia(): Promise<void> {
+  const s = getState();
+  const cfg = s.preferences.custom_theme;
+  if (!cfg.media_hash || cfg.media_type === "gradient") return;
+  try {
+    const buf = await readCustomMediaBytes(cfg.media_hash);
+    const lowerName = cfg.media_name.toLowerCase();
+    let mime = "image/png";
+    if (cfg.media_type === "video") {
+      mime = lowerName.endsWith(".webm") ? "video/webm" : "video/mp4";
+    } else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+      mime = "image/jpeg";
+    } else if (lowerName.endsWith(".webp")) {
+      mime = "image/webp";
+    } else if (lowerName.endsWith(".gif")) {
+      mime = "image/gif";
+    }
+    const blob = new Blob([buf], { type: mime });
+    const url = URL.createObjectURL(blob);
+    s.customMediaBlobUrl = url;
+    s.draftCustomMediaBlobUrl = url;
+  } catch {
+    // Graceful fallback to mesh gradient if media file missing on disk
+    s.preferences.custom_theme.media_type = "gradient";
+    s.draftAppearance.custom_theme.media_type = "gradient";
+  }
+}
+
+export function syncDraftFromApplied(): void {
+  const s = getState();
+  s.draftAppearance = {
+    theme: s.preferences.theme === "dark" ? "dark" : "light",
+    follow_system_theme: s.preferences.follow_system_theme,
+    visual_theme: s.preferences.visual_theme,
+    bg_motion: s.preferences.bg_motion,
+    latin_font: s.preferences.latin_font,
+    cjk_font: s.preferences.cjk_font,
+    ui_size: s.preferences.ui_size,
+    read_leading: s.preferences.read_leading,
+    pangu_spacing: s.preferences.pangu_spacing,
+    custom_theme: structuredClone(s.preferences.custom_theme),
+  };
+  s.draftCustomMediaBlobUrl = s.customMediaBlobUrl;
+}
+
+export function isAppearanceDirty(): boolean {
+  const s = getState();
+  const a = s.preferences;
+  const d = s.draftAppearance;
+  return (
+    a.theme !== d.theme ||
+    a.follow_system_theme !== d.follow_system_theme ||
+    a.visual_theme !== d.visual_theme ||
+    Math.abs(a.bg_motion - d.bg_motion) > 0.001 ||
+    a.latin_font !== d.latin_font ||
+    a.cjk_font !== d.cjk_font ||
+    a.ui_size !== d.ui_size ||
+    Math.abs(a.read_leading - d.read_leading) > 0.001 ||
+    a.pangu_spacing !== d.pangu_spacing ||
+    JSON.stringify(a.custom_theme) !== JSON.stringify(d.custom_theme)
+  );
+}
+
+export function showToast(msg: string, undoCb: (() => void) | null = null): void {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = "";
+  const textSpan = document.createElement("span");
+  textSpan.textContent = msg;
+  el.appendChild(textSpan);
+  if (undoCb) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "撤销";
+    btn.addEventListener("click", undoCb);
+    el.appendChild(btn);
+  }
+  el.classList.add("show");
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    el.classList.remove("show");
+  }, 3200);
+}

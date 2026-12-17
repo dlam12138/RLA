@@ -3,7 +3,7 @@
 //! Zero localhost HTTP server is started; all frontend-to-Rust calls flow through Tauri IPC.
 
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -11,8 +11,10 @@ use rla_app::{
     read_bounded_pdf_bytes, write_sample_demo_pdf, AppCommand, AppEvent, WorkbenchApp,
 };
 use rla_domain::{
-    Category, DoctorStorageStatus, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId,
-    Paper, PaperId, Proposal, ReadingStatus, RlaError,
+    compute_sha256_hex, AppPreferences, Category, CategoryId, CustomMediaMeta,
+    DoctorStorageStatus, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper,
+    PaperId, PdfHighlight, Proposal, ReadingActivityEntry, ReadingStatus, RlaError,
+    TranslationJob,
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
@@ -23,7 +25,24 @@ use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+fn current_utc_year() -> u16 {
+    let Ok(dur) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return 2026;
+    };
+    let z = (dur.as_secs() / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    u16::try_from(year).unwrap_or(2026)
+}
+
 const DB_FILENAME: &str = "rla.sqlite3";
+const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
 
 static LOG_TARGET: OnceLock<Arc<Mutex<Option<File>>>> = OnceLock::new();
 
@@ -116,10 +135,10 @@ pub fn default_workspace_dir() -> PathBuf {
     }
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
         if !local_app.trim().is_empty() {
-            return PathBuf::from(local_app).join("RLA").join("demo-workbench");
+            return PathBuf::from(local_app).join("RLA").join("workbench-v2");
         }
     }
-    std::env::temp_dir().join("rla-demo-workbench")
+    std::env::temp_dir().join("rla-workbench-v2")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,8 +146,18 @@ pub struct WorkspaceSnapshotDto {
     pub workspace_dir: String,
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
+    pub highlights: Vec<PdfHighlight>,
+    pub reading_activity: Vec<ReadingActivityEntry>,
+    pub preferences: AppPreferences,
+    pub translation_jobs: Vec<TranslationJob>,
     pub op_logs: Vec<OpLogEntry>,
     pub doctor: DoctorStorageStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpgradeWorkspaceResultDto {
+    pub backup_path: String,
+    pub snapshot: WorkspaceSnapshotDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +225,42 @@ impl DesktopController {
             Some(AppEvent::PapersListed(p)) => p,
             _ => Vec::new(),
         };
+        let highlights = match self
+            .app
+            .dispatch(AppCommand::ListHighlights { paper_id: None })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::HighlightsListed(h)) => h,
+            _ => Vec::new(),
+        };
+        let reading_activity = match self
+            .app
+            .dispatch(AppCommand::ListReadingActivity)?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::ReadingActivityListed(a)) => a,
+            _ => Vec::new(),
+        };
+        let preferences = match self
+            .app
+            .dispatch(AppCommand::GetPreferences)?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PreferencesLoaded(p)) => *p,
+            _ => AppPreferences::default(),
+        };
+        let translation_jobs = match self
+            .app
+            .dispatch(AppCommand::ListTranslationJobs)?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::TranslationJobsListed(j)) => j,
+            _ => Vec::new(),
+        };
         let op_logs = match self.app.dispatch(AppCommand::ListOpLogs)?.into_iter().next() {
             Some(AppEvent::OpLogsListed(l)) => l,
             _ => Vec::new(),
@@ -205,6 +270,10 @@ impl DesktopController {
             workspace_dir: self.workspace_dir.display().to_string(),
             categories,
             papers,
+            highlights,
+            reading_activity,
+            preferences,
+            translation_jobs,
             op_logs,
             doctor,
         })
@@ -215,6 +284,19 @@ impl DesktopController {
         let snap = next.snapshot()?;
         *self = next;
         Ok(snap)
+    }
+
+    pub fn upgrade_workspace_v1_to_v2(
+        &mut self,
+        workspace_dir: PathBuf,
+    ) -> Result<UpgradeWorkspaceResultDto, RlaError> {
+        let db_path = workspace_dir.join(DB_FILENAME);
+        let backup_path = SqliteStorage::backup_and_upgrade_v1_to_v2(&db_path)?;
+        let snapshot = self.switch_workspace(workspace_dir)?;
+        Ok(UpgradeWorkspaceResultDto {
+            backup_path: backup_path.display().to_string(),
+            snapshot,
+        })
     }
 
     pub fn search_papers(&mut self, query: String) -> Result<Vec<Paper>, RlaError> {
@@ -263,6 +345,369 @@ impl DesktopController {
                 "Retry the action.",
             )),
         }
+    }
+
+    pub fn toggle_in_reading(&mut self, paper_id: PaperId) -> Result<Paper, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::ToggleInReading { paper_id })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PaperUpdated(p)) => Ok(p),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from toggle_in_reading",
+                "Retry the action.",
+            )),
+        }
+    }
+
+    pub fn toggle_in_deep_read(&mut self, paper_id: PaperId) -> Result<Paper, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::ToggleInDeepRead { paper_id })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PaperUpdated(p)) => Ok(p),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from toggle_in_deep_read",
+                "Retry the action.",
+            )),
+        }
+    }
+
+    pub fn import_local_paper(&mut self, source_pdf_path: PathBuf) -> Result<Paper, RlaError> {
+        let bytes = read_bounded_pdf_bytes(&source_pdf_path)?;
+        let sha = compute_sha256_hex(&bytes);
+        let short = &sha[..10];
+        let raw_stem = source_pdf_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("imported-paper");
+        let safe_stem: String = raw_stem
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_stem = safe_stem.trim().trim_matches('_');
+        let title = if safe_stem.is_empty() {
+            format!("导入文献 {short}")
+        } else {
+            safe_stem.to_string()
+        };
+
+        let pdfs_dir = self.workspace_dir.join("pdfs");
+        fs::create_dir_all(&pdfs_dir).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed creating pdfs directory: {e}"),
+                "Check workspace write permissions.",
+            )
+        })?;
+        let dest_pdf = pdfs_dir.join(format!("{short}-{}.pdf", title.replace(' ', "_")));
+        if !dest_pdf.exists() {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest_pdf)
+                .map_err(|e| {
+                    RlaError::new(
+                        ErrorCode::IoError,
+                        format!("failed creating PDF copy {}: {e}", dest_pdf.display()),
+                        "Verify workspace storage health.",
+                    )
+                })?;
+            file.write_all(&bytes).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("failed writing PDF copy: {e}"),
+                    "Check disk space.",
+                )
+            })?;
+            file.sync_all().map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("failed syncing PDF copy: {e}"),
+                    "Verify filesystem health.",
+                )
+            })?;
+        }
+
+        let existing = self.app.storage.list_papers()?;
+        let mut paper_id = format!("p-{short}");
+        let mut suffix = 1usize;
+        while existing.iter().any(|p| p.id.0 == paper_id) {
+            paper_id = format!("p-{short}-{suffix}");
+            suffix += 1;
+        }
+
+        let paper = Paper {
+            id: PaperId(paper_id),
+            title: title.clone(),
+            title_zh: title,
+            authors: "本地导入 · 待提取作者".to_string(),
+            venue: "Local PDF".to_string(),
+            year: current_utc_year(),
+            doi: String::new(),
+            categories: vec![CategoryId("inbox".to_string())],
+            tags: vec!["待分类".to_string()],
+            reading: ReadingStatus::Unread,
+            reading_confirmed_at: None,
+            starred: false,
+            in_reading: false,
+            in_deep_read: false,
+            pdf_path: Some(dest_pdf.to_string_lossy().into_owned()),
+            translated_pdf_path: None,
+            abstract_text: "通过本机 PDF 对话框导入到「待整理」列表。".to_string(),
+            keywords: Vec::new(),
+            handwritten_note: String::new(),
+            evidence: Vec::new(),
+        };
+        let created_id = paper.id.clone();
+        self.app.dispatch(AppCommand::ImportPaper {
+            paper: Box::new(paper),
+        })?;
+        self.app.storage.get_paper(&created_id)
+    }
+
+    pub fn upsert_highlight(&mut self, highlight: PdfHighlight) -> Result<PdfHighlight, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::UpsertHighlight { highlight })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::HighlightUpdated(hl)) => Ok(hl),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from upsert_highlight",
+                "Retry saving highlight.",
+            )),
+        }
+    }
+
+    pub fn delete_highlight(&mut self, highlight_id: String) -> Result<(), RlaError> {
+        self.app
+            .dispatch(AppCommand::DeleteHighlight { highlight_id })?;
+        Ok(())
+    }
+
+    pub fn record_reading_activity(
+        &mut self,
+        date_ymd: String,
+        add_minutes: u32,
+        paper_id: Option<PaperId>,
+        add_annotations: u32,
+    ) -> Result<ReadingActivityEntry, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::RecordReadingActivity {
+                date_ymd,
+                add_minutes,
+                paper_id,
+                add_annotations,
+            })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::ReadingActivityUpdated(entry)) => Ok(entry),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from record_reading_activity",
+                "Retry saving activity.",
+            )),
+        }
+    }
+
+    pub fn save_preferences(&mut self, preferences: AppPreferences) -> Result<AppPreferences, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::SavePreferences {
+                preferences: Box::new(preferences),
+            })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PreferencesLoaded(saved)) => Ok(*saved),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from save_preferences",
+                "Retry saving preferences.",
+            )),
+        }
+    }
+
+    pub fn import_custom_media(&mut self, source_path: PathBuf) -> Result<CustomMediaMeta, RlaError> {
+        let meta_fs = fs::symlink_metadata(&source_path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::NotFound,
+                format!("unable to stat media {}: {e}", source_path.display()),
+                "Choose an existing image or video file.",
+            )
+        })?;
+        if meta_fs.file_type().is_symlink() || !meta_fs.is_file() {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "custom media must be a regular non-symlink file",
+                "Select an ordinary image or MP4/WebM file.",
+            ));
+        }
+        if meta_fs.len() > MAX_MEDIA_BYTES {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                format!("custom media exceeds 32 MiB limit ({} bytes)", meta_fs.len()),
+                "Choose a smaller background image or video.",
+            ));
+        }
+
+        let ext = source_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let (media_type, mime_type) = match ext.as_str() {
+            "png" => ("image", "image/png"),
+            "jpg" | "jpeg" => ("image", "image/jpeg"),
+            "webp" => ("image", "image/webp"),
+            "gif" => ("image", "image/gif"),
+            "mp4" => ("video", "video/mp4"),
+            "webm" => ("video", "video/webm"),
+            _ => {
+                return Err(RlaError::new(
+                    ErrorCode::InvalidInput,
+                    format!("unsupported custom media format '.{ext}'"),
+                    "Use PNG, JPG, WEBP, GIF, MP4, or WebM.",
+                ));
+            }
+        };
+
+        let bytes = fs::read(&source_path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed reading media {}: {e}", source_path.display()),
+                "Verify file read permissions.",
+            )
+        })?;
+        if bytes.len() as u64 > MAX_MEDIA_BYTES {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "custom media exceeds 32 MiB limit",
+                "Choose a smaller file.",
+            ));
+        }
+
+        let sha = compute_sha256_hex(&bytes);
+        let media_dir = self.workspace_dir.join("media");
+        fs::create_dir_all(&media_dir).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("failed creating media directory: {e}"),
+                "Verify workspace write permissions.",
+            )
+        })?;
+        let dest = media_dir.join(format!("{sha}.{ext}"));
+        if !dest.exists() {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(|e| {
+                    RlaError::new(
+                        ErrorCode::IoError,
+                        format!("failed creating media copy: {e}"),
+                        "Check workspace permissions.",
+                    )
+                })?;
+            file.write_all(&bytes).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("failed writing media copy: {e}"),
+                    "Check disk space.",
+                )
+            })?;
+            file.sync_all().map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("failed syncing media copy: {e}"),
+                    "Verify storage device health.",
+                )
+            })?;
+        }
+
+        let media_name = source_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("custom-media")
+            .to_string();
+        let meta = CustomMediaMeta {
+            media_hash: sha,
+            media_name,
+            media_type: media_type.to_string(),
+            mime_type: mime_type.to_string(),
+            byte_len: bytes.len() as u64,
+        };
+        self.app.storage.upsert_media_asset(&meta)?;
+        Ok(meta)
+    }
+
+    pub fn read_custom_media_bytes(&self, media_hash: &str) -> Result<Vec<u8>, RlaError> {
+        if media_hash.len() != 64 || !media_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "invalid media SHA-256 hash",
+                "Re-import the custom background media.",
+            ));
+        }
+        let meta = self
+            .app
+            .storage
+            .get_media_asset(media_hash)?
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("custom media '{media_hash}' not registered"),
+                    "Re-import the background file from Settings.",
+                )
+            })?;
+        let ext = match meta.mime_type.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "video/mp4" => "mp4",
+            "video/webm" => "webm",
+            _ => {
+                return Err(RlaError::new(
+                    ErrorCode::InvalidInput,
+                    "unsupported stored media mime type",
+                    "Re-import custom media.",
+                ));
+            }
+        };
+        let path = self.workspace_dir.join("media").join(format!("{media_hash}.{ext}"));
+        let bytes = fs::read(&path).map_err(|e| {
+            RlaError::new(
+                ErrorCode::NotFound,
+                format!("unable to read stored media {}: {e}", path.display()),
+                "Re-import background media from Settings.",
+            )
+        })?;
+        if compute_sha256_hex(&bytes) != media_hash {
+            return Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "custom media integrity check failed",
+                "Re-import custom background media.",
+            ));
+        }
+        Ok(bytes)
     }
 
     pub fn update_handwritten_note(
@@ -534,6 +979,104 @@ fn toggle_starred(
 }
 
 #[tauri::command]
+fn toggle_in_reading(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+) -> Result<Paper, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.toggle_in_reading(PaperId(paper_id)).map_err(err_str)
+}
+
+#[tauri::command]
+fn toggle_in_deep_read(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+) -> Result<Paper, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.toggle_in_deep_read(PaperId(paper_id)).map_err(err_str)
+}
+
+#[tauri::command]
+fn import_local_paper(
+    state: State<'_, ManagedWorkbench>,
+    pdf_path: String,
+) -> Result<Paper, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.import_local_paper(PathBuf::from(pdf_path))
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn upsert_highlight(
+    state: State<'_, ManagedWorkbench>,
+    highlight: PdfHighlight,
+) -> Result<PdfHighlight, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.upsert_highlight(highlight).map_err(err_str)
+}
+
+#[tauri::command]
+fn delete_highlight(
+    state: State<'_, ManagedWorkbench>,
+    highlight_id: String,
+) -> Result<(), String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.delete_highlight(highlight_id).map_err(err_str)
+}
+
+#[tauri::command]
+fn record_reading_activity(
+    state: State<'_, ManagedWorkbench>,
+    date_ymd: String,
+    add_minutes: u32,
+    paper_id: Option<String>,
+    add_annotations: u32,
+) -> Result<ReadingActivityEntry, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.record_reading_activity(date_ymd, add_minutes, paper_id.map(PaperId), add_annotations)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn save_preferences(
+    state: State<'_, ManagedWorkbench>,
+    preferences: AppPreferences,
+) -> Result<AppPreferences, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.save_preferences(preferences).map_err(err_str)
+}
+
+#[tauri::command]
+fn import_custom_media(
+    state: State<'_, ManagedWorkbench>,
+    source_path: String,
+) -> Result<CustomMediaMeta, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.import_custom_media(PathBuf::from(source_path))
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn read_custom_media_bytes(
+    state: State<'_, ManagedWorkbench>,
+    media_hash: String,
+) -> Result<tauri::ipc::Response, String> {
+    let ctrl = lock_ctrl(&state)?;
+    let bytes = ctrl.read_custom_media_bytes(&media_hash).map_err(err_str)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+fn upgrade_workspace_v1_to_v2(
+    state: State<'_, ManagedWorkbench>,
+    workspace_dir: String,
+) -> Result<UpgradeWorkspaceResultDto, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.upgrade_workspace_v1_to_v2(PathBuf::from(workspace_dir))
+        .map_err(err_str)
+}
+
+#[tauri::command]
 fn update_handwritten_note(
     state: State<'_, ManagedWorkbench>,
     paper_id: String,
@@ -651,12 +1194,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_workspace_snapshot,
             switch_workspace,
+            upgrade_workspace_v1_to_v2,
             search_papers,
             set_reading_status,
+            toggle_in_reading,
+            toggle_in_deep_read,
             toggle_starred,
             update_handwritten_note,
             attach_local_pdf,
+            import_local_paper,
             read_pdf_bytes,
+            upsert_highlight,
+            delete_highlight,
+            record_reading_activity,
+            save_preferences,
+            import_custom_media,
+            read_custom_media_bytes,
             plan_inbox_classification,
             apply_proposal,
             undo_operation,
@@ -681,10 +1234,35 @@ mod tests {
 
         let mut ctrl = DesktopController::open_or_init_dir(ws.clone()).unwrap();
         let snap = ctrl.snapshot().unwrap();
-        assert_eq!(snap.categories.len(), 4);
+        assert_eq!(snap.categories.len(), 6);
         assert_eq!(snap.papers.len(), 8);
         assert!(snap.doctor.integrity_ok);
-        assert_eq!(snap.doctor.schema_version, 1);
+        assert_eq!(snap.doctor.schema_version, 2);
+
+        // Verify toggle_in_reading & save_preferences & custom media import/readback
+        let toggled = ctrl.toggle_in_reading(PaperId("p03".to_string())).unwrap();
+        assert!(toggled.in_reading);
+        let mut prefs = snap.preferences.clone();
+        prefs.visual_theme = "grad-blue-leak".to_string();
+        prefs.onboarding_done = true;
+        let saved_prefs = ctrl.save_preferences(prefs).unwrap();
+        assert_eq!(saved_prefs.visual_theme, "grad-blue-leak");
+
+        let png_src = dir.path().join("tiny.png");
+        fs::write(&png_src, b"\x89PNG\r\n\x1a\ntest-bytes").unwrap();
+        let media_meta = ctrl.import_custom_media(png_src).unwrap();
+        let media_bytes = ctrl.read_custom_media_bytes(&media_meta.media_hash).unwrap();
+        assert_eq!(media_bytes, b"\x89PNG\r\n\x1a\ntest-bytes");
+
+        // Verify import_local_paper + undo
+        let new_pdf = dir.path().join("Novel Catalyst Study.pdf");
+        fs::write(&new_pdf, b"%PDF-1.4\n%%EOF\n").unwrap();
+        let imported = ctrl.import_local_paper(new_pdf).unwrap();
+        assert_eq!(imported.title, "Novel Catalyst Study");
+        assert_eq!(ctrl.snapshot().unwrap().papers.len(), 9);
+        let import_op = ctrl.snapshot().unwrap().op_logs[0].op_id.clone();
+        ctrl.undo_operation(import_op).unwrap();
+        assert_eq!(ctrl.snapshot().unwrap().papers.len(), 8);
 
         // Verify sample PDF attached to p01 is readable and valid %PDF-
         let pdf_bytes = ctrl.read_pdf_bytes(&PaperId("p01".to_string())).unwrap();
@@ -756,7 +1334,9 @@ mod tests {
             .get(&"index.html".into())
             .expect("index.html must be embedded from ../dist");
         let html = String::from_utf8_lossy(index.as_ref());
-        assert!(html.contains("RLA."));
+        assert!(html.contains("RLA"));
         assert!(!html.contains("http://localhost"));
+        assert!(!html.contains("fonts.googleapis.com"));
+        assert!(!html.contains("fonts.gstatic.com"));
     }
 }

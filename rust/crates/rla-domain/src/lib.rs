@@ -72,6 +72,8 @@ pub enum ExportOwnership {
 pub struct Category {
     pub id: CategoryId,
     pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<CategoryId>,
     pub inclusion_rule: String,
     pub exemplars: Vec<PaperId>,
 }
@@ -102,6 +104,251 @@ pub struct EvidenceAnchor {
     pub verified_by_human: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HighlightSide {
+    Original,
+    Translated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HighlightColor {
+    Amber,
+    Terracotta,
+    Sage,
+    Rose,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NormRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PdfHighlight {
+    pub id: String,
+    pub paper_id: PaperId,
+    pub side: HighlightSide,
+    pub page: u32,
+    pub color: HighlightColor,
+    #[serde(default)]
+    pub rects_norm: Vec<NormRect>,
+    pub quote: String,
+    #[serde(default)]
+    pub comment: String,
+    pub created_at_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingActivityEntry {
+    pub date_ymd: String,
+    pub minutes: u32,
+    #[serde(default)]
+    pub paper_ids: Vec<PaperId>,
+    pub annotations: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomMediaMeta {
+    pub media_hash: String,
+    pub media_name: String,
+    pub media_type: String,
+    pub mime_type: String,
+    pub byte_len: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TranslationJobStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslationJob {
+    pub id: String,
+    pub paper_id: PaperId,
+    pub service: String,
+    pub output_layout: String,
+    pub status: TranslationJobStatus,
+    pub output_pdf_path: Option<String>,
+    pub error_message: Option<String>,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomThemeConfig {
+    pub media_type: String,
+    pub media_hash: Option<String>,
+    pub media_name: String,
+    pub gradient_preset: String,
+    pub filter_mode: String,
+    pub grain: u32,
+    pub blur_px: u32,
+    pub veil_opacity: u32,
+    pub accent_hex: String,
+    pub detected_luma: Option<f64>,
+    pub persisted_local: bool,
+}
+
+impl Default for CustomThemeConfig {
+    fn default() -> Self {
+        Self {
+            media_type: "gradient".to_string(),
+            media_hash: None,
+            media_name: String::new(),
+            gradient_preset: "blueleak".to_string(),
+            filter_mode: "veil".to_string(),
+            grain: 18,
+            blur_px: 0,
+            veil_opacity: 14,
+            accent_hex: "#18688c".to_string(),
+            detected_luma: None,
+            persisted_local: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentConfig {
+    pub mode: String,
+    pub acp_agent: String,
+    pub acp_command: String,
+    pub acp_model: String,
+    pub local_engine: String,
+    pub local_endpoint_url: String,
+    pub local_model: String,
+    pub custom_base_url: String,
+    pub custom_model: String,
+    pub thinking_effort: u32,
+    pub approval_mode: String,
+    pub anti_fragment: bool,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            mode: "acp".to_string(),
+            acp_agent: "dsh".to_string(),
+            acp_command: "dsh --profile acp".to_string(),
+            acp_model: "claude-sonnet-4-5".to_string(),
+            local_engine: "ollama".to_string(),
+            local_endpoint_url: "http://127.0.0.1:11434".to_string(),
+            local_model: "qwen2.5:14b".to_string(),
+            custom_base_url: "https://api.openai.com/v1".to_string(),
+            custom_model: "gpt-4.1-mini".to_string(),
+            thinking_effort: 2,
+            approval_mode: "propose".to_string(),
+            anti_fragment: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslatorConfig {
+    pub enabled: bool,
+    pub service: String,
+    pub output_layout: String,
+    pub sidecar_mode: String,
+    pub custom_cli_path: String,
+    pub auto_detect_sibling: bool,
+    pub ollama_url: String,
+    pub ollama_model: String,
+    pub deepseek_url: String,
+    pub deepseek_model: String,
+    pub openai_url: String,
+    pub openai_model: String,
+    pub deepl_tier: String,
+}
+
+impl Default for TranslatorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            service: "ollama".to_string(),
+            output_layout: "mono".to_string(),
+            sidecar_mode: "builtin-sidecar-r4".to_string(),
+            custom_cli_path: String::new(),
+            auto_detect_sibling: true,
+            ollama_url: "http://127.0.0.1:11434".to_string(),
+            ollama_model: "qwen2.5:14b".to_string(),
+            deepseek_url: "https://api.deepseek.com/v1".to_string(),
+            deepseek_model: "deepseek-chat".to_string(),
+            openai_url: "https://api.openai.com/v1".to_string(),
+            openai_model: "gpt-4.1-mini".to_string(),
+            deepl_tier: "free".to_string(),
+        }
+    }
+}
+
+/// Non-secret user preferences persisted in SQLite (`preferences` table).
+/// API keys are intentionally excluded and reserved for OS credential storage in Phase R4.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppPreferences {
+    pub theme: String,
+    pub follow_system_theme: bool,
+    pub visual_theme: String,
+    pub bg_motion: f64,
+    pub latin_font: String,
+    pub cjk_font: String,
+    pub ui_size: u32,
+    pub read_leading: f64,
+    pub pangu_spacing: bool,
+    pub custom_theme: CustomThemeConfig,
+    pub agent_config: AgentConfig,
+    pub translator_config: TranslatorConfig,
+    pub zotero_enabled: bool,
+    pub zotero_port: String,
+    pub auto_jasminum: bool,
+    pub obsidian_vault: String,
+    pub onboarding_done: bool,
+}
+
+impl Default for AppPreferences {
+    fn default() -> Self {
+        Self {
+            theme: "light".to_string(),
+            follow_system_theme: false,
+            visual_theme: "ascii-grass".to_string(),
+            bg_motion: 0.22,
+            latin_font: "Source Serif 4".to_string(),
+            cjk_font: "Noto Serif SC".to_string(),
+            ui_size: 14,
+            read_leading: 1.75,
+            pangu_spacing: true,
+            custom_theme: CustomThemeConfig::default(),
+            agent_config: AgentConfig::default(),
+            translator_config: TranslatorConfig::default(),
+            zotero_enabled: false,
+            zotero_port: "23119".to_string(),
+            auto_jasminum: true,
+            obsidian_vault: "D:\\Vault\\RLA\\Generated".to_string(),
+            onboarding_done: false,
+        }
+    }
+}
+
+impl AppPreferences {
+    pub fn sanitize(&mut self) {
+        if self.theme != "dark" && self.theme != "light" {
+            self.theme = "light".to_string();
+        }
+        self.bg_motion = self.bg_motion.clamp(0.0, 1.0);
+        self.ui_size = self.ui_size.clamp(12, 20);
+        self.read_leading = self.read_leading.clamp(1.3, 2.4);
+        self.custom_theme.grain = self.custom_theme.grain.min(100);
+        self.custom_theme.blur_px = self.custom_theme.blur_px.min(48);
+        self.custom_theme.veil_opacity = self.custom_theme.veil_opacity.min(95);
+        self.agent_config.thinking_effort = self.agent_config.thinking_effort.min(4);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paper {
     pub id: PaperId,
@@ -118,7 +365,17 @@ pub struct Paper {
     #[serde(default)]
     pub starred: bool,
     #[serde(default)]
+    pub in_reading: bool,
+    #[serde(default)]
+    pub in_deep_read: bool,
+    #[serde(default)]
     pub pdf_path: Option<String>,
+    #[serde(default)]
+    pub translated_pdf_path: Option<String>,
+    #[serde(default)]
+    pub abstract_text: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
     pub handwritten_note: String,
     pub evidence: Vec<EvidenceAnchor>,
 }
@@ -133,7 +390,7 @@ pub enum ProposalKind {
         member_papers: Vec<PaperId>,
     },
     ImportPaper {
-        paper: Paper,
+        paper: Box<Paper>,
     },
     PublishObsidian {
         paper_ids: Vec<PaperId>,

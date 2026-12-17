@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { fallbackInvoke, isBrowserFallbackMode } from "./ipc_browser_fallback";
 
 export type ReadingStatus = "Unread" | "Read" | "DeepRead";
 export type ExportFormat = "Markdown" | "PrintHtml" | "Bibtex" | "CslJson";
 export type ExportOwnership = "Merged" | "HandwrittenOnly" | "GeneratedOnly";
 export type RiskLevel = "LocalReversible" | "ExplicitReviewRequired";
+export type HighlightSide = "Original" | "Translated";
+export type HighlightColor = "Amber" | "Terracotta" | "Sage" | "Rose";
+export type TranslationJobStatus = "Queued" | "Running" | "Completed" | "Failed" | "Cancelled";
 
 export interface EvidenceAnchor {
   id: string;
@@ -12,6 +16,117 @@ export interface EvidenceAnchor {
   value: string;
   page: number;
   verified_by_human: boolean;
+}
+
+export interface NormRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PdfHighlight {
+  id: string;
+  paper_id: string;
+  side: HighlightSide;
+  page: number;
+  color: HighlightColor;
+  rects_norm: NormRect[];
+  quote: string;
+  comment: string;
+  created_at_utc: string;
+}
+
+export interface ReadingActivityEntry {
+  date_ymd: string;
+  minutes: number;
+  paper_ids: string[];
+  annotations: number;
+}
+
+export interface CustomMediaMeta {
+  media_hash: string;
+  media_name: string;
+  media_type: string;
+  mime_type: string;
+  byte_len: number;
+}
+
+export interface TranslationJob {
+  id: string;
+  paper_id: string;
+  service: string;
+  output_layout: string;
+  status: TranslationJobStatus;
+  output_pdf_path: string | null;
+  error_message: string | null;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+export interface CustomThemeConfig {
+  media_type: string;
+  media_hash: string | null;
+  media_name: string;
+  gradient_preset: string;
+  filter_mode: string;
+  grain: number;
+  blur_px: number;
+  veil_opacity: number;
+  accent_hex: string;
+  detected_luma: number | null;
+  persisted_local: boolean;
+}
+
+export interface AgentConfig {
+  mode: string;
+  acp_agent: string;
+  acp_command: string;
+  acp_model: string;
+  local_engine: string;
+  local_endpoint_url: string;
+  local_model: string;
+  custom_base_url: string;
+  custom_model: string;
+  thinking_effort: number;
+  approval_mode: string;
+  anti_fragment: boolean;
+}
+
+export interface TranslatorConfig {
+  enabled: boolean;
+  service: string;
+  output_layout: string;
+  sidecar_mode: string;
+  custom_cli_path: string;
+  auto_detect_sibling: boolean;
+  ollama_url: string;
+  ollama_model: string;
+  deepseek_url: string;
+  deepseek_model: string;
+  openai_url: string;
+  openai_model: string;
+  deepl_tier: string;
+}
+
+export interface AppPreferences {
+  theme: string;
+  follow_system_theme: boolean;
+  visual_theme: string;
+  bg_motion: number;
+  latin_font: string;
+  cjk_font: string;
+  ui_size: number;
+  read_leading: number;
+  pangu_spacing: boolean;
+  custom_theme: CustomThemeConfig;
+  agent_config: AgentConfig;
+  translator_config: TranslatorConfig;
+  zotero_enabled: boolean;
+  zotero_port: string;
+  auto_jasminum: boolean;
+  obsidian_vault: string;
+  onboarding_done: boolean;
 }
 
 export interface Paper {
@@ -27,7 +142,12 @@ export interface Paper {
   reading: ReadingStatus;
   reading_confirmed_at: string | null;
   starred: boolean;
+  in_reading: boolean;
+  in_deep_read: boolean;
   pdf_path: string | null;
+  translated_pdf_path: string | null;
+  abstract_text: string;
+  keywords: string[];
   handwritten_note: string;
   evidence: EvidenceAnchor[];
 }
@@ -35,6 +155,7 @@ export interface Paper {
 export interface Category {
   id: string;
   name: string;
+  parent_id: string | null;
   inclusion_rule: string;
   exemplars: string[];
 }
@@ -63,8 +184,17 @@ export interface WorkspaceSnapshot {
   workspace_dir: string;
   categories: Category[];
   papers: Paper[];
+  highlights: PdfHighlight[];
+  reading_activity: ReadingActivityEntry[];
+  preferences: AppPreferences;
+  translation_jobs: TranslationJob[];
   op_logs: OpLogEntry[];
   doctor: DoctorStorageStatus;
+}
+
+export interface UpgradeWorkspaceResult {
+  backup_path: string;
+  snapshot: WorkspaceSnapshot;
 }
 
 export interface Proposal {
@@ -103,74 +233,157 @@ export interface ExportPreview {
   receipt: ExportReceipt;
 }
 
-export function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
-  return invoke("get_workspace_snapshot");
+export interface RlaIpcError {
+  code: string;
+  op_id?: string | null;
+  message: string;
+  remediation: string;
 }
 
-export function switchWorkspace(workspaceDir: string): Promise<WorkspaceSnapshot> {
-  return invoke("switch_workspace", { workspaceDir });
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function searchPapers(query: string): Promise<Paper[]> {
-  return invoke("search_papers", { query });
+export function parseIpcError(err: unknown): RlaIpcError {
+  if (typeof err === "string") {
+    try {
+      const parsed = JSON.parse(err) as RlaIpcError;
+      if (parsed && parsed.message) return parsed;
+    } catch {
+      return { code: "UnknownError", message: err, remediation: "请重试或检查工作区日志。" };
+    }
+  }
+  if (err && typeof err === "object" && "message" in err) {
+    const obj = err as { message: unknown; code?: unknown; remediation?: unknown };
+    return {
+      code: String(obj.code ?? "UnknownError"),
+      message: String(obj.message),
+      remediation: String(obj.remediation ?? "请查看 rla.jsonl 运行日志。"),
+    };
+  }
+  return { code: "UnknownError", message: String(err), remediation: "请查看 rla.jsonl 运行日志。" };
 }
 
-export function setReadingStatus(paperId: string, status: ReadingStatus): Promise<Paper> {
-  return invoke("set_reading_status", { paperId, status });
+async function callCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isBrowserFallbackMode()) {
+    return fallbackInvoke<T>(cmd, args);
+  }
+  return invoke<T>(cmd, args);
 }
 
-export function toggleStarred(paperId: string): Promise<Paper> {
-  return invoke("toggle_starred", { paperId });
+export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
+  return callCmd("get_workspace_snapshot");
 }
 
-export function updateHandwrittenNote(paperId: string, note: string): Promise<Paper> {
-  return invoke("update_handwritten_note", { paperId, note });
+export async function switchWorkspace(workspaceDir: string): Promise<WorkspaceSnapshot> {
+  return callCmd("switch_workspace", { workspaceDir });
 }
 
-export function attachLocalPdf(paperId: string, pdfPath: string): Promise<Paper> {
-  return invoke("attach_local_pdf", { paperId, pdfPath });
+export async function upgradeWorkspaceV1ToV2(workspaceDir: string): Promise<UpgradeWorkspaceResult> {
+  return callCmd("upgrade_workspace_v1_to_v2", { workspaceDir });
 }
 
-export function readPdfBytes(paperId: string): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("read_pdf_bytes", { paperId });
+export async function searchPapers(query: string): Promise<Paper[]> {
+  return callCmd("search_papers", { query });
 }
 
-export function planInboxClassification(): Promise<Proposal[]> {
-  return invoke("plan_inbox_classification");
+export async function setReadingStatus(paperId: string, status: ReadingStatus): Promise<Paper> {
+  return callCmd("set_reading_status", { paperId, status });
 }
 
-export function applyProposal(
+export async function toggleInReading(paperId: string): Promise<Paper> {
+  return callCmd("toggle_in_reading", { paperId });
+}
+
+export async function toggleInDeepRead(paperId: string): Promise<Paper> {
+  return callCmd("toggle_in_deep_read", { paperId });
+}
+
+export async function toggleStarred(paperId: string): Promise<Paper> {
+  return callCmd("toggle_starred", { paperId });
+}
+
+export async function updateHandwrittenNote(paperId: string, note: string): Promise<Paper> {
+  return callCmd("update_handwritten_note", { paperId, note });
+}
+
+export async function attachLocalPdf(paperId: string, pdfPath: string): Promise<Paper> {
+  return callCmd("attach_local_pdf", { paperId, pdfPath });
+}
+
+export async function importLocalPaper(pdfPath: string): Promise<Paper> {
+  return callCmd("import_local_paper", { pdfPath });
+}
+
+export async function readPdfBytes(paperId: string): Promise<ArrayBuffer> {
+  return callCmd("read_pdf_bytes", { paperId });
+}
+
+export async function upsertHighlight(highlight: PdfHighlight): Promise<PdfHighlight> {
+  return callCmd("upsert_highlight", { highlight });
+}
+
+export async function deleteHighlight(highlightId: string): Promise<void> {
+  return callCmd("delete_highlight", { highlightId });
+}
+
+export async function recordReadingActivity(
+  dateYmd: string,
+  addMinutes: number,
+  paperId: string | null,
+  addAnnotations: number,
+): Promise<ReadingActivityEntry> {
+  return callCmd("record_reading_activity", { dateYmd, addMinutes, paperId, addAnnotations });
+}
+
+export async function savePreferences(preferences: AppPreferences): Promise<AppPreferences> {
+  return callCmd("save_preferences", { preferences });
+}
+
+export async function importCustomMedia(sourcePath: string): Promise<CustomMediaMeta> {
+  return callCmd("import_custom_media", { sourcePath });
+}
+
+export async function readCustomMediaBytes(mediaHash: string): Promise<ArrayBuffer> {
+  return callCmd("read_custom_media_bytes", { mediaHash });
+}
+
+export async function planInboxClassification(): Promise<Proposal[]> {
+  return callCmd("plan_inbox_classification");
+}
+
+export async function applyProposal(
   proposal: Proposal,
-  explicitOutboundConfirmed: boolean,
+  explicitOutboundConfirmed = false,
 ): Promise<ExecutionReceipt> {
-  return invoke("apply_proposal", { proposal, explicitOutboundConfirmed });
+  return callCmd("apply_proposal", { proposal, explicitOutboundConfirmed });
 }
 
-export function undoOperation(opId: string): Promise<void> {
-  return invoke("undo_operation", { opId });
+export async function undoOperation(opId: string): Promise<void> {
+  return callCmd("undo_operation", { opId });
 }
 
-export function askAiGrounded(question: string, paperIds: string[]): Promise<AiAnswer> {
-  return invoke("ask_ai_grounded", { question, paperIds });
+export async function askAiGrounded(question: string, paperIds: string[]): Promise<AiAnswer> {
+  return callCmd("ask_ai_grounded", { question, paperIds });
 }
 
-export function previewExport(
+export async function previewExport(
   paperIds: string[],
   format: ExportFormat,
   ownership: ExportOwnership,
   obsidianLinks: boolean,
 ): Promise<ExportPreview> {
-  return invoke("preview_export", { paperIds, format, ownership, obsidianLinks });
+  return callCmd("preview_export", { paperIds, format, ownership, obsidianLinks });
 }
 
-export function exportNotesToFile(
+export async function exportNotesToFile(
   paperIds: string[],
   format: ExportFormat,
   ownership: ExportOwnership,
   obsidianLinks: boolean,
   outputPath: string,
 ): Promise<ExportReceipt> {
-  return invoke("export_notes_to_file", {
+  return callCmd("export_notes_to_file", {
     paperIds,
     format,
     ownership,
@@ -179,34 +392,49 @@ export function exportNotesToFile(
   });
 }
 
-export function runDoctor(): Promise<DoctorStorageStatus> {
-  return invoke("run_doctor");
+export async function runDoctor(): Promise<DoctorStorageStatus> {
+  return callCmd("run_doctor");
 }
 
 export async function pickLocalPdfDialog(): Promise<string | null> {
-  const chosen = await open({
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
     multiple: false,
-    directory: false,
-    filters: [{ name: "PDF Documents", extensions: ["pdf"] }],
+    title: "选择本机 PDF 文献",
+    filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
   });
-  return typeof chosen === "string" ? chosen : null;
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickCustomMediaDialog(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "导入本地背景图片或视频",
+    filters: [{ name: "图片或视频", extensions: ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] }],
+  });
+  return typeof selected === "string" ? selected : null;
 }
 
 export async function pickWorkspaceDirDialog(): Promise<string | null> {
-  const chosen = await open({
-    multiple: false,
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
     directory: true,
+    multiple: false,
+    title: "切换或新建本地 RLA 工作区目录",
   });
-  return typeof chosen === "string" ? chosen : null;
+  return typeof selected === "string" ? selected : null;
 }
 
 export async function pickSaveExportDialog(
-  defaultFilename: string,
+  defaultFileName: string,
   ext: string,
 ): Promise<string | null> {
-  const chosen = await save({
-    defaultPath: defaultFilename,
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "导出笔记至新文件（不覆盖已有文件）",
+    defaultPath: defaultFileName,
     filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
   });
-  return typeof chosen === "string" ? chosen : null;
+  return typeof selected === "string" ? selected : null;
 }

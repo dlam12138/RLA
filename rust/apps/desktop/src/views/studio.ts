@@ -1,0 +1,663 @@
+import {
+  getWorkspaceSnapshot,
+  importLocalPaper,
+  parseIpcError,
+  pickLocalPdfDialog,
+  searchPapers,
+  toggleInDeepRead,
+  toggleInReading,
+  toggleStarred,
+  type Paper,
+} from "../ipc";
+import { syncPreviewAscii } from "../renderers/livingAscii";
+import { syncAllThemeEngines } from "../renderers/themeManager";
+import {
+  applyWorkspaceSnapshot,
+  getState,
+  showToast,
+  SVG_CLOSE,
+  SVG_STAR_OFF,
+  SVG_STAR_ON,
+} from "../state/store";
+import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
+import {
+  backToSettingsOverview,
+  countCategoryPapers,
+  deskPapers,
+  getCategoryById,
+  getCategoryPath,
+  getChildCategories,
+  getRootCategoryId,
+  inboxPapers,
+  isFieldActive,
+  openPaperInReader,
+  paperMatchesCategory,
+  returnToReadingFromStudio,
+  selectFieldMode,
+  syncAgentVisibility,
+  trayPapers,
+  triggerAgentPrompt,
+  updateGlobalBadges,
+} from "./navigation";
+import { bindSettingsEvents, buildSettingsFieldHtml, syncSettingsNavThumb } from "./settings";
+import { bindToolsEvents, buildExportFieldHtml, buildHistoryFieldHtml, buildStatsFieldHtml, buildToolsFieldHtml } from "./tools";
+
+let lastFieldPaneKey = "";
+let lastSearchUiMode: "idle" | "search" | "panel" = "idle";
+let searchFlipTimer: number | null = null;
+let heroReturnTimer: number | null = null;
+let remoteSearchSeq = 0;
+
+function getSpatialEnterClass(mode: string, isPureSearch: boolean): string {
+  if (isPureSearch) return "enter-search";
+  if (mode === "library" || mode === "inbox") return "enter-from-left";
+  if (mode === "desk" || mode === "tray") return "enter-from-right";
+  return "enter-from-bottom";
+}
+
+function renderCollectionStageHtml(poolOverride?: Paper[]): string {
+  const s = getState();
+  const q = s.search.trim().toLowerCase();
+  let base = poolOverride ?? s.papers;
+  if (s.fieldMode === "inbox") base = base.filter((p) => p.categories.includes("inbox"));
+  else if (s.fieldMode === "desk") base = base.filter((p) => p.in_reading);
+  else if (s.fieldMode === "tray") base = base.filter((p) => p.in_deep_read);
+
+  const searchFiltered = poolOverride
+    ? base
+    : base.filter((p) => {
+        if (!q) return true;
+        const colPaths = p.categories.map((k) => getCategoryPath(k).toLowerCase()).join(" ");
+        return (
+          p.title.toLowerCase().includes(q) ||
+          p.title_zh.toLowerCase().includes(q) ||
+          p.authors.toLowerCase().includes(q) ||
+          p.venue.toLowerCase().includes(q) ||
+          p.doi.toLowerCase().includes(q) ||
+          colPaths.includes(q) ||
+          p.handwritten_note.toLowerCase().includes(q)
+        );
+      });
+
+  const filtered = searchFiltered.filter(
+    (p) => s.fieldMode !== "library" || paperMatchesCategory(p, s.activeCategory),
+  );
+
+  if (s.fieldMode === "home" && q) {
+    return `
+      <div class="search-results-drawer">
+        <div class="search-results-head">
+          <span style="font-size:12.5px; color:var(--ink-muted);">找到 <strong style="color:var(--ink);">${filtered.length}</strong> 篇匹配文献</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="pill">滚轮浏览</span>
+            <button type="button" class="btn sm" data-action="goto-library">文献库全览 →</button>
+          </div>
+        </div>
+        ${
+          filtered.length === 0
+            ? `<div style="text-align:center; padding:26px; font-size:13px; color:var(--ink-muted);">暂无匹配文献</div>`
+            : `<div class="search-results-scroll" id="search-results-scroll">
+                 ${filtered
+                   .map((p) => {
+                     const colKeys = p.categories.filter((k) => k !== "inbox");
+                     const colPills = colKeys.length
+                       ? colKeys
+                           .slice(0, 2)
+                           .map(
+                             (k) =>
+                               `<button type="button" class="pill" style="cursor:pointer;" data-action="jump-category" data-cat-id="${escapeAttr(k)}" title="按此专题分级筛选">${escapeHtml(getCategoryPath(k))}</button>`,
+                           )
+                           .join("")
+                       : `<span class="pill accent">待整理</span>`;
+                     return `
+                       <div class="search-result-row">
+                         <div class="search-result-main">
+                           <div class="paper-item-title" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">${escapeHtml(p.title)}</div>
+                           <div class="paper-item-meta">
+                             <span>${escapeHtml(p.venue)} · ${p.year}</span>
+                             ${colPills}
+                             <span class="pill">${escapeHtml(readingStatusLabel(p.reading))}</span>
+                           </div>
+                           ${p.handwritten_note ? `<div class="search-result-note">${escapeHtml(p.handwritten_note)}</div>` : ""}
+                         </div>
+                         <div class="search-result-actions">
+                           <button type="button" class="btn sm ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
+                           <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读</button>
+                           <button type="button" class="btn sm" data-action="open-reader-bilingual" data-paper-id="${escapeAttr(p.id)}">双语</button>
+                           <button type="button" class="btn sm primary" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">打开</button>
+                         </div>
+                       </div>`;
+                   })
+                   .join("")}
+               </div>`
+        }
+      </div>
+    `;
+  }
+
+  const toolbarRight =
+    s.fieldMode === "inbox"
+      ? `<div style="display:flex; gap:8px;">
+           <button type="button" class="btn sm" data-action="import-pdf">+ 导入 PDF</button>
+           <button type="button" class="btn sm accent" data-action="agent-classify-inbox">交给 Agent 整理</button>
+         </div>`
+      : s.fieldMode === "tray"
+        ? `<div style="display:flex; gap:8px;">
+             <button type="button" class="btn sm" data-action="export-tray">导出 (${filtered.length})</button>
+             <button type="button" class="btn sm accent" data-action="agent-compare-tray">发给 Agent 对比</button>
+           </div>`
+        : s.fieldMode === "library"
+          ? `<div style="display:flex; gap:6px; align-items:center;">
+               ${
+                 s.preferences.zotero_enabled
+                   ? `<span class="pill sage" title="目录结构映射自本机 Zotero 只读核对">Zotero 只读已配置</span>`
+                   : `<span class="pill sage" title="本地独立多级专题树，无需安装 Zotero">本地多级专题</span>`
+               }
+               <span class="pill">${filtered.length} 篇</span>
+             </div>`
+          : `<span class="pill">${filtered.length} 篇</span>`;
+
+  let toolbarHtml = "";
+  if (s.fieldMode === "library") {
+    const roots = getChildCategories(null);
+    const inboxCnt = countCategoryPapers("inbox", searchFiltered);
+    const activeKey = s.activeCategory;
+    const activeRootKey =
+      activeKey !== "all" && activeKey !== "inbox" ? getRootCategoryId(activeKey) : null;
+    const activeSubList = activeRootKey ? getChildCategories(activeRootKey) : [];
+
+    const rootChipsHtml = [
+      `<button type="button" class="chip ${activeKey === "all" ? "active" : ""}" data-action="set-category" data-cat-id="all">全部 (${searchFiltered.length})</button>`,
+      ...roots.map((rc) => {
+        const cnt = countCategoryPapers(rc.id, searchFiltered);
+        const hasChildren = getChildCategories(rc.id).length > 0;
+        const isSel = activeKey === rc.id || activeRootKey === rc.id;
+        return `<button type="button" class="chip ${isSel ? "active" : ""}" data-action="set-category" data-cat-id="${escapeAttr(rc.id)}">${escapeHtml(rc.name)}${hasChildren ? " ▾" : ""} (${cnt})</button>`;
+      }),
+      inboxCnt > 0
+        ? `<button type="button" class="chip ${activeKey === "inbox" ? "active" : ""}" data-action="set-category" data-cat-id="inbox">待整理 (${inboxCnt})</button>`
+        : "",
+    ].join("");
+
+    const subRowHtml = activeSubList.length
+      ? `<div class="sub-collection-row">
+           <span class="tree-branch-prefix">↳ ${escapeHtml(getCategoryById(activeRootKey!)?.name ?? "")} /</span>
+           <button type="button" class="chip ${activeKey === activeRootKey ? "active" : ""}" data-action="set-category" data-cat-id="${escapeAttr(activeRootKey!)}">全部子集 (${countCategoryPapers(activeRootKey!, searchFiltered)})</button>
+           ${activeSubList
+             .map((sc) => {
+               const cnt = countCategoryPapers(sc.id, searchFiltered);
+               return `<button type="button" class="chip ${activeKey === sc.id ? "active" : ""}" data-action="set-category" data-cat-id="${escapeAttr(sc.id)}">${escapeHtml(sc.name)} (${cnt})</button>`;
+             })
+             .join("")}
+         </div>`
+      : "";
+
+    toolbarHtml = `
+      <div class="field-toolbar library-tree-toolbar">
+        <div class="library-toolbar-top">
+          <div class="chip-row">${rootChipsHtml}</div>
+          ${toolbarRight}
+        </div>
+        ${subRowHtml}
+      </div>
+    `;
+  } else {
+    toolbarHtml = `
+      <div class="field-toolbar">
+        <div class="chip-row">
+          <span style="font-size:12.5px; color:var(--ink-muted);">显示 ${filtered.length} 篇文献</span>
+        </div>
+        ${toolbarRight}
+      </div>
+    `;
+  }
+
+  return `
+    ${toolbarHtml}
+    ${
+      filtered.length === 0
+        ? `<div class="card" style="text-align:center; padding:32px; color:var(--ink-muted);">暂无匹配文献</div>`
+        : `<div class="field-grid">
+            ${filtered
+              .map((p) => {
+                const colKeys = p.categories.filter((k) => k !== "inbox");
+                const colPills = colKeys.length
+                  ? colKeys
+                      .map(
+                        (k) =>
+                          `<button type="button" class="pill" style="cursor:pointer;" data-action="jump-category" data-cat-id="${escapeAttr(k)}" title="按此专题分级筛选">${escapeHtml(getCategoryPath(k))}</button>`,
+                      )
+                      .join("")
+                  : `<span class="pill accent">待整理</span>`;
+                return `
+                  <div class="paper-item">
+                    <div class="paper-item-title" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">${escapeHtml(p.title)}</div>
+                    <div class="paper-item-meta">
+                      <span>${escapeHtml(p.venue)} · ${p.year}</span>
+                      ${colPills}
+                      <span class="pill">${escapeHtml(readingStatusLabel(p.reading))}</span>
+                      ${p.pdf_path ? `<span class="pill sage">PDF</span>` : ""}
+                    </div>
+                    ${p.handwritten_note ? `<div class="paper-item-quote">${escapeHtml(p.handwritten_note)}</div>` : ""}
+                    <div class="paper-item-actions">
+                      <div style="display:flex; gap:5px;">
+                        <button type="button" class="btn sm ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
+                        <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读</button>
+                        <button type="button" class="btn sm ${p.starred ? "toggled" : ""}" data-action="toggle-star" data-paper-id="${escapeAttr(p.id)}" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
+                      </div>
+                      <div style="display:flex; gap:5px;">
+                        <button type="button" class="btn sm" data-action="open-reader-bilingual" data-paper-id="${escapeAttr(p.id)}">双语</button>
+                        <button type="button" class="btn sm primary" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">打开</button>
+                      </div>
+                    </div>
+                  </div>`;
+              })
+              .join("")}
+          </div>`
+    }
+  `;
+}
+
+function replaceUpdatedPaper(updated: Paper): void {
+  const s = getState();
+  const idx = s.papers.findIndex((p) => p.id === updated.id);
+  if (idx >= 0) s.papers[idx] = updated;
+  else s.papers.unshift(updated);
+}
+
+export async function handleImportPaperClick(): Promise<void> {
+  const s = getState();
+  try {
+    const picked = await pickLocalPdfDialog();
+    const pathToUse = picked ?? (!("__TAURI_INTERNALS__" in window) ? "local-imported-sample.pdf" : null);
+    if (!pathToUse) return;
+    await importLocalPaper(pathToUse);
+    const snap = await getWorkspaceSnapshot();
+    applyWorkspaceSnapshot(snap);
+    updateGlobalBadges();
+    s.fieldMode = "inbox";
+    renderStudioField();
+    showToast("已导入 1 篇本地 PDF 至待整理");
+  } catch (err) {
+    showToast(parseIpcError(err).message);
+  }
+}
+
+function bindCollectionStageEvents(root: HTMLElement): void {
+  root.addEventListener("click", (e) => {
+    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
+    if (!target) return;
+    const action = target.dataset.action;
+    const pid = target.dataset.paperId || "";
+    const s = getState();
+
+    switch (action) {
+      case "open-reader":
+        if (pid) openPaperInReader(pid, "notes");
+        break;
+      case "open-reader-bilingual":
+        if (pid) openPaperInReader(pid, "bilingual");
+        break;
+      case "goto-library":
+        selectFieldMode("library");
+        break;
+      case "set-category": {
+        s.activeCategory = target.dataset.catId || "all";
+        renderFieldStageOnly();
+        break;
+      }
+      case "jump-category": {
+        e.stopPropagation();
+        const catId = target.dataset.catId || "all";
+        s.activeCategory = catId;
+        s.fieldMode = "library";
+        s.search = "";
+        const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
+        if (inp) inp.value = "";
+        renderStudioField();
+        break;
+      }
+      case "toggle-in-reading":
+        if (pid) {
+          void (async () => {
+            try {
+              const updated = await toggleInReading(pid);
+              replaceUpdatedPaper(updated);
+              updateGlobalBadges();
+              renderFieldStageOnly();
+              showToast(updated.in_reading ? "已加入在读" : "已移出在读");
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "toggle-in-deep-read":
+        if (pid) {
+          void (async () => {
+            try {
+              const updated = await toggleInDeepRead(pid);
+              replaceUpdatedPaper(updated);
+              updateGlobalBadges();
+              renderFieldStageOnly();
+              showToast(updated.in_deep_read ? "已标记精读" : "已取消精读");
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "toggle-star":
+        if (pid) {
+          void (async () => {
+            try {
+              const updated = await toggleStarred(pid);
+              replaceUpdatedPaper(updated);
+              updateGlobalBadges();
+              renderFieldStageOnly();
+              showToast(updated.starred ? "已收藏" : "已取消收藏");
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "import-pdf":
+        void handleImportPaperClick();
+        break;
+      case "agent-classify-inbox":
+        selectFieldMode("home");
+        triggerAgentPrompt("请结合已有分类标准，联合整理待整理文献");
+        break;
+      case "export-tray":
+        s.exportPaperScope = "tray";
+        selectFieldMode("export");
+        break;
+      case "agent-compare-tray":
+        selectFieldMode("home");
+        s.agentScope = "tray";
+        updateGlobalBadges();
+        triggerAgentPrompt("对比精读文献的催化剂与核心机制");
+        break;
+    }
+  });
+}
+
+export function renderFieldStageOnly(searchResultPool?: Paper[]): void {
+  const s = getState();
+  const active = isFieldActive();
+  const isPureSearch = s.fieldMode === "home" && s.search.trim().length > 0;
+  const nextSearchUiMode: "idle" | "search" | "panel" = !active
+    ? "idle"
+    : isPureSearch
+      ? "search"
+      : "panel";
+  const modeChanged = nextSearchUiMode !== lastSearchUiMode;
+  const searchBar = document.querySelector<HTMLElement>(".field-search-bar");
+  let prevSearchRect: DOMRect | null = null;
+  if (modeChanged && searchBar) {
+    if (searchFlipTimer !== null) {
+      window.clearTimeout(searchFlipTimer);
+      searchFlipTimer = null;
+    }
+    searchBar.style.transition = "none";
+    searchBar.style.transform = "";
+    prevSearchRect = searchBar.getBoundingClientRect();
+    searchBar.style.transition = "";
+  }
+  lastSearchUiMode = nextSearchUiMode;
+
+  document.body.classList.toggle("field-active", active);
+  document.body.classList.toggle("field-search-centered", isPureSearch);
+  document.getElementById("view-studio")?.classList.toggle("home-stage", !active);
+
+  if (modeChanged && nextSearchUiMode === "idle") {
+    if (heroReturnTimer !== null) window.clearTimeout(heroReturnTimer);
+    document.body.classList.remove("hero-returning");
+    void document.body.offsetWidth;
+    document.body.classList.add("hero-returning");
+    heroReturnTimer = window.setTimeout(() => {
+      document.body.classList.remove("hero-returning");
+      heroReturnTimer = null;
+    }, 400);
+  } else if (active) {
+    if (heroReturnTimer !== null) {
+      window.clearTimeout(heroReturnTimer);
+      heroReturnTimer = null;
+    }
+    document.body.classList.remove("hero-returning");
+  }
+
+  document.getElementById("tab-library")?.classList.toggle("active", s.fieldMode === "library");
+  document.getElementById("tab-inbox")?.classList.toggle("active", s.fieldMode === "inbox");
+  document.getElementById("tab-desk")?.classList.toggle("active", s.fieldMode === "desk");
+  document.getElementById("tab-tray")?.classList.toggle("active", s.fieldMode === "tray");
+
+  const chipsEl = document.getElementById("field-mode-chips");
+  if (chipsEl) {
+    const modeNames: Record<string, string> = {
+      library: `文献库 (${s.papers.length})`,
+      inbox: `待整理 (${inboxPapers().length})`,
+      desk: `在读 (${deskPapers().length})`,
+      tray: `精读 (${trayPapers().length})`,
+      settings: "设置",
+      tools: "工具箱",
+      stats: "工具箱 · 阅读足迹统计",
+      export: "工具箱 · 导出中心",
+      history: "工具箱 · 操作历史",
+    };
+    const tabNames: Record<string, string> = {
+      appearance: "外观与排版",
+      ai: "Agent 接入与分类",
+      connectors: "翻译与集成",
+      doctor: "工作区体检",
+      about: "关于",
+    };
+    const chips: string[] = [];
+    if (s.fieldMode !== "home") {
+      const lbl =
+        s.fieldMode === "settings" && s.settingsTab !== null
+          ? `设置 · ${tabNames[s.settingsTab] ?? ""}`
+          : modeNames[s.fieldMode] ?? "";
+      chips.push(
+        `<button type="button" class="mode-filter-chip" data-chip-action="close-mode"><span>${escapeHtml(lbl)}</span>${SVG_CLOSE}</button>`,
+      );
+    }
+    if (s.search.trim()) {
+      chips.push(
+        `<button type="button" class="mode-filter-chip" data-chip-action="clear-search"><span>检索：${escapeHtml(s.search.trim())}</span>${SVG_CLOSE}</button>`,
+      );
+    }
+    chipsEl.innerHTML = chips.join("");
+  }
+
+  const stage = document.getElementById("field-stage-body");
+  if (!stage) return;
+  const scrollEl = document.getElementById("studio-scroll");
+  const prevScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+
+  if (!active) {
+    lastFieldPaneKey = "";
+    s.toolsOpenBranch = null;
+    s.toolsOpenPolarityFor = null;
+    document.body.classList.remove("suppress-right-rail");
+    stage.replaceChildren();
+  } else {
+    if (s.fieldMode !== "tools") {
+      s.toolsOpenBranch = null;
+      s.toolsOpenPolarityFor = null;
+      document.body.classList.remove("suppress-right-rail");
+    } else {
+      const anyOpen = Boolean(s.toolsOpenBranch || s.toolsOpenPolarityFor);
+      document.body.classList.toggle("suppress-right-rail", anyOpen);
+    }
+
+    const paneKey = isPureSearch
+      ? "home:search"
+      : s.fieldMode === "settings"
+        ? `settings:${s.settingsTab === null ? "overview" : "detail"}`
+        : s.fieldMode;
+    const enterDir = getSpatialEnterClass(s.fieldMode, isPureSearch);
+    const paneClass =
+      paneKey !== lastFieldPaneKey ? `field-animated-pane ${enterDir}` : "field-static-pane";
+    lastFieldPaneKey = paneKey;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = paneClass;
+    if (s.fieldMode === "settings") {
+      wrapper.innerHTML = buildSettingsFieldHtml();
+      bindSettingsEvents(wrapper, () => renderFieldStageOnly());
+    } else if (s.fieldMode === "tools") {
+      wrapper.innerHTML = buildToolsFieldHtml();
+      bindToolsEvents(wrapper, () => renderFieldStageOnly());
+    } else if (s.fieldMode === "stats") {
+      wrapper.innerHTML = buildStatsFieldHtml();
+      bindToolsEvents(wrapper, () => renderFieldStageOnly());
+    } else if (s.fieldMode === "export") {
+      wrapper.innerHTML = buildExportFieldHtml();
+      bindToolsEvents(wrapper, () => renderFieldStageOnly());
+    } else if (s.fieldMode === "history") {
+      wrapper.innerHTML = buildHistoryFieldHtml();
+      bindToolsEvents(wrapper, () => renderFieldStageOnly());
+    } else {
+      wrapper.innerHTML = renderCollectionStageHtml(searchResultPool);
+      bindCollectionStageEvents(wrapper);
+    }
+    stage.replaceChildren(wrapper);
+
+    if (scrollEl && s.fieldMode === "settings" && s.settingsTab !== null) {
+      scrollEl.scrollTop = prevScrollTop;
+      syncSettingsNavThumb(false);
+      requestAnimationFrame(() => syncSettingsNavThumb(false));
+    }
+    syncPreviewAscii();
+  }
+
+  if (modeChanged && prevSearchRect && searchBar && prevSearchRect.width > 0) {
+    const nextRect = searchBar.getBoundingClientRect();
+    const dx = prevSearchRect.left - nextRect.left;
+    const dy = prevSearchRect.top - nextRect.top;
+    if (Math.hypot(dx, dy) > 1.5) {
+      searchBar.style.transition = "none";
+      searchBar.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      void searchBar.offsetWidth;
+      searchBar.style.transition =
+        "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), width 380ms var(--ease-spring), padding 320ms ease, border-color 180ms ease, box-shadow 320ms ease";
+      searchBar.style.transform = "translate3d(0, 0, 0)";
+      searchFlipTimer = window.setTimeout(() => {
+        searchBar.style.transition = "";
+        searchBar.style.transform = "";
+        searchFlipTimer = null;
+      }, 480);
+    }
+  }
+}
+
+export function renderStudioField(): void {
+  const s = getState();
+  const input = document.getElementById("field-search-input") as HTMLInputElement | null;
+  if (input && input.value !== s.search) input.value = s.search;
+  if (input) {
+    input.placeholder =
+      s.fieldMode === "settings"
+        ? "搜索设置项……"
+        : s.fieldMode === "tools"
+          ? "搜索工具与主题……"
+          : "搜索文献、DOI、作者……";
+  }
+  renderFieldStageOnly();
+  updateGlobalBadges();
+  syncAgentVisibility();
+  syncAllThemeEngines();
+}
+
+export function onFieldSearchInput(val: string): void {
+  const s = getState();
+  s.search = val;
+  renderFieldStageOnly();
+  syncPreviewAscii();
+  const trimmed = val.trim();
+  if (
+    trimmed.length >= 2 &&
+    ["home", "library", "inbox", "desk", "tray"].includes(s.fieldMode)
+  ) {
+    const seq = ++remoteSearchSeq;
+    void searchPapers(trimmed)
+      .then((res) => {
+        if (seq === remoteSearchSeq && getState().search.trim() === trimmed) {
+          renderFieldStageOnly(res);
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+export function bindStaticStudioShellEvents(): void {
+  document.getElementById("hero-whisper")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-nav-mode]");
+    const mode = btn?.dataset.navMode as
+      | "library"
+      | "desk"
+      | "tray"
+      | "inbox"
+      | undefined;
+    if (mode) selectFieldMode(mode);
+  });
+
+  document.getElementById("field-mode-chips")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-chip-action]");
+    if (!btn) return;
+    const act = btn.dataset.chipAction;
+    const s = getState();
+    if (act === "clear-search") {
+      s.search = "";
+      const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
+      if (inp) inp.value = "";
+      renderFieldStageOnly();
+    } else if (act === "close-mode") {
+      if (s.fieldMode === "settings" && s.settingsTab !== null) {
+        backToSettingsOverview();
+      } else if (
+        s.returnToReading &&
+        ["export", "settings", "tools", "stats"].includes(s.fieldMode)
+      ) {
+        returnToReadingFromStudio();
+      } else if (
+        s.fieldMode === "export" ||
+        s.fieldMode === "history" ||
+        s.fieldMode === "stats"
+      ) {
+        selectFieldMode("tools");
+      } else {
+        selectFieldMode("home");
+      }
+    }
+  });
+
+  const edgeConfigs: Array<[string, "library" | "inbox" | "desk" | "tray"]> = [
+    ["tab-library", "library"],
+    ["tab-inbox", "inbox"],
+    ["tab-desk", "desk"],
+    ["tab-tray", "tray"],
+  ];
+  for (const [elId, mode] of edgeConfigs) {
+    const slot = document.getElementById(elId);
+    slot?.addEventListener("click", (e) => {
+      const previewItem = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-open-paper]",
+      );
+      if (previewItem?.dataset.openPaper) {
+        e.stopPropagation();
+        openPaperInReader(previewItem.dataset.openPaper);
+        return;
+      }
+      selectFieldMode(mode);
+    });
+    slot?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectFieldMode(mode);
+      }
+    });
+  }
+}

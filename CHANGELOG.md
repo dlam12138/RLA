@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+### 新增
+
+- 落地独立 Rust 桌面工作台 **Phase R1 + R2**：
+  - **领域与存储 Schema v2**（`rust/crates/*`、`rla-cli`）：为 `Category` 增加 `parent_id` 层级字段，为 `Paper` 增加 `in_reading`、`in_deep_read`、`abstract_text`、`keywords`、`translated_pdf_path`；新增 `PdfHighlight`、`ReadingActivityEntry`、`CustomMediaMeta`、`TranslationJob`、`AppPreferences` 领域模型；SQLite 升级至 Schema v2（11 张表，含 `highlights`、`reading_activity`、`preferences`、`translation_jobs`、`media_assets`），拒绝静默升级并提供带 `.bak` + `.sha256` 校验的显式迁移 `backup_and_upgrade_v1_to_v2` 与 `rla migrate-v1-to-v2` 命令，示例库扩展为 6 个层级专题与 8 篇文献。
+  - **Tauri 2 无边框宿主与 IPC**（`rust/apps/desktop/src-tauri`）：配置 `decorations: false`、8 项 `core:window:allow-*` 能力权限、顶部透明拖拽区与 8 向缩放手柄；默认工作区目录迁至 `workbench-v2`，扩展至 25 个 `#[tauri::command]`（新增本地导入 PDF、读写自定义背景媒体副本、高亮增删、阅读时长打卡、偏好持久化及显式 v1→v2 迁移）。
+  - **模块化 v3 前端、9 套视觉引擎与离线可变字体**（`rust/apps/desktop/src`）：拆分为 `state/`、`renderers/`、`views/`、`styles/` 模块，接入 `ascii-grass` / `ascii-ocean` / `ascii-koi`、`meadow`、`grad-blue-leak` / `grad-fractal-glass` / `grad-amber-satin`、`paper` 与自定义视觉工作台（支持本地图片/视频导入与 5 种滤镜，且对 SwiftShader 等软件渲染器启用自适帧率与草叶密度保护）；打包 5 套 `@fontsource-variable/*` 离线 WOFF2 字体包（共 220 个子集文件，`dist/` 零外部 CDN 请求）；保留现有单页 `src/pdf_viewer.ts` 并嵌入 v3 阅读工作台与 Phase R4 Sidecar 设置槽位（`rust/apps/gpui-future` 与只读参考树均保持未改动）。
+  - **验证快照**：`npm run typecheck`、`npm run build`、工作区 `cargo test --workspace --locked`（19/19）、`src-tauri` `cargo test`（2/2）与双方严格 `clippy -D warnings` 全部通过；无头 Edge SwiftShader WebGL2 脚本验证 0 控制台/页面/外链错误、工具箱 `940 px` 上下等宽、WebGL2 动画帧差与 `<canvas id="rla-pdf-canvas">` 实测渲染通过；交互式 GUI 窗口与本地对话框手感待用户实机启动 `rla-desktop.exe` 核验。 [桌面端说明](rust/apps/desktop/README.md)
+
 ### 优化
 
 - 对齐交互原型 [rla-home-v3.html](docs/prototypes/rla-home-v3.html) 工具箱顶部工具条与 3 列概览网格（`.tools-stage-wrap`，`max-width: 940px`）为上下等宽，消除两侧错位；参考 [Fenng/Tech-Doc-Style-Chinese](https://github.com/Fenng/Tech-Doc-Style-Chinese) 精简并统一 [README.md](README.md) 与 [rla-home-v3.html](docs/prototypes/rla-home-v3.html) 的界面及文档措辞，修正「在读 / 精读」旧术语、全角标点空格与 IndexedDB 本地持久化说明（本次未修改 `rust/` 源码）。

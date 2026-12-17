@@ -1,0 +1,113 @@
+/* Borderless custom window titlebar and 8-direction resize handles */
+
+.window-resize-handle {
+  position: fixed;
+  z-index: 950;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.window-resize-handle[data-resize-dir="North"] { top: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.window-resize-handle[data-resize-dir="South"] { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.window-resize-handle[data-resize-dir="West"] { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.window-resize-handle[data-resize-dir="East"] { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.window-resize-handle[data-resize-dir="NorthWest"] { top: 0; left: 0; width: 9px; height: 9px; cursor: nwse-resize; }
+.window-resize-handle[data-resize-dir="NorthEast"] { top: 0; right: 0; width: 9px; height: 9px; cursor: nesw-resize; }
+.window-resize-handle[data-resize-dir="SouthWest"] { bottom: 0; left: 0; width: 9px; height: 9px; cursor: nesw-resize; }
+.window-resize-handle[data-resize-dir="SouthEast"] { bottom: 0; right: 0; width: 9px; height: 9px; cursor: nwse-resize; }
+
+html.window-maximized .window-resize-handle {
+  display: none;
+}
+
+.window-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  z-index: 700;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 8px 0 14px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.window-drag-region {
+  position: absolute;
+  inset: 0 120px 0 0;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.window-controls {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.win-ctrl-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  width: 30px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.win-ctrl-btn:hover {
+  background: rgba(128, 120, 108, 0.16);
+  color: var(--ink);
+}
+
+.win-ctrl-btn.close:hover {
+  background: rgba(186, 56, 42, 0.88);
+  color: #fffaf5;
+}
+
+html:not([data-visual-theme="paper"]) .win-ctrl-btn {
+  color: var(--hero-title-fg, var(--ink));
+  opacity: 0.78;
+}
+
+html:not([data-visual-theme="paper"]) .win-ctrl-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+html[data-theme="light"]:not([data-visual-theme="paper"]) .win-ctrl-btn:hover {
+  background: rgba(28, 25, 23, 0.09);
+}
+
+html:not([data-visual-theme="paper"]) .win-ctrl-btn.close:hover {
+  background: rgba(186, 56, 42, 0.9);
+  color: #fffaf5;
+  opacity: 1;
+}
+
+/* Clearance for borderless titlebar strip without opaque header block */
+.view-studio:not(.home-stage) .studio-scroll {
+  padding-top: 40px;
+}
+
+.view-reading {
+  padding-top: 34px;
+}
+
+.toast {
+  top: 42px;
+}

@@ -76,7 +76,7 @@ impl WriteGateway {
             }
             ProposalKind::ImportPaper { paper } => {
                 if !papers.iter().any(|p| p.id == paper.id) {
-                    papers.insert(0, paper.clone());
+                    papers.insert(0, (**paper).clone());
                 }
             }
             ProposalKind::PublishObsidian { paper_ids } => {
@@ -261,13 +261,15 @@ mod tests {
                 vec![
                     Category {
                         id: CategoryId("inbox".to_string()),
-                        name: "收件箱".to_string(),
+                        name: "待整理".to_string(),
+                        parent_id: None,
                         inclusion_rule: String::new(),
                         exemplars: vec![],
                     },
                     Category {
                         id: CategoryId("sac".to_string()),
                         name: "SAC".to_string(),
+                        parent_id: None,
                         inclusion_rule: String::new(),
                         exemplars: vec![],
                     },
@@ -285,7 +287,12 @@ mod tests {
                     reading: ReadingStatus::Unread,
                     reading_confirmed_at: None,
                     starred: false,
+                    in_reading: false,
+                    in_deep_read: false,
                     pdf_path: None,
+                    translated_pdf_path: None,
+                    abstract_text: String::new(),
+                    keywords: Vec::new(),
                     handwritten_note: String::new(),
                     evidence: vec![],
                 }],

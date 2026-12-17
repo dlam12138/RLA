@@ -269,7 +269,12 @@ mod tests {
             reading: ReadingStatus::DeepRead,
             reading_confirmed_at: Some("2026-12-14".to_string()),
             starred: false,
+            in_reading: false,
+            in_deep_read: true,
             pdf_path: None,
+            translated_pdf_path: None,
+            abstract_text: String::new(),
+            keywords: Vec::new(),
             handwritten_note: "SECRET_HANDWRITTEN".to_string(),
             evidence: vec![EvidenceAnchor {
                 id: "e1".to_string(),

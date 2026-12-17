@@ -83,6 +83,7 @@ impl TaxonomyOrganizer {
                     new_category: Category {
                         id: new_cat_id.clone(),
                         name: "机器学习势 · MLIP".to_string(),
+                        parent_id: Some(CategoryId("dft".to_string())),
                         inclusion_rule: "神经网络原子间势、长程静电修正与主动学习".to_string(),
                         exemplars: member_ids.iter().take(2).cloned().collect(),
                     },
@@ -261,7 +262,12 @@ mod tests {
             reading: ReadingStatus::Unread,
             reading_confirmed_at: None,
             starred: false,
+            in_reading: false,
+            in_deep_read: false,
             pdf_path: None,
+            translated_pdf_path: None,
+            abstract_text: String::new(),
+            keywords: Vec::new(),
             handwritten_note: String::new(),
             evidence: Vec::new(),
         }
@@ -271,19 +277,22 @@ mod tests {
         vec![
             Category {
                 id: CategoryId("inbox".to_string()),
-                name: "收件箱".to_string(),
+                name: "待整理".to_string(),
+                parent_id: None,
                 inclusion_rule: String::new(),
                 exemplars: vec![],
             },
             Category {
                 id: CategoryId("sac".to_string()),
                 name: "单原子催化 · SAC".to_string(),
+                parent_id: None,
                 inclusion_rule: "Single/dual-atom electrocatalysis".to_string(),
                 exemplars: vec![],
             },
             Category {
                 id: CategoryId("dft".to_string()),
                 name: "DFT 理论计算".to_string(),
+                parent_id: None,
                 inclusion_rule: "DFT and MLIP methods".to_string(),
                 exemplars: vec![],
             },

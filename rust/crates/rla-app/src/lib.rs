@@ -11,9 +11,10 @@ use chrono::Utc;
 use rla_ai::{ClassificationBatchInput, TaxonomyOrganizer};
 use rla_connectors::NoteExporter;
 use rla_domain::{
-    Category, CategoryId, DoctorStorageStatus, ErrorCode, EvidenceAnchor, ExportFormat,
-    ExportOwnership, ExportReceipt, OpId, Paper, PaperId, Proposal, ReadingStatus, RlaError,
-    TaxonomyPolicy,
+    compute_sha256_hex, AppPreferences, Category, CategoryId, DoctorStorageStatus, ErrorCode,
+    EvidenceAnchor, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper, PaperId,
+    PdfHighlight, Proposal, ProposalKind, ReadingActivityEntry, ReadingStatus, RiskLevel, RlaError,
+    TaxonomyPolicy, TranslationJob,
 };
 use rla_gateway::{ExecutionReceipt, WriteGateway};
 use rla_pdf::{classify_page_blocks, LayoutClass, TextBlock};
@@ -34,6 +35,12 @@ pub enum AppCommand {
         paper_id: PaperId,
         status: ReadingStatus,
     },
+    ToggleInReading {
+        paper_id: PaperId,
+    },
+    ToggleInDeepRead {
+        paper_id: PaperId,
+    },
     UpdateHandwrittenNote {
         paper_id: PaperId,
         note: String,
@@ -44,6 +51,9 @@ pub enum AppCommand {
     AttachLocalPdf {
         paper_id: PaperId,
         pdf_path: PathBuf,
+    },
+    ImportPaper {
+        paper: Box<Paper>,
     },
     AnswerQuestion {
         question: String,
@@ -69,6 +79,27 @@ pub enum AppCommand {
         page_width: i32,
         blocks: Vec<TextBlock>,
     },
+    ListHighlights {
+        paper_id: Option<PaperId>,
+    },
+    UpsertHighlight {
+        highlight: PdfHighlight,
+    },
+    DeleteHighlight {
+        highlight_id: String,
+    },
+    RecordReadingActivity {
+        date_ymd: String,
+        add_minutes: u32,
+        paper_id: Option<PaperId>,
+        add_annotations: u32,
+    },
+    ListReadingActivity,
+    GetPreferences,
+    SavePreferences {
+        preferences: Box<AppPreferences>,
+    },
+    ListTranslationJobs,
     RunDoctor,
 }
 
@@ -96,6 +127,13 @@ pub enum AppEvent {
     },
     OpLogsListed(Vec<OpLogEntry>),
     PageLayoutClassified(LayoutClass),
+    HighlightsListed(Vec<PdfHighlight>),
+    HighlightUpdated(PdfHighlight),
+    HighlightDeleted(String),
+    ReadingActivityUpdated(ReadingActivityEntry),
+    ReadingActivityListed(Vec<ReadingActivityEntry>),
+    PreferencesLoaded(Box<AppPreferences>),
+    TranslationJobsListed(Vec<TranslationJob>),
     DoctorReport(DoctorStorageStatus),
 }
 
@@ -119,9 +157,12 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::ListPapers => "list_papers",
             AppCommand::SearchPapers { .. } => "search_papers",
             AppCommand::SetReadingStatus { .. } => "set_reading_status",
+            AppCommand::ToggleInReading { .. } => "toggle_in_reading",
+            AppCommand::ToggleInDeepRead { .. } => "toggle_in_deep_read",
             AppCommand::UpdateHandwrittenNote { .. } => "update_handwritten_note",
             AppCommand::ToggleStarred { .. } => "toggle_starred",
             AppCommand::AttachLocalPdf { .. } => "attach_local_pdf",
+            AppCommand::ImportPaper { .. } => "import_paper",
             AppCommand::AnswerQuestion { .. } => "answer_question",
             AppCommand::PlanInboxClassification => "plan_inbox_classification",
             AppCommand::ApplyProposal { .. } => "apply_proposal",
@@ -129,6 +170,14 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::ExportNotes { .. } => "export_notes",
             AppCommand::ListOpLogs => "list_op_logs",
             AppCommand::ClassifyPageBlocks { .. } => "classify_page_blocks",
+            AppCommand::ListHighlights { .. } => "list_highlights",
+            AppCommand::UpsertHighlight { .. } => "upsert_highlight",
+            AppCommand::DeleteHighlight { .. } => "delete_highlight",
+            AppCommand::RecordReadingActivity { .. } => "record_reading_activity",
+            AppCommand::ListReadingActivity => "list_reading_activity",
+            AppCommand::GetPreferences => "get_preferences",
+            AppCommand::SavePreferences { .. } => "save_preferences",
+            AppCommand::ListTranslationJobs => "list_translation_jobs",
             AppCommand::RunDoctor => "run_doctor",
         };
         let span = info_span!("rla_dispatch", command = cmd_name);
@@ -140,6 +189,28 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 let category_count = categories.len();
                 let paper_count = papers.len();
                 self.storage.save_categories_and_papers(categories, papers)?;
+                let today = Utc::now().date_naive();
+                let seed_activity: &[(i64, u32, &str, u32)] = &[
+                    (0, 36, "p01", 2),
+                    (1, 24, "p02", 1),
+                    (2, 45, "p01", 2),
+                    (3, 18, "p03", 1),
+                    (5, 30, "p04", 0),
+                    (7, 42, "p02", 1),
+                    (9, 28, "p01", 1),
+                    (12, 34, "p07", 0),
+                ];
+                for (days_ago, mins, pid, ann) in seed_activity {
+                    if let Some(d) = today.checked_sub_days(chrono::Days::new(*days_ago as u64)) {
+                        let ymd = d.format("%Y-%m-%d").to_string();
+                        self.storage.record_reading_activity(
+                            &ymd,
+                            *mins,
+                            Some(&PaperId((*pid).to_string())),
+                            *ann,
+                        )?;
+                    }
+                }
                 Ok(vec![AppEvent::DemoInitialized {
                     category_count,
                     paper_count,
@@ -166,6 +237,14 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 let paper = self.storage.set_reading_status(&paper_id, status, ts)?;
                 Ok(vec![AppEvent::ReadingStatusUpdated(paper)])
             }
+            AppCommand::ToggleInReading { paper_id } => {
+                let paper = self.storage.toggle_in_reading(&paper_id)?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::ToggleInDeepRead { paper_id } => {
+                let paper = self.storage.toggle_in_deep_read(&paper_id)?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
             AppCommand::UpdateHandwrittenNote { paper_id, note } => {
                 let paper = self.storage.update_handwritten_note(&paper_id, &note)?;
                 Ok(vec![AppEvent::PaperUpdated(paper)])
@@ -179,6 +258,23 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 let path_str = pdf_path.to_string_lossy().into_owned();
                 let paper = self.storage.set_pdf_path(&paper_id, Some(path_str))?;
                 Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::ImportPaper { paper } => {
+                let title = format!("导入本地文献：{}", paper.title);
+                let diff_preview = format!("+ 新增文献 {} ({})", paper.id.0, paper.title);
+                let digest_input = format!("import:{}:{}\n{}", paper.id.0, paper.title, diff_preview);
+                let prop = Proposal {
+                    id: format!("import-{}", paper.id.0),
+                    title,
+                    summary: "将本地 PDF 导入待整理列表".to_string(),
+                    target_description: "RLA 本地文献库".to_string(),
+                    risk: RiskLevel::LocalReversible,
+                    plan_digest_hex: compute_sha256_hex(digest_input.as_bytes()),
+                    diff_preview,
+                    kind: ProposalKind::ImportPaper { paper },
+                };
+                let receipt = WriteGateway::apply_proposal(&mut self.storage, &prop, false)?;
+                Ok(vec![AppEvent::ProposalApplied(receipt)])
             }
             AppCommand::AnswerQuestion {
                 question,
@@ -279,6 +375,48 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 let layout = classify_page_blocks(page_width, &blocks);
                 Ok(vec![AppEvent::PageLayoutClassified(layout)])
             }
+            AppCommand::ListHighlights { paper_id } => {
+                let list = self.storage.list_highlights(paper_id.as_ref())?;
+                Ok(vec![AppEvent::HighlightsListed(list)])
+            }
+            AppCommand::UpsertHighlight { highlight } => {
+                let saved = self.storage.upsert_highlight(highlight)?;
+                Ok(vec![AppEvent::HighlightUpdated(saved)])
+            }
+            AppCommand::DeleteHighlight { highlight_id } => {
+                self.storage.delete_highlight(&highlight_id)?;
+                Ok(vec![AppEvent::HighlightDeleted(highlight_id)])
+            }
+            AppCommand::RecordReadingActivity {
+                date_ymd,
+                add_minutes,
+                paper_id,
+                add_annotations,
+            } => {
+                let entry = self.storage.record_reading_activity(
+                    &date_ymd,
+                    add_minutes,
+                    paper_id.as_ref(),
+                    add_annotations,
+                )?;
+                Ok(vec![AppEvent::ReadingActivityUpdated(entry)])
+            }
+            AppCommand::ListReadingActivity => {
+                let entries = self.storage.list_reading_activity()?;
+                Ok(vec![AppEvent::ReadingActivityListed(entries)])
+            }
+            AppCommand::GetPreferences => {
+                let prefs = self.storage.get_preferences()?;
+                Ok(vec![AppEvent::PreferencesLoaded(Box::new(prefs))])
+            }
+            AppCommand::SavePreferences { preferences } => {
+                let saved = self.storage.save_preferences(&preferences)?;
+                Ok(vec![AppEvent::PreferencesLoaded(Box::new(saved))])
+            }
+            AppCommand::ListTranslationJobs => {
+                let jobs = self.storage.list_translation_jobs()?;
+                Ok(vec![AppEvent::TranslationJobsListed(jobs)])
+            }
             AppCommand::RunDoctor => {
                 let integrity_ok = self.storage.integrity_check()?;
                 let status = DoctorStorageStatus {
@@ -299,91 +437,127 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
     let categories = vec![
         Category {
             id: CategoryId("inbox".to_string()),
-            name: "收件箱 · Zotero".to_string(),
+            name: "待整理".to_string(),
+            parent_id: None,
             inclusion_rule: "新导入或待初筛文献，整理后移入稳定专题。".to_string(),
             exemplars: vec![],
         },
         Category {
             id: CategoryId("sac".to_string()),
             name: "单原子催化 · SAC".to_string(),
+            parent_id: None,
             inclusion_rule: "M-N-C / 单原子及双原子电还原与氧化性能、失活与原位表征。".to_string(),
             exemplars: vec![PaperId("p01".to_string()), PaperId("p07".to_string())],
         },
         Category {
+            id: CategoryId("sac-co2".to_string()),
+            name: "Ni/Fe-N-C 电还原".to_string(),
+            parent_id: Some(CategoryId("sac".to_string())),
+            inclusion_rule: "轴向配体调控、M-N4 位点局域电子结构与 CO2 还原选择性。".to_string(),
+            exemplars: vec![PaperId("p01".to_string())],
+        },
+        Category {
             id: CategoryId("dft".to_string()),
             name: "DFT 理论计算".to_string(),
+            parent_id: None,
             inclusion_rule: "第一性原理反应能垒、溶剂化基准、恒电位 AIMD 与 MLIP 方法学。".to_string(),
             exemplars: vec![PaperId("p02".to_string()), PaperId("p03".to_string())],
         },
         Category {
+            id: CategoryId("dft-aimd".to_string()),
+            name: "恒电位 AIMD 与 MLIP".to_string(),
+            parent_id: Some(CategoryId("dft".to_string())),
+            inclusion_rule: "显式溶剂化动力学、C-C 偶联能垒及神经网络势能面采样。".to_string(),
+            exemplars: vec![PaperId("p02".to_string())],
+        },
+        Category {
             id: CategoryId("interface".to_string()),
             name: "电催化界面机理".to_string(),
+            parent_id: None,
             inclusion_rule: "双电层微环境、局部 pH 与原位谱学动力学。".to_string(),
             exemplars: vec![PaperId("p04".to_string())],
         },
     ];
 
+    let mut p01 = demo_paper(
+        "p01",
+        "Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites",
+        "原子分散 Ni-N4 位点动态轴向配体切换调控 CO2 电还原选择性",
+        "L. Chen, Y. Wang*",
+        "Nat. Catal.",
+        2026,
+        "10.1038/s41929-026-01482-w",
+        &["sac", "sac-co2", "dft"],
+        &["Ni-N4", "CO2RR", "PBE-D3"],
+        ReadingStatus::DeepRead,
+        true,
+        true,
+        "动态轴向 *OH 配位抬高 Ni dz2 轨道能级，将 *COOH 生成自由能垒降至 0.34 eV，在 -0.68 V vs. RHE 下实现 98.4% CO 法拉第效率。",
+        "核心启发：轴向 *OH 配位抬高 d_z2 轨道，降低 *COOH 势垒。",
+        vec![EvidenceAnchor {
+            id: "e1".to_string(),
+            label: "FE_CO & 能垒".to_string(),
+            value: "98.4% @ -0.68 V vs. RHE (0.34 eV)".to_string(),
+            page: 1,
+            verified_by_human: true,
+        }],
+    );
+    p01.keywords = vec!["Ni-N4".to_string(), "轴向配体".to_string(), "CO2RR".to_string()];
+
+    let mut p02 = demo_paper(
+        "p02",
+        "Explicit Water-Layer Dynamics Modulate PCET on Cu(100)",
+        "Cu(100) 表面显式水层动力学调控质子耦合电子转移",
+        "R. K. Patel, J. Liu*",
+        "J. Am. Chem. Soc.",
+        2026,
+        "10.1021/jacs.6c04129",
+        &["dft", "dft-aimd", "interface"],
+        &["AIMD", "Cu(100)"],
+        ReadingStatus::Read,
+        true,
+        false,
+        "通过 48 水分子层 18 ps 恒电位 AIMD 模拟，揭示界面氢键网络重构对 *OCCO 二聚能垒（0.41 eV）及 PCET 决速步的影响。",
+        "注意 RPBE-D3 与组内 PBE-D3 基准的参考态差异。",
+        vec![EvidenceAnchor {
+            id: "e1".to_string(),
+            label: "AIMD 二聚能垒".to_string(),
+            value: "*OCCO 势垒 0.41 eV (48 H2O, 18 ps)".to_string(),
+            page: 1,
+            verified_by_human: true,
+        }],
+    );
+    p02.keywords = vec!["AIMD".to_string(), "PCET".to_string(), "Cu(100)".to_string()];
+
+    let mut p03 = demo_paper(
+        "p03",
+        "Benchmarking Implicit vs. Hybrid Solvation for Electrocatalysis",
+        "电催化巨正则吸附能计算中隐式与混合溶剂化模型基准评测",
+        "T. Lindqvist, A. Novak*",
+        "J. Chem. Theory Comput.",
+        2026,
+        "10.1021/acs.jctc.6c00918",
+        &["dft"],
+        &["VASPsol", "溶剂化基准"],
+        ReadingStatus::DeepRead,
+        false,
+        true,
+        "系统对比纯隐式 VASPsol 与补充 3 个显式氢键水的混合溶剂化方案，发现后者对 *OH/*COOH 吸附能偏差平均误差可收敛至 0.04 eV。",
+        "涉及 *OH / *COOH 固定补 3 个显式氢键水。",
+        vec![EvidenceAnchor {
+            id: "e1".to_string(),
+            label: "溶剂化偏差".to_string(),
+            value: "纯 VASPsol 偏差 0.18 eV；+3 H2O MAE 0.04 eV".to_string(),
+            page: 1,
+            verified_by_human: true,
+        }],
+    );
+    p03.keywords = vec!["VASPsol".to_string(), "混合溶剂化".to_string(), "基准".to_string()];
+
     let papers = vec![
-        demo_paper(
-            "p01",
-            "Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites",
-            "原子分散 Ni-N4 位点动态轴向配体切换调控 CO2 电还原选择性",
-            "L. Chen, Y. Wang*",
-            "Nat. Catal.",
-            2026,
-            "10.1038/s41929-026-01482-w",
-            &["sac", "dft"],
-            &["Ni-N4", "CO2RR", "PBE-D3"],
-            ReadingStatus::DeepRead,
-            "核心启发：轴向 *OH 配位抬高 d_z2 轨道，降低 *COOH 势垒。",
-            vec![EvidenceAnchor {
-                id: "e1".to_string(),
-                label: "FE_CO & 能垒".to_string(),
-                value: "98.4% @ -0.68 V vs. RHE (0.34 eV)".to_string(),
-                page: 1,
-                verified_by_human: true,
-            }],
-        ),
-        demo_paper(
-            "p02",
-            "Explicit Water-Layer Dynamics Modulate PCET on Cu(100)",
-            "Cu(100) 表面显式水层动力学调控质子耦合电子转移",
-            "R. K. Patel, J. Liu*",
-            "J. Am. Chem. Soc.",
-            2026,
-            "10.1021/jacs.6c04129",
-            &["dft", "interface"],
-            &["AIMD", "Cu(100)"],
-            ReadingStatus::DeepRead,
-            "注意 RPBE-D3 与组内 PBE-D3 基准的参考态差异。",
-            vec![EvidenceAnchor {
-                id: "e1".to_string(),
-                label: "AIMD 二聚能垒".to_string(),
-                value: "*OCCO 势垒 0.41 eV (48 H2O, 18 ps)".to_string(),
-                page: 1,
-                verified_by_human: true,
-            }],
-        ),
-        demo_paper(
-            "p03",
-            "Benchmarking Implicit vs. Hybrid Solvation for Electrocatalysis",
-            "电催化巨正则吸附能计算中隐式与混合溶剂化模型基准评测",
-            "T. Lindqvist, A. Novak*",
-            "J. Chem. Theory Comput.",
-            2026,
-            "10.1021/acs.jctc.6c00918",
-            &["dft"],
-            &["VASPsol", "溶剂化基准"],
-            ReadingStatus::Read,
-            "涉及 *OH / *COOH 固定补 3 个显式氢键水。",
-            vec![EvidenceAnchor {
-                id: "e1".to_string(),
-                label: "溶剂化偏差".to_string(),
-                value: "纯 VASPsol 偏差 0.18 eV；+3 H2O MAE 0.04 eV".to_string(),
-                page: 1,
-                verified_by_human: true,
-            }],
-        ),
+        p01,
+        p02,
+        p03,
         demo_paper(
             "p04",
             "Operando Raman Fingerprints of Carbonate Equilibrium Near Fe-N-C",
@@ -395,6 +569,9 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
             &["interface", "sac"],
             &["原位Raman", "局部pH"],
             ReadingStatus::Read,
+            false,
+            false,
+            "利用原位表面增强拉曼光谱量化 Fe-N-C 催化界面碳酸氢根/碳酸根局域转化与局部 pH 梯度演化。",
             "",
             vec![],
         ),
@@ -409,6 +586,9 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
             &["inbox"],
             &["Fe-Co双原子", "ORR", "待分类"],
             ReadingStatus::Unread,
+            false,
+            false,
+            "构建邻位 Fe-Co 双核氮配位中心以优化 *OOH 解离与抗 Fenton 失活稳定性。",
             "",
             vec![],
         ),
@@ -423,6 +603,9 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
             &["inbox"],
             &["MLIP", "待分类"],
             ReadingStatus::Unread,
+            false,
+            false,
+            "分析长程静电截断、电荷转移分布与质子跳跃采样不足对水溶液 MLIP 稳定性的影响，提出标准验证清单。",
             "",
             vec![],
         ),
@@ -437,6 +620,9 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
             &["sac", "interface"],
             &["Zn-N4", "MEA"],
             ReadingStatus::Read,
+            false,
+            false,
+            "追踪 200 mA/cm2 MEA 电解工况下 Zn-N4 配位脱金属与基底碳腐蚀的耦合失活机制。",
             "",
             vec![],
         ),
@@ -451,6 +637,9 @@ pub fn seed_demo_library() -> (Vec<Category>, Vec<Paper>) {
             &["inbox"],
             &["DFT核对清单", "待分类"],
             ReadingStatus::Unread,
+            false,
+            false,
+            "提出非均相电催化反应自由能、零点能矫正与标准参考电位统一报告格式。",
             "",
             vec![],
         ),
@@ -471,6 +660,9 @@ fn demo_paper(
     categories: &[&str],
     tags: &[&str],
     reading: ReadingStatus,
+    in_reading: bool,
+    in_deep_read: bool,
+    abstract_text: &str,
     handwritten_note: &str,
     evidence: Vec<EvidenceAnchor>,
 ) -> Paper {
@@ -493,7 +685,12 @@ fn demo_paper(
         reading,
         reading_confirmed_at: confirmed_at,
         starred,
+        in_reading,
+        in_deep_read,
         pdf_path: None,
+        translated_pdf_path: None,
+        abstract_text: abstract_text.to_string(),
+        keywords: Vec::new(),
         handwritten_note: handwritten_note.to_string(),
         evidence,
     }
@@ -724,7 +921,7 @@ mod tests {
         assert!(matches!(
             init_ev.as_slice(),
             [AppEvent::DemoInitialized {
-                category_count: 4,
+                category_count: 6,
                 paper_count: 8
             }]
         ));

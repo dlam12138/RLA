@@ -1,0 +1,1247 @@
+import {
+  getWorkspaceSnapshot,
+  importCustomMedia,
+  isTauriRuntime,
+  parseIpcError,
+  pickCustomMediaDialog,
+  pickWorkspaceDirDialog,
+  readCustomMediaBytes,
+  runDoctor,
+  savePreferences,
+  switchWorkspace,
+  upgradeWorkspaceV1ToV2,
+} from "../ipc";
+import { analyzeCustomImageColors, drawCustomSceneToCtx } from "../renderers/customTheme";
+import { syncPreviewAscii } from "../renderers/livingAscii";
+import { applyGlobalAppearanceVars } from "../renderers/themeManager";
+import {
+  CUSTOM_GRADIENT_PRESETS,
+  getSystemPolarity,
+  getThemePalette,
+  THEME_TOKENS,
+} from "../renderers/themeTokens";
+import {
+  applyWorkspaceSnapshot,
+  getState,
+  isAppearanceDirty,
+  showToast,
+  SVG_CHEVRON_SM,
+  syncDraftFromApplied,
+} from "../state/store";
+import type { SettingsTab } from "../state/types";
+import { escapeAttr, escapeHtml } from "../utils/html";
+import {
+  backToSettingsOverview,
+  openOnboardingAt,
+  openSettingsDetail,
+  persistPreferencesSafe,
+  returnToReadingFromStudio,
+  selectFieldMode,
+  toggleFollowSystemTheme,
+  updateGlobalBadges,
+} from "./navigation";
+
+const SETTINGS_TAB_ORDER: SettingsTab[] = ["appearance", "ai", "connectors", "doctor", "about"];
+
+const TAB_LABELS: Record<SettingsTab, string> = {
+  appearance: "外观与排版",
+  ai: "Agent 接入与分类",
+  connectors: "翻译与集成",
+  doctor: "工作区体检",
+  about: "关于",
+};
+
+const EFFORT_LABELS = ["关闭", "低", "均衡", "深度", "极深"];
+
+export function syncSettingsNavThumb(animate = true): void {
+  const nav = document.getElementById("settings-detail-nav");
+  if (!nav) return;
+  const thumb = nav.querySelector<HTMLElement>(".settings-nav-thumb");
+  const activeBtn = nav.querySelector<HTMLElement>(".settings-nav-btn.active");
+  if (!thumb || !activeBtn) {
+    if (thumb) thumb.style.opacity = "0";
+    return;
+  }
+  if (!animate) thumb.style.transition = "none";
+  thumb.style.width = `${activeBtn.offsetWidth}px`;
+  thumb.style.height = `${activeBtn.offsetHeight}px`;
+  thumb.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+  thumb.style.opacity = "1";
+  if (!animate) {
+    void thumb.offsetWidth;
+    thumb.style.transition = "";
+  }
+}
+
+export function refreshAppearancePreviewOnly(): void {
+  const s = getState();
+  const d = s.draftAppearance;
+  const setTxt = (id: string, txt: string) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  };
+  setTxt("draft-opacity-label", `背景动态强度：${Math.round(d.bg_motion * 100)}%`);
+  setTxt("draft-uisize-label", `界面字号：${d.ui_size} px`);
+  setTxt("draft-leading-label", `正文行高：${d.read_leading.toFixed(2)}`);
+  setTxt("custom-blur-label", `背景柔焦：${d.custom_theme.blur_px} px`);
+  setTxt("custom-veil-label", `护眼薄纱浓度：${d.custom_theme.veil_opacity}%`);
+  setTxt("custom-grain-label", `细腻颗粒噪点：${d.custom_theme.grain}%`);
+
+  const excerpt = document.getElementById("preview-paper-excerpt");
+  if (excerpt) {
+    excerpt.style.fontSize = `${d.ui_size}px`;
+    excerpt.style.lineHeight = String(d.read_leading);
+  }
+  const dirty = isAppearanceDirty();
+  const pill = document.getElementById("appearance-dirty-pill");
+  if (pill) {
+    pill.textContent = dirty ? "尚未应用" : "已同步";
+    pill.className = `pill ${dirty ? "accent" : "sage"}`;
+  }
+  const applyBtn = document.getElementById("appearance-apply-btn") as HTMLButtonElement | null;
+  if (applyBtn) {
+    applyBtn.disabled = !dirty;
+    applyBtn.style.opacity = dirty ? "1" : "0.45";
+    applyBtn.style.cursor = dirty ? "pointer" : "not-allowed";
+  }
+  const resetBtn = document.getElementById("appearance-reset-btn") as HTMLButtonElement | null;
+  if (resetBtn) {
+    resetBtn.disabled = !dirty;
+    resetBtn.style.opacity = dirty ? "1" : "0.45";
+    resetBtn.style.cursor = dirty ? "pointer" : "not-allowed";
+  }
+  if (d.visual_theme === "custom") {
+    const cv = document.getElementById("preview-ascii-canvas") as HTMLCanvasElement | null;
+    if (cv) {
+      drawCustomSceneToCtx(cv, d.custom_theme, d.theme, performance.now(), true);
+    }
+  } else {
+    syncPreviewAscii();
+  }
+}
+
+export function buildSettingsFieldHtml(): string {
+  const s = getState();
+  const q = s.search.trim().toLowerCase();
+
+  if (s.settingsTab === null || q) {
+    const groups: Array<{
+      title: string;
+      tab: SettingsTab;
+      items: Array<{ title: string; desc: string; targetTab?: SettingsTab; isOnboarding?: boolean }>;
+    }> = [
+      {
+        title: "外观与主题",
+        tab: "appearance",
+        items: [
+          { title: "明暗极性与全局主题", desc: "草地 / 暖纸 / ASCII / 流光渐变 / 自定义" },
+          { title: "动态背景强度", desc: "画布动画强度与预览控制" },
+          { title: "字体与排版", desc: "内置 Variable 字体族 + 字号与行高" },
+        ],
+      },
+      {
+        title: "Agent 与分类",
+        tab: "ai",
+        items: [
+          { title: "ACP 协议接入", desc: "DSH / Claude Code / Codex CLI" },
+          { title: "本地与自定义 API", desc: "Ollama 地址、思考强度与权限档位" },
+          { title: "防碎片化阈值", desc: "统一分类规划与人工确认边界" },
+        ],
+      },
+      {
+        title: "翻译与可选集成",
+        tab: "connectors",
+        items: [
+          { title: "内置双语翻译引擎", desc: "独立 Sidecar 预留接口，支持本地或在线模型" },
+          { title: "Zotero 10 只读连接（可选）", desc: "默认关闭；按需通过 127.0.0.1 只读核对" },
+          { title: "Obsidian 导出目录", desc: "派生笔记目录与外发白名单约束" },
+        ],
+      },
+      {
+        title: "工作区与关于",
+        tab: "doctor",
+        items: [
+          { title: "存储体检与迁移", desc: "SQLite WAL + FTS5 + v1 备份升级至 v2" },
+          { title: "关于与开源致谢", desc: "字体许可、数据边界与技术致谢", targetTab: "about" },
+          { title: "使用引导", desc: "重新查看四步使用引导", isOnboarding: true },
+        ],
+      },
+    ];
+
+    const visibleGroups = groups
+      .map((g) => ({
+        ...g,
+        items: q
+          ? g.items.filter((it) => `${g.title} ${it.title} ${it.desc}`.toLowerCase().includes(q))
+          : g.items,
+      }))
+      .filter((g) => g.items.length > 0);
+
+    return `
+      <div class="field-toolbar">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+          <span style="font-size:12.5px; color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
+        </div>
+        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+      </div>
+      ${
+        visibleGroups.length === 0
+          ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的设置项</div>`
+          : `<div class="settings-overview-grid">
+              ${visibleGroups
+                .map(
+                  (g) => `
+                <div class="overview-card">
+                  <div class="overview-card-head">
+                    <span>${g.title}</span>
+                    <span class="tab-badge">${g.items.length}</span>
+                  </div>
+                  ${g.items
+                    .map(
+                      (it) => `
+                    <button type="button" class="overview-item" data-action="${it.isOnboarding ? "open-onboarding" : "open-tab"}" data-tab="${it.targetTab ?? g.tab}">
+                      <div style="min-width:0;">
+                        <div style="font-size:13px; font-weight:500;">${it.title}</div>
+                        <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                      </div>
+                      ${SVG_CHEVRON_SM}
+                    </button>`,
+                    )
+                    .join("")}
+                </div>`,
+                )
+                .join("")}
+            </div>`
+      }
+    `;
+  }
+
+  return `
+    <div class="field-toolbar settings-detail-toolbar">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+        <button type="button" class="btn sm" data-action="back-overview">← 全部设置</button>
+      </div>
+      <nav class="settings-nav" id="settings-detail-nav" role="tablist" aria-label="设置分类">
+        <span class="settings-nav-thumb" aria-hidden="true"></span>
+        ${SETTINGS_TAB_ORDER.map(
+          (k) =>
+            `<button type="button" class="settings-nav-btn ${s.settingsTab === k ? "active" : ""}" data-action="switch-tab" data-settings-tab="${k}">${TAB_LABELS[k]}</button>`,
+        ).join("")}
+      </nav>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+      </div>
+    </div>
+    <div class="settings-detail-layout">
+      <div class="settings-content" id="settings-content">
+        <div class="settings-tab-pane">${buildSettingsTabBody(s.settingsTab)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function buildSettingsTabBody(tab: SettingsTab): string {
+  const s = getState();
+
+  if (tab === "appearance") {
+    const d = s.draftAppearance;
+    const pal = getThemePalette(d.visual_theme, d.theme, d.custom_theme);
+    const fallback = d.latin_font === "Geist" && d.cjk_font === "Noto Sans SC" ? "sans-serif" : "serif";
+    const previewFont = `"${d.latin_font}", "${d.cjk_font}", ${fallback}`;
+    const dirty = isAppearanceDirty();
+    const hasAnimPreview = d.visual_theme !== "paper";
+    const previewBarBg = hasAnimPreview ? `color-mix(in srgb, ${pal.paper} 88%, transparent)` : pal.paper;
+    const previewCardBg = hasAnimPreview ? `color-mix(in srgb, ${pal.sheet} 92%, transparent)` : pal.sheet;
+    const previewFrost = hasAnimPreview ? " backdrop-filter:blur(8px);" : "";
+    const ct = d.custom_theme;
+
+    return `
+      <div class="appearance-split">
+        <div class="appearance-controls-col">
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">全局主题与自定义视觉</div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">跟随系统明暗</div>
+                <div class="setting-desc">${d.follow_system_theme ? `当前跟随系统（${getSystemPolarity() === "dark" ? "暗夜" : "日间"}）` : "开启后自动匹配系统浅色或暗色主题"}</div>
+              </div>
+              <button type="button" class="switch ${d.follow_system_theme ? "on" : ""}" id="settings-follow-sys-switch" data-action="draft-follow-sys"></button>
+            </div>
+            ${
+              d.follow_system_theme
+                ? ""
+                : `<div class="setting-row">
+                    <div class="setting-label">明暗极性</div>
+                    <div style="display:flex; gap:6px;">
+                      <button type="button" class="btn sm ${d.theme === "light" ? "primary" : ""}" data-action="draft-pol" data-val="light">日间</button>
+                      <button type="button" class="btn sm ${d.theme === "dark" ? "primary" : ""}" data-action="draft-pol" data-val="dark">暗夜</button>
+                    </div>
+                  </div>`
+            }
+            <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+              <div class="setting-label">全局视觉主题</div>
+              <div class="ascii-slot-grid">
+                ${(
+                  [
+                    ["meadow", "晴日草地 / 月下草坡", "草坡割字 RLA 与日光/暗夜彩铅配色", false],
+                    ["paper", "静默暖纸", "无背景动画，暖陶土纸面配色", false],
+                    ["ascii-grass", "草丝微风 · Living-ASCII（默认）", "摆动草丝与转角字符画（日/夜）", true],
+                    ["ascii-ocean", "潮涌海洋 · Living-ASCII", "Gerstner 涌浪、浪花碎沫与字符海面（日/夜）", false],
+                    ["ascii-koi", "墨池游鲤 · Living-ASCII", "像素格网池塘与游鲤动态（日/夜）", false],
+                    ["grad-blue-leak", "沧蓝漏光 · 流光渐变", "水平微棱横纹、深海明暗与右侧柔光漏光（日/夜）", true],
+                    ["grad-fractal-glass", "棱镜玻璃 · 流光渐变", "竖向棱镜折射条纹与冰蓝紫罗兰光穹（日/夜）", false],
+                    ["grad-amber-satin", "暮色琥珀 · 流光渐变", "暖琥珀地平线光晕、丝绒明暗与胶片颗粒（日/夜）", false],
+                    ["custom", "+ 自定义视觉主题", "导入本地图片或视频，或使用多点网格渐变与光学滤镜", true],
+                  ] as const
+                )
+                  .map(
+                    ([k, t, desc, feat]) => `
+                  <button type="button" class="radio-card ${feat ? "featured " : ""}${d.visual_theme === k ? "active" : ""}" data-action="draft-vtheme" data-val="${k}">
+                    <span style="font-size:13px; font-weight:600;">${t}</span>
+                    <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
+                  </button>`,
+                  )
+                  .join("")}
+              </div>
+              ${
+                d.visual_theme === "custom"
+                  ? `<div class="dynamic-subpanel custom-theme-panel" style="margin-top:8px;">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <span style="font-size:12.5px; font-weight:600;">自定义视觉工作台</span>
+                        <span class="pill sage">${ct.media_type === "gradient" ? `流光网格 · ${CUSTOM_GRADIENT_PRESETS[ct.gradient_preset]?.label ?? ""}` : `本地${ct.media_type === "video" ? "视频" : "图片"} · ${escapeHtml(ct.media_name || "已载入")}`}</span>
+                      </div>
+                      <div class="form-field">
+                        <label class="form-label">背景源（本地图片 / MP4 / WebM 或预设流光网格）</label>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                          ${
+                            isTauriRuntime()
+                              ? `<button type="button" class="btn sm primary" id="custom-media-pick-btn" data-action="pick-custom-media">导入本地图片/视频</button>`
+                              : `<label class="btn sm primary" style="cursor:pointer;">导入本地图片/视频<input type="file" id="custom-theme-file-input" accept="image/*,video/mp4,video/webm" style="display:none;" data-action="upload-custom-file" /></label>`
+                          }
+                          ${Object.entries(CUSTOM_GRADIENT_PRESETS)
+                            .map(
+                              ([pk, pv]) =>
+                                `<button type="button" class="btn sm ${ct.media_type === "gradient" && ct.gradient_preset === pk ? "primary" : ""}" data-action="custom-preset" data-val="${pk}">${pv.label}</button>`,
+                            )
+                            .join("")}
+                          ${ct.media_type !== "gradient" ? `<button type="button" class="btn sm" data-action="custom-restore-gradient">恢复渐变</button>` : ""}
+                        </div>
+                      </div>
+                      <div class="setting-row" style="padding:4px 0;">
+                        <div class="setting-label" style="font-size:12.5px;">背景渲染滤镜</div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                          ${(
+                            [
+                              ["veil", "原图静谧薄纱"],
+                              ["ribbed", "光学漏光横纹"],
+                              ["fractal", "分形玻璃竖纹"],
+                              ["ascii", "Living-ASCII 字符矩阵"],
+                              ["crayon", "冷压彩铅纸纹"],
+                            ] as const
+                          )
+                            .map(
+                              ([mk, ml]) =>
+                                `<button type="button" class="btn sm ${ct.filter_mode === mk ? "primary" : ""}" data-action="custom-filter" data-val="${mk}">${ml}</button>`,
+                            )
+                            .join("")}
+                        </div>
+                      </div>
+                      <div class="setting-row" style="padding:4px 0; flex-wrap:wrap; gap:8px;">
+                        <div class="setting-label" style="font-size:12.5px;">全局强调色</div>
+                        <div class="custom-swatch-row" style="flex-wrap:wrap;">
+                          ${["#0d6e9e", "#3c4fc9", "#b55d35", "#4c8233", "#c93818", "#7b52ab", "#8c6d2c"]
+                            .map(
+                              (hex) =>
+                                `<button type="button" class="custom-swatch-btn ${ct.accent_hex.toLowerCase() === hex ? "active" : ""}" style="background:${hex};" data-action="custom-accent" data-val="${hex}"></button>`,
+                            )
+                            .join("")}
+                          <input type="color" value="${escapeAttr(ct.accent_hex)}" data-action="custom-accent-picker" title="自选任意十六进制强调色" style="width:28px; height:24px; border-radius:6px; cursor:pointer;" />
+                        </div>
+                      </div>
+                      <div class="form-grid-2" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+                        <div class="form-field">
+                          <label class="form-label" id="custom-blur-label">背景柔焦：${ct.blur_px} px</label>
+                          <input type="range" min="0" max="24" step="1" value="${ct.blur_px}" data-action="draft-custom-blur" />
+                        </div>
+                        <div class="form-field">
+                          <label class="form-label" id="custom-veil-label">护眼薄纱浓度：${ct.veil_opacity}%</label>
+                          <input type="range" min="5" max="85" step="1" value="${ct.veil_opacity}" data-action="draft-custom-veil" />
+                        </div>
+                        <div class="form-field">
+                          <label class="form-label" id="custom-grain-label">细腻颗粒噪点：${ct.grain}%</label>
+                          <input type="range" min="0" max="100" step="1" value="${ct.grain}" data-action="draft-custom-grain" />
+                        </div>
+                      </div>
+                      <div style="font-size:11px; color:var(--ink-muted); line-height:1.45;">
+                        导入的本地图片或 MP4/WebM 以 SHA-256 副本保存在本机工作区 media 目录，不上传云端。
+                      </div>
+                    </div>`
+                  : ""
+              }
+            </div>
+            <div class="setting-row">
+              <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.bg_motion * 100)}%</div>
+              <input type="range" min="0.06" max="0.44" step="0.02" value="${d.bg_motion}" data-action="draft-bg-motion" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:14px; font-weight:600;">排版字体栈</div>
+            <div class="setting-row">
+              <div class="setting-label">西文字体</div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${(["Source Serif 4", "Geist", "JetBrains Mono"] as const)
+                  .map(
+                    (f) =>
+                      `<button type="button" class="btn sm ${d.latin_font === f ? "primary" : ""}" data-action="draft-latin-font" data-val="${f}">${f}</button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">中文字体</div>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="btn sm ${d.cjk_font === "Noto Serif SC" ? "primary" : ""}" data-action="draft-cjk-font" data-val="Noto Serif SC">思源宋体</button>
+                <button type="button" class="btn sm ${d.cjk_font === "Noto Sans SC" ? "primary" : ""}" data-action="draft-cjk-font" data-val="Noto Sans SC">思源黑体</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label" id="draft-uisize-label">界面字号：${d.ui_size} px</div>
+              <input type="range" min="13" max="17" step="0.5" value="${d.ui_size}" data-action="draft-ui-size" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label" id="draft-leading-label">正文行高：${d.read_leading.toFixed(2)}</div>
+              <input type="range" min="1.45" max="1.95" step="0.05" value="${d.read_leading}" data-action="draft-leading" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">中西文混排自动留白</div>
+              <button type="button" class="switch ${d.pangu_spacing ? "on" : ""}" data-action="draft-pangu"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="appearance-preview-col">
+          <div class="card">
+            <div class="card-head">
+              <span style="font-size:13.5px; font-weight:600;">效果预览</span>
+              <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "尚未应用" : "已同步"}</span>
+            </div>
+            <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};${hasAnimPreview ? " padding-top:76px;" : ""}">
+              <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
+              <div class="preview-foreground">
+                <div class="preview-mini-bar" style="background:${previewBarBg}; border:1px solid ${pal.border};${previewFrost}">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <strong style="letter-spacing:0.14em; font-size:14px;">RLA</strong>
+                    <span style="font-size:11.5px; padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg};">文献库</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:11px; color:${pal.inkMuted};">${escapeHtml(THEME_TOKENS[d.visual_theme]?.label ?? d.visual_theme)} · ${d.theme === "dark" ? "暗夜" : "日间"}</span>
+                    <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
+                  </div>
+                </div>
+                <div class="preview-mini-paper" style="background:${previewCardBg}; color:${pal.sheetInk}; border:1px solid ${pal.border};${previewFrost}">
+                  <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latin_font)} + ${escapeHtml(d.cjk_font)}</div>
+                  <div id="preview-paper-excerpt" style="font-size:${d.ui_size}px; line-height:${d.read_leading};">
+                    Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="apply-bar">
+            <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到全局" : "已同步到全局"}</span>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn sm" id="appearance-reset-btn" ${dirty ? "" : 'disabled style="opacity:0.45; cursor:not-allowed;"'} data-action="appearance-reset">重置</button>
+              <button type="button" class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : 'disabled style="opacity:0.45; cursor:not-allowed;"'} data-action="appearance-apply">应用到全局</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === "ai") {
+    const ag = s.preferences.agent_config;
+    const effortIdx = Math.max(0, Math.min(4, ag.thinking_effort));
+    let subForm = "";
+    if (ag.mode === "acp") {
+      subForm = `
+        <div class="dynamic-subpanel">
+          <div class="setting-row" style="padding-top:0;">
+            <div class="setting-label">ACP 代理端预设</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${(
+                [
+                  ["dsh", "DSH", "dsh --profile acp"],
+                  ["claude", "Claude Code", "claude-code-acp"],
+                  ["codex", "Codex CLI", "codex-acp"],
+                  ["custom", "自定义命令", "custom-agent --acp"],
+                ] as const
+              )
+                .map(
+                  ([k, lbl, cmd]) =>
+                    `<button type="button" class="btn sm ${ag.acp_agent === k ? "primary" : ""}" data-action="ai-acp-agent" data-val="${k}" data-cmd="${cmd}">${lbl}</button>`,
+                )
+                .join("")}
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">stdio 启动命令</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.acp_command)}" data-action="ai-acp-command" />
+            </div>
+            <div class="form-field">
+              <label class="form-label">默认推理模型 ID</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.acp_model)}" data-action="ai-acp-model" />
+            </div>
+          </div>
+        </div>`;
+    } else if (ag.mode === "local") {
+      subForm = `
+        <div class="dynamic-subpanel">
+          <div class="setting-row" style="padding-top:0;">
+            <div class="setting-label">本地推理后端</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${(
+                [
+                  ["ollama", "Ollama", "http://127.0.0.1:11434"],
+                  ["llamacpp", "llama.cpp Server", "http://127.0.0.1:8080/v1"],
+                  ["lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"],
+                ] as const
+              )
+                .map(
+                  ([k, lbl, u]) =>
+                    `<button type="button" class="btn sm ${ag.local_engine === k ? "primary" : ""}" data-action="ai-local-engine" data-val="${k}" data-url="${u}">${lbl}</button>`,
+                )
+                .join("")}
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">本机推理地址</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.local_endpoint_url)}" data-action="ai-local-url" />
+            </div>
+            <div class="form-field">
+              <label class="form-label">本地模型名称</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.local_model)}" data-action="ai-local-model" />
+            </div>
+          </div>
+          <span class="pill sage">纯离线本地推理 · 不经云端中转</span>
+        </div>`;
+    } else {
+      subForm = `
+        <div class="dynamic-subpanel">
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">API Base URL</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.custom_base_url)}" data-action="ai-custom-url" />
+            </div>
+            <div class="form-field">
+              <label class="form-label">模型名称</label>
+              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.custom_model)}" data-action="ai-custom-model" />
+            </div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            <span class="pill">禁止外发：手写笔记</span>
+            <span class="pill">禁止外发：原始 PDF</span>
+            <span class="pill sage">写前 SHA-256 快照</span>
+          </div>
+        </div>`;
+    }
+
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div style="font-size:14px; font-weight:600;">Agent 接入模式与思考强度</div>
+          <button type="button" class="btn sm primary" data-action="save-prefs-now">保存配置</button>
+        </div>
+        <div class="radio-grid">
+          ${(
+            [
+              ["acp", "ACP 协议接入", "stdio 启动本机 Agent，仅生成提议"],
+              ["local", "本地轻量模型", "Ollama / llama.cpp 离线推理"],
+              ["custom", "自定义兼容端点", "配置 API Base URL 与模型 ID"],
+            ] as const
+          )
+            .map(
+              ([k, t, desc]) => `
+            <button type="button" class="radio-card ${ag.mode === k ? "active" : ""}" data-action="ai-mode" data-val="${k}">
+              <span style="font-size:13px; font-weight:600;">${t}</span>
+              <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.45;">${desc}</span>
+            </button>`,
+            )
+            .join("")}
+        </div>
+        ${subForm}
+        <div class="effort-slider-wrap">
+          <div class="effort-slider-head">
+            <span class="form-label" style="margin:0; font-weight:600; color:var(--ink);">思考强度</span>
+            <span class="effort-readout">${EFFORT_LABELS[effortIdx] ?? "均衡"}（${effortIdx} / 4）</span>
+          </div>
+          <input type="range" min="0" max="4" step="1" value="${effortIdx}" data-action="ai-effort" />
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">操作权限（手写笔记与原始 PDF 始终禁止外发）</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${(
+              [
+                ["readonly", "只读问答"],
+                ["propose", "提议修改（需快照确认）"],
+                ["propose_mcp", "提议 + 本地 MCP 检索"],
+              ] as const
+            )
+              .map(
+                ([k, l]) =>
+                  `<button type="button" class="btn sm ${ag.approval_mode === k ? "primary" : ""}" data-action="ai-approval" data-val="${k}">${l}</button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="setting-row" style="border-top:none;">
+          <div>
+            <div class="setting-label">启用防碎片化分类规则</div>
+            <div class="setting-desc">优先匹配已有上位专题树与典型样本文献，避免单篇孤立分类</div>
+          </div>
+          <button type="button" class="switch ${ag.anti_fragment ? "on" : ""}" data-action="ai-anti-fragment"></button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === "connectors") {
+    const tr = s.preferences.translator_config;
+    const p = s.preferences;
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar 预留接口）</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">规划在 Phase R4 接入独立布局与公式保留翻译二进制进程；此处先保存模型服务与输出版式偏好。</div>
+          </div>
+          <button type="button" class="switch ${tr.enabled ? "on" : ""}" data-action="tr-enabled"></button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">翻译服务后端</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${(
+              [
+                ["ollama", "Ollama 本地"],
+                ["deepseek", "DeepSeek"],
+                ["openai", "OpenAI 兼容"],
+                ["deepl", "DeepL"],
+              ] as const
+            )
+              .map(
+                ([k, l]) =>
+                  `<button type="button" class="btn sm ${tr.service === k ? "primary" : ""}" data-action="tr-service" data-val="${k}">${l}</button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="dynamic-subpanel">
+          ${
+            tr.service === "ollama"
+              ? `<div class="form-grid-2">
+                  <div class="form-field"><label class="form-label">Ollama 地址</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_url)}" data-action="tr-ollama-url" /></div>
+                  <div class="form-field"><label class="form-label">本地模型</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_model)}" data-action="tr-ollama-model" /></div>
+                </div>`
+              : tr.service === "deepseek"
+                ? `<div class="form-grid-2">
+                    <div class="form-field"><label class="form-label">DeepSeek Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_url)}" data-action="tr-deepseek-url" /></div>
+                    <div class="form-field"><label class="form-label">模型名称</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_model)}" data-action="tr-deepseek-model" /></div>
+                  </div>`
+                : tr.service === "openai"
+                  ? `<div class="form-grid-2">
+                      <div class="form-field"><label class="form-label">OpenAI Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_url)}" data-action="tr-openai-url" /></div>
+                      <div class="form-field"><label class="form-label">模型名称</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_model)}" data-action="tr-openai-model" /></div>
+                    </div>`
+                  : `<div class="setting-row" style="border-top:none; padding-top:0;">
+                      <div class="setting-label">DeepL API 等级</div>
+                      <div style="display:flex; gap:6px;">
+                        <button type="button" class="btn sm ${tr.deepl_tier === "free" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="free">API Free</button>
+                        <button type="button" class="btn sm ${tr.deepl_tier === "pro" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="pro">API Pro</button>
+                      </div>
+                    </div>`
+          }
+          <div style="font-size:11.5px; color:var(--ink-muted);">API Key 不写入 workspace SQLite；后续由系统凭据或运行期环境变量注入 Sidecar 进程。</div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">译文输出版式</div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn sm ${tr.output_layout === "mono" ? "primary" : ""}" data-action="tr-layout" data-val="mono">纯中文对照</button>
+            <button type="button" class="btn sm ${tr.output_layout === "dual" ? "primary" : ""}" data-action="tr-layout" data-val="dual">双语混排</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">自动关联同目录已有译文 PDF</div>
+          </div>
+          <button type="button" class="switch ${tr.auto_detect_sibling ? "on" : ""}" data-action="tr-auto-sibling"></button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">内置 Sidecar 接口状态</div>
+            <div class="setting-desc">独立进程边界（不静态链接 AGPL 组件）</div>
+          </div>
+          <span class="pill sage">Phase R4 接口已预留</span>
+        </div>
+        <div style="padding-top:4px;">
+          <button type="button" class="btn sm" data-action="tr-toggle-cli">${s.showAdvancedTranslatorCli ? "收起自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
+          ${
+            s.showAdvancedTranslatorCli
+              ? `<div class="dynamic-subpanel" style="margin-top:8px;">
+                  <div class="form-field">
+                    <label class="form-label">外部翻译二进制路径（可选覆盖默认 Sidecar）</label>
+                    <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.custom_cli_path)}" data-action="tr-custom-cli" />
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选）</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可独立使用；默认关闭，按需通过本机回环接口只读核对。</div>
+          </div>
+          <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
+        </div>
+        ${
+          p.zotero_enabled
+            ? `<div class="dynamic-subpanel">
+                <div class="setting-row" style="border-top:none; padding-top:0;">
+                  <div><div class="setting-label">Zotero Local API 端口</div><div class="setting-desc">仅访问 127.0.0.1，不读写 Zotero SQLite 文件</div></div>
+                  <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
+                </div>
+                <div class="setting-row">
+                  <div><div class="setting-label">支持多级专题与 Jasminum 元数据对齐</div></div>
+                  <button type="button" class="switch ${p.auto_jasminum ? "on" : ""}" data-action="zotero-jasminum"></button>
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div style="font-size:14px; font-weight:600;">Obsidian 导出与外发白名单</div>
+          <button type="button" class="btn sm primary" data-action="save-prefs-now">保存集成配置</button>
+        </div>
+        <div class="form-field">
+          <label class="form-label">Obsidian 派生笔记导出目录（Handwritten 目录只读不覆写）</label>
+          <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(p.obsidian_vault)}" data-action="obsidian-vault" />
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">默认外发白名单约束</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            <span class="pill sage">允许：标题 / DOI / 期刊</span>
+            <span class="pill">禁止：手写笔记</span>
+            <span class="pill">禁止：原始 PDF</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === "doctor") {
+    const doc = s.doctor;
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div style="font-size:14px; font-weight:600;">工作区与存储体检</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono);">${escapeHtml(s.workspaceDir)}</div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            ${isTauriRuntime() ? `<button type="button" class="btn sm" data-action="pick-workspace">切换工作区</button>` : ""}
+            <button type="button" class="btn sm primary" data-action="run-doctor">运行体检</button>
+          </div>
+        </div>
+        <div class="setting-row"><div class="setting-label">数据库引擎</div><span class="pill ${doc.integrity_ok ? "sage" : "accent"}">${escapeHtml(doc.backend)} · Schema v${doc.schema_version} · ${doc.integrity_ok ? "正常" : "异常"}</span></div>
+        <div class="setting-row"><div class="setting-label">文献与专题记录</div><span class="pill">${doc.paper_count} 篇文献 · ${doc.category_count} 个专题</span></div>
+        <div class="setting-row"><div class="setting-label">写前审计日志</div><span class="pill">${doc.op_log_count} 条记录</span></div>
+        ${
+          s.pendingMigrationDir
+            ? `<div class="dynamic-subpanel" style="margin-top:10px;">
+                <div style="font-size:13px; font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
+                <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(s.pendingMigrationError)}</div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                  <button type="button" class="btn sm primary" data-action="confirm-upgrade-v2">先自动备份并升级到 v2</button>
+                  <button type="button" class="btn sm" data-action="cancel-upgrade-v2">取消</button>
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  return `
+    <div class="card">
+      <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
+      <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
+        Rust 多 crate 本地核 + Tauri 2 无边框桌面界面 + 离线 PDF.js + WebGL2 主题引擎（Living-ASCII / 流光渐变 / 彩铅草地）+ 内置 SIL OFL-1.1 可变字体包。
+      </div>
+      <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+        数据边界：原始 PDF、高亮、阅读时长统计与手写笔记均仅保存在本机工作区；写操作经统一网关记录 SHA-256 写前快照并支持撤销；外发过滤默认拦截手写笔记与原始 PDF。
+      </div>
+      <div class="setting-row" style="margin-top:4px;">
+        <div>
+          <div class="setting-label">使用引导</div>
+          <div class="setting-desc">重新查看四步使用引导</div>
+        </div>
+        <button type="button" class="btn sm primary" id="about-replay-onboarding-btn" data-action="open-onboarding">重温初次使用引导</button>
+      </div>
+    </div>
+  `;
+}
+
+export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void): void {
+  root.addEventListener("click", (e) => {
+    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
+    if (!target) return;
+    const action = target.dataset.action;
+    const s = getState();
+    const d = s.draftAppearance;
+
+    switch (action) {
+      case "return-reading":
+        returnToReadingFromStudio();
+        break;
+      case "goto-home":
+        s.returnToReading = null;
+        selectFieldMode("home");
+        break;
+      case "open-onboarding":
+        openOnboardingAt(0);
+        break;
+      case "open-tab": {
+        const tab = (target.dataset.tab || "appearance") as SettingsTab;
+        openSettingsDetail(tab);
+        break;
+      }
+      case "back-overview":
+        backToSettingsOverview();
+        break;
+      case "switch-tab": {
+        const nextTab = (target.dataset.settingsTab || "appearance") as SettingsTab;
+        if (s.settingsTab !== nextTab) {
+          const oldIdx = s.settingsTab ? SETTINGS_TAB_ORDER.indexOf(s.settingsTab) : 0;
+          const newIdx = SETTINGS_TAB_ORDER.indexOf(nextTab);
+          const dir = newIdx >= oldIdx ? "forward" : "backward";
+          s.settingsTab = nextTab;
+          const nav = document.getElementById("settings-detail-nav");
+          const content = document.getElementById("settings-content");
+          if (nav && content) {
+            nav.querySelectorAll(".settings-nav-btn[data-settings-tab]").forEach((btn) => {
+              btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === nextTab);
+            });
+            syncSettingsNavThumb(true);
+            const chipSpan = document.querySelector("#field-mode-chips .mode-filter-chip span");
+            if (chipSpan) chipSpan.textContent = `设置 · ${TAB_LABELS[nextTab]}`;
+            content.innerHTML = `<div class="settings-tab-pane slide-${dir}">${buildSettingsTabBody(nextTab)}</div>`;
+            refreshAppearancePreviewOnly();
+          } else {
+            rerenderStage();
+          }
+        }
+        break;
+      }
+      case "draft-follow-sys":
+        toggleFollowSystemTheme(!d.follow_system_theme, true);
+        break;
+      case "draft-pol":
+        d.theme = target.dataset.val === "dark" ? "dark" : "light";
+        rerenderStage();
+        break;
+      case "draft-vtheme":
+        d.visual_theme = target.dataset.val || "ascii-grass";
+        rerenderStage();
+        break;
+      case "draft-latin-font":
+        d.latin_font = target.dataset.val || "Source Serif 4";
+        rerenderStage();
+        break;
+      case "draft-cjk-font":
+        d.cjk_font = target.dataset.val || "Noto Serif SC";
+        rerenderStage();
+        break;
+      case "draft-pangu":
+        d.pangu_spacing = !d.pangu_spacing;
+        rerenderStage();
+        break;
+      case "custom-preset": {
+        const pk = target.dataset.val || "blueleak";
+        d.custom_theme.media_type = "gradient";
+        d.custom_theme.gradient_preset = pk;
+        d.custom_theme.accent_hex = CUSTOM_GRADIENT_PRESETS[pk]?.defaultAccent ?? "#0d6e9e";
+        rerenderStage();
+        break;
+      }
+      case "custom-restore-gradient":
+        d.custom_theme.media_type = "gradient";
+        d.custom_theme.media_hash = null;
+        d.custom_theme.media_name = "";
+        d.custom_theme.detected_luma = null;
+        s.draftCustomMediaBlobUrl = null;
+        rerenderStage();
+        break;
+      case "custom-filter":
+        d.custom_theme.filter_mode = target.dataset.val || "veil";
+        rerenderStage();
+        break;
+      case "custom-accent":
+        d.custom_theme.accent_hex = target.dataset.val || "#0d6e9e";
+        rerenderStage();
+        break;
+      case "pick-custom-media":
+        void (async () => {
+          try {
+            const path = await pickCustomMediaDialog();
+            if (!path) return;
+            const meta = await importCustomMedia(path);
+            const buf = await readCustomMediaBytes(meta.media_hash);
+            const url = URL.createObjectURL(new Blob([buf], { type: meta.mime_type }));
+            d.custom_theme.media_type = meta.media_type;
+            d.custom_theme.media_hash = meta.media_hash;
+            d.custom_theme.media_name = meta.media_name;
+            d.custom_theme.persisted_local = true;
+            d.custom_theme.detected_luma = null;
+            s.draftCustomMediaBlobUrl = url;
+            if (meta.media_type === "image") {
+              const im = new Image();
+              im.onload = () => {
+                const res = analyzeCustomImageColors(im);
+                if (res) {
+                  d.custom_theme.detected_luma = Number(res.luma.toFixed(3));
+                  d.custom_theme.accent_hex = res.accentHex;
+                }
+                rerenderStage();
+              };
+              im.src = url;
+            } else {
+              rerenderStage();
+            }
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "appearance-reset":
+        syncDraftFromApplied();
+        rerenderStage();
+        break;
+      case "appearance-apply":
+        void applyAppearanceDraft(rerenderStage);
+        break;
+      case "ai-mode":
+        s.preferences.agent_config.mode = target.dataset.val || "acp";
+        updateGlobalBadges();
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "ai-acp-agent":
+        s.preferences.agent_config.acp_agent = target.dataset.val || "dsh";
+        s.preferences.agent_config.acp_command = target.dataset.cmd || "dsh --profile acp";
+        updateGlobalBadges();
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "ai-local-engine":
+        s.preferences.agent_config.local_engine = target.dataset.val || "ollama";
+        s.preferences.agent_config.local_endpoint_url = target.dataset.url || "http://127.0.0.1:11434";
+        updateGlobalBadges();
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "ai-approval":
+        s.preferences.agent_config.approval_mode = target.dataset.val || "propose";
+        updateGlobalBadges();
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "ai-anti-fragment":
+        s.preferences.agent_config.anti_fragment = !s.preferences.agent_config.anti_fragment;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-enabled":
+        s.preferences.translator_config.enabled = !s.preferences.translator_config.enabled;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-service":
+        s.preferences.translator_config.service = target.dataset.val || "ollama";
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-layout":
+        s.preferences.translator_config.output_layout = target.dataset.val || "mono";
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-deepl-tier":
+        s.preferences.translator_config.deepl_tier = target.dataset.val || "free";
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-auto-sibling":
+        s.preferences.translator_config.auto_detect_sibling =
+          !s.preferences.translator_config.auto_detect_sibling;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-toggle-cli":
+        s.showAdvancedTranslatorCli = !s.showAdvancedTranslatorCli;
+        rerenderStage();
+        break;
+      case "zotero-toggle":
+        s.preferences.zotero_enabled = !s.preferences.zotero_enabled;
+        updateGlobalBadges();
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "zotero-jasminum":
+        s.preferences.auto_jasminum = !s.preferences.auto_jasminum;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "save-prefs-now":
+        void (async () => {
+          try {
+            s.preferences = await savePreferences(s.preferences);
+            updateGlobalBadges();
+            showToast("设置已持久化保存");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "run-doctor":
+        void (async () => {
+          try {
+            s.doctor = await runDoctor();
+            rerenderStage();
+            showToast(
+              `存储体检通过：${s.doctor.backend} · Schema v${s.doctor.schema_version} · integrity_ok = ${s.doctor.integrity_ok}`,
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "pick-workspace":
+        void (async () => {
+          try {
+            const dir = await pickWorkspaceDirDialog();
+            if (!dir) return;
+            try {
+              const snap = await switchWorkspace(dir);
+              applyWorkspaceSnapshot(snap);
+              applyGlobalAppearanceVars();
+              updateGlobalBadges();
+              rerenderStage();
+              showToast(`已切换工作区：${dir}`);
+            } catch (err) {
+              const parsed = parseIpcError(err);
+              if (parsed.code === "SchemaVersionMismatch") {
+                s.pendingMigrationDir = dir;
+                s.pendingMigrationError = parsed.message;
+                rerenderStage();
+              } else {
+                showToast(parsed.message);
+              }
+            }
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "confirm-upgrade-v2":
+        if (s.pendingMigrationDir) {
+          const targetDir = s.pendingMigrationDir;
+          void (async () => {
+            try {
+              const res = await upgradeWorkspaceV1ToV2(targetDir);
+              applyWorkspaceSnapshot(res.snapshot);
+              applyGlobalAppearanceVars();
+              updateGlobalBadges();
+              rerenderStage();
+              showToast(`已备份至 ${res.backup_path} 并升级到 Schema v2`);
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "cancel-upgrade-v2":
+        s.pendingMigrationDir = null;
+        s.pendingMigrationError = "";
+        rerenderStage();
+        break;
+    }
+  });
+
+  root.addEventListener("input", (e) => {
+    const target = e.target as HTMLInputElement | null;
+    if (!target) return;
+    const action = target.dataset.action;
+    if (!action) return;
+    const s = getState();
+    const d = s.draftAppearance;
+
+    switch (action) {
+      case "draft-bg-motion":
+        d.bg_motion = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "draft-ui-size":
+        d.ui_size = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "draft-leading":
+        d.read_leading = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "draft-custom-blur":
+        d.custom_theme.blur_px = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "draft-custom-veil":
+        d.custom_theme.veil_opacity = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "draft-custom-grain":
+        d.custom_theme.grain = Number(target.value);
+        refreshAppearancePreviewOnly();
+        break;
+      case "ai-acp-command":
+        s.preferences.agent_config.acp_command = target.value;
+        break;
+      case "ai-acp-model":
+        s.preferences.agent_config.acp_model = target.value;
+        break;
+      case "ai-local-url":
+        s.preferences.agent_config.local_endpoint_url = target.value;
+        break;
+      case "ai-local-model":
+        s.preferences.agent_config.local_model = target.value;
+        break;
+      case "ai-custom-url":
+        s.preferences.agent_config.custom_base_url = target.value;
+        break;
+      case "ai-custom-model":
+        s.preferences.agent_config.custom_model = target.value;
+        break;
+      case "ai-effort":
+        s.preferences.agent_config.thinking_effort = Number(target.value);
+        updateGlobalBadges();
+        break;
+      case "tr-ollama-url":
+        s.preferences.translator_config.ollama_url = target.value;
+        break;
+      case "tr-ollama-model":
+        s.preferences.translator_config.ollama_model = target.value;
+        break;
+      case "tr-deepseek-url":
+        s.preferences.translator_config.deepseek_url = target.value;
+        break;
+      case "tr-deepseek-model":
+        s.preferences.translator_config.deepseek_model = target.value;
+        break;
+      case "tr-openai-url":
+        s.preferences.translator_config.openai_url = target.value;
+        break;
+      case "tr-openai-model":
+        s.preferences.translator_config.openai_model = target.value;
+        break;
+      case "tr-custom-cli":
+        s.preferences.translator_config.custom_cli_path = target.value;
+        break;
+      case "zotero-port":
+        s.preferences.zotero_port = target.value;
+        break;
+      case "obsidian-vault":
+        s.preferences.obsidian_vault = target.value;
+        break;
+    }
+  });
+
+  root.addEventListener("change", (e) => {
+    const target = e.target as HTMLInputElement | null;
+    if (!target) return;
+    const action = target.dataset.action;
+    const s = getState();
+    const d = s.draftAppearance;
+    if (action === "custom-accent-picker") {
+      d.custom_theme.accent_hex = target.value;
+      rerenderStage();
+    } else if (action === "upload-custom-file") {
+      const file = target.files?.[0];
+      if (!file) return;
+      const isVid = file.type.startsWith("video/");
+      const url = URL.createObjectURL(file);
+      d.custom_theme.media_type = isVid ? "video" : "image";
+      d.custom_theme.media_name = file.name;
+      d.custom_theme.detected_luma = null;
+      s.draftCustomMediaBlobUrl = url;
+      if (!isVid) {
+        const im = new Image();
+        im.onload = () => {
+          const res = analyzeCustomImageColors(im);
+          if (res) {
+            d.custom_theme.detected_luma = Number(res.luma.toFixed(3));
+            d.custom_theme.accent_hex = res.accentHex;
+          }
+          rerenderStage();
+        };
+        im.src = url;
+      } else {
+        rerenderStage();
+      }
+    }
+  });
+}
+
+async function applyAppearanceDraft(rerenderStage: () => void): Promise<void> {
+  const s = getState();
+  const d = s.draftAppearance;
+  s.preferences.theme = d.follow_system_theme ? getSystemPolarity() : d.theme;
+  s.preferences.follow_system_theme = d.follow_system_theme;
+  s.preferences.visual_theme = d.visual_theme;
+  s.preferences.bg_motion = d.bg_motion;
+  s.preferences.latin_font = d.latin_font;
+  s.preferences.cjk_font = d.cjk_font;
+  s.preferences.ui_size = d.ui_size;
+  s.preferences.read_leading = d.read_leading;
+  s.preferences.pangu_spacing = d.pangu_spacing;
+  s.preferences.custom_theme = structuredClone(d.custom_theme);
+  s.customMediaBlobUrl = s.draftCustomMediaBlobUrl;
+  s.toolsOpenBranch = null;
+  s.toolsOpenPolarityFor = null;
+
+  applyGlobalAppearanceVars(() => {
+    // Re-sync CSS surface polarity once background media luminance completes
+    applyGlobalAppearanceVars();
+  });
+  updateGlobalBadges();
+  try {
+    s.preferences = await savePreferences(s.preferences);
+    const snap = await getWorkspaceSnapshot();
+    applyWorkspaceSnapshot(snap);
+  } catch (err) {
+    showToast(parseIpcError(err).message);
+    return;
+  }
+  rerenderStage();
+  showToast("外观与主题已应用到全局");
+}

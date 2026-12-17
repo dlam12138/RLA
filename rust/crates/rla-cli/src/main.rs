@@ -129,6 +129,7 @@ fn main() -> ExitCode {
         "undo" => run_undo(&db_path, rest),
         "export" => run_export(&db_path, rest),
         "attach-pdf" => run_attach_pdf(&db_path, rest),
+        "migrate-v1-to-v2" => run_migrate_v1_to_v2(&db_path),
         _ => {
             eprintln!("usage_error: unknown subcommand '{subcmd}'");
             return ExitCode::from(2);
@@ -331,6 +332,20 @@ fn run_attach_pdf(db_path: &Path, args: &[String]) -> Result<ExitCode, RlaError>
     Ok(ExitCode::SUCCESS)
 }
 
+fn run_migrate_v1_to_v2(db_path: &Path) -> Result<ExitCode, RlaError> {
+    let backup_path = SqliteStorage::backup_and_upgrade_v1_to_v2(db_path)?;
+    let out = serde_json::json!({
+        "status": "upgraded",
+        "from_version": 1,
+        "to_version": 2,
+        "db_path": db_path.display().to_string(),
+        "backup_path": backup_path.display().to_string(),
+    });
+    info!(db = %db_path.display(), backup = %backup_path.display(), "upgraded sqlite v1 -> v2");
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(ExitCode::SUCCESS)
+}
+
 fn take_required_flag(args: &[String], flag: &str) -> Result<String, String> {
     take_optional_flag(args, flag).ok_or_else(|| format!("missing required flag {flag}"))
 }
@@ -361,6 +376,7 @@ fn print_usage() {
            history --workspace <DIR>\n\
            undo --workspace <DIR> --op-id <OP_ID>\n\
            export --workspace <DIR> --format markdown|html|bibtex|csl [--ownership merged|handwritten|generated] [--output <NEW_FILE>]\n\
-           attach-pdf --workspace <DIR> --paper-id <ID> --pdf <LOCAL_PDF_PATH>"
+           attach-pdf --workspace <DIR> --paper-id <ID> --pdf <LOCAL_PDF_PATH>\n\
+           migrate-v1-to-v2 --workspace <DIR>"
     );
 }

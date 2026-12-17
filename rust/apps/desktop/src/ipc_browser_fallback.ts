@@ -1,0 +1,563 @@
+import type {
+  AiAnswer,
+  AppPreferences,
+  Category,
+  CustomMediaMeta,
+  DoctorStorageStatus,
+  ExecutionReceipt,
+  ExportFormat,
+  ExportOwnership,
+  ExportPreview,
+  ExportReceipt,
+  OpLogEntry,
+  Paper,
+  PdfHighlight,
+  Proposal,
+  ReadingActivityEntry,
+  ReadingStatus,
+  WorkspaceSnapshot,
+} from "./ipc";
+
+export function isBrowserFallbackMode(): boolean {
+  return typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
+}
+
+const DEFAULT_PREFS: AppPreferences = {
+  theme: "light",
+  follow_system_theme: false,
+  visual_theme: "ascii-grass",
+  bg_motion: 0.22,
+  latin_font: "Source Serif 4",
+  cjk_font: "Noto Serif SC",
+  ui_size: 14,
+  read_leading: 1.75,
+  pangu_spacing: true,
+  custom_theme: {
+    media_type: "gradient",
+    media_hash: null,
+    media_name: "",
+    gradient_preset: "blueleak",
+    filter_mode: "veil",
+    grain: 18,
+    blur_px: 0,
+    veil_opacity: 14,
+    accent_hex: "#18688c",
+    detected_luma: null,
+    persisted_local: false,
+  },
+  agent_config: {
+    mode: "acp",
+    acp_agent: "dsh",
+    acp_command: "dsh --profile acp",
+    acp_model: "claude-sonnet-4-5",
+    local_engine: "ollama",
+    local_endpoint_url: "http://127.0.0.1:11434",
+    local_model: "qwen2.5:14b",
+    custom_base_url: "https://api.openai.com/v1",
+    custom_model: "gpt-4.1-mini",
+    thinking_effort: 2,
+    approval_mode: "propose",
+    anti_fragment: true,
+  },
+  translator_config: {
+    enabled: true,
+    service: "ollama",
+    output_layout: "mono",
+    sidecar_mode: "builtin-sidecar-r4",
+    custom_cli_path: "",
+    auto_detect_sibling: true,
+    ollama_url: "http://127.0.0.1:11434",
+    ollama_model: "qwen2.5:14b",
+    deepseek_url: "https://api.deepseek.com/v1",
+    deepseek_model: "deepseek-chat",
+    openai_url: "https://api.openai.com/v1",
+    openai_model: "gpt-4.1-mini",
+    deepl_tier: "free",
+  },
+  zotero_enabled: false,
+  zotero_port: "23119",
+  auto_jasminum: true,
+  obsidian_vault: "D:\\Vault\\RLA\\Generated",
+  onboarding_done: false,
+};
+
+function createDemoPdfBytes(): ArrayBuffer {
+  const streamBody =
+    "BT\n/F1 18 Tf\n56 760 Td\n(RLA Demo Sample PDF - Phase R2 Workbench) Tj\n0 -28 Td\n/F1 11 Tf\n(Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites) Tj\n0 -18 Td\n(This offline single-page sample verifies PDF.js canvas rendering.) Tj\nET\n";
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Length ${streamBody.length} >>\nstream\n${streamBody}endstream\nendobj\n`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (const obj of objs) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  }
+  const xrefPos = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return new TextEncoder().encode(pdf).buffer;
+}
+
+const DEMO_CATEGORIES: Category[] = [
+  { id: "inbox", name: "待整理", parent_id: null, inclusion_rule: "新导入或待初筛文献。", exemplars: [] },
+  { id: "sac", name: "单原子催化 · SAC", parent_id: null, inclusion_rule: "M-N-C 与单原子电催化体系。", exemplars: ["p01", "p07"] },
+  { id: "sac-co2", name: "Ni/Fe-N-C 电还原", parent_id: "sac", inclusion_rule: "轴向配体调控与 CO2 还原。", exemplars: ["p01"] },
+  { id: "dft", name: "DFT 理论计算", parent_id: null, inclusion_rule: "反应能垒、溶剂化与 AIMD。", exemplars: ["p02", "p03"] },
+  { id: "dft-aimd", name: "恒电位 AIMD 与 MLIP", parent_id: "dft", inclusion_rule: "显式水层动力学与机器学习势。", exemplars: ["p02"] },
+  { id: "interface", name: "电催化界面机理", parent_id: null, inclusion_rule: "双电层与原位谱学动力学。", exemplars: ["p04"] },
+];
+
+function makeInitialPapers(): Paper[] {
+  return [
+    {
+      id: "p01",
+      title: "Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites",
+      title_zh: "原子分散 Ni-N4 位点动态轴向配体切换调控 CO2 电还原选择性",
+      authors: "L. Chen, Y. Wang*",
+      venue: "Nat. Catal.",
+      year: 2026,
+      doi: "10.1038/s41929-026-01482-w",
+      categories: ["sac", "sac-co2", "dft"],
+      tags: ["Ni-N4", "CO2RR", "PBE-D3"],
+      reading: "DeepRead",
+      reading_confirmed_at: "2026-12-12T10:00:00Z",
+      starred: true,
+      in_reading: true,
+      in_deep_read: true,
+      pdf_path: "pdfs/p01-sample.pdf",
+      translated_pdf_path: null,
+      abstract_text: "动态轴向 *OH 配位抬高 Ni dz2 轨道能级，将 *COOH 生成能垒降至 0.34 eV。",
+      keywords: ["Ni-N4", "轴向配体", "CO2RR"],
+      handwritten_note: "核心启发：轴向 *OH 配位抬高 d_z2 轨道，降低 *COOH 势垒。",
+      evidence: [{ id: "e1", label: "FE_CO & 能垒", value: "98.4% @ -0.68 V vs. RHE (0.34 eV)", page: 1, verified_by_human: true }],
+    },
+    {
+      id: "p02",
+      title: "Explicit Water-Layer Dynamics Modulate PCET on Cu(100)",
+      title_zh: "Cu(100) 表面显式水层动力学调控质子耦合电子转移",
+      authors: "R. K. Patel, J. Liu*",
+      venue: "J. Am. Chem. Soc.",
+      year: 2026,
+      doi: "10.1021/jacs.6c04129",
+      categories: ["dft", "dft-aimd", "interface"],
+      tags: ["AIMD", "Cu(100)"],
+      reading: "Read",
+      reading_confirmed_at: "2026-12-12T10:00:00Z",
+      starred: true,
+      in_reading: true,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "通过 48 水分子层 18 ps 恒电位 AIMD 模拟界面氢键重构对 *OCCO 二聚能垒的影响。",
+      keywords: ["AIMD", "PCET", "Cu(100)"],
+      handwritten_note: "注意 RPBE-D3 与组内 PBE-D3 基准的参考态差异。",
+      evidence: [{ id: "e1", label: "AIMD 二聚能垒", value: "*OCCO 势垒 0.41 eV", page: 1, verified_by_human: true }],
+    },
+    {
+      id: "p03",
+      title: "Benchmarking Implicit vs. Hybrid Solvation for Electrocatalysis",
+      title_zh: "电催化巨正则吸附能计算中隐式与混合溶剂化模型基准评测",
+      authors: "T. Lindqvist, A. Novak*",
+      venue: "J. Chem. Theory Comput.",
+      year: 2026,
+      doi: "10.1021/acs.jctc.6c00918",
+      categories: ["dft"],
+      tags: ["VASPsol", "溶剂化基准"],
+      reading: "DeepRead",
+      reading_confirmed_at: "2026-12-12T10:00:00Z",
+      starred: false,
+      in_reading: false,
+      in_deep_read: true,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "对比纯隐式 VASPsol 与 +3 H2O 混合溶剂化对 *OH/*COOH 吸附能的系统偏差。",
+      keywords: ["VASPsol", "混合溶剂化"],
+      handwritten_note: "涉及 *OH / *COOH 固定补 3 个显式氢键水。",
+      evidence: [],
+    },
+    {
+      id: "p04",
+      title: "Operando Raman Fingerprints of Carbonate Equilibrium Near Fe-N-C",
+      title_zh: "Fe-N-C 阴极附近碳酸盐平衡的原位表面增强拉曼指纹",
+      authors: "W. Zhou, K. Tan*",
+      venue: "ACS Catal.",
+      year: 2026,
+      doi: "10.1021/acscatal.6c02711",
+      categories: ["interface", "sac"],
+      tags: ["原位Raman", "局部pH"],
+      reading: "Read",
+      reading_confirmed_at: "2026-12-12T10:00:00Z",
+      starred: false,
+      in_reading: false,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "量化 Fe-N-C 催化界面碳酸氢根/碳酸根局域转化与局部 pH 演化。",
+      keywords: [],
+      handwritten_note: "",
+      evidence: [],
+    },
+    {
+      id: "p05",
+      title: "Coordination Microenvironment of Dual-Atom Fe-Co Sites for Acidic ORR",
+      title_zh: "双原子 Fe-Co 位点配位微环境工程提升酸性氧还原性能",
+      authors: "Y. Sun, C. Li*",
+      venue: "Angew. Chem. Int. Ed.",
+      year: 2026,
+      doi: "10.1002/anie.202611043",
+      categories: ["inbox"],
+      tags: ["Fe-Co双原子", "ORR", "待分类"],
+      reading: "Unread",
+      reading_confirmed_at: null,
+      starred: false,
+      in_reading: false,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "构建邻位 Fe-Co 双核氮配位中心优化 *OOH 解离与稳定性。",
+      keywords: [],
+      handwritten_note: "",
+      evidence: [],
+    },
+    {
+      id: "p06",
+      title: "Machine-Learning Interatomic Potentials for Aqueous Electrochemical Interfaces",
+      title_zh: "机器学习原子间势用于水溶液电化学界面的常见陷阱与验证标准",
+      authors: "E. Gomez, B. Choi*",
+      venue: "Chem. Sci.",
+      year: 2026,
+      doi: "10.1039/d6sc01920a",
+      categories: ["inbox"],
+      tags: ["MLIP", "待分类"],
+      reading: "Unread",
+      reading_confirmed_at: null,
+      starred: true,
+      in_reading: false,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "分析长程静电截断、电荷转移与质子跳跃对水溶液 MLIP 的影响。",
+      keywords: [],
+      handwritten_note: "",
+      evidence: [],
+    },
+    {
+      id: "p07",
+      title: "Degradation Pathways of Zn-N4 Single-Atom Catalysts in High-Current MEA",
+      title_zh: "高电流密度膜电极工况下 Zn-N4 单原子催化剂的失活路径",
+      authors: "Q. Lin, F. Weber*",
+      venue: "Energy Environ. Sci.",
+      year: 2025,
+      doi: "10.1039/d5ee04401k",
+      categories: ["sac", "interface"],
+      tags: ["Zn-N4", "MEA"],
+      reading: "Read",
+      reading_confirmed_at: "2026-12-12T10:00:00Z",
+      starred: false,
+      in_reading: false,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "追踪高电流 MEA 工况下 Zn-N4 脱金属与基底碳腐蚀机制。",
+      keywords: [],
+      handwritten_note: "",
+      evidence: [],
+    },
+    {
+      id: "p08",
+      title: "Standardized Reporting Checklist for DFT Reaction Pathways",
+      title_zh: "非均相电催化 DFT 反应路径计算的标准化报告核对清单",
+      authors: "H. Kim, N. Brooks*",
+      venue: "ACS Energy Lett.",
+      year: 2026,
+      doi: "10.1021/acsenergylett.6c00315",
+      categories: ["inbox"],
+      tags: ["DFT核对清单", "待分类"],
+      reading: "Unread",
+      reading_confirmed_at: null,
+      starred: false,
+      in_reading: false,
+      in_deep_read: false,
+      pdf_path: null,
+      translated_pdf_path: null,
+      abstract_text: "提出电催化自由能、零点能与参考电位统一报告格式。",
+      keywords: [],
+      handwritten_note: "",
+      evidence: [],
+    },
+  ];
+}
+
+function makeSeedActivity(): ReadingActivityEntry[] {
+  const out: ReadingActivityEntry[] = [];
+  const today = new Date();
+  const sample = [
+    [0, 36, ["p01"], 2],
+    [1, 24, ["p02"], 1],
+    [2, 45, ["p01"], 2],
+    [4, 20, ["p03"], 1],
+    [7, 38, ["p02"], 1],
+    [11, 30, ["p04"], 0],
+  ] as const;
+  for (const [daysAgo, mins, pids, ann] of sample) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - daysAgo);
+    const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    out.push({ date_ymd: ymd, minutes: mins, paper_ids: [...pids], annotations: ann });
+  }
+  return out;
+}
+
+const memStore: {
+  papers: Paper[];
+  highlights: PdfHighlight[];
+  activity: ReadingActivityEntry[];
+  preferences: AppPreferences;
+  opLogs: OpLogEntry[];
+  snapshots: Map<string, Paper[]>;
+} = {
+  papers: makeInitialPapers(),
+  highlights: [],
+  activity: makeSeedActivity(),
+  preferences: structuredClone(DEFAULT_PREFS),
+  opLogs: [],
+  snapshots: new Map(),
+};
+
+function snapshot(): WorkspaceSnapshot {
+  const doctor: DoctorStorageStatus = {
+    backend: "browser-preview-fallback",
+    schema_version: 2,
+    integrity_ok: true,
+    paper_count: memStore.papers.length,
+    category_count: DEMO_CATEGORIES.length,
+    op_log_count: memStore.opLogs.length,
+  };
+  return {
+    workspace_dir: "browser-preview://workbench-v2",
+    categories: DEMO_CATEGORIES,
+    papers: structuredClone(memStore.papers),
+    highlights: structuredClone(memStore.highlights),
+    reading_activity: structuredClone(memStore.activity),
+    preferences: structuredClone(memStore.preferences),
+    translation_jobs: [],
+    op_logs: structuredClone(memStore.opLogs),
+    doctor,
+  };
+}
+
+export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  switch (cmd) {
+    case "get_workspace_snapshot":
+    case "switch_workspace":
+      return snapshot() as T;
+    case "search_papers": {
+      const q = String(args.query ?? "").trim().toLowerCase();
+      if (!q) return structuredClone(memStore.papers) as T;
+      return memStore.papers.filter((p) => {
+        if (q.startsWith("$in:")) {
+          const cat = q.slice(4);
+          return p.categories.some((c) => c.toLowerCase().includes(cat));
+        }
+        return `${p.title} ${p.title_zh} ${p.authors} ${p.doi} ${p.tags.join(" ")} ${p.handwritten_note}`
+          .toLowerCase()
+          .includes(q);
+      }) as T;
+    }
+    case "set_reading_status": {
+      const pid = String(args.paperId ?? "");
+      const st = String(args.status ?? "Read") as ReadingStatus;
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.reading = st;
+      p.in_deep_read = st === "DeepRead";
+      p.reading_confirmed_at = st === "Unread" ? null : new Date().toISOString();
+      return structuredClone(p) as T;
+    }
+    case "toggle_in_reading": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.in_reading = !p.in_reading;
+      return structuredClone(p) as T;
+    }
+    case "toggle_in_deep_read": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.in_deep_read = !p.in_deep_read;
+      p.reading = p.in_deep_read ? "DeepRead" : p.reading === "DeepRead" ? "Read" : p.reading;
+      return structuredClone(p) as T;
+    }
+    case "toggle_starred": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.starred = !p.starred;
+      return structuredClone(p) as T;
+    }
+    case "update_handwritten_note": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.handwritten_note = String(args.note ?? "");
+      return structuredClone(p) as T;
+    }
+    case "import_local_paper": {
+      const pdfPath = String(args.pdfPath ?? "local-sample.pdf");
+      const stem = pdfPath.split(/[/\\]/).pop()?.replace(/\.pdf$/i, "") || "本地导入文献";
+      const nextId = `p${String(memStore.papers.length + 1).padStart(2, "0")}`;
+      const created: Paper = {
+        id: nextId,
+        title: stem,
+        title_zh: `本地导入：${stem}`,
+        authors: "本地导入",
+        venue: "Local PDF",
+        year: new Date().getFullYear(),
+        doi: "",
+        categories: ["inbox"],
+        tags: ["待分类"],
+        reading: "Unread",
+        reading_confirmed_at: null,
+        starred: false,
+        in_reading: false,
+        in_deep_read: false,
+        pdf_path: `pdfs/${nextId}.pdf`,
+        translated_pdf_path: null,
+        abstract_text: "",
+        keywords: [],
+        handwritten_note: "",
+        evidence: [],
+      };
+      memStore.papers.unshift(created);
+      return structuredClone(created) as T;
+    }
+    case "attach_local_pdf": {
+      const pid = String(args.paperId ?? "");
+      const pdfPath = String(args.pdfPath ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.pdf_path = pdfPath || `pdfs/${pid}.pdf`;
+      return structuredClone(p) as T;
+    }
+    case "read_pdf_bytes":
+      return createDemoPdfBytes() as T;
+    case "upsert_highlight": {
+      const hl = structuredClone(args.highlight as PdfHighlight);
+      const idx = memStore.highlights.findIndex((h) => h.id === hl.id);
+      if (idx >= 0) memStore.highlights[idx] = hl;
+      else memStore.highlights.push(hl);
+      return structuredClone(hl) as T;
+    }
+    case "delete_highlight": {
+      const hlId = String(args.highlightId ?? "");
+      memStore.highlights = memStore.highlights.filter((h) => h.id !== hlId);
+      return undefined as T;
+    }
+    case "upgrade_workspace_v1_to_v2": {
+      const dir = String(args.workspaceDir ?? "browser-preview://workbench-v2");
+      return {
+        backup_path: `${dir}/workbench.sqlite3.v1.bak`,
+        snapshot: snapshot(),
+      } as T;
+    }
+    case "save_preferences":
+      memStore.preferences = structuredClone(args.preferences as AppPreferences);
+      return structuredClone(memStore.preferences) as T;
+    case "record_reading_activity": {
+      const ymd = String(args.dateYmd ?? "");
+      const addM = Number(args.addMinutes ?? 0);
+      const pid = args.paperId ? String(args.paperId) : null;
+      const addA = Number(args.addAnnotations ?? 0);
+      let entry = memStore.activity.find((a) => a.date_ymd === ymd);
+      if (!entry) {
+        entry = { date_ymd: ymd, minutes: 0, paper_ids: [], annotations: 0 };
+        memStore.activity.push(entry);
+      }
+      entry.minutes += addM;
+      entry.annotations += addA;
+      if (pid && !entry.paper_ids.includes(pid)) entry.paper_ids.push(pid);
+      return structuredClone(entry) as T;
+    }
+    case "plan_inbox_classification": {
+      const inbox = memStore.papers.filter((p) => p.categories.includes("inbox"));
+      if (!inbox.length) return [] as T;
+      const prop: Proposal = {
+        id: "prop-preview-1",
+        title: "整理待整理文献（浏览预览）",
+        summary: `将 ${inbox.length} 篇待整理文献归入匹配专题`,
+        target_description: "RLA 浏览器演示存储",
+        risk: "LocalReversible",
+        plan_digest_hex: "0".repeat(64),
+        diff_preview: inbox.map((p) => `${p.id} -> dft`).join("\n"),
+        kind: { type: "preview" },
+      };
+      return [prop] as T;
+    }
+    case "apply_proposal": {
+      const prop = args.proposal as Proposal;
+      const snapId = `snap-${Date.now()}`;
+      memStore.snapshots.set(snapId, structuredClone(memStore.papers));
+      memStore.papers.forEach((p) => {
+        if (p.categories.includes("inbox")) p.categories = ["dft"];
+      });
+      const opId = `op-${Date.now()}`;
+      memStore.opLogs.unshift({
+        op_id: opId,
+        title: prop.title,
+        plan_digest_hex: prop.plan_digest_hex,
+        diff_preview: prop.diff_preview,
+        status: "Applied",
+        snapshot_id: snapId,
+        created_at_utc: new Date().toISOString(),
+        undone_at_utc: null,
+      });
+      const receipt: ExecutionReceipt = { op_id: opId, plan_digest_hex: prop.plan_digest_hex, verified: true };
+      return receipt as T;
+    }
+    case "undo_operation": {
+      const opId = String(args.opId ?? "");
+      const log = memStore.opLogs.find((l) => l.op_id === opId);
+      if (log?.snapshot_id && memStore.snapshots.has(log.snapshot_id)) {
+        memStore.papers = structuredClone(memStore.snapshots.get(log.snapshot_id)!);
+        log.status = "Undone";
+        log.undone_at_utc = new Date().toISOString();
+      }
+      return undefined as T;
+    }
+    case "ask_ai_grounded": {
+      const q = String(args.question ?? "");
+      const res: AiAnswer = {
+        answer: `本地只读检索汇总（浏览器预览）：收到问题「${q}」，当前索引 ${memStore.papers.length} 篇文献。`,
+        cited_papers: memStore.papers.slice(0, 2).map((p) => p.id),
+      };
+      return res as T;
+    }
+    case "preview_export": {
+      const fmt = String(args.format ?? "Markdown") as ExportFormat;
+      const own = String(args.ownership ?? "Merged") as ExportOwnership;
+      const ids = (args.paperIds as string[]) ?? [];
+      const list = ids.length ? memStore.papers.filter((p) => ids.includes(p.id)) : memStore.papers;
+      const content = list.map((p) => `# ${p.title}\n- DOI: ${p.doi}\n${own === "GeneratedOnly" ? "" : p.handwritten_note}`).join("\n\n");
+      const receipt: ExportReceipt = { format: fmt, ownership: own, paper_count: list.length, byte_len: content.length, sha256_hex: "a".repeat(64), output_path: null };
+      const preview: ExportPreview = { content, receipt };
+      return preview as T;
+    }
+    case "run_doctor":
+      return snapshot().doctor as T;
+    case "import_custom_media": {
+      const meta: CustomMediaMeta = { media_hash: "0".repeat(64), media_name: "local-preview", media_type: "image", mime_type: "image/png", byte_len: 0 };
+      return meta as T;
+    }
+    default:
+      return snapshot() as T;
+  }
+}
