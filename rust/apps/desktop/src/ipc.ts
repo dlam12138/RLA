@@ -246,6 +246,104 @@ export interface RlaIpcError {
   remediation: string;
 }
 
+export interface ZoteroProbeDto {
+  running: boolean;
+  port: number;
+  api_version: string | null;
+  server_id: string | null;
+  item_count_hint: number | null;
+  message: string;
+}
+
+export interface ZoteroCollectionDto {
+  key: string;
+  name: string;
+  parent_key: string | null;
+  item_count: number;
+}
+
+export interface ZoteroAttachmentDto {
+  key: string;
+  filename: string;
+  link_mode: string;
+}
+
+export interface ZoteroItemPreviewDto {
+  key: string;
+  title: string;
+  authors: string;
+  venue: string;
+  year: number;
+  doi: string;
+  abstract_text: string;
+  tags: string[];
+  collection_keys: string[];
+  pdf_attachments: ZoteroAttachmentDto[];
+}
+
+export interface ZoteroPreviewDto {
+  server_id: string;
+  port: number;
+  collections: ZoteroCollectionDto[];
+  items: ZoteroItemPreviewDto[];
+}
+
+export interface ZoteroImportRequestDto {
+  port: number;
+  server_id: string;
+  selected_collection_keys: string[];
+  selected_item_keys: string[];
+  copy_pdf_attachments: boolean;
+}
+
+export interface ZoteroImportReceiptDto {
+  op_id: string;
+  imported_categories: number;
+  imported_papers: number;
+  copied_pdfs: number;
+  warnings: string[];
+  snapshot: WorkspaceSnapshot;
+}
+
+export interface AcpModelDto {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface AcpProbeResultDto {
+  available: boolean;
+  command: string;
+  resolved_path: string | null;
+  agent_name: string;
+  agent_version: string;
+  protocol_version: number | null;
+  models: AcpModelDto[];
+  current_model_id: string | null;
+  message: string;
+  stderr_excerpt: string;
+}
+
+export interface AcpAnswerDto {
+  answer: string;
+  thought_summary: string;
+  agent_name: string;
+  model_id: string;
+  cited_papers: string[];
+}
+
+export interface TranslatorSidecarProbeDto {
+  available: boolean;
+  resolved_path: string | null;
+  engine_kind: string;
+  message: string;
+}
+
+export interface TranslatePaperResultDto {
+  job: TranslationJob;
+  paper: Paper;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -418,6 +516,53 @@ export async function exportNotesToFile(
 
 export async function runDoctor(): Promise<DoctorStorageStatus> {
   return callCmd("run_doctor");
+}
+
+export async function loadDemoData(): Promise<WorkspaceSnapshot> {
+  return callCmd("load_demo_data");
+}
+
+export async function attachTranslatedPdf(paperId: string, pdfPath: string): Promise<Paper> {
+  return callCmd("attach_translated_pdf", { paperId, pdfPath });
+}
+
+export async function readTranslatedPdfBytes(paperId: string): Promise<ArrayBuffer> {
+  return callCmd("read_translated_pdf_bytes", { paperId });
+}
+
+export async function detectTranslatorSidecar(
+  customCliPath?: string,
+): Promise<TranslatorSidecarProbeDto> {
+  return callCmd("detect_translator_sidecar", { customCliPath });
+}
+
+export async function translatePaperPdf(
+  paperId: string,
+  ephemeralApiKey?: string | null,
+): Promise<TranslatePaperResultDto> {
+  return callCmd("translate_paper_pdf", { paperId, ephemeralApiKey });
+}
+
+export async function probeZoteroLocal(port?: number): Promise<ZoteroProbeDto> {
+  return callCmd("probe_zotero_local", { port });
+}
+
+export async function previewZoteroLibrary(port?: number): Promise<ZoteroPreviewDto> {
+  return callCmd("preview_zotero_library", { port });
+}
+
+export async function importZoteroSelection(
+  request: ZoteroImportRequestDto,
+): Promise<ZoteroImportReceiptDto> {
+  return callCmd("import_zotero_selection", { request });
+}
+
+export async function acpProbeAndListModels(command?: string): Promise<AcpProbeResultDto> {
+  return callCmd("acp_probe_and_list_models", { command });
+}
+
+export async function acpAskGrounded(question: string, paperIds: string[]): Promise<AcpAnswerDto> {
+  return callCmd("acp_ask_grounded", { question, paperIds });
 }
 
 export async function pickLocalPdfDialog(): Promise<string | null> {

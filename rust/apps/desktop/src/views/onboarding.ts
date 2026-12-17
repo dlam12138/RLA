@@ -1,10 +1,13 @@
 import {
+  getWorkspaceSnapshot,
   isTauriRuntime,
+  loadDemoData,
   parseIpcError,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
   savePreferences,
   switchWorkspace,
+  undoOperation,
   upgradeWorkspaceV1ToV2,
 } from "../ipc";
 import { applyGlobalAppearanceVars } from "../renderers/themeManager";
@@ -21,6 +24,7 @@ import {
 import { escapeAttr, escapeHtml } from "../utils/html";
 import { openSettingsDetail, selectFieldMode, updateGlobalBadges } from "./navigation";
 import { renderFieldStageOnly } from "./studio";
+import { openZoteroImportModal } from "./zoteroImportModal";
 
 const ONBOARDING_THEMES = [
   { key: "ascii-grass", name: "草丝微风（默认）", desc: "动态字符微风拂过草坡", color: "#589836" },
@@ -171,6 +175,24 @@ export function renderOnboardingOverlay(animateStep = false): void {
                     <input type="text" class="field-input" id="ob-preview-dir-input" spellcheck="false" placeholder="例如 D:\\Research" value="" />
                     <button type="button" class="btn sm primary" id="ob-apply-preview-dir-btn" data-ob-action="apply-preview-dir">切换测试目录</button>
                   </div>
+                </div>`
+              : ""
+          }
+          <div class="setting-row">
+            <div style="min-width:0; flex:1;">
+              <div class="setting-label">当前文献库（${s.papers.length} 篇）</div>
+              <div class="setting-desc">当前工作区共 ${s.papers.length} 篇文献（新建工作区默认为空库，可随时导入本地 PDF 或按需载入示例）</div>
+            </div>
+            <button type="button" class="btn sm" id="ob-load-demo-btn" ${s.papers.some((p) => p.id === "p01") ? "disabled" : ""} data-ob-action="load-demo-data">${s.papers.some((p) => p.id === "p01") ? "已载入示例文献" : "载入 8 篇示例文献（可撤销）"}</button>
+          </div>
+          ${
+            s.zoteroProbe?.running
+              ? `<div class="setting-row" id="ob-zotero-banner">
+                  <div style="min-width:0; flex:1;">
+                    <div class="setting-label">检测到本机 Zotero 10 正在运行（127.0.0.1:${s.zoteroProbe.port}）</div>
+                    <div class="setting-desc">仅只读预览并由你勾选专题与文献，不修改 Zotero 原库</div>
+                  </div>
+                  <button type="button" class="btn sm primary" id="ob-zotero-preview-btn" data-ob-action="open-zotero-import">预览并勾选导入...</button>
                 </div>`
               : ""
           }
@@ -462,6 +484,37 @@ export function bindStaticOnboardingEvents(): void {
             }
           })();
         }
+        break;
+      case "open-zotero-import":
+        void openZoteroImportModal(Number(s.preferences.zotero_port.trim()) || 23119);
+        break;
+      case "load-demo-data":
+        void (async () => {
+          try {
+            const snap = await loadDemoData();
+            const demoOpId = snap.op_logs[0]?.op_id;
+            applyWorkspaceSnapshot(snap);
+            updateGlobalBadges();
+            if (getState().view === "studio") renderFieldStageOnly();
+            renderOnboardingOverlay(false);
+            showToast(
+              "已载入 8 篇示例文献（支持一键撤销）",
+              demoOpId
+                ? () => {
+                    void undoOperation(demoOpId).then(async () => {
+                      applyWorkspaceSnapshot(await getWorkspaceSnapshot());
+                      updateGlobalBadges();
+                      if (getState().view === "studio") renderFieldStageOnly();
+                      if (getState().onboardingOpen) renderOnboardingOverlay(false);
+                      showToast("已通过写前快照撤销示例载入");
+                    });
+                  }
+                : null,
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
         break;
       case "cancel-upgrade-v2":
         s.pendingMigrationDir = null;

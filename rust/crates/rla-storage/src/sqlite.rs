@@ -840,6 +840,17 @@ impl StoragePort for SqliteStorage {
         Ok(paper)
     }
 
+    fn set_translated_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        translated_pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError> {
+        let mut paper = self.get_paper(paper_id)?;
+        paper.translated_pdf_path = translated_pdf_path;
+        self.save_single_paper(&paper)?;
+        Ok(paper)
+    }
+
     fn capture_snapshot(&mut self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError> {
         let categories = self.list_categories()?;
         let papers = self.list_papers()?;

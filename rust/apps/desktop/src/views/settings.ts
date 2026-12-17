@@ -1,15 +1,20 @@
 import {
+  acpProbeAndListModels,
+  detectTranslatorSidecar,
   getWorkspaceSnapshot,
   importCustomMedia,
   isTauriRuntime,
+  loadDemoData,
   parseIpcError,
   pickCustomMediaDialog,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
+  probeZoteroLocal,
   readCustomMediaBytes,
   runDoctor,
   savePreferences,
   switchWorkspace,
+  undoOperation,
   upgradeWorkspaceV1ToV2,
 } from "../ipc";
 import { analyzeCustomImageColors, drawCustomSceneToCtx } from "../renderers/customTheme";
@@ -30,6 +35,7 @@ import {
   syncDraftFromApplied,
 } from "../state/store";
 import type { SettingsTab } from "../state/types";
+import { openZoteroImportModal } from "./zoteroImportModal";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
   alignModelToBucket,
@@ -533,11 +539,16 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">get_paper_text</span>
               <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">propose_categories</span>
             </div>
-            <div style="display:flex; align-items:center; gap:6px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") || s.testStatusAgent.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
-              <button type="button" class="btn sm" data-action="test-acp-handshake">检查 ACP 启动配置</button>
+              <button type="button" class="btn sm" data-action="test-acp-handshake">测试 ACP 握手与模型列表</button>
             </div>
           </div>
+          ${
+            s.acpLiveProbe && !s.acpLiveProbe.available && s.acpLiveProbe.stderr_excerpt
+              ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border); font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
+              : ""
+          }
         </div>`;
     } else if (ag.mode === "local") {
       subForm = `
@@ -836,11 +847,14 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           <button type="button" class="switch ${tr.auto_detect_sibling ? "on" : ""}" data-action="tr-auto-sibling"></button>
         </div>
         <div class="setting-row">
-          <div>
-            <div class="setting-label">内置 Sidecar 接口状态</div>
-            <div class="setting-desc">独立进程边界（不静态链接 AGPL 组件）</div>
+          <div style="min-width:0; flex:1;">
+            <div class="setting-label">内置 Sidecar 翻译进程状态</div>
+            <div class="setting-desc">${escapeHtml(s.sidecarProbe?.message || "独立进程边界（不静态链接 AGPL 组件）")}</div>
           </div>
-          <span class="pill sage">Phase R4 接口已预留</span>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            <span class="pill ${s.sidecarProbe?.available ? "sage" : ""}">${s.sidecarProbe ? (s.sidecarProbe.available ? `已检测到 ${escapeHtml(s.sidecarProbe.engine_kind)}` : "未检测到 Sidecar") : "尚未检测"}</span>
+            <button type="button" class="btn sm" data-action="detect-sidecar">检测 Sidecar</button>
+          </div>
         </div>
         <div style="padding-top:4px;">
           <button type="button" class="btn sm" data-action="tr-toggle-cli">${s.showAdvancedTranslatorCli ? "收起自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
@@ -863,8 +877,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选）</div>
             <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可独立使用；默认关闭，按需通过本机回环接口只读核对。</div>
           </div>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="pill ${p.zotero_enabled && s.testStatusZotero.includes("连通") ? "sage" : ""}">${p.zotero_enabled ? s.testStatusZotero || "已启用" : "独立运行（未启用）"}</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${s.zoteroProbe?.running ? `<button type="button" class="btn sm primary" data-action="open-zotero-import">预览并勾选导入...</button>` : ""}
+            <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连通")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? `已连通 (127.0.0.1:${s.zoteroProbe.port})` : p.zotero_enabled ? s.testStatusZotero || "已启用" : "独立运行（未启用）"}</span>
             <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
           </div>
         </div>
@@ -873,9 +888,10 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             ? `<div class="dynamic-subpanel">
                 <div class="setting-row" style="border-top:none; padding-top:0;">
                   <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅访问 127.0.0.1，不读写 Zotero SQLite 文件</div></div>
-                  <div style="display:flex; gap:6px; align-items:center;">
+                  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
                     <button type="button" class="btn sm" data-action="test-zotero-conn">探测端口</button>
+                    <button type="button" class="btn sm primary" data-action="open-zotero-import">预览并勾选导入...</button>
                   </div>
                 </div>
                 <div class="setting-row">
@@ -921,6 +937,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             ${isTauriRuntime() ? `<button type="button" class="btn sm" data-action="pick-workspace">选择工作区目录</button>` : ""}
             ${s.workspaceDir !== s.defaultWorkspaceDir ? `<button type="button" class="btn sm" data-action="restore-default-workspace">恢复默认文档目录</button>` : ""}
+            <button type="button" class="btn sm" id="doctor-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
             <button type="button" class="btn sm primary" data-action="run-doctor">运行体检</button>
           </div>
         </div>
@@ -1206,9 +1223,42 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         break;
       case "test-acp-handshake": {
         const cmd = s.preferences.agent_config.acp_command.trim();
-        s.testStatusAgent = cmd ? "启动命令与配置就绪" : "请先填写 stdio 启动命令";
+        if (!cmd) {
+          s.testStatusAgent = "请先填写 stdio 启动命令";
+          rerenderStage();
+          showToast(s.testStatusAgent);
+          break;
+        }
+        s.testStatusAgent = "正在测试握手…";
         rerenderStage();
-        showToast(cmd ? `ACP 启动命令配置就绪：${cmd}` : "请先填写 stdio 启动命令");
+        void (async () => {
+          try {
+            const probe = await acpProbeAndListModels(cmd);
+            s.acpLiveProbe = probe;
+            const bucket = `acp:${s.preferences.agent_config.acp_agent}`;
+            if (probe.available && probe.models.length > 0) {
+              const ids = probe.models.map((m) => m.id);
+              s.fetchedModels[bucket] = ids;
+              s.modelFetchMeta[bucket] = `${probe.agent_name || "ACP Agent"} 实时会话 (${ids.length} 项)`;
+              if (!ids.includes(s.preferences.agent_config.acp_model)) {
+                s.preferences.agent_config.acp_model = probe.current_model_id || ids[0];
+                void persistPreferencesSafe();
+              }
+            }
+            s.testStatusAgent = probe.available
+              ? `已连通 · ${probe.agent_name} (${probe.models.length} 模型)`
+              : probe.message;
+            updateGlobalBadges();
+            rerenderStage();
+            refreshAgentConfigPopoverUi();
+            showToast(probe.message);
+          } catch (err) {
+            const msg = parseIpcError(err).message;
+            s.testStatusAgent = msg;
+            rerenderStage();
+            showToast(msg);
+          }
+        })();
         break;
       }
       case "test-local-agent":
@@ -1320,6 +1370,19 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.showAdvancedTranslatorCli = !s.showAdvancedTranslatorCli;
         rerenderStage();
         break;
+      case "detect-sidecar":
+        void (async () => {
+          try {
+            const customPath = s.preferences.translator_config.custom_cli_path.trim();
+            const res = await detectTranslatorSidecar(customPath || undefined);
+            s.sidecarProbe = res;
+            rerenderStage();
+            showToast(res.message);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
       case "zotero-toggle":
         s.preferences.zotero_enabled = !s.preferences.zotero_enabled;
         updateGlobalBadges();
@@ -1335,23 +1398,22 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             showToast("Zotero Local API 端口号须在 1 到 65535 之间");
             return;
           }
-          const ctrl = new AbortController();
-          const timer = window.setTimeout(() => ctrl.abort(), 900);
-          let ok = false;
           try {
-            const res = await fetch(`http://127.0.0.1:${port}/api/users/0/items?limit=1`, {
-              signal: ctrl.signal,
-            });
-            ok = res.ok;
-          } catch {
-            ok = false;
-          } finally {
-            window.clearTimeout(timer);
+            const probe = await probeZoteroLocal(port);
+            s.zoteroProbe = probe;
+            s.testStatusZotero = probe.running ? `已连通 (127.0.0.1:${probe.port})` : probe.message;
+            rerenderStage();
+            showToast(probe.message);
+          } catch (err) {
+            const msg = parseIpcError(err).message;
+            s.testStatusZotero = msg;
+            rerenderStage();
+            showToast(msg);
           }
-          s.testStatusZotero = ok ? "已连通 (127.0.0.1)" : "本机 Zotero 未响应";
-          rerenderStage();
-          showToast(s.testStatusZotero);
         })();
+        break;
+      case "open-zotero-import":
+        void openZoteroImportModal(Number(s.preferences.zotero_port.trim()) || 23119);
         break;
       case "zotero-jasminum":
         s.preferences.auto_jasminum = !s.preferences.auto_jasminum;
@@ -1377,6 +1439,32 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             rerenderStage();
             showToast(
               `存储体检通过：${s.doctor.backend} · Schema v${s.doctor.schema_version} · integrity_ok = ${s.doctor.integrity_ok}`,
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "load-demo-data":
+        void (async () => {
+          try {
+            const snap = await loadDemoData();
+            const demoOpId = snap.op_logs[0]?.op_id;
+            applyWorkspaceSnapshot(snap);
+            updateGlobalBadges();
+            rerenderStage();
+            showToast(
+              "已载入 8 篇示例文献（支持一键撤销）",
+              demoOpId
+                ? () => {
+                    void undoOperation(demoOpId).then(async () => {
+                      applyWorkspaceSnapshot(await getWorkspaceSnapshot());
+                      updateGlobalBadges();
+                      rerenderStage();
+                      showToast("已通过写前快照撤销示例载入");
+                    });
+                  }
+                : null,
             );
           } catch (err) {
             showToast(parseIpcError(err).message);

@@ -145,6 +145,11 @@ pub trait StoragePort {
         paper_id: &PaperId,
         pdf_path: Option<String>,
     ) -> Result<Paper, RlaError>;
+    fn set_translated_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        translated_pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError>;
     fn capture_snapshot(&mut self, snapshot_id: &str) -> Result<WorkspaceSnapshot, RlaError>;
     fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<(), RlaError>;
     fn save_categories_and_papers(
@@ -409,6 +414,26 @@ impl StoragePort for InMemoryStorage {
                 )
             })?;
         paper.pdf_path = pdf_path;
+        Ok(paper.clone())
+    }
+
+    fn set_translated_pdf_path(
+        &mut self,
+        paper_id: &PaperId,
+        translated_pdf_path: Option<String>,
+    ) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before attaching translated PDF.",
+                )
+            })?;
+        paper.translated_pdf_path = translated_pdf_path;
         Ok(paper.clone())
     }
 

@@ -79,6 +79,55 @@ impl WriteGateway {
                     papers.insert(0, (**paper).clone());
                 }
             }
+            ProposalKind::BatchImport {
+                categories: incoming_cats,
+                papers: incoming_papers,
+            } => {
+                for cat in incoming_cats {
+                    if !categories.iter().any(|c| c.id == cat.id) {
+                        categories.push(cat.clone());
+                    }
+                }
+                for incoming in incoming_papers {
+                    let norm_doi = incoming.doi.trim().to_lowercase();
+                    let matched = papers.iter_mut().find(|existing| {
+                        existing.id == incoming.id
+                            || (!norm_doi.is_empty()
+                                && existing.doi.trim().eq_ignore_ascii_case(&norm_doi))
+                    });
+                    if let Some(existing) = matched {
+                        for cid in &incoming.categories {
+                            if !existing.categories.contains(cid) {
+                                existing.categories.push(cid.clone());
+                            }
+                        }
+                        for tag in &incoming.tags {
+                            if !existing.tags.contains(tag) {
+                                existing.tags.push(tag.clone());
+                            }
+                        }
+                        if existing.abstract_text.is_empty() && !incoming.abstract_text.is_empty() {
+                            existing.abstract_text = incoming.abstract_text.clone();
+                        }
+                        if existing.doi.is_empty() && !incoming.doi.is_empty() {
+                            existing.doi = incoming.doi.clone();
+                        }
+                        if existing.venue.is_empty() && !incoming.venue.is_empty() {
+                            existing.venue = incoming.venue.clone();
+                        }
+                        if existing.pdf_path.is_none() && incoming.pdf_path.is_some() {
+                            existing.pdf_path = incoming.pdf_path.clone();
+                        }
+                        if existing.translated_pdf_path.is_none()
+                            && incoming.translated_pdf_path.is_some()
+                        {
+                            existing.translated_pdf_path = incoming.translated_pdf_path.clone();
+                        }
+                    } else {
+                        papers.push(incoming.clone());
+                    }
+                }
+            }
             ProposalKind::PublishObsidian { paper_ids } => {
                 for pid in paper_ids {
                     if storage.get_paper(pid).is_err() {
@@ -379,5 +428,124 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::TargetAlreadyExists);
+    }
+
+    #[test]
+    fn batch_import_preserves_handwritten_note_and_supports_undo() {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("rla.sqlite3");
+        let mut storage = SqliteStorage::init_new(&db, "ws-batch").unwrap();
+        storage
+            .save_categories_and_papers(
+                vec![Category {
+                    id: CategoryId("inbox".to_string()),
+                    name: "待整理".to_string(),
+                    parent_id: None,
+                    inclusion_rule: String::new(),
+                    exemplars: vec![],
+                }],
+                vec![Paper {
+                    id: PaperId("p1".to_string()),
+                    title: "Existing Study".to_string(),
+                    title_zh: "已有文献".to_string(),
+                    authors: "A. Author".to_string(),
+                    venue: String::new(),
+                    year: 2026,
+                    doi: "10.1000/keep".to_string(),
+                    categories: vec![CategoryId("inbox".to_string())],
+                    tags: vec![],
+                    reading: ReadingStatus::DeepRead,
+                    reading_confirmed_at: None,
+                    starred: true,
+                    in_reading: true,
+                    in_deep_read: true,
+                    pdf_path: None,
+                    translated_pdf_path: None,
+                    abstract_text: String::new(),
+                    keywords: vec![],
+                    handwritten_note: "不可覆盖的手写洞察".to_string(),
+                    evidence: vec![],
+                }],
+            )
+            .unwrap();
+
+        let prop = Proposal {
+            id: "batch-test".to_string(),
+            title: "Batch Import".to_string(),
+            summary: "Import 1 existing + 1 new".to_string(),
+            target_description: "RLA storage".to_string(),
+            risk: RiskLevel::LocalReversible,
+            plan_digest_hex: "digest".to_string(),
+            diff_preview: "+1 paper".to_string(),
+            kind: ProposalKind::BatchImport {
+                categories: vec![Category {
+                    id: CategoryId("zot_c1".to_string()),
+                    name: "Zotero Cat".to_string(),
+                    parent_id: None,
+                    inclusion_rule: String::new(),
+                    exemplars: vec![],
+                }],
+                papers: vec![
+                    Paper {
+                        id: PaperId("zot_dup".to_string()),
+                        title: "Existing Study Updated".to_string(),
+                        title_zh: String::new(),
+                        authors: "A. Author".to_string(),
+                        venue: "Nat. Catal.".to_string(),
+                        year: 2026,
+                        doi: "10.1000/keep".to_string(),
+                        categories: vec![CategoryId("zot_c1".to_string())],
+                        tags: vec!["tag1".to_string()],
+                        reading: ReadingStatus::Unread,
+                        reading_confirmed_at: None,
+                        starred: false,
+                        in_reading: false,
+                        in_deep_read: false,
+                        pdf_path: None,
+                        translated_pdf_path: None,
+                        abstract_text: "Added abstract".to_string(),
+                        keywords: vec![],
+                        handwritten_note: "attempt overwrite".to_string(),
+                        evidence: vec![],
+                    },
+                    Paper {
+                        id: PaperId("zot_p2".to_string()),
+                        title: "Second Paper".to_string(),
+                        title_zh: "第二篇".to_string(),
+                        authors: "B. Author".to_string(),
+                        venue: "JACS".to_string(),
+                        year: 2025,
+                        doi: "10.1000/second".to_string(),
+                        categories: vec![CategoryId("zot_c1".to_string())],
+                        tags: vec![],
+                        reading: ReadingStatus::Unread,
+                        reading_confirmed_at: None,
+                        starred: false,
+                        in_reading: false,
+                        in_deep_read: false,
+                        pdf_path: None,
+                        translated_pdf_path: None,
+                        abstract_text: String::new(),
+                        keywords: vec![],
+                        handwritten_note: String::new(),
+                        evidence: vec![],
+                    },
+                ],
+            },
+        };
+
+        let receipt = WriteGateway::apply_proposal(&mut storage, &prop, false).unwrap();
+        let papers = storage.list_papers().unwrap();
+        assert_eq!(papers.len(), 2);
+        let p1 = papers.iter().find(|p| p.id.0 == "p1").unwrap();
+        assert_eq!(p1.handwritten_note, "不可覆盖的手写洞察");
+        assert!(p1.starred);
+        assert_eq!(p1.venue, "Nat. Catal.");
+        assert_eq!(p1.abstract_text, "Added abstract");
+        assert!(p1.categories.contains(&CategoryId("zot_c1".to_string())));
+
+        WriteGateway::undo_operation(&mut storage, &receipt.op_id).unwrap();
+        assert_eq!(storage.list_papers().unwrap().len(), 1);
+        assert_eq!(storage.list_categories().unwrap().len(), 1);
     }
 }

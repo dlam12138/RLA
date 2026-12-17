@@ -1,7 +1,9 @@
 import {
+  acpAskGrounded,
   applyProposal,
   askAiGrounded,
   getWorkspaceSnapshot,
+  isTauriRuntime,
   parseIpcError,
   planInboxClassification,
   undoOperation,
@@ -143,6 +145,9 @@ export function renderChat(): void {
             </div>
           </div>`;
       }
+      if (m.fallbackQuestion) {
+        extra += `<div style="margin-top:8px;"><button type="button" class="btn sm" data-chat-action="fallback-local-qa" data-msg-idx="${idx}">改用离线本地检索回答</button></div>`;
+      }
       if (m.citedPapers && m.citedPapers.length > 0) {
         extra += `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">${m.citedPapers
           .map((cid) => {
@@ -153,7 +158,10 @@ export function renderChat(): void {
           })
           .join("")}</div>`;
       }
-      return `<div class="msg-agent"><div style="white-space:pre-wrap;">${escapeHtml(m.text)}</div>${extra}</div>`;
+      const thoughtHtml = m.thoughtSummary
+        ? `<details style="margin-bottom:6px; font-size:11.5px; color:var(--ink-muted);"><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
+        : "";
+      return `<div class="msg-agent">${thoughtHtml}<div style="white-space:pre-wrap;">${escapeHtml(m.text)}</div>${extra}</div>`;
     })
     .join("");
   feed.scrollTop = feed.scrollHeight;
@@ -191,15 +199,31 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
     } else {
       const pool =
         s.agentScope === "tray" && trayPapers().length > 0 ? trayPapers() : s.papers;
-      const res = await askAiGrounded(
-        query,
-        pool.map((p) => p.id),
-      );
-      s.messages.push({
-        role: "assistant",
-        text: res.answer,
-        citedPapers: res.cited_papers,
-      });
+      const poolIds = pool.map((p) => p.id);
+      if (s.preferences.agent_config.mode === "acp" && isTauriRuntime()) {
+        try {
+          const res = await acpAskGrounded(query, poolIds);
+          s.messages.push({
+            role: "assistant",
+            text: res.answer,
+            thoughtSummary: res.thought_summary || undefined,
+            citedPapers: res.cited_papers,
+          });
+        } catch (acpErr) {
+          s.messages.push({
+            role: "assistant",
+            text: `ACP Agent 调用失败：${parseIpcError(acpErr).message}`,
+            fallbackQuestion: query,
+          });
+        }
+      } else {
+        const res = await askAiGrounded(query, poolIds);
+        s.messages.push({
+          role: "assistant",
+          text: res.answer,
+          citedPapers: res.cited_papers,
+        });
+      }
     }
   } catch (err) {
     s.messages.push({
@@ -262,6 +286,34 @@ export function bindAgentDockEvents(): void {
     const act = btn.dataset.chatAction;
     if (act === "open-cited" && btn.dataset.paperId) {
       openPaperInReader(btn.dataset.paperId);
+    } else if (act === "fallback-local-qa") {
+      const idx = Number(btn.dataset.msgIdx || "-1");
+      const s = getState();
+      const msg = s.messages[idx];
+      const fq = msg?.fallbackQuestion;
+      if (!fq) return;
+      msg.fallbackQuestion = undefined;
+      void (async () => {
+        try {
+          const pool =
+            s.agentScope === "tray" && trayPapers().length > 0 ? trayPapers() : s.papers;
+          const res = await askAiGrounded(
+            fq,
+            pool.map((p) => p.id),
+          );
+          s.messages.push({
+            role: "assistant",
+            text: res.answer,
+            citedPapers: res.cited_papers,
+          });
+        } catch (err) {
+          s.messages.push({
+            role: "assistant",
+            text: `离线本地检索出错：${parseIpcError(err).message}`,
+          });
+        }
+        renderChat();
+      })();
     } else if (act === "apply-proposal") {
       const idx = Number(btn.dataset.msgIdx || "-1");
       const msg = getState().messages[idx];

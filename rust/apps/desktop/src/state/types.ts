@@ -1,4 +1,5 @@
 import type {
+  AcpProbeResultDto,
   AppPreferences,
   Category,
   CustomThemeConfig,
@@ -11,7 +12,10 @@ import type {
   Proposal,
   ReadingActivityEntry,
   TranslationJob,
+  TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
+  ZoteroPreviewDto,
+  ZoteroProbeDto,
 } from "../ipc";
 
 export type ViewKind = "studio" | "reading";
@@ -52,6 +56,8 @@ export interface AgentChatMessage {
   citedPapers?: string[];
   proposal?: Proposal;
   appliedOpId?: string;
+  thoughtSummary?: string;
+  fallbackQuestion?: string;
 }
 
 export interface DesktopState {
@@ -126,6 +132,18 @@ export interface DesktopState {
   testStatusMcp: string;
   testStatusTranslator: string;
   testStatusZotero: string;
+
+  zoteroProbe: ZoteroProbeDto | null;
+  zoteroPreview: ZoteroPreviewDto | null;
+  zoteroModalOpen: boolean;
+  zoteroSelectedCollections: string[];
+  zoteroSelectedItems: string[];
+  zoteroCopyPdfs: boolean;
+  zoteroImporting: boolean;
+  sidecarProbe: TranslatorSidecarProbeDto | null;
+  translatingPaperId: string | null;
+  bilingualSyncScroll: boolean;
+  acpLiveProbe: AcpProbeResultDto | null;
 
   loadedSnapshot?: WorkspaceSnapshot;
 }

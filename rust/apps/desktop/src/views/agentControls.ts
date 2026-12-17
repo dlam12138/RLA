@@ -1,3 +1,4 @@
+import { acpProbeAndListModels, isTauriRuntime } from "../ipc";
 import { getState, showToast } from "../state/store";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
@@ -201,6 +202,7 @@ export async function refreshBucketModels(
   const isOllama = bucket === "local:ollama" || bucket === "translator:ollama";
   const isLocalOpenAi = bucket === "local:llamacpp" || bucket === "local:lmstudio";
 
+  let toastText = "";
   if (isAcp) {
     const runnerNames: Record<string, string> = {
       dsh: "DSH ACP",
@@ -209,8 +211,28 @@ export async function refreshBucketModels(
       custom: "自定义 ACP",
     };
     const runnerKey = bucket.split(":")[1] || "dsh";
-    loadedIds = fallback.map((m) => m.id);
-    sourceLabel = `${runnerNames[runnerKey] ?? "ACP Agent"} 会话提供 (${loadedIds.length} 项 · ${nowClock()})`;
+    if (isTauriRuntime()) {
+      try {
+        const probe = await acpProbeAndListModels(
+          s.preferences.agent_config.acp_command.trim() || undefined,
+        );
+        s.acpLiveProbe = probe;
+        if (probe.available && probe.models.length > 0) {
+          loadedIds = probe.models.map((m) => m.id);
+          sourceLabel = `${probe.agent_name || runnerNames[runnerKey]} 实时会话 (${loadedIds.length} 项 · ${nowClock()})`;
+        } else {
+          loadedIds = fallback.map((m) => m.id);
+          sourceLabel = `ACP 未连接 · 参考目录 (${loadedIds.length} 项 · ${nowClock()})`;
+          toastText = probe.message;
+        }
+      } catch {
+        loadedIds = fallback.map((m) => m.id);
+        sourceLabel = `ACP 未连接 · 参考目录 (${loadedIds.length} 项 · ${nowClock()})`;
+      }
+    } else {
+      loadedIds = fallback.map((m) => m.id);
+      sourceLabel = `${runnerNames[runnerKey] ?? "ACP Agent"} 目录快照 (${loadedIds.length} 项 · ${nowClock()})`;
+    }
   } else if (isOllama || isLocalOpenAi) {
     const base = (
       bucket === "translator:ollama"
@@ -260,7 +282,7 @@ export async function refreshBucketModels(
   s.fetchingBucket = null;
   updateGlobalBadges();
   onAfterRefresh();
-  showToast(sourceLabel);
+  showToast(toastText || sourceLabel);
 }
 
 export function buildModelPickerHtml(opts: {
@@ -363,12 +385,15 @@ let effortSettleRaf: number | null = null;
 export function syncEffortVisuals(
   val: number,
   sourcePrefix: "popover" | "settings" | null = null,
+  updateStateValue = true,
 ): void {
   const s = getState();
   const clamped = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(val) || 0));
   const idx = Math.round(clamped);
   const stop = EFFORT_STOPS[idx] ?? EFFORT_STOPS[2];
-  s.preferences.agent_config.thinking_effort = idx;
+  if (updateStateValue) {
+    s.preferences.agent_config.thinking_effort = idx;
+  }
   const pct = (clamped / (EFFORT_STOPS.length - 1)) * 100;
 
   (["popover", "settings"] as const).forEach((prefix) => {
@@ -396,9 +421,12 @@ export function animateEffortToStop(fromVal: number, targetIdx: number): void {
     window.cancelAnimationFrame(effortSettleRaf);
     effortSettleRaf = null;
   }
+  const clampedTarget = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Math.round(targetIdx)));
+  getState().preferences.agent_config.thinking_effort = clampedTarget;
+  syncDockPrivacyBadgeText();
   const startVal = Number(fromVal);
-  if (!Number.isFinite(startVal) || Math.abs(startVal - targetIdx) < 0.005) {
-    syncEffortVisuals(targetIdx, null);
+  if (!Number.isFinite(startVal) || Math.abs(startVal - clampedTarget) < 0.005) {
+    syncEffortVisuals(clampedTarget, null, true);
     return;
   }
   const startTime = performance.now();
@@ -406,13 +434,13 @@ export function animateEffortToStop(fromVal: number, targetIdx: number): void {
   const stepFrame = (now: number) => {
     const p = Math.min(1, (now - startTime) / duration);
     const eased = 1 - Math.pow(1 - p, 3);
-    const cur = startVal + (targetIdx - startVal) * eased;
-    syncEffortVisuals(cur, null);
+    const cur = startVal + (clampedTarget - startVal) * eased;
+    syncEffortVisuals(cur, null, false);
     if (p < 1) {
       effortSettleRaf = window.requestAnimationFrame(stepFrame);
     } else {
       effortSettleRaf = null;
-      syncEffortVisuals(targetIdx, null);
+      syncEffortVisuals(clampedTarget, null, true);
     }
   };
   effortSettleRaf = window.requestAnimationFrame(stepFrame);

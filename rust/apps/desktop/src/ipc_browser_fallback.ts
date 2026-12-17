@@ -1,4 +1,6 @@
 import type {
+  AcpAnswerDto,
+  AcpProbeResultDto,
   AiAnswer,
   AppPreferences,
   Category,
@@ -15,7 +17,13 @@ import type {
   Proposal,
   ReadingActivityEntry,
   ReadingStatus,
+  TranslatePaperResultDto,
+  TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
+  ZoteroImportReceiptDto,
+  ZoteroImportRequestDto,
+  ZoteroPreviewDto,
+  ZoteroProbeDto,
 } from "./ipc";
 
 export function isBrowserFallbackMode(): boolean {
@@ -86,15 +94,24 @@ const DEFAULT_PREFS: AppPreferences = {
   onboarding_done: false,
 };
 
-function createDemoPdfBytes(): ArrayBuffer {
-  const streamBody =
-    "BT\n/F1 18 Tf\n56 760 Td\n(RLA Demo Sample PDF - Phase R2 Workbench) Tj\n0 -28 Td\n/F1 11 Tf\n(Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites) Tj\n0 -18 Td\n(This offline single-page sample verifies PDF.js canvas rendering.) Tj\nET\n";
+function createDemoPdfBytes(variant: "original" | "translated" = "original"): ArrayBuffer {
+  const page1Stream =
+    variant === "translated"
+      ? "BT\n/F1 17 Tf\n54 756 Td\n(RLA Bilingual Sidecar PDF Preview - Page 1/2) Tj\n0 -26 Td\n/F1 11 Tf\n(Shuangyu DuiZhao Shuanglan Yulan - Translated Layout Edition) Tj\n0 -18 Td\n(Dynamic axial *OH binding raises Ni dz2 orbital and cuts *COOH barrier by 0.34 eV.) Tj\nET\n"
+      : "BT\n/F1 17 Tf\n54 756 Td\n(RLA Demo Sample PDF - Real Reader Verification | Page 1/2) Tj\n0 -26 Td\n/F1 11 Tf\n(Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites) Tj\n0 -18 Td\n(Selectable TextLayer enables 4-color highlights and anchored notes across pages.) Tj\nET\n";
+  const page2Stream =
+    variant === "translated"
+      ? "BT\n/F1 11 Tf\n54 756 Td\n(RLA Bilingual Sidecar PDF Preview | Page 2/2) Tj\n0 -22 Td\n(In 0.5 M KHCO3 H-cell tests: 98.4% FE_CO at -0.68 V vs RHE, stable 120 h.) Tj\n0 -18 Td\n(VASP 6.4.2 PBE-D3 with VASPsol implicit solvation and 3 explicit water molecules.) Tj\nET\n"
+      : "BT\n/F1 11 Tf\n54 756 Td\n(RLA Demo Sample PDF - Performance & DFT Section | Page 2/2) Tj\n0 -22 Td\n(Electrocatalytic j_CO reaches 142 mA cm^-2 with 570 mV overpotential over 120 h.) Tj\n0 -18 Td\n(DFT calculations used VASP 6.4.2, PAW-PBE-D3, and hybrid VASPsol solvation.) Tj\nET\n";
+
   const objs = [
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
     "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    `5 0 obj\n<< /Length ${streamBody.length} >>\nstream\n${streamBody}endstream\nendobj\n`,
+    `5 0 obj\n<< /Length ${page1Stream.length} >>\nstream\n${page1Stream}endstream\nendobj\n`,
+    "6 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>\nendobj\n",
+    `7 0 obj\n<< /Length ${page2Stream.length} >>\nstream\n${page2Stream}endstream\nendobj\n`,
   ];
   let pdf = "%PDF-1.4\n";
   const offsets: number[] = [0];
@@ -110,6 +127,14 @@ function createDemoPdfBytes(): ArrayBuffer {
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
   return new TextEncoder().encode(pdf).buffer;
 }
+
+const INBOX_CATEGORY: Category = {
+  id: "inbox",
+  name: "待整理",
+  parent_id: null,
+  inclusion_rule: "新导入或待初筛文献。",
+  exemplars: [],
+};
 
 const DEMO_CATEGORIES: Category[] = [
   { id: "inbox", name: "待整理", parent_id: null, inclusion_rule: "新导入或待初筛文献。", exemplars: [] },
@@ -348,17 +373,19 @@ function resolveFallbackWorkspaceTarget(
 
 const memStore: {
   workspaceDir: string;
+  categories: Category[];
   papers: Paper[];
   highlights: PdfHighlight[];
   activity: ReadingActivityEntry[];
   preferences: AppPreferences;
   opLogs: OpLogEntry[];
-  snapshots: Map<string, Paper[]>;
+  snapshots: Map<string, { categories: Category[]; papers: Paper[] }>;
 } = {
   workspaceDir: DEFAULT_FALLBACK_WORKSPACE,
-  papers: makeInitialPapers(),
+  categories: [structuredClone(INBOX_CATEGORY)],
+  papers: [],
   highlights: [],
-  activity: makeSeedActivity(),
+  activity: [],
   preferences: structuredClone(DEFAULT_PREFS),
   opLogs: [],
   snapshots: new Map(),
@@ -370,13 +397,13 @@ function snapshot(): WorkspaceSnapshot {
     schema_version: 2,
     integrity_ok: true,
     paper_count: memStore.papers.length,
-    category_count: DEMO_CATEGORIES.length,
+    category_count: memStore.categories.length,
     op_log_count: memStore.opLogs.length,
   };
   return {
     workspace_dir: memStore.workspaceDir,
     default_workspace_dir: DEFAULT_FALLBACK_WORKSPACE,
-    categories: DEMO_CATEGORIES,
+    categories: structuredClone(memStore.categories),
     papers: structuredClone(memStore.papers),
     highlights: structuredClone(memStore.highlights),
     reading_activity: structuredClone(memStore.activity),
@@ -384,6 +411,43 @@ function snapshot(): WorkspaceSnapshot {
     translation_jobs: [],
     op_logs: structuredClone(memStore.opLogs),
     doctor,
+  };
+}
+
+function buildFallbackZoteroPreview(port: number): ZoteroPreviewDto {
+  return {
+    server_id: "DEMO12345678",
+    port,
+    collections: [
+      { key: "ZCOL0001", name: "单原子电催化（Zotero）", parent_key: null, item_count: 1 },
+      { key: "ZCOL0002", name: "Ni-N-C 界面机理", parent_key: "ZCOL0001", item_count: 1 },
+    ],
+    items: [
+      {
+        key: "ZITM0001",
+        title: "Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites",
+        authors: "L. Chen, Y. Wang*",
+        venue: "Nat. Catal.",
+        year: 2026,
+        doi: "10.1038/s41929-026-01482-w",
+        abstract_text: "动态轴向 *OH 配位抬高 Ni dz2 轨道能级，降低 *COOH 势垒。",
+        tags: ["Ni-N4", "CO2RR"],
+        collection_keys: ["ZCOL0002"],
+        pdf_attachments: [{ key: "ZATT0001", filename: "ni-n4-sample.pdf", link_mode: "imported_file" }],
+      },
+      {
+        key: "ZITM0002",
+        title: "Explicit Water-Layer Dynamics Modulate PCET on Cu(100)",
+        authors: "R. K. Patel, J. Liu*",
+        venue: "J. Am. Chem. Soc.",
+        year: 2026,
+        doi: "10.1021/jacs.6c04129",
+        abstract_text: "48 水分子层恒电位 AIMD 模拟界面氢键重构。",
+        tags: ["AIMD", "Cu(100)"],
+        collection_keys: ["ZCOL0001"],
+        pdf_attachments: [],
+      },
+    ],
   };
 }
 
@@ -554,9 +618,12 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     case "apply_proposal": {
       const prop = args.proposal as Proposal;
       const snapId = `snap-${Date.now()}`;
-      memStore.snapshots.set(snapId, structuredClone(memStore.papers));
+      memStore.snapshots.set(snapId, {
+        categories: structuredClone(memStore.categories),
+        papers: structuredClone(memStore.papers),
+      });
       memStore.papers.forEach((p) => {
-        if (p.categories.includes("inbox")) p.categories = ["dft"];
+        if (p.categories.includes("inbox")) p.categories = [memStore.categories.find((c) => c.id !== "inbox")?.id ?? "inbox"];
       });
       const opId = `op-${Date.now()}`;
       memStore.opLogs.unshift({
@@ -576,11 +643,207 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       const opId = String(args.opId ?? "");
       const log = memStore.opLogs.find((l) => l.op_id === opId);
       if (log?.snapshot_id && memStore.snapshots.has(log.snapshot_id)) {
-        memStore.papers = structuredClone(memStore.snapshots.get(log.snapshot_id)!);
+        const snapState = memStore.snapshots.get(log.snapshot_id)!;
+        memStore.categories = structuredClone(snapState.categories);
+        memStore.papers = structuredClone(snapState.papers);
         log.status = "Undone";
         log.undone_at_utc = new Date().toISOString();
       }
       return undefined as T;
+    }
+    case "load_demo_data": {
+      const snapId = `snap-${Date.now()}`;
+      memStore.snapshots.set(snapId, {
+        categories: structuredClone(memStore.categories),
+        papers: structuredClone(memStore.papers),
+      });
+      for (const dc of DEMO_CATEGORIES) {
+        if (!memStore.categories.some((c) => c.id === dc.id)) {
+          memStore.categories.push(structuredClone(dc));
+        }
+      }
+      for (const dp of makeInitialPapers()) {
+        if (!memStore.papers.some((p) => p.id === dp.id)) {
+          memStore.papers.push(dp);
+        }
+      }
+      if (!memStore.activity.length) memStore.activity = makeSeedActivity();
+      memStore.opLogs.unshift({
+        op_id: `op-demo-${Date.now()}`,
+        title: "载入 8 篇示例文献与 6 个专题",
+        plan_digest_hex: "d".repeat(64),
+        diff_preview: "+ 6 个专题 / 8 篇演示文献",
+        status: "Applied",
+        snapshot_id: snapId,
+        created_at_utc: new Date().toISOString(),
+        undone_at_utc: null,
+      });
+      return snapshot() as T;
+    }
+    case "attach_translated_pdf": {
+      const pid = String(args.paperId ?? "");
+      const pdfPath = String(args.pdfPath ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      p.translated_pdf_path = pdfPath || `pdfs/translated/${pid}-mono.pdf`;
+      return structuredClone(p) as T;
+    }
+    case "read_translated_pdf_bytes": {
+      return createDemoPdfBytes("translated") as T;
+    }
+    case "detect_translator_sidecar": {
+      const res: TranslatorSidecarProbeDto = {
+        available: true,
+        resolved_path: "browser-preview://sidecar-mock",
+        engine_kind: "preview-mock",
+        message: "浏览器预览模式：可模拟 Sidecar 翻译与双栏 PDF 对照",
+      };
+      return res as T;
+    }
+    case "translate_paper_pdf": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      const outPath = `pdfs/translated/${pid}-${memStore.preferences.translator_config.output_layout}.pdf`;
+      p.translated_pdf_path = outPath;
+      const now = new Date().toISOString();
+      const res: TranslatePaperResultDto = {
+        job: {
+          id: `tr-preview-${Date.now()}`,
+          paper_id: pid,
+          service: memStore.preferences.translator_config.service,
+          output_layout: memStore.preferences.translator_config.output_layout,
+          status: "Completed",
+          output_pdf_path: outPath,
+          error_message: null,
+          created_at_utc: now,
+          updated_at_utc: now,
+        },
+        paper: structuredClone(p),
+      };
+      return res as T;
+    }
+    case "probe_zotero_local": {
+      const port = Number(args.port ?? 23119);
+      const res: ZoteroProbeDto = {
+        running: true,
+        port,
+        api_version: "3",
+        server_id: "DEMO12345678",
+        item_count_hint: 2,
+        message: `浏览器预览：模拟 Zotero 10（端口 ${port}，2 条可导入示例记录）`,
+      };
+      return res as T;
+    }
+    case "preview_zotero_library": {
+      const port = Number(args.port ?? 23119);
+      return buildFallbackZoteroPreview(port) as T;
+    }
+    case "import_zotero_selection": {
+      const req = args.request as ZoteroImportRequestDto;
+      const preview = buildFallbackZoteroPreview(req.port);
+      const snapId = `snap-${Date.now()}`;
+      memStore.snapshots.set(snapId, {
+        categories: structuredClone(memStore.categories),
+        papers: structuredClone(memStore.papers),
+      });
+      let importedCats = 0;
+      for (const col of preview.collections) {
+        if (!req.selected_collection_keys.includes(col.key) && !preview.items.some((it) => req.selected_item_keys.includes(it.key) && it.collection_keys.includes(col.key))) {
+          continue;
+        }
+        const cid = `zot_${col.key}`;
+        if (!memStore.categories.some((c) => c.id === cid)) {
+          memStore.categories.push({
+            id: cid,
+            name: col.name,
+            parent_id: col.parent_key ? `zot_${col.parent_key}` : null,
+            inclusion_rule: "从 Zotero 10 Local API 只读导入。",
+            exemplars: [],
+          });
+          importedCats++;
+        }
+      }
+      let importedPapers = 0;
+      let copiedPdfs = 0;
+      for (const it of preview.items) {
+        if (!req.selected_item_keys.includes(it.key)) continue;
+        const pid = `zot_${it.key}`;
+        if (!memStore.papers.some((p) => p.id === pid)) {
+          const hasPdf = req.copy_pdf_attachments && it.pdf_attachments.length > 0;
+          if (hasPdf) copiedPdfs++;
+          memStore.papers.push({
+            id: pid,
+            title: it.title,
+            title_zh: "",
+            authors: it.authors,
+            venue: it.venue,
+            year: it.year,
+            doi: it.doi,
+            categories: it.collection_keys.map((k) => `zot_${k}`),
+            tags: it.tags,
+            reading: "Unread",
+            reading_confirmed_at: null,
+            starred: false,
+            in_reading: false,
+            in_deep_read: false,
+            pdf_path: hasPdf ? `pdfs/${pid}.pdf` : null,
+            translated_pdf_path: null,
+            abstract_text: it.abstract_text,
+            keywords: [],
+            handwritten_note: "",
+            evidence: [],
+          });
+          importedPapers++;
+        }
+      }
+      const opId = `op-zot-${Date.now()}`;
+      memStore.opLogs.unshift({
+        op_id: opId,
+        title: `从 Zotero 导入 ${importedPapers} 篇文献 / ${importedCats} 个专题`,
+        plan_digest_hex: "z".repeat(64),
+        diff_preview: `+ ${importedPapers} papers`,
+        status: "Applied",
+        snapshot_id: snapId,
+        created_at_utc: new Date().toISOString(),
+        undone_at_utc: null,
+      });
+      const receipt: ZoteroImportReceiptDto = {
+        op_id: opId,
+        imported_categories: importedCats,
+        imported_papers: importedPapers,
+        copied_pdfs: copiedPdfs,
+        warnings: [],
+        snapshot: snapshot(),
+      };
+      return receipt as T;
+    }
+    case "acp_probe_and_list_models": {
+      const cmd = String(args.command ?? "dsh --profile acp");
+      const res: AcpProbeResultDto = {
+        available: false,
+        command: cmd,
+        resolved_path: null,
+        agent_name: "browser-preview",
+        agent_version: "",
+        protocol_version: null,
+        models: [],
+        current_model_id: null,
+        message: "浏览器预览模式无法启动本地 ACP 子进程；请在桌面原生窗口测试真实 ACP",
+        stderr_excerpt: "",
+      };
+      return res as T;
+    }
+    case "acp_ask_grounded": {
+      const q = String(args.question ?? "");
+      const res: AcpAnswerDto = {
+        answer: `浏览器预览模式无法调用本地 ACP 子进程；已改用本地检索参考回应「${q}」。`,
+        thought_summary: "",
+        agent_name: "browser-preview",
+        model_id: memStore.preferences.agent_config.acp_model,
+        cited_papers: memStore.papers.slice(0, 2).map((p) => p.id),
+      };
+      return res as T;
     }
     case "ask_ai_grounded": {
       const q = String(args.question ?? "");

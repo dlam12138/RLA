@@ -2,7 +2,12 @@ import "./fonts";
 import "./styles/v3.css";
 import "./styles/window-chrome.css";
 
-import { getWorkspaceSnapshot, parseIpcError } from "./ipc";
+import {
+  detectTranslatorSidecar,
+  getWorkspaceSnapshot,
+  parseIpcError,
+  probeZoteroLocal,
+} from "./ipc";
 import { fallbackInvoke } from "./ipc_browser_fallback";
 import { applyGlobalAppearanceVars, initThemeRuntimeListeners } from "./renderers/themeManager";
 import {
@@ -51,6 +56,7 @@ import {
   renderStudioField,
 } from "./views/studio";
 import { initWindowChrome } from "./views/windowChrome";
+import { bindStaticZoteroModalEvents, closeZoteroImportModal } from "./views/zoteroImportModal";
 
 registerViewCallbacks({
   renderStudioField,
@@ -104,6 +110,13 @@ function bindGlobalStaticEvents(): void {
 
   document.addEventListener("keydown", (e) => {
     const s = getState();
+    if (s.zoteroModalOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeZoteroImportModal();
+      }
+      return;
+    }
     if (s.onboardingOpen) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -182,8 +195,41 @@ async function bootstrap(): Promise<void> {
   bindStaticReadingEvents();
   bindAgentDockEvents();
   bindStaticOnboardingEvents();
+  bindStaticZoteroModalEvents();
 
   renderAll();
+
+  const probePort = Number(getState().preferences.zotero_port.trim()) || 23119;
+  void probeZoteroLocal(probePort)
+    .then((res) => {
+      const st = getState();
+      st.zoteroProbe = res;
+      if (res.running) {
+        st.testStatusZotero = `已连通 (127.0.0.1:${res.port})`;
+      }
+      if (st.onboardingOpen) {
+        renderOnboardingOverlay(false);
+      } else if (
+        st.view === "studio" &&
+        (st.fieldMode === "library" ||
+          st.fieldMode === "inbox" ||
+          (st.fieldMode === "settings" && st.settingsTab === "connectors"))
+      ) {
+        renderFieldStageOnly();
+      }
+    })
+    .catch(() => {});
+
+  const customSidecarPath = getState().preferences.translator_config.custom_cli_path.trim();
+  void detectTranslatorSidecar(customSidecarPath || undefined)
+    .then((res) => {
+      const st = getState();
+      st.sidecarProbe = res;
+      if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "connectors") {
+        renderFieldStageOnly();
+      }
+    })
+    .catch(() => {});
 
   if (startupError) {
     showToast(`工作区初始化提示：${startupError}`);

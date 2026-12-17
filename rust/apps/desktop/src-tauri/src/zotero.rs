@@ -1,0 +1,1271 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rla_app::{read_bounded_pdf_bytes, AppCommand, AppEvent, WorkbenchApp};
+use rla_domain::{
+    compute_sha256_hex, Category, CategoryId, ErrorCode, Paper, PaperId, ReadingStatus, RlaError,
+};
+use rla_storage::SqliteStorage;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroProbeDto {
+    pub running: bool,
+    pub port: u16,
+    pub api_version: Option<String>,
+    pub server_id: Option<String>,
+    pub item_count_hint: Option<usize>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroCollectionDto {
+    pub key: String,
+    pub name: String,
+    pub parent_key: Option<String>,
+    pub item_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroAttachmentDto {
+    pub key: String,
+    pub filename: String,
+    pub link_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroItemPreviewDto {
+    pub key: String,
+    pub title: String,
+    pub authors: String,
+    pub venue: String,
+    pub year: u16,
+    pub doi: String,
+    pub abstract_text: String,
+    pub tags: Vec<String>,
+    pub collection_keys: Vec<String>,
+    pub pdf_attachments: Vec<ZoteroAttachmentDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroPreviewDto {
+    pub server_id: String,
+    pub port: u16,
+    pub collections: Vec<ZoteroCollectionDto>,
+    pub items: Vec<ZoteroItemPreviewDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroImportRequestDto {
+    pub port: u16,
+    pub server_id: String,
+    pub selected_collection_keys: Vec<String>,
+    pub selected_item_keys: Vec<String>,
+    pub copy_pdf_attachments: bool,
+}
+
+struct LoopbackHttpResponse {
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, RlaError> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let Some(crlf_rel) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API chunked header incomplete",
+                "Retry querying Zotero Local API.",
+            ));
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + crlf_rel]).map_err(|_| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "invalid UTF-8 in chunked size",
+                "Retry querying Zotero Local API.",
+            )
+        })?;
+        let hex_part = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16).map_err(|_| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "invalid HTTP chunk length from Zotero Local API",
+                "Retry querying Zotero Local API.",
+            )
+        })?;
+        pos += crlf_rel + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        if pos + chunk_len + 2 > raw.len() || out.len() + chunk_len > MAX_HTTP_BODY_BYTES {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API response truncated or exceeds size limit",
+                "Retry or narrow selected Zotero library query.",
+            ));
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len + 2;
+    }
+    Ok(out)
+}
+
+fn loopback_get(
+    port: u16,
+    path: &str,
+    read_body: bool,
+) -> Result<LoopbackHttpResponse, RlaError> {
+    if port == 0 {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "Zotero Local API 端口号无效",
+            "请填入 1 到 65535 之间的端口（Zotero 10 默认为 23119）。",
+        ));
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| {
+        RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            format!("本机 Zotero 10 未启动或端口 {port} 不可达 ({e})"),
+            "请先打开 Zotero 10，并在设置 -> 高级中勾选「允许此计算机上的其他应用与 Zotero 通信」。",
+        )
+    })?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nZotero-API-Version: 3\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).map_err(|e| {
+        RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            format!("向 Zotero Local API 发送请求失败：{e}"),
+            "确认 Zotero 10 仍在运行。",
+        )
+    })?;
+
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let head_end;
+    loop {
+        let n = stream.read(&mut chunk).map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("读取 Zotero Local API 响应失败：{e}"),
+                "重试探测 Zotero。",
+            )
+        })?;
+        if n == 0 {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API 未返回完整 HTTP 响应头",
+                "确认 Zotero 已启用 Local API。",
+            ));
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find_header_end(&raw) {
+            head_end = pos;
+            break;
+        }
+        if raw.len() > MAX_HTTP_HEADER_BYTES {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API 响应头过大",
+                "确认目标端口确为 Zotero 10 服务。",
+            ));
+        }
+    }
+
+    let head_str = std::str::from_utf8(&raw[..head_end]).map_err(|_| {
+        RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            "Zotero Local API 响应头编码无效",
+            "检查目标端口是否为 Zotero。",
+        )
+    })?;
+    let mut lines = head_str.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API HTTP 状态行无效",
+                "确认本地端口运行的是 Zotero 10。",
+            )
+        })?;
+
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    if !read_body {
+        return Ok(LoopbackHttpResponse {
+            status,
+            headers,
+            body: Vec::new(),
+        });
+    }
+
+    let mut body_raw = raw[head_end + 4..].to_vec();
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+    let content_len = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok());
+
+    if let Some(expected) = content_len {
+        if expected > MAX_HTTP_BODY_BYTES {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "Zotero Local API 响应体超出 8 MiB 上限",
+                "请分批次勾选导入文献。",
+            ));
+        }
+        while body_raw.len() < expected {
+            let n = stream.read(&mut chunk).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    format!("读取 Zotero 响应正文中断：{e}"),
+                    "重试拉取。",
+                )
+            })?;
+            if n == 0 {
+                return Err(RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    "Zotero 响应正文提前结束",
+                    "重试拉取。",
+                ));
+            }
+            body_raw.extend_from_slice(&chunk[..n]);
+        }
+        body_raw.truncate(expected);
+        return Ok(LoopbackHttpResponse {
+            status,
+            headers,
+            body: body_raw,
+        });
+    }
+
+    while body_raw.len() < MAX_HTTP_BODY_BYTES {
+        let n = stream.read(&mut chunk).map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("读取 Zotero 响应正文失败：{e}"),
+                "重试拉取。",
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        body_raw.extend_from_slice(&chunk[..n]);
+    }
+
+    let body = if is_chunked {
+        decode_chunked_body(&body_raw)?
+    } else {
+        body_raw
+    };
+
+    Ok(LoopbackHttpResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn check_zotero_headers(
+    headers: &BTreeMap<String, String>,
+    expected_server_id: Option<&str>,
+) -> Result<String, RlaError> {
+    let api_ver = headers
+        .get("zotero-api-version")
+        .map(String::as_str)
+        .unwrap_or("");
+    if api_ver != "3" {
+        return Err(RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            format!("Zotero Local API 版本不兼容（期望 v3，收到 '{api_ver}'）"),
+            "请使用 Zotero 10（API v3）并启用 Local API。",
+        ));
+    }
+    let server_id = headers
+        .get("zotero-server-id")
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim();
+    if server_id.is_empty() {
+        return Err(RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            "响应缺少 Zotero-Server-ID 头",
+            "确认目标端口为本机 Zotero 10 实例。",
+        ));
+    }
+    if let Some(exp) = expected_server_id {
+        if server_id != exp {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "检测到 Zotero 实例标识已变更，已中止本次导入",
+                "重新探测并打开预览后重试。",
+            ));
+        }
+    }
+    Ok(server_id.to_string())
+}
+
+pub fn probe_zotero_local(port: u16) -> ZoteroProbeDto {
+    let res = match loopback_get(port, "/api/", false) {
+        Ok(r) => r,
+        Err(err) => {
+            return ZoteroProbeDto {
+                running: false,
+                port,
+                api_version: None,
+                server_id: None,
+                item_count_hint: None,
+                message: err.message,
+            };
+        }
+    };
+
+    if res.status == 403 {
+        return ZoteroProbeDto {
+            running: false,
+            port,
+            api_version: None,
+            server_id: None,
+            item_count_hint: None,
+            message: "Zotero 10 已运行，但未在「设置 -> 高级」开启允许其他应用通信（HTTP 403）"
+                .to_string(),
+        };
+    }
+
+    if !(200..300).contains(&res.status) {
+        return ZoteroProbeDto {
+            running: false,
+            port,
+            api_version: res.headers.get("zotero-api-version").cloned(),
+            server_id: res.headers.get("zotero-server-id").cloned(),
+            item_count_hint: None,
+            message: format!("Zotero Local API 返回状态码 HTTP {}", res.status),
+        };
+    }
+
+    let server_id = match check_zotero_headers(&res.headers, None) {
+        Ok(sid) => sid,
+        Err(e) => {
+            return ZoteroProbeDto {
+                running: false,
+                port,
+                api_version: res.headers.get("zotero-api-version").cloned(),
+                server_id: None,
+                item_count_hint: None,
+                message: e.message,
+            };
+        }
+    };
+
+    let item_count_hint = loopback_get(port, "/api/users/0/items?limit=1", false)
+        .ok()
+        .filter(|r| (200..300).contains(&r.status))
+        .and_then(|r| {
+            r.headers
+                .get("total-results")
+                .and_then(|v| v.parse::<usize>().ok())
+        });
+
+    let hint_msg = match item_count_hint {
+        Some(n) => format!("已连通 Zotero 10（端口 {port}，约 {n} 条记录）"),
+        None => format!("已连通 Zotero 10（端口 {port}）"),
+    };
+
+    ZoteroProbeDto {
+        running: true,
+        port,
+        api_version: Some("3".to_string()),
+        server_id: Some(server_id),
+        item_count_hint,
+        message: hint_msg,
+    }
+}
+
+fn fetch_json_list(
+    port: u16,
+    base_path: &str,
+    expected_server_id: &str,
+    max_records: usize,
+) -> Result<Vec<Value>, RlaError> {
+    let mut all = Vec::new();
+    let mut start = 0usize;
+    let limit = 100usize;
+
+    while all.len() < max_records {
+        let sep = if base_path.contains('?') { '&' } else { '?' };
+        let path = format!("{base_path}{sep}start={start}&limit={limit}");
+        let res = loopback_get(port, &path, true)?;
+        if res.status == 403 {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero Local API 拒绝只读请求（HTTP 403）",
+                "在 Zotero 设置 -> 高级开启「允许此计算机上的其他应用与 Zotero 通信」。",
+            ));
+        }
+        if !(200..300).contains(&res.status) {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("拉取 {path} 失败（HTTP {}）", res.status),
+                "确认 Zotero 个人库可正常访问。",
+            ));
+        }
+        check_zotero_headers(&res.headers, Some(expected_server_id))?;
+        let batch: Vec<Value> = serde_json::from_slice(&res.body).map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("解析 Zotero JSON 响应失败：{e}"),
+                "确认本机运行的是 Zotero 10。",
+            )
+        })?;
+        let fetched = batch.len();
+        all.extend(batch);
+        if fetched < limit {
+            break;
+        }
+        start += fetched;
+    }
+
+    Ok(all)
+}
+
+fn parse_year(raw_date: &str) -> u16 {
+    let chars: Vec<char> = raw_date.chars().collect();
+    for win in chars.windows(4) {
+        if win.iter().all(|c| c.is_ascii_digit()) {
+            let s: String = win.iter().collect();
+            if let Ok(y) = s.parse::<u16>() {
+                if (1900..=2100).contains(&y) {
+                    return y;
+                }
+            }
+        }
+    }
+    2026
+}
+
+fn format_creators(creators: Option<&Vec<Value>>) -> String {
+    let Some(list) = creators else {
+        return String::new();
+    };
+    let names: Vec<String> = list
+        .iter()
+        .filter_map(|c| {
+            if let Some(name) = c.get("name").and_then(Value::as_str) {
+                let t = name.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+            let first = c.get("firstName").and_then(Value::as_str).unwrap_or("").trim();
+            let last = c.get("lastName").and_then(Value::as_str).unwrap_or("").trim();
+            let joined = match (first.is_empty(), last.is_empty()) {
+                (false, false) => format!("{first} {last}"),
+                (true, false) => last.to_string(),
+                (false, true) => first.to_string(),
+                (true, true) => String::new(),
+            };
+            if joined.is_empty() {
+                None
+            } else {
+                Some(joined)
+            }
+        })
+        .collect();
+    names.join(", ")
+}
+
+pub fn preview_zotero_library(port: u16) -> Result<ZoteroPreviewDto, RlaError> {
+    let probe = probe_zotero_local(port);
+    if !probe.running {
+        return Err(RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            probe.message,
+            "请确认 Zotero 10 正在运行且已开启 Local API。",
+        ));
+    }
+    let server_id = probe.server_id.unwrap_or_default();
+
+    let raw_collections = fetch_json_list(port, "/api/users/0/collections", &server_id, 500)?;
+    let raw_items = fetch_json_list(port, "/api/users/0/items", &server_id, 1000)?;
+
+    let mut collections_map: BTreeMap<String, ZoteroCollectionDto> = BTreeMap::new();
+    for entry in &raw_collections {
+        let Some(data) = entry.get("data") else {
+            continue;
+        };
+        if data.get("deleted").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(key) = data.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = data
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(key)
+            .trim()
+            .to_string();
+        let parent_key = data
+            .get("parentCollection")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        collections_map.insert(
+            key.to_string(),
+            ZoteroCollectionDto {
+                key: key.to_string(),
+                name,
+                parent_key,
+                item_count: 0,
+            },
+        );
+    }
+
+    let mut pdf_by_parent: BTreeMap<String, Vec<ZoteroAttachmentDto>> = BTreeMap::new();
+    let mut regular_items = Vec::new();
+
+    for entry in &raw_items {
+        let Some(data) = entry.get("data") else {
+            continue;
+        };
+        if data.get("deleted").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(key) = data.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let item_type = data.get("itemType").and_then(Value::as_str).unwrap_or("");
+        if item_type == "attachment" {
+            let parent = data
+                .get("parentItem")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let content_type = data
+                .get("contentType")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let filename = data
+                .get("filename")
+                .and_then(Value::as_str)
+                .or_else(|| data.get("title").and_then(Value::as_str))
+                .unwrap_or("attachment.pdf")
+                .trim()
+                .to_string();
+            let link_mode = data
+                .get("linkMode")
+                .and_then(Value::as_str)
+                .unwrap_or("imported_file")
+                .to_string();
+            let is_pdf = content_type.eq_ignore_ascii_case("application/pdf")
+                || filename.to_ascii_lowercase().ends_with(".pdf");
+            if is_pdf {
+                if let Some(parent_key) = parent {
+                    pdf_by_parent
+                        .entry(parent_key.to_string())
+                        .or_default()
+                        .push(ZoteroAttachmentDto {
+                            key: key.to_string(),
+                            filename,
+                            link_mode,
+                        });
+                }
+            }
+            continue;
+        }
+
+        if matches!(item_type, "note" | "annotation") {
+            continue;
+        }
+        if data
+            .get("parentItem")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            continue;
+        }
+
+        let title = data
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("未命名文献")
+            .trim()
+            .to_string();
+        let authors = format_creators(data.get("creators").and_then(Value::as_array));
+        let venue = data
+            .get("publicationTitle")
+            .or_else(|| data.get("proceedingsTitle"))
+            .or_else(|| data.get("bookTitle"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let year = data
+            .get("date")
+            .and_then(Value::as_str)
+            .map(parse_year)
+            .unwrap_or(2026);
+        let doi = data
+            .get("DOI")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let abstract_text = data
+            .get("abstractNote")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let tags: Vec<String> = data
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("tag").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let collection_keys: Vec<String> = data
+            .get("collections")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for ck in &collection_keys {
+            if let Some(col) = collections_map.get_mut(ck) {
+                col.item_count += 1;
+            }
+        }
+
+        regular_items.push((
+            key.to_string(),
+            title,
+            authors,
+            venue,
+            year,
+            doi,
+            abstract_text,
+            tags,
+            collection_keys,
+        ));
+    }
+
+    let items = regular_items
+        .into_iter()
+        .map(
+            |(key, title, authors, venue, year, doi, abstract_text, tags, collection_keys)| {
+                let pdf_attachments = pdf_by_parent.remove(&key).unwrap_or_default();
+                ZoteroItemPreviewDto {
+                    key,
+                    title,
+                    authors,
+                    venue,
+                    year,
+                    doi,
+                    abstract_text,
+                    tags,
+                    collection_keys,
+                    pdf_attachments,
+                }
+            },
+        )
+        .collect();
+
+    Ok(ZoteroPreviewDto {
+        server_id,
+        port,
+        collections: collections_map.into_values().collect(),
+        items,
+    })
+}
+
+fn percent_decode_utf8(input: &str) -> Result<String, RlaError> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(val) = u8::from_str_radix(hex, 16) {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).map_err(|e| {
+        RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("Zotero file URI UTF-8 解码失败：{e}"),
+            "检查附件文件名编码。",
+        )
+    })
+}
+
+pub fn decode_file_uri_for_platform(uri: &str, windows_style: bool) -> Result<PathBuf, RlaError> {
+    let trimmed = uri.trim();
+    let rest = trimmed
+        .strip_prefix("file://")
+        .ok_or_else(|| {
+            RlaError::new(
+                ErrorCode::InvalidInput,
+                "Zotero 附件未返回本地 file:// 路径",
+                "仅支持导入本机已下载的 PDF 附件（链接型网页条目不包含本地文件）。",
+            )
+        })?;
+    let path_part = if let Some(after_local) = rest.strip_prefix("localhost/") {
+        format!("/{after_local}")
+    } else if rest.starts_with('/') {
+        rest.to_string()
+    } else {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "不支持远程 UNC 或非本机 file:// URI",
+            "请确认附件已缓存至本机 Zotero 存储目录。",
+        ));
+    };
+
+    let decoded = percent_decode_utf8(&path_part)?;
+    if windows_style {
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            return Ok(PathBuf::from(&decoded[1..]));
+        }
+    }
+    Ok(PathBuf::from(decoded))
+}
+
+pub fn decode_file_uri(uri: &str) -> Result<PathBuf, RlaError> {
+    decode_file_uri_for_platform(uri, cfg!(target_os = "windows"))
+}
+
+fn is_safe_zotero_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 32 && key.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+pub fn fetch_and_copy_attachment_pdf(
+    port: u16,
+    expected_server_id: &str,
+    attachment_key: &str,
+    workspace_dir: &Path,
+) -> Result<PathBuf, RlaError> {
+    if !is_safe_zotero_key(attachment_key) {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("无效 Zotero 附件键 '{attachment_key}'"),
+            "请重新拉取 Zotero 预览。",
+        ));
+    }
+
+    let path = format!("/api/users/0/items/{attachment_key}/file");
+    let res = loopback_get(port, &path, false)?;
+    check_zotero_headers(&res.headers, Some(expected_server_id))?;
+    if res.status != 302 {
+        return Err(RlaError::new(
+            ErrorCode::NotFound,
+            format!("Zotero 附件 {attachment_key} 未提供本地文件跳转（HTTP {}）", res.status),
+            "请先在 Zotero 内确认该文献 PDF 原件已下载到本机。",
+        ));
+    }
+    let location = res.headers.get("location").ok_or_else(|| {
+        RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            "Zotero /file 302 响应缺少 Location 头",
+            "检查 Zotero 附件完整性。",
+        )
+    })?;
+    let src_path = decode_file_uri(location)?;
+    let meta = fs::symlink_metadata(&src_path).map_err(|e| {
+        RlaError::new(
+            ErrorCode::NotFound,
+            format!("找不到 Zotero 本地附件文件 {}: {e}", src_path.display()),
+            "确认 Zotero 文件未移动或尚未同步下载。",
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("拒绝读取符号链接或非普通文件：{}", src_path.display()),
+            "仅支持常规本机 PDF 文件。",
+        ));
+    }
+
+    let bytes = read_bounded_pdf_bytes(&src_path)?;
+    let sha = compute_sha256_hex(&bytes);
+    let pdfs_dir = workspace_dir.join("pdfs");
+    fs::create_dir_all(&pdfs_dir).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("创建工作区 pdfs 目录失败：{e}"),
+            "检查工作区写入权限。",
+        )
+    })?;
+    let dest = pdfs_dir.join(format!("zot-{attachment_key}-{}.pdf", &sha[..8]));
+    if dest.exists() {
+        let existing = fs::read(&dest).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("读取工作区已有 PDF 副本失败：{e}"),
+                "检查磁盘状态。",
+            )
+        })?;
+        if compute_sha256_hex(&existing) == sha {
+            return Ok(dest);
+        }
+    } else {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("写入工作区 PDF 副本失败：{e}"),
+                    "检查磁盘权限和空间。",
+                )
+            })?;
+        f.write_all(&bytes).map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("写入 PDF 字节失败：{e}"),
+                "检查磁盘空间。",
+            )
+        })?;
+        f.sync_all().map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("落盘同步 PDF 副本失败：{e}"),
+                "检查存储健康状态。",
+            )
+        })?;
+    }
+    Ok(dest)
+}
+
+pub struct PreparedZoteroBatch {
+    pub title: String,
+    pub summary: String,
+    pub categories: Vec<Category>,
+    pub papers: Vec<Paper>,
+    pub imported_categories: usize,
+    pub imported_papers: usize,
+    pub copied_pdfs: usize,
+    pub warnings: Vec<String>,
+}
+
+pub fn prepare_zotero_batch_import(
+    preview: &ZoteroPreviewDto,
+    req: &ZoteroImportRequestDto,
+    workspace_dir: &Path,
+) -> Result<PreparedZoteroBatch, RlaError> {
+    let selected_item_set: HashSet<&str> = req.selected_item_keys.iter().map(String::as_str).collect();
+    let selected_col_set: HashSet<&str> = req
+        .selected_collection_keys
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    let chosen_items: Vec<&ZoteroItemPreviewDto> = preview
+        .items
+        .iter()
+        .filter(|it| {
+            if !selected_item_set.is_empty() {
+                selected_item_set.contains(it.key.as_str())
+            } else {
+                it.collection_keys
+                    .iter()
+                    .any(|ck| selected_col_set.contains(ck.as_str()))
+            }
+        })
+        .collect();
+
+    if chosen_items.is_empty() && selected_col_set.is_empty() {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "请至少勾选一个 Zotero 专题或文献条目后再导入",
+            "在预览列表中勾选条目，或按专题全选。",
+        ));
+    }
+
+    let mut needed_col_keys: HashSet<String> = selected_col_set.iter().map(|s| (*s).to_string()).collect();
+    for it in &chosen_items {
+        for ck in &it.collection_keys {
+            needed_col_keys.insert(ck.clone());
+        }
+    }
+    // Include ancestor collections so multi-level parent_id hierarchy stays valid
+    let col_lookup: BTreeMap<&str, &ZoteroCollectionDto> = preview
+        .collections
+        .iter()
+        .map(|c| (c.key.as_str(), c))
+        .collect();
+    let mut added_parent = true;
+    while added_parent {
+        added_parent = false;
+        let snapshot_keys: Vec<String> = needed_col_keys.iter().cloned().collect();
+        for ck in snapshot_keys {
+            if let Some(col) = col_lookup.get(ck.as_str()) {
+                if let Some(pk) = &col.parent_key {
+                    if col_lookup.contains_key(pk.as_str()) && !needed_col_keys.contains(pk) {
+                        needed_col_keys.insert(pk.clone());
+                        added_parent = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let categories: Vec<Category> = preview
+        .collections
+        .iter()
+        .filter(|c| needed_col_keys.contains(&c.key))
+        .map(|c| Category {
+            id: CategoryId(format!("zot_{}", c.key)),
+            name: c.name.clone(),
+            parent_id: c
+                .parent_key
+                .as_ref()
+                .filter(|pk| needed_col_keys.contains(pk.as_str()))
+                .map(|pk| CategoryId(format!("zot_{pk}"))),
+            inclusion_rule: "从 Zotero 10 Local API 只读映射导入。".to_string(),
+            exemplars: Vec::new(),
+        })
+        .collect();
+
+    let mut papers = Vec::with_capacity(chosen_items.len());
+    let mut copied_pdfs = 0usize;
+    let mut warnings = Vec::new();
+
+    for it in chosen_items {
+        let mut pdf_path: Option<String> = None;
+        if req.copy_pdf_attachments {
+            if let Some(att) = it.pdf_attachments.first() {
+                match fetch_and_copy_attachment_pdf(
+                    req.port,
+                    &req.server_id,
+                    &att.key,
+                    workspace_dir,
+                ) {
+                    Ok(copied) => {
+                        pdf_path = Some(copied.to_string_lossy().into_owned());
+                        copied_pdfs += 1;
+                    }
+                    Err(e) => {
+                        warnings.push(format!("「{}」未复制 PDF：{}", it.title, e.message));
+                    }
+                }
+            }
+        }
+
+        let cats: Vec<CategoryId> = if it.collection_keys.is_empty() {
+            vec![CategoryId("inbox".to_string())]
+        } else {
+            it.collection_keys
+                .iter()
+                .filter(|ck| needed_col_keys.contains(ck.as_str()))
+                .map(|ck| CategoryId(format!("zot_{ck}")))
+                .collect()
+        };
+
+        papers.push(Paper {
+            id: PaperId(format!("zot_{}", it.key)),
+            title: it.title.clone(),
+            title_zh: String::new(),
+            authors: if it.authors.is_empty() {
+                "Zotero 导入".to_string()
+            } else {
+                it.authors.clone()
+            },
+            venue: it.venue.clone(),
+            year: it.year,
+            doi: it.doi.clone(),
+            categories: if cats.is_empty() {
+                vec![CategoryId("inbox".to_string())]
+            } else {
+                cats
+            },
+            tags: it.tags.clone(),
+            reading: ReadingStatus::Unread,
+            reading_confirmed_at: None,
+            starred: false,
+            in_reading: false,
+            in_deep_read: false,
+            pdf_path,
+            translated_pdf_path: None,
+            abstract_text: it.abstract_text.clone(),
+            keywords: Vec::new(),
+            handwritten_note: String::new(),
+            evidence: Vec::new(),
+        });
+    }
+
+    let imported_categories = categories.len();
+    let imported_papers = papers.len();
+    Ok(PreparedZoteroBatch {
+        title: format!("从 Zotero 10 导入 {imported_papers} 篇文献 / {imported_categories} 个专题"),
+        summary: format!("经 Local API 只读拉取并复制 {copied_pdfs} 份 PDF 副本至 RLA 工作区。"),
+        categories,
+        papers,
+        imported_categories,
+        imported_papers,
+        copied_pdfs,
+        warnings,
+    })
+}
+
+pub fn execute_zotero_batch_import(
+    app: &mut WorkbenchApp<SqliteStorage>,
+    batch: PreparedZoteroBatch,
+) -> Result<(String, usize, usize, usize, Vec<String>), RlaError> {
+    let op_id = match app
+        .dispatch(AppCommand::BatchImport {
+            title: batch.title,
+            summary: batch.summary,
+            categories: batch.categories,
+            papers: batch.papers,
+        })?
+        .into_iter()
+        .next()
+    {
+        Some(AppEvent::ProposalApplied(receipt)) => receipt.op_id.0,
+        _ => {
+            return Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from BatchImport",
+                "Inspect workspace SQLite state.",
+            ))
+        }
+    };
+    Ok((
+        op_id,
+        batch.imported_categories,
+        batch.imported_papers,
+        batch.copied_pdfs,
+        batch.warnings,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+    use tempfile::TempDir;
+
+    #[test]
+    fn decode_file_uri_handles_windows_and_unix_utf8_paths() {
+        let win = decode_file_uri_for_platform(
+            "file:///C:/Users/Alice/Zotero/storage/ABCD1234/%E8%AE%BA%E6%96%87%201.pdf",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            win,
+            PathBuf::from(r"C:/Users/Alice/Zotero/storage/ABCD1234/论文 1.pdf")
+        );
+
+        let unix = decode_file_uri_for_platform(
+            "file:///Users/alice/Zotero/storage/ABCD1234/paper%201.pdf",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            unix,
+            PathBuf::from("/Users/alice/Zotero/storage/ABCD1234/paper 1.pdf")
+        );
+
+        assert!(decode_file_uri_for_platform("https://example.com/a.pdf", true).is_err());
+    }
+
+    fn path_to_file_uri(p: &Path) -> String {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if s.starts_with('/') {
+            format!("file://{s}")
+        } else {
+            format!("file:///{s}")
+        }
+    }
+
+    #[test]
+    fn mock_zotero_local_api_probe_preview_import_and_undo_work() {
+        let temp = TempDir::new().unwrap();
+        let zot_pdf = temp.path().join("sample.pdf");
+        fs::write(&zot_pdf, b"%PDF-1.4\n%%EOF\n").unwrap();
+        let file_uri = path_to_file_uri(&zot_pdf);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_id = "TESTZOT12345";
+
+        let collections_json = serde_json::json!([
+            { "key": "COLROOT1", "data": { "key": "COLROOT1", "name": "Electrocatalysis", "parentCollection": false } },
+            { "key": "COLCHLD1", "data": { "key": "COLCHLD1", "name": "Single-Atom", "parentCollection": "COLROOT1" } }
+        ])
+        .to_string();
+        let items_json = serde_json::json!([
+            {
+                "key": "ITEM0001",
+                "data": {
+                    "key": "ITEM0001",
+                    "itemType": "journalArticle",
+                    "title": "Real Zotero Study",
+                    "creators": [{"firstName": "H.", "lastName": "Chen"}],
+                    "publicationTitle": "Nat. Catal.",
+                    "date": "2025-04-01",
+                    "DOI": "10.1038/zotero-mock",
+                    "abstractNote": "Mock abstract text.",
+                    "tags": [{"tag": "Ni-N4"}],
+                    "collections": ["COLCHLD1"]
+                }
+            },
+            {
+                "key": "ATT00001",
+                "data": {
+                    "key": "ATT00001",
+                    "itemType": "attachment",
+                    "parentItem": "ITEM0001",
+                    "contentType": "application/pdf",
+                    "filename": "sample.pdf",
+                    "linkMode": "imported_file"
+                }
+            }
+        ])
+        .to_string();
+
+        let handle = thread::spawn(move || {
+            for _ in 0..10 {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("");
+                let resp = if target == "/api/" {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nZotero-API-Version: 3\r\nZotero-Server-ID: {server_id}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                } else if target.starts_with("/api/users/0/items?limit=1") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nZotero-API-Version: 3\r\nZotero-Server-ID: {server_id}\r\nTotal-Results: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+                    )
+                } else if target.starts_with("/api/users/0/collections") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nZotero-API-Version: 3\r\nZotero-Server-ID: {server_id}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{collections_json}",
+                        collections_json.len()
+                    )
+                } else if target == "/api/users/0/items/ATT00001/file" {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nZotero-API-Version: 3\r\nZotero-Server-ID: {server_id}\r\nLocation: {file_uri}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nZotero-API-Version: 3\r\nZotero-Server-ID: {server_id}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{items_json}",
+                        items_json.len()
+                    )
+                };
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+
+        let probe = probe_zotero_local(port);
+        assert!(probe.running);
+        assert_eq!(probe.server_id.as_deref(), Some(server_id));
+        assert_eq!(probe.item_count_hint, Some(1));
+
+        let preview = preview_zotero_library(port).unwrap();
+        assert_eq!(preview.collections.len(), 2);
+        assert_eq!(preview.items.len(), 1);
+        assert_eq!(preview.items[0].pdf_attachments.len(), 1);
+
+        let ws_dir = temp.path().join("rla-ws");
+        fs::create_dir_all(&ws_dir).unwrap();
+        let storage = SqliteStorage::init_new(&ws_dir.join("rla.sqlite3"), "ws-zot").unwrap();
+        let mut app = WorkbenchApp::new(storage);
+        app.dispatch(AppCommand::EnsureBaseInboxCategory).unwrap();
+
+        let req = ZoteroImportRequestDto {
+            port,
+            server_id: server_id.to_string(),
+            selected_collection_keys: vec!["COLCHLD1".to_string()],
+            selected_item_keys: vec!["ITEM0001".to_string()],
+            copy_pdf_attachments: true,
+        };
+        let batch = prepare_zotero_batch_import(&preview, &req, &ws_dir).unwrap();
+        let (op_id, cats_n, papers_n, pdfs_n, warnings) =
+            execute_zotero_batch_import(&mut app, batch).unwrap();
+        assert_eq!(cats_n, 2); // child + auto-included parent!
+        assert_eq!(papers_n, 1);
+        assert_eq!(pdfs_n, 1);
+        assert!(warnings.is_empty());
+
+        let listed = match app.dispatch(AppCommand::ListPapers).unwrap().into_iter().next() {
+            Some(AppEvent::PapersListed(p)) => p,
+            _ => panic!("expected PapersListed"),
+        };
+        assert_eq!(listed.len(), 1);
+        let copied_pdf = listed[0].pdf_path.as_deref().unwrap();
+        assert!(Path::new(copied_pdf).exists());
+        // Original Zotero PDF remains untouched
+        assert!(zot_pdf.exists());
+
+        // 1-click Undo removes imported Zotero papers cleanly
+        app.dispatch(AppCommand::UndoOperation {
+            op_id: rla_domain::OpId(op_id),
+        })
+        .unwrap();
+        let after_undo = match app.dispatch(AppCommand::ListPapers).unwrap().into_iter().next() {
+            Some(AppEvent::PapersListed(p)) => p,
+            _ => panic!("expected PapersListed"),
+        };
+        assert!(after_undo.is_empty());
+        drop(handle);
+    }
+}

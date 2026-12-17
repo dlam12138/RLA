@@ -26,6 +26,7 @@ pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     InitDemoData,
+    EnsureBaseInboxCategory,
     ListCategories,
     ListPapers,
     SearchPapers {
@@ -52,8 +53,18 @@ pub enum AppCommand {
         paper_id: PaperId,
         pdf_path: PathBuf,
     },
+    AttachTranslatedPdf {
+        paper_id: PaperId,
+        pdf_path: PathBuf,
+    },
     ImportPaper {
         paper: Box<Paper>,
+    },
+    BatchImport {
+        title: String,
+        summary: String,
+        categories: Vec<Category>,
+        papers: Vec<Paper>,
     },
     AnswerQuestion {
         question: String,
@@ -100,6 +111,9 @@ pub enum AppCommand {
         preferences: Box<AppPreferences>,
     },
     ListTranslationJobs,
+    UpsertTranslationJob {
+        job: TranslationJob,
+    },
     RunDoctor,
 }
 
@@ -109,6 +123,7 @@ pub enum AppEvent {
         category_count: usize,
         paper_count: usize,
     },
+    BaseInboxEnsured,
     CategoriesListed(Vec<Category>),
     PapersListed(Vec<Paper>),
     PapersFound(Vec<Paper>),
@@ -134,6 +149,7 @@ pub enum AppEvent {
     ReadingActivityListed(Vec<ReadingActivityEntry>),
     PreferencesLoaded(Box<AppPreferences>),
     TranslationJobsListed(Vec<TranslationJob>),
+    TranslationJobUpdated(TranslationJob),
     DoctorReport(DoctorStorageStatus),
 }
 
@@ -153,6 +169,7 @@ impl<S: StoragePort> WorkbenchApp<S> {
     pub fn dispatch(&mut self, cmd: AppCommand) -> Result<Vec<AppEvent>, RlaError> {
         let cmd_name = match &cmd {
             AppCommand::InitDemoData => "init_demo_data",
+            AppCommand::EnsureBaseInboxCategory => "ensure_base_inbox_category",
             AppCommand::ListCategories => "list_categories",
             AppCommand::ListPapers => "list_papers",
             AppCommand::SearchPapers { .. } => "search_papers",
@@ -162,7 +179,9 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::UpdateHandwrittenNote { .. } => "update_handwritten_note",
             AppCommand::ToggleStarred { .. } => "toggle_starred",
             AppCommand::AttachLocalPdf { .. } => "attach_local_pdf",
+            AppCommand::AttachTranslatedPdf { .. } => "attach_translated_pdf",
             AppCommand::ImportPaper { .. } => "import_paper",
+            AppCommand::BatchImport { .. } => "batch_import",
             AppCommand::AnswerQuestion { .. } => "answer_question",
             AppCommand::PlanInboxClassification => "plan_inbox_classification",
             AppCommand::ApplyProposal { .. } => "apply_proposal",
@@ -178,6 +197,7 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::GetPreferences => "get_preferences",
             AppCommand::SavePreferences { .. } => "save_preferences",
             AppCommand::ListTranslationJobs => "list_translation_jobs",
+            AppCommand::UpsertTranslationJob { .. } => "upsert_translation_job",
             AppCommand::RunDoctor => "run_doctor",
         };
         let span = info_span!("rla_dispatch", command = cmd_name);
@@ -215,6 +235,19 @@ impl<S: StoragePort> WorkbenchApp<S> {
                     category_count,
                     paper_count,
                 }])
+            }
+            AppCommand::EnsureBaseInboxCategory => {
+                if self.storage.list_categories()?.is_empty() {
+                    let inbox = Category {
+                        id: CategoryId("inbox".to_string()),
+                        name: "待整理".to_string(),
+                        parent_id: None,
+                        inclusion_rule: "新导入或待初筛文献，整理后移入稳定专题。".to_string(),
+                        exemplars: vec![],
+                    };
+                    self.storage.save_categories_and_papers(vec![inbox], vec![])?;
+                }
+                Ok(vec![AppEvent::BaseInboxEnsured])
             }
             AppCommand::ListCategories => {
                 let cats = self.storage.list_categories()?;
@@ -259,6 +292,14 @@ impl<S: StoragePort> WorkbenchApp<S> {
                 let paper = self.storage.set_pdf_path(&paper_id, Some(path_str))?;
                 Ok(vec![AppEvent::PaperUpdated(paper)])
             }
+            AppCommand::AttachTranslatedPdf { paper_id, pdf_path } => {
+                let _ = read_bounded_pdf_bytes(&pdf_path)?;
+                let path_str = pdf_path.to_string_lossy().into_owned();
+                let paper = self
+                    .storage
+                    .set_translated_pdf_path(&paper_id, Some(path_str))?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
             AppCommand::ImportPaper { paper } => {
                 let title = format!("导入本地文献：{}", paper.title);
                 let diff_preview = format!("+ 新增文献 {} ({})", paper.id.0, paper.title);
@@ -272,6 +313,32 @@ impl<S: StoragePort> WorkbenchApp<S> {
                     plan_digest_hex: compute_sha256_hex(digest_input.as_bytes()),
                     diff_preview,
                     kind: ProposalKind::ImportPaper { paper },
+                };
+                let receipt = WriteGateway::apply_proposal(&mut self.storage, &prop, false)?;
+                Ok(vec![AppEvent::ProposalApplied(receipt)])
+            }
+            AppCommand::BatchImport {
+                title,
+                summary,
+                categories,
+                papers,
+            } => {
+                let diff_preview = format!(
+                    "+ 批量导入 {} 个专题 / {} 篇文献",
+                    categories.len(),
+                    papers.len()
+                );
+                let digest_input = format!("batch:{}:{}:{}", title, categories.len(), papers.len());
+                let digest = compute_sha256_hex(digest_input.as_bytes());
+                let prop = Proposal {
+                    id: format!("batch-{}", &digest[..8]),
+                    title,
+                    summary,
+                    target_description: "RLA 本地文献库".to_string(),
+                    risk: RiskLevel::LocalReversible,
+                    plan_digest_hex: digest,
+                    diff_preview,
+                    kind: ProposalKind::BatchImport { categories, papers },
                 };
                 let receipt = WriteGateway::apply_proposal(&mut self.storage, &prop, false)?;
                 Ok(vec![AppEvent::ProposalApplied(receipt)])
@@ -416,6 +483,10 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::ListTranslationJobs => {
                 let jobs = self.storage.list_translation_jobs()?;
                 Ok(vec![AppEvent::TranslationJobsListed(jobs)])
+            }
+            AppCommand::UpsertTranslationJob { job } => {
+                let saved = self.storage.upsert_translation_job(job)?;
+                Ok(vec![AppEvent::TranslationJobUpdated(saved)])
             }
             AppCommand::RunDoctor => {
                 let integrity_ok = self.storage.integrity_check()?;

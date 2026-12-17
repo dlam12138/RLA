@@ -1,5 +1,6 @@
 import {
   attachLocalPdf,
+  attachTranslatedPdf,
   deleteHighlight,
   getWorkspaceSnapshot,
   parseIpcError,
@@ -8,11 +9,23 @@ import {
   toggleInDeepRead,
   toggleInReading,
   toggleStarred,
+  translatePaperPdf,
   updateHandwrittenNote,
+  upsertHighlight,
+  type HighlightColor,
+  type HighlightSide,
+  type NormRect,
   type Paper,
+  type PdfHighlight,
   type ReadingStatus,
 } from "../ipc";
-import { invalidatePdfCache, pdfViewerState, renderPdfIntoCanvas } from "../pdf_viewer";
+import {
+  invalidatePdfCache,
+  mountPdfDocument,
+  paintHighlightsForContainer,
+  pdfViewerState,
+  type MountedPdfHandle,
+} from "../pdf_viewer";
 import {
   applyWorkspaceSnapshot,
   getState,
@@ -36,8 +49,30 @@ import {
   updateGlobalBadges,
 } from "./navigation";
 
+interface PendingTextSelection {
+  side: HighlightSide;
+  page: number;
+  quote: string;
+  rects_norm: NormRect[];
+  anchorX: number;
+  anchorY: number;
+  wrapEl: HTMLElement;
+}
+
+const HL_COLOR_OPTIONS: Array<{ key: HighlightColor; label: string; bg: string }> = [
+  { key: "Amber", label: "琥珀", bg: "#f5c242" },
+  { key: "Sage", label: "青绿", bg: "#72c292" },
+  { key: "Terracotta", label: "陶土", bg: "#d8835a" },
+  { key: "Rose", label: "玫瑰", bg: "#e06c8e" },
+];
+
 let readingTimerId: number | null = null;
-let lastLoadedCanvasPaperId: string | null = null;
+let lastLoadedPaperId: string | null = null;
+let origHandle: MountedPdfHandle | null = null;
+let transHandle: MountedPdfHandle | null = null;
+let pendingSel: PendingTextSelection | null = null;
+let selectedHighlightId: string | null = null;
+let scrollSyncLock = false;
 
 export function stopReadingTimer(): void {
   if (readingTimerId !== null) {
@@ -85,6 +120,11 @@ function syncPdfStatusBadge(): void {
     const total = pdfViewerState.numPages || 1;
     pageInd.textContent = `${pdfViewerState.pageNum} / ${total}`;
   }
+  const transInd = document.getElementById("rla-trans-page-ind");
+  if (transInd) {
+    const total = pdfViewerState.transNumPages || 1;
+    transInd.textContent = `${pdfViewerState.transPageNum} / ${total}`;
+  }
   const zoomBtn = document.getElementById("rla-pdf-zoom-reset");
   if (zoomBtn) {
     zoomBtn.textContent = `${Math.round(pdfViewerState.scale * 100)}%`;
@@ -92,10 +132,10 @@ function syncPdfStatusBadge(): void {
   const statusEl = document.getElementById("rla-pdf-status");
   if (statusEl) {
     if (pdfViewerState.error) {
-      statusEl.textContent = `PDF 渲染提示：${pdfViewerState.error}`;
+      statusEl.textContent = `PDF 提示：${pdfViewerState.error}`;
       statusEl.style.color = "var(--terracotta, #b55d35)";
     } else if (pdfViewerState.loading) {
-      statusEl.textContent = "正在加载 PDF 页面……";
+      statusEl.textContent = "正在渲染 PDF……";
       statusEl.style.color = "var(--ink-muted)";
     } else {
       statusEl.textContent = "";
@@ -107,6 +147,222 @@ function replacePaperInStore(updated: Paper): void {
   const s = getState();
   const idx = s.papers.findIndex((p) => p.id === updated.id);
   if (idx >= 0) s.papers[idx] = updated;
+}
+
+function clearFloatingOverlays(): void {
+  document.querySelectorAll(".pdf-viewport-wrap .float-overlay").forEach((n) => n.remove());
+  pendingSel = null;
+}
+
+function refreshHighlightLayersAndSidebar(p: Paper): void {
+  const s = getState();
+  const origEl = document.getElementById("pdf-scroll-orig");
+  if (origEl) paintHighlightsForContainer(origEl, "Original", s.highlights, selectedHighlightId);
+  const transEl = document.getElementById("pdf-scroll-mirror");
+  if (transEl) paintHighlightsForContainer(transEl, "Translated", s.highlights, selectedHighlightId);
+
+  const slot = document.getElementById("reading-secondary-slot");
+  if (slot && s.readMode === "notes") {
+    const prevScroll = slot.querySelector<HTMLElement>(".reading-sidebar")?.scrollTop ?? 0;
+    const noteTa = document.getElementById("reading-note-textarea") as HTMLTextAreaElement | null;
+    if (noteTa) p.handwritten_note = noteTa.value;
+    slot.innerHTML = buildReadingSidebarHtml(p, false);
+    const nextSide = slot.querySelector<HTMLElement>(".reading-sidebar");
+    if (nextSide) nextSide.scrollTop = prevScroll;
+  }
+}
+
+function computeDisplayScaleForMode(mode: ReadMode): number {
+  if (mode === "bilingual") {
+    const wsW = document.getElementById("reading-workspace")?.clientWidth || window.innerWidth;
+    const colAvail = Math.max(380, (wsW - 24) / 2 - 64);
+    return Math.min(pdfViewerState.scale, Math.max(0.75, Number((colAvail / 612).toFixed(2))));
+  }
+  return pdfViewerState.scale;
+}
+
+function mergeLineRects(rects: NormRect[]): NormRect[] {
+  if (rects.length <= 1) return rects;
+  const sorted = [...rects].sort((a, b) => a.y - b.y || a.x - b.x);
+  const merged: NormRect[] = [];
+  for (const r of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && Math.abs(last.y - r.y) < 0.008 && Math.abs(last.h - r.h) < 0.01) {
+      const minX = Math.min(last.x, r.x);
+      const maxX = Math.max(last.x + last.w, r.x + r.w);
+      last.x = minX;
+      last.w = maxX - minX;
+      last.h = Math.max(last.h, r.h);
+    } else {
+      merged.push({ ...r });
+    }
+  }
+  return merged;
+}
+
+function clampOverlayPos(
+  wrap: HTMLElement,
+  anchorX: number,
+  anchorY: number,
+  boxW: number,
+  boxH: number,
+): { left: number; top: number } {
+  const wRect = wrap.getBoundingClientRect();
+  const left = Math.max(10, Math.min(anchorX - boxW / 2, wRect.width - boxW - 10));
+  const preferTop = anchorY - boxH - 12;
+  const top = preferTop >= 10 ? preferTop : Math.min(anchorY + 14, wRect.height - boxH - 10);
+  return { left, top: Math.max(8, top) };
+}
+
+function showSelectionToolbar(sel: PendingTextSelection): void {
+  clearFloatingOverlays();
+  pendingSel = sel;
+  const bar = document.createElement("div");
+  bar.className = "float-overlay sel-bar";
+  bar.innerHTML = `
+    ${HL_COLOR_OPTIONS.map(
+      (c) =>
+        `<button type="button" class="hl-dot-btn" style="background:${c.bg};" title="以${c.label}高亮" data-sel-action="hl" data-color="${c.key}"></button>`,
+    ).join("")}
+    <button type="button" class="btn sm" data-sel-action="comment">注释</button>
+    <button type="button" class="btn sm" data-sel-action="copy">复制</button>
+  `;
+  const pos = clampOverlayPos(sel.wrapEl, sel.anchorX, sel.anchorY, 240, 38);
+  bar.style.left = `${pos.left}px`;
+  bar.style.top = `${pos.top}px`;
+  sel.wrapEl.appendChild(bar);
+}
+
+function showHighlightCommentPopover(opts: {
+  wrap: HTMLElement;
+  anchorX: number;
+  anchorY: number;
+  existing?: PdfHighlight;
+  pending?: PendingTextSelection;
+}): void {
+  document.querySelectorAll(".pdf-viewport-wrap .float-overlay").forEach((n) => n.remove());
+  const { wrap, anchorX, anchorY, existing, pending } = opts;
+  let activeColor: HighlightColor = existing?.color ?? "Amber";
+  const initialComment = existing?.comment ?? "";
+  const quoteText = existing?.quote ?? pending?.quote ?? "";
+
+  const pop = document.createElement("div");
+  pop.className = "float-overlay hl-popover comment-composer";
+  pop.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span style="font-size:12px; font-weight:600;">${existing ? `P${existing.page} 批注` : `新建 P${pending?.page ?? 1} 批注`}</span>
+        <div style="display:flex; gap:5px;">
+          ${HL_COLOR_OPTIONS.map(
+            (c) =>
+              `<button type="button" class="hl-dot-btn ${c.key === activeColor ? "active" : ""}" style="background:${c.bg};" data-pop-color="${c.key}" title="${c.label}"></button>`,
+          ).join("")}
+        </div>
+      </div>
+      <button type="button" class="icon-btn" style="width:22px;height:22px;" data-pop-close>${SVG_CLOSE}</button>
+    </div>
+    ${
+      quoteText
+        ? `<div style="font-size:11.5px; color:var(--ink-muted); max-height:48px; overflow:hidden; text-overflow:ellipsis;">「${escapeHtml(quoteText.slice(0, 140))}」</div>`
+        : ""
+    }
+    <textarea class="field-input" rows="2" placeholder="输入批注说明（本地保存，默认不外发）……" style="resize:vertical;">${escapeHtml(initialComment)}</textarea>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      ${existing ? `<button type="button" class="btn sm" style="color:var(--terracotta, #b55d35);" data-pop-delete>删除高亮</button>` : `<span></span>`}
+      <button type="button" class="btn sm primary" data-pop-save>保存高亮</button>
+    </div>
+  `;
+
+  const pos = clampOverlayPos(wrap, anchorX, anchorY, 340, 160);
+  pop.style.left = `${pos.left}px`;
+  pop.style.top = `${pos.top}px`;
+  wrap.appendChild(pop);
+
+  const ta = pop.querySelector("textarea");
+  ta?.focus();
+
+  pop.querySelectorAll<HTMLElement>("[data-pop-color]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeColor = (btn.dataset.popColor as HighlightColor) || "Amber";
+      pop.querySelectorAll("[data-pop-color]").forEach((b) =>
+        b.classList.toggle("active", b === btn),
+      );
+    });
+  });
+
+  pop.querySelector("[data-pop-close]")?.addEventListener("click", () => pop.remove());
+
+  pop.querySelector("[data-pop-delete]")?.addEventListener("click", () => {
+    if (!existing) return;
+    const p = currentPaper();
+    if (!p) return;
+    void (async () => {
+      try {
+        await deleteHighlight(existing.id);
+        const s = getState();
+        s.highlights = s.highlights.filter((h) => h.id !== existing.id);
+        selectedHighlightId = null;
+        pop.remove();
+        refreshHighlightLayersAndSidebar(p);
+        showToast("已删除高亮");
+      } catch (err) {
+        showToast(parseIpcError(err).message);
+      }
+    })();
+  });
+
+  pop.querySelector("[data-pop-save]")?.addEventListener("click", () => {
+    const p = currentPaper();
+    if (!p) return;
+    const comment = ta?.value.trim() ?? "";
+    const now = new Date().toISOString();
+    const hl: PdfHighlight = existing
+      ? { ...existing, color: activeColor, comment }
+      : {
+          id: `hl-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          paper_id: p.id,
+          side: pending?.side ?? "Original",
+          page: pending?.page ?? 1,
+          color: activeColor,
+          rects_norm: pending?.rects_norm ?? [],
+          quote: quoteText,
+          comment,
+          created_at_utc: now,
+        };
+    void (async () => {
+      try {
+        const saved = await upsertHighlight(hl);
+        const s = getState();
+        const idx = s.highlights.findIndex((h) => h.id === saved.id);
+        if (idx >= 0) s.highlights[idx] = saved;
+        else s.highlights.push(saved);
+        selectedHighlightId = saved.id;
+        window.getSelection()?.removeAllRanges();
+        pop.remove();
+        pendingSel = null;
+        await recordActivityDelta(1, p.id, existing ? 0 : 1);
+        refreshHighlightLayersAndSidebar(p);
+        showToast("高亮与批注已保存至本机工作区");
+      } catch (err) {
+        showToast(parseIpcError(err).message);
+      }
+    })();
+  });
+}
+
+function attachScrollSync(origEl: HTMLElement, transEl: HTMLElement): void {
+  const sync = (src: HTMLElement, dst: HTMLElement) => {
+    if (scrollSyncLock || !getState().bilingualSyncScroll) return;
+    const srcMax = Math.max(1, src.scrollHeight - src.clientHeight);
+    const dstMax = Math.max(1, dst.scrollHeight - dst.clientHeight);
+    scrollSyncLock = true;
+    dst.scrollTop = (src.scrollTop / srcMax) * dstMax;
+    requestAnimationFrame(() => {
+      scrollSyncLock = false;
+    });
+  };
+  origEl.addEventListener("scroll", () => sync(origEl, transEl), { passive: true });
+  transEl.addEventListener("scroll", () => sync(transEl, origEl), { passive: true });
 }
 
 function buildOrigPdfStageHtml(p: Paper): string {
@@ -129,22 +385,19 @@ function buildOrigPdfStageHtml(p: Paper): string {
         </div>
       </div>
 
-      <div class="pdf-viewport-wrap">
+      <div class="pdf-viewport-wrap" id="pdf-wrap-orig">
         <div class="pdf-scroll" id="pdf-scroll-orig">
           ${
             p.pdf_path
-              ? `<div class="pdf-page-sheet" style="width:auto; max-width:100%; padding:18px 20px;">
-                   <canvas id="rla-pdf-canvas" style="display:block; margin:0 auto; max-width:100%;"></canvas>
-                 </div>`
+              ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载多页 PDF 文档……</div>`
               : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                    <span class="pill">尚未关联本地 PDF</span>
                    <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title)}</div>
                    <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.6;">
-                     当前样例条目仅包含摘要与指标；请关联本地 PDF 文件以在左侧画布阅读正文，或切换到含内置样本的文献 P01。
+                     当前条目尚未关联本机 PDF 文件；点击下方选择本机 PDF 后即可连续滚动阅读与划词高亮。
                    </div>
                    <div style="display:flex; gap:8px; margin-top:4px;">
                      <button type="button" class="btn primary sm" data-action="attach-pdf">选择本机 PDF</button>
-                     ${p.id !== "p01" ? `<button type="button" class="btn sm" data-action="open-paper-switch" data-paper-id="p01">打开示例 PDF (P01)</button>` : ""}
                    </div>
                  </article>`
           }
@@ -157,38 +410,48 @@ function buildOrigPdfStageHtml(p: Paper): string {
 function buildBilingualSecondaryHtml(p: Paper): string {
   const s = getState();
   const tr = s.preferences.translator_config;
+  const sidecarAvailable = Boolean(s.sidecarProbe?.available);
+  const translating = s.translatingPaperId === p.id;
+  const transTotal = pdfViewerState.transNumPages || 1;
   return `
     <div class="reading-pane-anim" style="display:flex; flex-direction:column; flex:1; min-height:0; width:100%; height:100%;">
       <div class="pdf-stage">
         <div class="pdf-toolbar">
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:12px; font-weight:600;">双语对照区域</span>
-            <span class="pill">${escapeHtml(p.translated_pdf_path ? "已关联译文" : "等待 Phase R3 / R4")}</span>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span style="font-size:12px; font-weight:600;">双语对照</span>
+            ${
+              p.translated_pdf_path
+                ? `<span id="rla-trans-page-ind" style="font-size:11.5px; font-family:var(--font-mono); color:var(--ink-muted);">${pdfViewerState.transPageNum} / ${transTotal}</span>`
+                : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
+            }
+            <button type="button" class="btn sm ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步滚动</button>
           </div>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <button type="button" class="btn sm" data-action="open-translator-settings">翻译引擎设置</button>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn sm primary" id="reading-translate-btn" ${!p.pdf_path || translating ? "disabled" : ""} data-action="translate-paper">${translating ? "翻译中……" : "立即翻译此文"}</button>
+            <button type="button" class="btn sm" data-action="attach-translated-pdf">关联已有译文</button>
+            <button type="button" class="btn sm" data-action="open-translator-settings">引擎设置</button>
           </div>
         </div>
-        <div class="pdf-viewport-wrap">
+        <div class="pdf-viewport-wrap" id="pdf-wrap-mirror">
           <div class="pdf-scroll" id="pdf-scroll-mirror">
-            <article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
-              <span class="pill sage">独立 Sidecar 翻译接口 · ${tr.output_layout === "dual" ? "双语混排" : "纯中文对照"}</span>
-              <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
-              <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
-                ${
-                  p.translated_pdf_path
-                    ? `已登记本地译文路径：<span style="font-family:var(--font-mono);">${escapeHtml(p.translated_pdf_path)}</span>。`
-                    : "自动解析与独立 Sidecar 版面保留翻译将在 Phase R3 / R4 交付。你可在右侧或工作台「设置 · 翻译与集成」预先配置模型服务。"
-                }
-              </div>
-              ${
-                p.abstract_text
-                  ? `<div style="padding:10px 12px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border); font-size:12.5px; line-height:1.7; width:100%;">
-                       <strong>中文摘要参考：</strong>${escapeHtml(p.abstract_text)}
-                     </div>`
-                  : ""
-              }
-            </article>
+            ${
+              p.translated_pdf_path
+                ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载译文 PDF……</div>`
+                : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
+                     <span class="pill ${sidecarAvailable ? "sage" : ""}">${escapeHtml(s.sidecarProbe?.message || "Sidecar 独立进程翻译")} · ${tr.output_layout === "dual" ? "双语混排" : "纯中文对照"}</span>
+                     <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
+                     <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+                       点击上方「立即翻译此文」调用本地 Sidecar 保留版式翻译进程（或在「设置 · 翻译与集成」配置外部引擎路径），也可直接点击「关联已有译文」打开本机双语/中文 PDF 同步对比。
+                     </div>
+                     ${
+                       p.abstract_text
+                         ? `<div style="padding:10px 12px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border); font-size:12.5px; line-height:1.7; width:100%;">
+                              <strong>摘要参考：</strong>${escapeHtml(p.abstract_text)}
+                            </div>`
+                         : ""
+                     }
+                   </article>`
+            }
           </div>
         </div>
       </div>
@@ -196,18 +459,18 @@ function buildBilingualSecondaryHtml(p: Paper): string {
   `;
 }
 
-function buildReadingSidebarHtml(p: Paper): string {
+function buildReadingSidebarHtml(p: Paper, animate = true): string {
   const s = getState();
   const pHighlights = s.highlights.filter((h) => h.paper_id === p.id);
   const dotColor: Record<string, string> = {
-    Amber: "#e5a918",
-    Sage: "#3f9366",
+    Amber: "#f5c242",
+    Sage: "#72c292",
     Terracotta: "#d8835a",
-    Rose: "#d65173",
+    Rose: "#e06c8e",
   };
 
   return `
-    <div class="reading-pane-anim" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
+    <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
       <aside class="reading-sidebar">
         <div class="card">
           <div class="card-head">
@@ -229,7 +492,7 @@ function buildReadingSidebarHtml(p: Paper): string {
           </div>
           ${
             p.evidence.length === 0 && pHighlights.length === 0
-              ? `<div style="font-size:12px; color:var(--ink-faint);">当前文献暂无离线核验指标或高亮</div>`
+              ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
               : `${p.evidence
                   .map(
                     (ev) => `
@@ -245,11 +508,11 @@ function buildReadingSidebarHtml(p: Paper): string {
                 ${pHighlights
                   .map(
                     (hl) => `
-                  <div class="paper-item" style="padding:8px 10px;">
+                  <div class="paper-item" style="padding:8px 10px; cursor:pointer;" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                       <div style="display:flex; align-items:center; gap:6px;">
-                        <span style="width:8px;height:8px;border-radius:999px;background:${dotColor[hl.color] || "#e5a918"};"></span>
-                        <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">P${hl.page}</span>
+                        <span style="width:8px;height:8px;border-radius:999px;background:${dotColor[hl.color] || "#f5c242"};"></span>
+                        <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
                       </div>
                       <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}">${SVG_CLOSE}</button>
                     </div>
@@ -273,11 +536,62 @@ function buildReadingSidebarHtml(p: Paper): string {
   `;
 }
 
+async function mountSidePdfs(p: Paper, mountOriginal: boolean, mountTranslated: boolean): Promise<void> {
+  const s = getState();
+  const fitScale = computeDisplayScaleForMode(s.readMode);
+  if (mountOriginal && p.pdf_path) {
+    origHandle?.dispose();
+    origHandle = null;
+    const container = document.getElementById("pdf-scroll-orig");
+    if (container) {
+      origHandle = await mountPdfDocument({
+        container,
+        paperId: p.id,
+        side: "Original",
+        scale: fitScale,
+        initialPage: lastLoadedPaperId === p.id ? pdfViewerState.pageNum : 1,
+        getHighlights: () => getState().highlights.filter((h) => h.paper_id === p.id),
+        getSelectedHighlightId: () => selectedHighlightId,
+        onStatusUpdate: syncPdfStatusBadge,
+        onPageChange: () => syncPdfStatusBadge(),
+      });
+    }
+  }
+
+  if (mountTranslated && p.translated_pdf_path) {
+    transHandle?.dispose();
+    transHandle = null;
+    const mirror = document.getElementById("pdf-scroll-mirror");
+    if (mirror) {
+      transHandle = await mountPdfDocument({
+        container: mirror,
+        paperId: p.id,
+        side: "Translated",
+        scale: fitScale,
+        initialPage: pdfViewerState.pageNum,
+        getHighlights: () => getState().highlights.filter((h) => h.paper_id === p.id),
+        getSelectedHighlightId: () => selectedHighlightId,
+        onStatusUpdate: syncPdfStatusBadge,
+        onPageChange: () => syncPdfStatusBadge(),
+      });
+      const origEl = document.getElementById("pdf-scroll-orig");
+      if (origEl && s.readMode === "bilingual") {
+        attachScrollSync(origEl, mirror);
+      }
+    }
+  }
+  lastLoadedPaperId = p.id;
+}
+
 export function renderReadingView(): void {
   const s = getState();
   const el = document.getElementById("view-reading");
   const p = currentPaper();
-  if (!el || !p) return;
+  if (!el) return;
+  if (!p) {
+    el.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:12px;"><span class="pill">当前文献库为空</span><button type="button" class="btn sm primary" data-action="back-studio">返回工作台</button></div>`;
+    return;
+  }
 
   ensureReadingTimer();
 
@@ -341,13 +655,11 @@ export function renderReadingView(): void {
   `;
 
   syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
-  requestAnimationFrame(() => syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false));
+  requestAnimationFrame(() =>
+    syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false),
+  );
 
-  if (p.pdf_path) {
-    const targetPage = lastLoadedCanvasPaperId === p.id ? pdfViewerState.pageNum : 1;
-    lastLoadedCanvasPaperId = p.id;
-    void renderPdfIntoCanvas(p.id, targetPage, syncPdfStatusBadge);
-  }
+  void mountSidePdfs(p, Boolean(p.pdf_path), s.readMode === "bilingual" && Boolean(p.translated_pdf_path));
 }
 
 export function bindStaticReadingEvents(): void {
@@ -362,8 +674,142 @@ export function bindStaticReadingEvents(): void {
     }
   });
 
+  // Text selection inside PDF.js .textLayer -> floating highlight/comment bar
+  el.addEventListener("mouseup", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".float-overlay")) return;
+    const p = currentPaper();
+    if (!p) return;
+
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      if (!target?.closest(".pdf-hl-rect")) {
+        clearFloatingOverlays();
+      }
+      return;
+    }
+
+    const range = sel.getRangeAt(0);
+    const quote = sel.toString().trim();
+    if (!quote) {
+      clearFloatingOverlays();
+      return;
+    }
+
+    const anchorNode =
+      range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement;
+    const stage = anchorNode?.closest<HTMLElement>(".pdf-page-stage[data-page][data-side]");
+    const wrap = anchorNode?.closest<HTMLElement>(".pdf-viewport-wrap");
+    if (!stage || !wrap) return;
+
+    const stageRect = stage.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    if (stageRect.width < 10 || stageRect.height < 10) return;
+
+    const clientRects = Array.from(range.getClientRects()).filter((r) => r.width >= 2 && r.height >= 2);
+    const rawNorm: NormRect[] = clientRects.map((r) => ({
+      x: Math.max(0, Math.min(1, (r.left - stageRect.left) / stageRect.width)),
+      y: Math.max(0, Math.min(1, (r.top - stageRect.top) / stageRect.height)),
+      w: Math.max(0.005, Math.min(1, r.width / stageRect.width)),
+      h: Math.max(0.008, Math.min(1, r.height / stageRect.height)),
+    }));
+    const rects_norm = mergeLineRects(rawNorm);
+    if (!rects_norm.length) return;
+
+    const firstRect = clientRects[0];
+    const anchorX = firstRect.left + firstRect.width / 2 - wrapRect.left;
+    const anchorY = firstRect.top - wrapRect.top;
+
+    showSelectionToolbar({
+      side: (stage.dataset.side as HighlightSide) || "Original",
+      page: Number(stage.dataset.page || "1"),
+      quote,
+      rects_norm,
+      anchorX,
+      anchorY,
+      wrapEl: wrap,
+    });
+  });
+
   el.addEventListener("click", (e) => {
-    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
+    const rawTarget = e.target as HTMLElement | null;
+    if (!rawTarget) return;
+
+    // Selection toolbar quick actions
+    const selAct = rawTarget.closest<HTMLElement>("[data-sel-action]");
+    if (selAct && pendingSel) {
+      const p = currentPaper();
+      if (!p) return;
+      const act = selAct.dataset.selAction;
+      if (act === "copy") {
+        void navigator.clipboard?.writeText(pendingSel.quote);
+        clearFloatingOverlays();
+        window.getSelection()?.removeAllRanges();
+        showToast("已复制选中文本");
+      } else if (act === "comment") {
+        const snapPending = { ...pendingSel };
+        showHighlightCommentPopover({
+          wrap: snapPending.wrapEl,
+          anchorX: snapPending.anchorX,
+          anchorY: snapPending.anchorY,
+          pending: snapPending,
+        });
+      } else if (act === "hl") {
+        const color = (selAct.dataset.color as HighlightColor) || "Amber";
+        const hl: PdfHighlight = {
+          id: `hl-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          paper_id: p.id,
+          side: pendingSel.side,
+          page: pendingSel.page,
+          color,
+          rects_norm: pendingSel.rects_norm,
+          quote: pendingSel.quote,
+          comment: "",
+          created_at_utc: new Date().toISOString(),
+        };
+        clearFloatingOverlays();
+        window.getSelection()?.removeAllRanges();
+        void (async () => {
+          try {
+            const saved = await upsertHighlight(hl);
+            getState().highlights.push(saved);
+            selectedHighlightId = saved.id;
+            await recordActivityDelta(1, p.id, 1);
+            refreshHighlightLayersAndSidebar(p);
+            showToast("已添加高亮");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+      }
+      return;
+    }
+
+    // Clicking an existing highlight rectangle on the page
+    const hlRect = rawTarget.closest<HTMLElement>(".pdf-hl-rect[data-hl-id]");
+    if (hlRect) {
+      const hlId = hlRect.dataset.hlId;
+      const hl = getState().highlights.find((h) => h.id === hlId);
+      const wrap = hlRect.closest<HTMLElement>(".pdf-viewport-wrap");
+      if (hl && wrap) {
+        selectedHighlightId = hl.id;
+        const p = currentPaper();
+        if (p) refreshHighlightLayersAndSidebar(p);
+        const rRect = hlRect.getBoundingClientRect();
+        const wRect = wrap.getBoundingClientRect();
+        showHighlightCommentPopover({
+          wrap,
+          anchorX: rRect.left + rRect.width / 2 - wRect.left,
+          anchorY: rRect.top - wRect.top,
+          existing: hl,
+        });
+      }
+      return;
+    }
+
+    const target = rawTarget.closest<HTMLElement>("[data-action]");
     if (!target) return;
     const action = target.dataset.action;
     const p = currentPaper();
@@ -371,6 +817,7 @@ export function bindStaticReadingEvents(): void {
 
     switch (action) {
       case "back-studio":
+        clearFloatingOverlays();
         s.returnToReading = null;
         selectFieldMode(s.lastSpatialMode || "home");
         break;
@@ -382,6 +829,7 @@ export function bindStaticReadingEvents(): void {
       case "set-read-mode": {
         const mode = (target.dataset.mode || "notes") as ReadMode;
         if (s.readMode === mode || !p) return;
+        clearFloatingOverlays();
         s.readMode = mode;
         const seg = document.getElementById("reading-mode-segmented");
         const slot = document.getElementById("reading-secondary-slot");
@@ -393,9 +841,21 @@ export function bindStaticReadingEvents(): void {
           syncSegmentedThumb(seg, true);
           ws.setAttribute("data-read-mode", mode);
           slot.className = `reading-secondary-slot mode-${mode}`;
-          if (mode === "bilingual") slot.innerHTML = buildBilingualSecondaryHtml(p);
-          else if (mode === "notes") slot.innerHTML = buildReadingSidebarHtml(p);
-          else {
+          if (mode === "bilingual") {
+            slot.innerHTML = buildBilingualSecondaryHtml(p);
+            void origHandle?.setScale(computeDisplayScaleForMode("bilingual"), false);
+            if (p.translated_pdf_path) {
+              void mountSidePdfs(p, false, true);
+            }
+          } else if (mode === "notes") {
+            transHandle?.dispose();
+            transHandle = null;
+            void origHandle?.setScale(pdfViewerState.scale, false);
+            slot.innerHTML = buildReadingSidebarHtml(p);
+          } else {
+            transHandle?.dispose();
+            transHandle = null;
+            void origHandle?.setScale(pdfViewerState.scale, false);
             window.setTimeout(() => {
               if (getState().readMode === "focus") slot.innerHTML = "";
             }, 320);
@@ -405,6 +865,55 @@ export function bindStaticReadingEvents(): void {
         }
         break;
       }
+      case "toggle-sync-scroll":
+        s.bilingualSyncScroll = !s.bilingualSyncScroll;
+        target.classList.toggle("toggled", s.bilingualSyncScroll);
+        showToast(s.bilingualSyncScroll ? "已开启双语同步滚动/翻页" : "已切换为双栏独立翻页");
+        break;
+      case "translate-paper":
+        if (p && p.pdf_path) {
+          s.translatingPaperId = p.id;
+          const slot = document.getElementById("reading-secondary-slot");
+          if (slot && s.readMode === "bilingual") slot.innerHTML = buildBilingualSecondaryHtml(p);
+          void (async () => {
+            try {
+              const res = await translatePaperPdf(p.id, s.sessionTranslatorKey || null);
+              replacePaperInStore(res.paper);
+              invalidatePdfCache(p.id, "Translated");
+              s.translatingPaperId = null;
+              if (s.readMode === "bilingual") {
+                const mSlot = document.getElementById("reading-secondary-slot");
+                if (mSlot) mSlot.innerHTML = buildBilingualSecondaryHtml(res.paper);
+                await mountSidePdfs(res.paper, false, true);
+              }
+              showToast("译文 PDF 生成完成");
+            } catch (err) {
+              s.translatingPaperId = null;
+              const mSlot = document.getElementById("reading-secondary-slot");
+              if (mSlot && s.readMode === "bilingual") mSlot.innerHTML = buildBilingualSecondaryHtml(p);
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "attach-translated-pdf":
+        if (p) {
+          void (async () => {
+            try {
+              const path = await pickLocalPdfDialog();
+              const resolved = path ?? (!("__TAURI_INTERNALS__" in window) ? "attached-translated.pdf" : null);
+              if (!resolved) return;
+              const updated = await attachTranslatedPdf(p.id, resolved);
+              replacePaperInStore(updated);
+              invalidatePdfCache(p.id, "Translated");
+              renderReadingView();
+              showToast("已关联本地译文 PDF");
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
       case "set-status":
         if (p && target.dataset.status) {
           const st = target.dataset.status as ReadingStatus;
@@ -492,6 +1001,16 @@ export function bindStaticReadingEvents(): void {
           })();
         }
         break;
+      case "jump-hl": {
+        const hlId = target.dataset.hlId ?? null;
+        const page = Number(target.dataset.hlPage || "1");
+        const side = (target.dataset.hlSide as HighlightSide) || "Original";
+        selectedHighlightId = hlId;
+        if (p) refreshHighlightLayersAndSidebar(p);
+        if (side === "Translated") transHandle?.scrollToPage(page);
+        else origHandle?.scrollToPage(page);
+        break;
+      }
       case "del-hl": {
         const hlId = target.dataset.hlId;
         if (hlId) {
@@ -499,7 +1018,8 @@ export function bindStaticReadingEvents(): void {
             try {
               await deleteHighlight(hlId);
               s.highlights = s.highlights.filter((h) => h.id !== hlId);
-              renderReadingView();
+              if (selectedHighlightId === hlId) selectedHighlightId = null;
+              if (p) refreshHighlightLayersAndSidebar(p);
               showToast("已删除高亮");
             } catch (err) {
               showToast(parseIpcError(err).message);
@@ -509,31 +1029,41 @@ export function bindStaticReadingEvents(): void {
         break;
       }
       case "pdf-prev":
-        if (p?.pdf_path && pdfViewerState.pageNum > 1) {
-          void renderPdfIntoCanvas(p.id, pdfViewerState.pageNum - 1, syncPdfStatusBadge);
+        if (origHandle && pdfViewerState.pageNum > 1) {
+          const next = pdfViewerState.pageNum - 1;
+          origHandle.scrollToPage(next);
+          if (s.bilingualSyncScroll) transHandle?.scrollToPage(next);
         }
         break;
       case "pdf-next":
-        if (p?.pdf_path && pdfViewerState.pageNum < (pdfViewerState.numPages || 1)) {
-          void renderPdfIntoCanvas(p.id, pdfViewerState.pageNum + 1, syncPdfStatusBadge);
+        if (origHandle && pdfViewerState.pageNum < (pdfViewerState.numPages || 1)) {
+          const next = pdfViewerState.pageNum + 1;
+          origHandle.scrollToPage(next);
+          if (s.bilingualSyncScroll) transHandle?.scrollToPage(next);
         }
         break;
       case "pdf-zoom-in":
-        if (p?.pdf_path) {
+        if (origHandle) {
           pdfViewerState.scale = Math.min(2.4, Number((pdfViewerState.scale + 0.15).toFixed(2)));
-          void renderPdfIntoCanvas(p.id, pdfViewerState.pageNum, syncPdfStatusBadge);
+          syncPdfStatusBadge();
+          void origHandle.setScale(pdfViewerState.scale);
+          void transHandle?.setScale(pdfViewerState.scale);
         }
         break;
       case "pdf-zoom-out":
-        if (p?.pdf_path) {
+        if (origHandle) {
           pdfViewerState.scale = Math.max(0.6, Number((pdfViewerState.scale - 0.15).toFixed(2)));
-          void renderPdfIntoCanvas(p.id, pdfViewerState.pageNum, syncPdfStatusBadge);
+          syncPdfStatusBadge();
+          void origHandle.setScale(pdfViewerState.scale);
+          void transHandle?.setScale(pdfViewerState.scale);
         }
         break;
       case "pdf-zoom-reset":
-        if (p?.pdf_path) {
+        if (origHandle) {
           pdfViewerState.scale = 1.25;
-          void renderPdfIntoCanvas(p.id, pdfViewerState.pageNum, syncPdfStatusBadge);
+          syncPdfStatusBadge();
+          void origHandle.setScale(1.25);
+          void transHandle?.setScale(1.25);
         }
         break;
       case "attach-pdf":
@@ -544,7 +1074,7 @@ export function bindStaticReadingEvents(): void {
               const resolved = path ?? (!("__TAURI_INTERNALS__" in window) ? "attached-local.pdf" : null);
               if (!resolved) return;
               await attachLocalPdf(p.id, resolved);
-              invalidatePdfCache(p.id);
+              invalidatePdfCache(p.id, "Original");
               const snap = await getWorkspaceSnapshot();
               applyWorkspaceSnapshot(snap);
               renderReadingView();

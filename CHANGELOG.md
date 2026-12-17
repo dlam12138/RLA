@@ -6,6 +6,13 @@
 
 ### 新增
 
+- 将独立 Rust 桌面端（`rust/`）由演示骨架升级为可日常真实使用的本地工作台：
+  - **默认空白真实工作区与可逆示例开关**（`rla-domain`、`rla-storage`、`rla-gateway`、`rla-app`、`rust/apps/desktop`）：新建工作区默认保持 `0` 篇文献，仅初始化基础`待整理`（`inbox`）专题；首次使用引导第 2 步、空文献库空态卡片与「设置 · 工作区体检」均提供显式的`载入 8 篇示例文献（可撤销）`按钮（调用 `load_demo_data` 写入 2 页样例 PDF 并写入写前快照与 `op_log`），`BatchImport` 网关在重导合并元数据与专题时严格保留已有 `handwritten_note`。
+  - **多页连续 PDF.js 阅读、划词高亮与真实 Sidecar 双语对照**（`src/pdf_viewer.ts`、`src/views/reading.ts`、`src-tauri/src/translator.rs`）：升级为全页连续滚动渲染（`IntersectionObserver` 懒加载并预热前 2 页 + `pdfjsLib.TextLayer` 透明可选文本层），支持鼠标划词后在选区浮层与 4 色持久化高亮层（归一化 `[0..1]` 矩形坐标与注释 Popover）写入 SQLite `highlights` 表；新增 `detect_translator_sidecar`、`translate_paper_pdf`、`attach_translated_pdf` 与 `read_translated_pdf_bytes`，按独立子进程边界探测与调用 `pdf2zh_next` / `pdf2zh` / `babeldoc` 或自定义外部命令（会话 API Key 仅注入子进程环境变量，不落盘写入 SQLite），支持双栏自适应缩放、`同页同步滚动/翻页`与原文高亮位置自适应保持。
+  - **Zotero 10 `127.0.0.1` Local API v3 只读预览与按条选择导入**（`src-tauri/src/zotero.rs`、`src/views/zoteroImportModal.ts`）：启动时非阻塞探测 `127.0.0.1:<port>`，在引导第 2 步、空库引导与设置「翻译与集成」展示就绪入口并打开双栏选择弹窗 `#zotero-import-modal`（只读拉取 `collections` 二级专题树与书目条目，按需勾选并可选以 `file://` URI 解码 + SHA-256 核验复制本地 PDF 副本至工作区 `pdfs/`，不读写 Zotero SQLite 也不修改 Zotero 原库文件，通过可撤销 `BatchImport` 事务落盘）。
+  - **真实 ACP stdio JSON-RPC 2.0 客户端**（`src-tauri/src/acp.rs`、`src/views/agentControls.ts`、`src/views/agentDock.ts`、`src/views/settings.ts`）：完成基于独立进程的 ACP `initialize` + `session/new` 实时模型发现（`acp_probe_and_list_models`）与本地文献问答（`acp_ask_grounded`，按权限拒绝未确认改动、严格屏蔽 `handwritten_note` 与原始 PDF 字节外发）；CLI 未安装或不可达时诚实返回命令诊断及 stderr 摘要，并在对话框提供显式`改用离线本地检索回答`按钮。
+  - **验证快照**：`npm run typecheck`、`npm run build`（46 个模块、220 个 WOFF2 子集、`dist/` `12.85 MB`、`ExternalCDNMatches=0`）、工作区 `cargo test --workspace --locked`（21/21）、`src-tauri` `cargo test`（11/11，含 `mock_zotero_local_api_probe_preview_import_and_undo_work`、`fake_sidecar_subprocess_produces_valid_translated_pdf` 与实时 Python 子进程 `acp_stdio_probe_models_and_prompt_work_with_real_subprocess`）、双方严格 `clippy -D warnings` 与扩展后无头 Edge SwiftShader WebGL2 Playwright 验证（`ALL_PLAYWRIGHT_CHECKS_PASSED`，`0` 控制台/页面/请求/外链错误，含 4 张核心界面的读图复核）全部通过；真实用户宿主机窗口拖拽、实库 Zotero 10、真实 `pdf2zh` 二进制及真机 ACP CLI 联调待用户在日常工作区中启动 `rla-desktop.exe` 核验。 [桌面端说明](rust/apps/desktop/README.md)
+
 - 对齐 `Phase R1 + R2` 桌面端 P1/P2 交互细节并新增跨平台工作区位置引导（`rust/`）：
   - **工作区默认路径与子文件夹规则**（`rust/apps/desktop/src-tauri/src/lib.rs`）：Windows 与 macOS 均默认使用用户「文档」目录下的 `RLA` 目录（`app.path().document_dir()` 及系统环境回退）；新增 `preview_workspace_target` 命令、`active-workspace.json` 跨重启工作区指针及 `switch_workspace` 智能子文件夹判定（若目标目录已含 `rla.sqlite3` 或末尾同名则直接打开，避免重复嵌套）。
   - **首次使用引导升级为 5 步**（`src/views/onboarding.ts`、`src/main.ts`、`src/views/tools.ts`）：在原 4 步之间插入第 2 步（`02 / 05`）「设置本地工作区位置」，支持查看系统默认文档目录、开关与自定义项目子文件夹名、切换目录/恢复默认及内联 v1→v2 备份升级确认。

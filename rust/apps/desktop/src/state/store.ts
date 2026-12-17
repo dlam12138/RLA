@@ -107,6 +107,17 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     testStatusMcp: "",
     testStatusTranslator: "",
     testStatusZotero: "",
+    zoteroProbe: null,
+    zoteroPreview: null,
+    zoteroModalOpen: false,
+    zoteroSelectedCollections: [],
+    zoteroSelectedItems: [],
+    zoteroCopyPdfs: true,
+    zoteroImporting: false,
+    sidecarProbe: null,
+    translatingPaperId: null,
+    bilingualSyncScroll: true,
+    acpLiveProbe: null,
     loadedSnapshot: snap,
   };
 }

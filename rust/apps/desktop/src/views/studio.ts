@@ -1,12 +1,14 @@
 import {
   getWorkspaceSnapshot,
   importLocalPaper,
+  loadDemoData,
   parseIpcError,
   pickLocalPdfDialog,
   searchPapers,
   toggleInDeepRead,
   toggleInReading,
   toggleStarred,
+  undoOperation,
   type Paper,
 } from "../ipc";
 import { syncPreviewAscii } from "../renderers/livingAscii";
@@ -41,6 +43,7 @@ import {
 } from "./navigation";
 import { bindSettingsEvents, buildSettingsFieldHtml, syncSettingsNavThumb } from "./settings";
 import { bindToolsEvents, buildExportFieldHtml, buildHistoryFieldHtml, buildStatsFieldHtml, buildToolsFieldHtml } from "./tools";
+import { openZoteroImportModal } from "./zoteroImportModal";
 
 let lastFieldPaneKey = "";
 let lastSearchUiMode: "idle" | "search" | "panel" = "idle";
@@ -215,9 +218,21 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
   return `
     ${toolbarHtml}
     ${
-      filtered.length === 0
-        ? `<div class="card" style="text-align:center; padding:32px; color:var(--ink-muted);">暂无匹配文献</div>`
-        : `<div class="field-grid">
+      s.papers.length === 0
+        ? `<div class="card" id="studio-empty-library-card" style="text-align:center; padding:34px 24px;">
+            <div style="font-size:15px; font-weight:600;">当前工作区尚无文献</div>
+            <div style="font-size:12.5px; color:var(--ink-muted); margin-top:6px; line-height:1.6;">
+              新建工作区保持干净。可导入本地 PDF、从正在运行的 Zotero 10 只读预览导入，或载入示例文献熟悉功能。
+            </div>
+            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:16px;">
+              <button type="button" class="btn sm primary" data-action="import-pdf">+ 导入本地 PDF</button>
+              <button type="button" class="btn sm" id="studio-empty-zotero-btn" data-action="open-zotero-import">${s.zoteroProbe?.running ? "从 Zotero 10 预览导入（已检测到运行）" : "从 Zotero 10 预览导入..."}</button>
+              <button type="button" class="btn sm" id="studio-empty-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
+            </div>
+          </div>`
+        : filtered.length === 0
+          ? `<div class="card" style="text-align:center; padding:32px; color:var(--ink-muted);">暂无匹配文献</div>`
+          : `<div class="field-grid">
             ${filtered
               .map((p) => {
                 const colKeys = p.categories.filter((k) => k !== "inbox");
@@ -364,6 +379,35 @@ function bindCollectionStageEvents(root: HTMLElement): void {
         break;
       case "import-pdf":
         void handleImportPaperClick();
+        break;
+      case "open-zotero-import":
+        void openZoteroImportModal(Number(s.preferences.zotero_port.trim()) || 23119);
+        break;
+      case "load-demo-data":
+        void (async () => {
+          try {
+            const snap = await loadDemoData();
+            const demoOpId = snap.op_logs[0]?.op_id;
+            applyWorkspaceSnapshot(snap);
+            updateGlobalBadges();
+            renderStudioField();
+            showToast(
+              "已载入 8 篇示例文献（支持一键撤销）",
+              demoOpId
+                ? () => {
+                    void undoOperation(demoOpId).then(async () => {
+                      applyWorkspaceSnapshot(await getWorkspaceSnapshot());
+                      updateGlobalBadges();
+                      renderStudioField();
+                      showToast("已通过写前快照撤销示例载入");
+                    });
+                  }
+                : null,
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
         break;
       case "agent-classify-inbox":
         selectFieldMode("home");

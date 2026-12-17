@@ -2,19 +2,25 @@
 //!
 //! Zero localhost HTTP server is started; all frontend-to-Rust calls flow through Tauri IPC.
 
+mod acp;
+mod proc_util;
+mod translator;
+mod zotero;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rla_app::{
-    read_bounded_pdf_bytes, write_sample_demo_pdf, AppCommand, AppEvent, WorkbenchApp,
+    read_bounded_pdf_bytes, seed_demo_library, write_sample_demo_pdf, AppCommand, AppEvent,
+    WorkbenchApp,
 };
 use rla_domain::{
     compute_sha256_hex, AppPreferences, Category, CategoryId, CustomMediaMeta,
     DoctorStorageStatus, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper,
     PaperId, PdfHighlight, Proposal, ReadingActivityEntry, ReadingStatus, RlaError,
-    TranslationJob,
+    TranslationJob, TranslationJobStatus,
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
@@ -39,6 +45,36 @@ fn current_utc_year() -> u16 {
     let m = mp + if mp < 10 { 3 } else { -9 };
     let year = y + i64::from(m <= 2);
     u16::try_from(year).unwrap_or(2026)
+}
+
+fn now_epoch_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn now_utc_iso_string() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let hh = tod / 3_600;
+    let mm = (tod % 3_600) / 60;
+    let ss = tod % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
 const DB_FILENAME: &str = "rla.sqlite3";
@@ -336,6 +372,22 @@ pub struct ExportPreviewDto {
     pub receipt: ExportReceipt,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZoteroImportReceiptDto {
+    pub op_id: String,
+    pub imported_categories: usize,
+    pub imported_papers: usize,
+    pub copied_pdfs: usize,
+    pub warnings: Vec<String>,
+    pub snapshot: WorkspaceSnapshotDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranslatePaperResultDto {
+    pub job: TranslationJob,
+    pub paper: Paper,
+}
+
 pub struct DesktopController {
     pub workspace_dir: PathBuf,
     pub default_workspace_dir: PathBuf,
@@ -367,14 +419,7 @@ impl DesktopController {
             })?;
             let storage = SqliteStorage::init_new(&db_path, "rla-desktop-workbench")?;
             let mut app = WorkbenchApp::new(storage);
-            app.dispatch(AppCommand::InitDemoData)?;
-
-            let sample_pdf = workspace_dir.join("pdfs").join("p01-sample.pdf");
-            write_sample_demo_pdf(&sample_pdf)?;
-            app.dispatch(AppCommand::AttachLocalPdf {
-                paper_id: PaperId("p01".to_string()),
-                pdf_path: sample_pdf,
-            })?;
+            app.dispatch(AppCommand::EnsureBaseInboxCategory)?;
             app
         };
 
@@ -942,6 +987,73 @@ impl DesktopController {
         read_bounded_pdf_bytes(Path::new(&path_str))
     }
 
+    pub fn load_demo_data(&mut self) -> Result<WorkspaceSnapshotDto, RlaError> {
+        let (categories, mut papers) = seed_demo_library();
+        let sample_pdf = self.workspace_dir.join("pdfs").join("p01-sample.pdf");
+        if !sample_pdf.exists() {
+            if let Some(parent) = sample_pdf.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    RlaError::new(
+                        ErrorCode::IoError,
+                        format!("failed creating pdfs dir {}: {e}", parent.display()),
+                        "Verify workspace write permissions.",
+                    )
+                })?;
+            }
+            write_sample_demo_pdf(&sample_pdf)?;
+        }
+        if let Some(p01) = papers.iter_mut().find(|p| p.id.0 == "p01") {
+            p01.pdf_path = Some(sample_pdf.to_string_lossy().into_owned());
+        }
+        self.app.dispatch(AppCommand::BatchImport {
+            title: "载入 8 篇示例文献与 6 个专题".to_string(),
+            summary: "载入 2 页样例 PDF 与测试文献（支持在操作历史一键撤销）。".to_string(),
+            categories,
+            papers,
+        })?;
+        self.snapshot()
+    }
+
+    pub fn attach_translated_pdf(
+        &mut self,
+        paper_id: PaperId,
+        pdf_path: PathBuf,
+    ) -> Result<Paper, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::AttachTranslatedPdf { paper_id, pdf_path })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PaperUpdated(p)) => Ok(p),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from attach_translated_pdf",
+                "Retry attaching translated PDF.",
+            )),
+        }
+    }
+
+    pub fn read_translated_pdf_bytes(&self, paper_id: &PaperId) -> Result<Vec<u8>, RlaError> {
+        let paper = self.app.storage.get_paper(paper_id)?;
+        if let Some(path_str) = paper.translated_pdf_path {
+            return read_bounded_pdf_bytes(Path::new(&path_str));
+        }
+        let prefs = self.app.storage.get_preferences()?;
+        if prefs.translator_config.auto_detect_sibling {
+            if let Some(orig) = paper.pdf_path {
+                if let Some(sibling) = translator::find_sibling_translated_pdf(Path::new(&orig)) {
+                    return read_bounded_pdf_bytes(&sibling);
+                }
+            }
+        }
+        Err(RlaError::new(
+            ErrorCode::NotFound,
+            format!("文献 {} 尚未生成或关联译文 PDF", paper_id.0),
+            "点击「立即翻译此文」或「关联已有译文 PDF」。",
+        ))
+    }
+
     pub fn plan_inbox_classification(&mut self) -> Result<Vec<Proposal>, RlaError> {
         match self
             .app
@@ -1391,6 +1503,300 @@ fn run_doctor(state: State<'_, ManagedWorkbench>) -> Result<DoctorStorageStatus,
     ctrl.run_doctor().map_err(err_str)
 }
 
+#[tauri::command]
+fn load_demo_data(state: State<'_, ManagedWorkbench>) -> Result<WorkspaceSnapshotDto, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.load_demo_data().map_err(err_str)
+}
+
+#[tauri::command]
+fn attach_translated_pdf(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+    pdf_path: String,
+) -> Result<Paper, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.attach_translated_pdf(PaperId(paper_id), PathBuf::from(pdf_path))
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn read_translated_pdf_bytes(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let ctrl = lock_ctrl(&state)?;
+    let bytes = ctrl
+        .read_translated_pdf_bytes(&PaperId(paper_id))
+        .map_err(err_str)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+async fn detect_translator_sidecar(
+    state: State<'_, ManagedWorkbench>,
+    custom_cli_path: Option<String>,
+) -> Result<translator::TranslatorSidecarProbeDto, String> {
+    let cli_path = match custom_cli_path {
+        Some(p) => p,
+        None => {
+            let ctrl = lock_ctrl(&state)?;
+            ctrl.app
+                .storage
+                .get_preferences()
+                .map_err(err_str)?
+                .translator_config
+                .custom_cli_path
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || translator::detect_translator_sidecar(&cli_path))
+        .await
+        .map_err(|e| format!("Sidecar 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn translate_paper_pdf(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+    ephemeral_api_key: Option<String>,
+) -> Result<TranslatePaperResultDto, String> {
+    let pid = PaperId(paper_id.clone());
+    let (ws_dir, prefs, orig_pdf_str) = {
+        let ctrl = lock_ctrl(&state)?;
+        let paper = ctrl.app.storage.get_paper(&pid).map_err(err_str)?;
+        let orig = paper.pdf_path.ok_or_else(|| {
+            err_str(RlaError::new(
+                ErrorCode::NotFound,
+                "当前文献尚未关联本地原版 PDF，无法启动翻译",
+                "请先关联本地 PDF 文件。",
+            ))
+        })?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        (ctrl.workspace_dir.clone(), prefs, orig)
+    };
+
+    let created = now_utc_iso_string();
+    let job_id = format!("tr-{}-{}", paper_id, now_epoch_millis());
+    let cfg = prefs.translator_config.clone();
+
+    let translation_out = tauri::async_runtime::spawn_blocking(move || {
+        let probe = translator::detect_translator_sidecar(&cfg.custom_cli_path);
+        translator::run_sidecar_translation(
+            &probe,
+            &cfg,
+            Path::new(&orig_pdf_str),
+            &ws_dir,
+            &paper_id,
+            ephemeral_api_key.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("翻译工作线程异常：{e}"))?;
+
+    let mut ctrl = lock_ctrl(&state)?;
+    let now = now_utc_iso_string();
+    match translation_out {
+        Ok(dest_pdf) => {
+            let paper = ctrl
+                .attach_translated_pdf(pid.clone(), dest_pdf.clone())
+                .map_err(err_str)?;
+            let job = TranslationJob {
+                id: job_id,
+                paper_id: pid,
+                service: prefs.translator_config.service,
+                output_layout: prefs.translator_config.output_layout,
+                status: TranslationJobStatus::Completed,
+                output_pdf_path: Some(dest_pdf.to_string_lossy().into_owned()),
+                error_message: None,
+                created_at_utc: created,
+                updated_at_utc: now,
+            };
+            ctrl.app
+                .dispatch(AppCommand::UpsertTranslationJob { job: job.clone() })
+                .map_err(err_str)?;
+            Ok(TranslatePaperResultDto { job, paper })
+        }
+        Err(err) => {
+            let job = TranslationJob {
+                id: job_id,
+                paper_id: pid,
+                service: prefs.translator_config.service,
+                output_layout: prefs.translator_config.output_layout,
+                status: TranslationJobStatus::Failed,
+                output_pdf_path: None,
+                error_message: Some(err.message.clone()),
+                created_at_utc: created,
+                updated_at_utc: now,
+            };
+            let _ = ctrl
+                .app
+                .dispatch(AppCommand::UpsertTranslationJob { job });
+            Err(err_str(err))
+        }
+    }
+}
+
+fn resolve_zotero_port_arg(
+    state: &State<'_, ManagedWorkbench>,
+    port: Option<u16>,
+) -> Result<u16, String> {
+    if let Some(p) = port {
+        return Ok(p);
+    }
+    let ctrl = lock_ctrl(state)?;
+    let port_str = ctrl
+        .app
+        .storage
+        .get_preferences()
+        .map_err(err_str)?
+        .zotero_port;
+    Ok(port_str.trim().parse::<u16>().unwrap_or(23119))
+}
+
+#[tauri::command]
+async fn probe_zotero_local(
+    state: State<'_, ManagedWorkbench>,
+    port: Option<u16>,
+) -> Result<zotero::ZoteroProbeDto, String> {
+    let resolved_port = resolve_zotero_port_arg(&state, port)?;
+    tauri::async_runtime::spawn_blocking(move || zotero::probe_zotero_local(resolved_port))
+        .await
+        .map_err(|e| format!("Zotero 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn preview_zotero_library(
+    state: State<'_, ManagedWorkbench>,
+    port: Option<u16>,
+) -> Result<zotero::ZoteroPreviewDto, String> {
+    let resolved_port = resolve_zotero_port_arg(&state, port)?;
+    tauri::async_runtime::spawn_blocking(move || zotero::preview_zotero_library(resolved_port))
+        .await
+        .map_err(|e| format!("Zotero 预览线程异常：{e}"))?
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn import_zotero_selection(
+    state: State<'_, ManagedWorkbench>,
+    request: zotero::ZoteroImportRequestDto,
+) -> Result<ZoteroImportReceiptDto, String> {
+    let ws_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.workspace_dir.clone()
+    };
+
+    let ws_clone = ws_dir.clone();
+    let batch = tauri::async_runtime::spawn_blocking(move || {
+        let preview = zotero::preview_zotero_library(request.port)?;
+        if !request.server_id.trim().is_empty() && preview.server_id != request.server_id {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "Zotero 实例 ID 在预览与导入之间发生变化，请刷新预览列表后重试",
+                "重新打开 Zotero 预览导入窗口。",
+            ));
+        }
+        zotero::prepare_zotero_batch_import(&preview, &request, &ws_clone)
+    })
+    .await
+    .map_err(|e| format!("Zotero 导入线程异常：{e}"))?
+    .map_err(err_str)?;
+
+    let mut ctrl = lock_ctrl(&state)?;
+    if ctrl.workspace_dir != ws_dir {
+        return Err(err_str(RlaError::new(
+            ErrorCode::InvalidInput,
+            "导入期间工作区已切换，已取消写入",
+            "在当前工作区重新执行 Zotero 导入。",
+        )));
+    }
+    let (op_id, imported_categories, imported_papers, copied_pdfs, warnings) =
+        zotero::execute_zotero_batch_import(&mut ctrl.app, batch).map_err(err_str)?;
+    let snapshot = ctrl.snapshot().map_err(err_str)?;
+    Ok(ZoteroImportReceiptDto {
+        op_id,
+        imported_categories,
+        imported_papers,
+        copied_pdfs,
+        warnings,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+async fn acp_probe_and_list_models(
+    state: State<'_, ManagedWorkbench>,
+    command: Option<String>,
+) -> Result<acp::AcpProbeResultDto, String> {
+    let (cmd, ws_dir) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        (
+            command.unwrap_or(prefs.agent_config.acp_command),
+            ctrl.workspace_dir.clone(),
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || acp::probe_and_list_models(&cmd, &ws_dir))
+        .await
+        .map_err(|e| format!("ACP 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn acp_ask_grounded(
+    state: State<'_, ManagedWorkbench>,
+    question: String,
+    paper_ids: Vec<String>,
+) -> Result<acp::AcpAnswerDto, String> {
+    let (ws_dir, cmd, model_id, effort, approval_mode, safe_papers) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        let raw_papers = if paper_ids.is_empty() {
+            ctrl.app.storage.list_papers().map_err(err_str)?
+        } else {
+            let mut out = Vec::with_capacity(paper_ids.len());
+            for id in paper_ids {
+                if let Ok(p) = ctrl.app.storage.get_paper(&PaperId(id)) {
+                    out.push(p);
+                }
+            }
+            out
+        };
+        // Enforce OutboundAllowlist: strip private handwritten notes & raw PDF paths before ACP thread
+        let sanitized: Vec<Paper> = raw_papers
+            .into_iter()
+            .map(|mut p| {
+                p.handwritten_note.clear();
+                p.pdf_path = None;
+                p.translated_pdf_path = None;
+                p
+            })
+            .collect();
+        (
+            ctrl.workspace_dir.clone(),
+            prefs.agent_config.acp_command,
+            prefs.agent_config.acp_model,
+            prefs.agent_config.thinking_effort,
+            prefs.agent_config.approval_mode,
+            sanitized,
+        )
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        acp::send_grounded_prompt(
+            &cmd,
+            &ws_dir,
+            &model_id,
+            effort,
+            &approval_mode,
+            &question,
+            &safe_papers,
+        )
+    })
+    .await
+    .map_err(|e| format!("ACP 对话线程异常：{e}"))?
+    .map_err(err_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1441,8 +1847,10 @@ pub fn run() {
             toggle_starred,
             update_handwritten_note,
             attach_local_pdf,
+            attach_translated_pdf,
             import_local_paper,
             read_pdf_bytes,
+            read_translated_pdf_bytes,
             upsert_highlight,
             delete_highlight,
             record_reading_activity,
@@ -1456,6 +1864,14 @@ pub fn run() {
             preview_export,
             export_notes_to_file,
             run_doctor,
+            load_demo_data,
+            detect_translator_sidecar,
+            translate_paper_pdf,
+            probe_zotero_local,
+            preview_zotero_library,
+            import_zotero_selection,
+            acp_probe_and_list_models,
+            acp_ask_grounded,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RLA desktop workbench");
@@ -1472,11 +1888,15 @@ mod tests {
         let ws = dir.path().join("desktop-ws");
 
         let mut ctrl = DesktopController::open_or_init_dir(ws.clone()).unwrap();
-        let snap = ctrl.snapshot().unwrap();
+        let initial_snap = ctrl.snapshot().unwrap();
+        assert_eq!(initial_snap.categories.len(), 1);
+        assert_eq!(initial_snap.papers.len(), 0);
+        assert!(initial_snap.doctor.integrity_ok);
+        assert_eq!(initial_snap.doctor.schema_version, 2);
+
+        let snap = ctrl.load_demo_data().unwrap();
         assert_eq!(snap.categories.len(), 6);
         assert_eq!(snap.papers.len(), 8);
-        assert!(snap.doctor.integrity_ok);
-        assert_eq!(snap.doctor.schema_version, 2);
 
         // Verify toggle_in_reading & save_preferences & custom media import/readback
         let toggled = ctrl.toggle_in_reading(PaperId("p03".to_string())).unwrap();

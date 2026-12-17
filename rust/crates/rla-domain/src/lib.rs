@@ -408,6 +408,10 @@ pub enum ProposalKind {
     ImportPaper {
         paper: Box<Paper>,
     },
+    BatchImport {
+        categories: Vec<Category>,
+        papers: Vec<Paper>,
+    },
     PublishObsidian {
         paper_ids: Vec<PaperId>,
     },
