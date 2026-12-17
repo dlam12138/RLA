@@ -1366,13 +1366,17 @@
       gap: 14px;
     }
 
+    .tools-stage-wrap {
+      width: 100%;
+      max-width: 940px;
+      margin: 0 auto;
+    }
+
     .tools-overview-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 14px;
       width: 100%;
-      max-width: 940px;
-      margin: 0 auto;
     }
 
     .overview-card {
@@ -4018,11 +4022,11 @@
         <div class="field-header" id="field-header">
           <div class="field-brand-row">
             <div class="meadow-title-spacer" id="meadow-title-spacer" aria-hidden="true"></div>
-            <h1 class="hero-wordmark" onclick="selectFieldMode('home')" title="回到静谧主页 (Esc)">RLA</h1>
+            <h1 class="hero-wordmark" onclick="selectFieldMode('home')" title="回到主页（Esc）">RLA</h1>
             <div class="field-search-bar">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-faint); flex-shrink:0;"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <input type="text" id="field-search-input" placeholder="搜索所有文献、DOI、设置项..." oninput="onFieldSearchInput(this.value)" />
-              <button class="btn sm" onclick="addDemoInboxPaper()" title="导入一篇模拟文献">+ 导入</button>
+              <input type="text" id="field-search-input" placeholder="搜索文献、DOI、作者……" oninput="onFieldSearchInput(this.value)" />
+              <button class="btn sm" onclick="addDemoInboxPaper()" title="导入模拟文献">+ 导入</button>
             </div>
           </div>
           <p class="hero-tagline">Keep what you read.</p>
@@ -4085,10 +4089,10 @@
 
     <!-- Bottom-left: direct 1-click Settings & Tools overview triggers (hidden in Reading view) -->
     <div class="home-corner-nav" id="studio-corner-nav">
-      <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings')" title="设置（再次点击返回主页）">
+      <button class="corner-toggle-btn" id="corner-settings-btn" onclick="selectFieldMode('settings')" title="设置">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
-      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode(['tools','export','history','stats'].includes(state.fieldMode) ? 'home' : 'tools')" title="工具箱（导出 / 统计 / 历史 / 主题，再次点击返回主页）">
+      <button class="corner-toggle-btn" id="corner-tools-btn" onclick="selectFieldMode(['tools','export','history','stats'].includes(state.fieldMode) ? 'home' : 'tools')" title="工具箱">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
       </button>
     </div>
@@ -4115,7 +4119,7 @@
               <button class="pill sage dock-model-btn" id="dock-privacy-badge" onclick="toggleAgentConfigPopover(event)" title="配置模型、思考强度与操作权限">DSH · claude-sonnet-4-5 · 均衡 · 提议</button>
             </div>
             <div class="dock-meta-center">
-              <button class="icon-btn dock-collapse-icon" onclick="collapseAgentDock()" title="收纳回底部 (Esc)">
+              <button class="icon-btn dock-collapse-icon" onclick="collapseAgentDock()" title="收起对话台（Esc）">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
             </div>
@@ -4130,7 +4134,7 @@
               type="text"
               class="dock-input"
               id="agent-input"
-              placeholder="向本地证据库提问、对比精读文献、或让 Agent 联合整理..."
+              placeholder="基于本地文献提问、对比精读论文，或整理待整理文献……"
               onkeydown="if(event.key==='Enter'){submitPrompt();}"
             />
             <button class="btn primary" onclick="submitPrompt()">发送</button>
@@ -4138,7 +4142,7 @@
         </div>
       </div>
 
-      <button class="agent-flap" id="agent-flap" onclick="expandAgentDock()" title="展开 Agent 对话台 (快捷键 /)">
+      <button class="agent-flap" id="agent-flap" onclick="expandAgentDock()" title="展开 Agent 对话台（/）">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.4L12 17l-1.9-5.6L4.5 10l5.6-1.4z"/></svg>
         <span>Agent</span>
         <span class="tab-badge" id="flap-ctx-badge">精读 2 篇</span>
@@ -4525,7 +4529,7 @@
         progress: "P1 / 11",
         translatedPdfName: "",
         abstract: "文章从技术方法、认知思维与工作体系三个维度分析了智能体对情报工作形成的多重挑战，指出认知闭环完整性、交互深度与认知主体能动性三大结构性落差，并提出深化基础研究与治理体系建设等方向。",
-        note: "可对照 RLA 自身「只读推理自由、落盘写前快照」的人机闭环设计。",
+        note: "可对照 RLA 自身「只读推理自由、写前快照后执行」的人机闭环设计。",
         highlights: [
           {
             id: "hl-4",
@@ -5559,7 +5563,7 @@
       const topics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]);
       const hoursStr = (totalMinutes / 60).toFixed(1);
       const topTopic = topics[0] ? topics[0][0] : "催化与表面化学";
-      const insight = `本${period === "week" ? "周" : period === "month" ? "月" : "年"}累计沉浸阅读 ${hoursStr} 小时（${activeDays} 天活跃），触及 ${paperSet.size} 篇文献并沉淀 ${totalAnnotations} 条高亮/注释，专注焦点集中在「${topTopic}」。`;
+      const insight = `本${period === "week" ? "周" : period === "month" ? "月" : "年"}累计阅读 ${hoursStr} 小时（${activeDays} 天活跃），阅读 ${paperSet.size} 篇文献并记录 ${totalAnnotations} 条高亮/注释，主要集中在「${topTopic}」。`;
 
       return { title, bars, totalMinutes, hoursStr, activeDays, paperCount: paperSet.size, paperIds: Array.from(paperSet), totalAnnotations, topics, insight };
     }
@@ -6022,10 +6026,10 @@
       if (input) {
         input.placeholder =
           state.fieldMode === "settings"
-            ? "搜索设置项（字体 / ACP / 翻译 / 集成 / 自定义）..."
+            ? "搜索设置项……"
             : state.fieldMode === "tools"
-              ? "搜索工具（导出 / PDF / 统计热力图 / 历史 / 主题）..."
-              : "搜索所有文献、DOI、作者...";
+              ? "搜索工具与主题……"
+              : "搜索文献、DOI、作者……";
       }
       renderFieldStageOnly();
       updateGlobalBadges();
@@ -6283,7 +6287,7 @@
               ? `<div style="display:flex; gap:6px; align-items:center;">
                    ${
                      state.zoteroEnabled && state.zoteroStatus === "已连通 (v10)"
-                       ? `<span class="pill sage" title="结构对齐 Zotero Local API v3 collections + parentCollection">Zotero 只读已同步</span>`
+                       ? `<span class="pill sage" title="目录结构映射自 Zotero Local API v3 collections 与 parentCollection">Zotero 只读已同步</span>`
                        : `<span class="pill sage" title="本地独立多级专题树，无需安装 Zotero；兼容可选 Zotero 目录导入">本地多级专题</span>`
                    }
                    <span class="pill">${filtered.length} 篇</span>
@@ -6463,7 +6467,7 @@
             <div class="reading-top-left">
               <button class="btn sm" onclick="switchView('home')">← 首页</button>
               <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
-              ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">在读:</span>${deskSwitcher}</div>` : ""}
+              ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
             </div>
 
             <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
@@ -6580,7 +6584,7 @@
               </div>
             </div>
             <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">"${escapeHtml(state.pendingSelection.quote)}"</div>
-            <textarea id="sel-comment-input" class="comment-textarea" placeholder="写下你的批注、质疑或实验对照想法 (Ctrl+Enter 保存)..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();saveSelectionComment();}"></textarea>
+            <textarea id="sel-comment-input" class="comment-textarea" placeholder="输入注释（Ctrl+Enter 保存）……" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();saveSelectionComment();}"></textarea>
             <div style="display:flex; justify-content:flex-end; gap:6px;">
               <button class="btn sm" onclick="cancelSelectionCommentBox()">返回</button>
               <button class="btn sm primary" onclick="saveSelectionComment()">保存注释</button>
@@ -6618,7 +6622,7 @@
             </div>
             <div style="font-size:11.5px; color:var(--ink-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">P${selHighlight.page} · "${escapeHtml(selHighlight.quote)}"</div>
             <div style="display:flex; gap:6px;">
-              <input id="hl-note-input" type="text" class="search-box" style="flex:1; padding:5px 8px;" placeholder="为这段高亮写注释..." value="${escapeAttr(selHighlight.note || "")}" onkeydown="if(event.key==='Enter'){saveHighlightNote('${selHighlight.id}');}" />
+              <input id="hl-note-input" type="text" class="search-box" style="flex:1; padding:5px 8px;" placeholder="输入注释……" value="${escapeAttr(selHighlight.note || "")}" onkeydown="if(event.key==='Enter'){saveHighlightNote('${selHighlight.id}');}" />
               <button class="btn sm primary" onclick="saveHighlightNote('${selHighlight.id}')">保存注释</button>
             </div>
           </div>`;
@@ -6765,12 +6769,12 @@
               ${
                 isMirror
                   ? `<span style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">${escapeHtml(p.translatedPdfName || "未翻译")}</span>
-                     <button class="btn sm primary" onclick="translatePaperWithPdf2zh('${p.id}')">${state.translatingPaperId === p.id ? "翻译中..." : "立即翻译此文"}</button>
+                     <button class="btn sm primary" onclick="translatePaperWithPdf2zh('${p.id}')">${state.translatingPaperId === p.id ? "翻译中……" : "立即翻译此文"}</button>
                      <button class="btn sm" onclick="attachTranslatedPdf('${p.id}')">选择译文</button>`
                   : `<div class="search-box" style="padding:3px 8px; width:165px;">
-                       <input type="text" placeholder="页内搜索..." value="${escapeAttr(state.pdfSearch)}" oninput="state.pdfSearch=this.value; refreshPdfSearchOnly();" />
+                       <input type="text" placeholder="页内搜索……" value="${escapeAttr(state.pdfSearch)}" oninput="state.pdfSearch=this.value; refreshPdfSearchOnly();" />
                      </div>
-                     <button class="btn sm" onclick="showToast('本地 PDF 校验正常（纯离线只读加载）')">关联 PDF</button>`
+                     <button class="btn sm" onclick="showToast('本地 PDF 校验通过')">关联 PDF</button>`
               }
             </div>
           </div>
@@ -6789,9 +6793,9 @@
                      </article>`
                   : isMirror && !p.translatedPdfName
                     ? `<article class="pdf-page-sheet" style="width:min(100%, ${sheetWidth}px); display:flex; flex-direction:column; gap:12px; align-items:flex-start;">
-                         <span class="pill">尚未生成中文对照译文</span>
-                         <div style="font-size:15px; font-weight:600;">一键生成中文对照译文</div>
-                         <div style="font-size:12.5px; color:var(--ink-muted);">随应用内置版面保留翻译引擎，无需安装外部命令行工具或 Zotero，直接基于本地原文 PDF 保留公式与双栏排版生成译文。</div>
+                         <span class="pill">未生成译文</span>
+                         <div style="font-size:15px; font-weight:600;">生成中文对照译文</div>
+                         <div style="font-size:12.5px; color:var(--ink-muted);">使用内置翻译引擎生成保留公式与版面的中文译文。</div>
                          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
                            <button class="btn primary" onclick="translatePaperWithPdf2zh('${p.id}')">立即翻译此文</button>
                            <button class="btn" onclick="attachTranslatedPdf('${p.id}')">选择已有译文 PDF</button>
@@ -6893,7 +6897,7 @@
             </div>
             ${
               p.highlights.length === 0
-                ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 正文上拖拽划词可添加高亮或注释</div>`
+                ? `<div style="font-size:12px; color:var(--ink-faint);">在正文划选文字可添加高亮或注释</div>`
                 : p.highlights.map((hl) => {
                     const dotColor = { amber: "#e5a918", sage: "#3f9366", sky: "#3b82d6", rose: "#d65173" }[hl.color];
                     return `
@@ -6921,7 +6925,7 @@
               <span style="font-size:12.5px; font-weight:600;">笔记</span>
               <button class="btn sm primary" onclick="savePaperNote('${p.id}')">保存</button>
             </div>
-            <textarea class="note-area" id="reading-note-textarea" oninput="const cp=currentPaper(); if(cp) cp.note=this.value;" placeholder="记录你的思考、推导与关键结论...">${escapeHtml(p.note)}</textarea>
+            <textarea class="note-area" id="reading-note-textarea" oninput="const cp=currentPaper(); if(cp) cp.note=this.value;" placeholder="记录阅读笔记……">${escapeHtml(p.note)}</textarea>
           </div>
         </aside>
       `;
@@ -7414,7 +7418,7 @@
       const leadLbl = document.getElementById("draft-leading-label");
       if (leadLbl) leadLbl.textContent = `正文行高：${d.readLeading.toFixed(2)}`;
       const blurLbl = document.getElementById("custom-blur-label");
-      if (blurLbl && d.customTheme) blurLbl.textContent = `背景柔焦：${d.customTheme.blurPx}px`;
+      if (blurLbl && d.customTheme) blurLbl.textContent = `背景柔焦：${d.customTheme.blurPx} px`;
       const veilLbl = document.getElementById("custom-veil-label");
       if (veilLbl && d.customTheme) veilLbl.textContent = `护眼薄纱浓度：${Math.round(d.customTheme.veilOpacity * 100)}%`;
       const grainLbl = document.getElementById("custom-grain-label");
@@ -7453,9 +7457,9 @@
             title: "外观与主题",
             tab: "appearance",
             items: [
-              { title: "明暗极性与全局主题", desc: "晴日草地 / 静默暖纸 / 草丝微风 / 海洋 / 游鲤" },
-              { title: "Living-ASCII 背景", desc: "动态字符流及透明强度" },
-              { title: "排版字体栈", desc: "Source Serif 4 + 思源宋体 + 字号行高" }
+              { title: "明暗极性与全局主题", desc: "草地 / 暖纸 / ASCII / 流光渐变 / 自定义" },
+              { title: "动态背景强度", desc: "动画透明度与暗夜 PDF 底色" },
+              { title: "字体与排版", desc: "Source Serif 4 + 思源宋体 + 字号行高" }
             ]
           },
           {
@@ -7471,18 +7475,18 @@
             title: "翻译与可选集成",
             tab: "connectors",
             items: [
-              { title: "内置双语翻译引擎", desc: "随应用内置，免装外部工具，可选本地或在线模型" },
-              { title: "Zotero 10 只读连接（可选）", desc: "未安装 Zotero 也可独立使用；按需开启只读核对" },
-              { title: "Obsidian / Notion（可选）", desc: "Vault 发布与出站字段白名单" }
+              { title: "内置双语翻译引擎", desc: "内置版面保留引擎，可选本地或在线模型" },
+              { title: "Zotero 10 只读连接（可选）", desc: "默认关闭；仅在核对本机 Zotero 库时开启" },
+              { title: "Obsidian / Notion（可选）", desc: "导出目录与外发字段白名单" }
             ]
           },
           {
             title: "工作区与关于",
             tab: "doctor",
             items: [
-              { title: "存储体检 (Doctor)", desc: "SQLite WAL + FTS5 + SHA-256 日志" },
-              { title: "关于与开源致谢", desc: "Incipit / Living-ASCII / SIL OFL", targetTab: "about" },
-              { title: "新手使用引导", desc: "重新查看 4 步空间布局与独立功能引导", action: "openOnboarding(0)" }
+              { title: "存储体检（Doctor）", desc: "SQLite WAL + FTS5 + SHA-256 日志" },
+              { title: "关于与开源致谢", desc: "字体许可与技术致谢", targetTab: "about" },
+              { title: "使用引导", desc: "重新查看四步使用引导", action: "openOnboarding(0)" }
             ]
           }
         ];
@@ -7502,9 +7506,9 @@
           <div class="field-toolbar">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               ${returnBtnHtml}
-              <span style="font-size:12.5px; color:var(--ink-muted);">选择设置模块（支持上方搜索栏即时过滤）</span>
+              <span style="font-size:12.5px; color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
             </div>
-            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">返回主页</button>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
           </div>
           ${
             visibleGroups.length === 0
@@ -7550,7 +7554,6 @@
             ${tabs.map(([k, lbl]) => `<button type="button" class="settings-nav-btn ${state.settingsTab === k ? "active" : ""}" data-settings-tab="${k}" onclick="switchSettingsTab('${k}')">${lbl}</button>`).join("")}
           </nav>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="pill" id="settings-mode-status-pill">${state.settingsTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效"}</span>
             <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
           </div>
         </div>
@@ -7603,11 +7606,6 @@
       });
       syncSettingsNavThumb(true);
 
-      const statusPill = document.getElementById("settings-mode-status-pill");
-      if (statusPill) {
-        statusPill.textContent = nextTab === "appearance" ? "右侧预览确认后点应用生效" : "实时生效";
-      }
-
       const tabNames = {
         appearance: "外观与排版",
         ai: "Agent 接入与分类",
@@ -7638,19 +7636,19 @@
       const exportItems = [
         {
           title: "Markdown 笔记导出",
-          desc: "支持 Obsidian [[双链]] 与所有权过滤",
+          desc: "Obsidian [[双链]] 与归属过滤",
           badge: "MD",
           action: "state.exportFormat='md'; selectFieldMode('export');"
         },
         {
           title: "PDF 排版导出",
-          desc: "所见即所得分页预览、自选字体与导出",
+          desc: "分页预览与自定义字体",
           badge: "PDF",
           action: "state.exportFormat='pdf'; selectFieldMode('export');"
         },
         {
           title: "HTML / BibTeX / CSL JSON",
-          desc: "排他创建新文件 · 离线可打印格式",
+          desc: "离线打印与书目格式",
           badge: "3 种",
           action: "state.exportFormat='html'; selectFieldMode('export');"
         }
@@ -7659,7 +7657,7 @@
       const statsItems = [
         {
           title: "阅读热力图与周期总结",
-          desc: `近 365 天活跃格网（最长 ${streaks.longest} 天）· 本周已读 ${weekRep.hoursStr} 小时 (${weekRep.paperCount} 篇)`,
+          desc: `近 365 天记录 · 本周已读 ${weekRep.hoursStr} 小时（${weekRep.paperCount} 篇）`,
           badge: `${streaks.current} 天连读`,
           active: true,
           action: "state.statsPeriod='week'; state.statsOffset=0; selectFieldMode('stats');"
@@ -7668,14 +7666,14 @@
 
       const historyItems = [
         {
-          title: "变更审计与一键撤销",
-          desc: "查看写前 SHA-256 快照与人工批准记录",
+          title: "操作记录与撤销",
+          desc: "写前 SHA-256 快照与记录",
           badge: `${state.historyLogs.length} 条`,
           action: "selectFieldMode('history');"
         },
         {
-          title: "初次使用引导",
-          desc: "重温四边空间导航、内置双语与无 Zotero 边界",
+          title: "使用引导",
+          desc: "基础操作与独立边界",
           badge: "4 步",
           action: "openOnboarding(0);"
         }
@@ -7697,21 +7695,21 @@
         {
           key: "meadow",
           title: THEME_TOKENS.meadow.label,
-          desc: "彩铅草坡、弧形割字 RLA 与全应用林荫氛围",
+          desc: "彩铅草坡与动态微风",
           badge: state.visualTheme === "meadow" ? "当前" : "",
           active: state.visualTheme === "meadow"
         },
         {
           key: "paper",
           title: THEME_TOKENS.paper.label,
-          desc: "无背景动画，经典暖陶土纸面色板",
+          desc: "静态暖色纸面",
           badge: state.visualTheme === "paper" ? "当前" : "",
           active: state.visualTheme === "paper"
         },
         {
           key: "ascii-group",
           title: "ASCII 风格",
-          desc: "草丝微风 / 潮涌海洋 / 墨池游鲤 · Living-ASCII",
+          desc: "草丝微风 / 潮涌海洋 / 墨池游鲤",
           badge: isAsciiActive ? activeAsciiLabel : "",
           active: isAsciiActive,
           groupSubs: asciiSubItems
@@ -7719,7 +7717,7 @@
         {
           key: "gradient-group",
           title: "流光渐变",
-          desc: "沧蓝漏光 / 棱镜玻璃 / 暮色琥珀 · 光学渐变",
+          desc: "沧蓝漏光 / 棱镜玻璃 / 暮色琥珀",
           badge: isGradActive ? activeGradLabel : "",
           active: isGradActive,
           groupSubs: gradientSubItems
@@ -7727,7 +7725,7 @@
         {
           key: "custom",
           title: THEME_TOKENS.custom.label,
-          desc: state.customTheme.mediaName ? `已载入 ${state.customTheme.mediaName}` : "自定义图片/视频背景、流光网格滤镜与自动取色",
+          desc: state.customTheme.mediaName ? `已载入 ${state.customTheme.mediaName}` : "本地图片、视频与渐变滤镜",
           badge: state.visualTheme === "custom" ? "当前" : "配置",
           active: state.visualTheme === "custom"
         }
@@ -7737,10 +7735,10 @@
         q ? items.filter((it) => `${groupTitle} ${it.title} ${it.desc}`.toLowerCase().includes(q)) : items;
 
       const visExport = filterByQuery("导出中心", exportItems);
-      const visStats = filterByQuery("阅读足迹与统计", statsItems);
-      const visHistory = filterByQuery("操作历史与快照", historyItems);
+      const visStats = filterByQuery("阅读统计", statsItems);
+      const visHistory = filterByQuery("操作历史", historyItems);
       const visThemes = q
-        ? themeItems.filter((it) => `全局视觉主题 ${it.title} ${it.desc}`.toLowerCase().includes(q))
+        ? themeItems.filter((it) => `视觉主题 ${it.title} ${it.desc}`.toLowerCase().includes(q))
         : themeItems;
 
       const columns = [];
@@ -7771,7 +7769,7 @@
           <div class="overview-card">
             ${visStats.length > 0 ? `
               <div class="overview-card-head">
-                <span>阅读足迹与统计</span>
+                <span>阅读统计</span>
                 <span class="tab-badge">${visStats.length}</span>
               </div>
               ${visStats.map((it) => `
@@ -7789,7 +7787,7 @@
             ${visStats.length > 0 && visHistory.length > 0 ? `<div class="overview-section-divider"></div>` : ""}
             ${visHistory.length > 0 ? `
               <div class="overview-card-head ${visStats.length > 0 ? "overview-card-subhead" : ""}">
-                <span>操作历史与快照</span>
+                <span>操作历史</span>
                 <span class="tab-badge">${visHistory.length}</span>
               </div>
               ${visHistory.map((it) => `
@@ -7811,13 +7809,13 @@
         columns.push(`
           <div class="overview-card theme-overview-card">
             <div class="overview-card-head">
-              <span>全局视觉主题</span>
+              <span>视觉主题</span>
               <span class="tab-badge">${visThemes.length}</span>
             </div>
             <div class="sys-theme-row">
               <div style="min-width:0;">
-                <div style="font-weight:500;">跟随系统浅色/暗色主题</div>
-                <div style="font-size:11px; color:var(--ink-muted);">${state.followSystemTheme ? `已自动同步 (${state.theme === "dark" ? "暗夜" : "日间"})` : "关闭后点击主题展开日间 / 暗夜"}</div>
+                <div style="font-weight:500;">跟随系统明暗</div>
+                <div style="font-size:11px; color:var(--ink-muted);">${state.followSystemTheme ? `已同步（${state.theme === "dark" ? "暗夜" : "日间"}）` : "手动切换日间 / 暗夜"}</div>
               </div>
               <button type="button" class="switch ${state.followSystemTheme ? "on" : ""}" id="tools-follow-sys-switch" aria-pressed="${state.followSystemTheme}" onclick="toggleFollowSystemTheme(!state.followSystemTheme)"></button>
             </div>
@@ -7886,18 +7884,20 @@
       }
 
       return `
-        <div class="field-toolbar">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
-            <span style="font-size:12.5px; color:var(--ink-muted);">选择工作台工具（点击右侧主题项展开手绘虚线二级选择）</span>
+        <div class="tools-stage-wrap">
+          <div class="field-toolbar">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
+              <span style="font-size:12.5px; color:var(--ink-muted);">当前主题：${escapeHtml(THEME_TOKENS[state.visualTheme].label)}</span>
+            </div>
+            <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
           </div>
-          <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
+          ${
+            columns.length === 0
+              ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的工具项</div>`
+              : `<div class="tools-overview-grid">${columns.join("")}</div>`
+          }
         </div>
-        ${
-          columns.length === 0
-            ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">未找到匹配的工具项</div>`
-            : `<div class="tools-overview-grid">${columns.join("")}</div>`
-        }
       `;
     }
 
@@ -7988,7 +7988,7 @@
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             ${state.returnToReading ? `<button class="btn sm primary" onclick="returnToReadingFromStudio()">← 返回文献 (${escapeHtml(state.returnToReading.paperId.toUpperCase())})</button>` : ""}
             <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
-            <span style="font-size:12.5px; color:var(--ink-muted);">个人阅读足迹 · 本地统计零外发</span>
+            <span style="font-size:12.5px; color:var(--ink-muted);">阅读统计（仅存本地）</span>
           </div>
           <div style="display:flex; gap:8px;">
             <button class="btn sm" onclick="exportReadingStatsMarkdown()">导出统计简报 (.md)</button>
@@ -8004,7 +8004,7 @@
               <span class="stats-kpi-sub">活跃 ${streaks.totalDays} 天</span>
             </div>
             <div class="stats-kpi-card">
-              <span style="font-size:11.5px; color:var(--ink-muted);">连续阅读 Streak</span>
+              <span style="font-size:11.5px; color:var(--ink-muted);">连续阅读</span>
               <span class="stats-kpi-val">${streaks.current} 天</span>
               <span class="stats-kpi-sub">历史最长 ${streaks.longest} 天</span>
             </div>
@@ -8014,7 +8014,7 @@
               <span class="stats-kpi-sub">其中精读 ${streaks.intensivePapers} 篇</span>
             </div>
             <div class="stats-kpi-card">
-              <span style="font-size:11.5px; color:var(--ink-muted);">沉淀高亮与注释</span>
+              <span style="font-size:11.5px; color:var(--ink-muted);">高亮与注释</span>
               <span class="stats-kpi-val">${streaks.totalAnnotations} 条</span>
               <span class="stats-kpi-sub">含批注与随笔记录</span>
             </div>
@@ -8024,7 +8024,7 @@
             <div class="card-head">
               <div>
                 <span style="font-size:14px; font-weight:600;">年度阅读热力图</span>
-                <span style="font-size:11.5px; color:var(--ink-muted); margin-left:8px;">点击任意日期格查看当日阅读详情</span>
+                <span style="font-size:11.5px; color:var(--ink-muted); margin-left:8px;">点击日期查看详情</span>
               </div>
               <span class="pill sage">${streaks.totalDays} / 365 活跃日</span>
             </div>
@@ -8204,11 +8204,11 @@
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             ${returnBtnHtml}
             <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
-            <span style="font-size:12.5px; color:var(--ink-muted);">排他创建新文件 · 不覆盖已有文件</span>
+            <span style="font-size:12.5px; color:var(--ink-muted);">仅新建文件，不覆盖已有文件</span>
           </div>
           <div style="display:flex; gap:8px;">
             <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
-            <button class="btn sm primary" onclick="executeExportAction()">${isPdf ? "生成 / 保存 PDF..." : "导出新文件..."}</button>
+            <button class="btn sm primary" onclick="executeExportAction()">${isPdf ? "保存 PDF" : "导出新文件"}</button>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:14px;">
@@ -8241,7 +8241,7 @@
                 <div class="setting-label">纸张与正文字号</div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                   ${["A4", "Letter"].map((sz) => `<button class="btn sm ${state.exportPdfSize === sz ? "primary" : ""}" onclick="state.exportPdfSize='${sz}'; renderFieldStageOnly();">${sz}</button>`).join("")}
-                  ${[10.5, 11.5, 12.5].map((pt) => `<button class="btn sm ${state.exportPdfFontSize === pt ? "primary" : ""}" onclick="state.exportPdfFontSize=${pt}; renderFieldStageOnly();">${pt}pt</button>`).join("")}
+                  ${[10.5, 11.5, 12.5].map((pt) => `<button class="btn sm ${state.exportPdfFontSize === pt ? "primary" : ""}" onclick="state.exportPdfFontSize=${pt}; renderFieldStageOnly();">${pt} pt</button>`).join("")}
                 </div>
               </div>
             ` : ""}
@@ -8274,7 +8274,7 @@
         <div class="field-toolbar">
           <div style="display:flex; align-items:center; gap:8px;">
             <button class="btn sm" onclick="selectFieldMode('tools')">← 工具箱</button>
-            <span style="font-size:12.5px; color:var(--ink-muted);">写前 SHA-256 快照可随时回滚</span>
+            <span style="font-size:12.5px; color:var(--ink-muted);">写前生成 SHA-256 快照，支持撤销</span>
           </div>
           <button class="btn sm" onclick="state.returnToReading=null; selectFieldMode('home')">回到主页</button>
         </div>
@@ -8322,8 +8322,8 @@
                 <div style="font-size:14px; font-weight:600;">全局主题与自定义视觉</div>
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">跟随系统浅色/暗色主题</div>
-                    <div class="setting-desc">${d.followSystemTheme ? `当前自动跟随系统（${getSystemPolarity() === "dark" ? "暗夜" : "日间"}）` : "开启后自动匹配操作系统深浅模式并隐藏手动开关"}</div>
+                    <div class="setting-label">跟随系统明暗</div>
+                    <div class="setting-desc">${d.followSystemTheme ? `当前跟随系统（${getSystemPolarity() === "dark" ? "暗夜" : "日间"}）` : "开启后自动匹配系统浅色或暗色主题"}</div>
                   </div>
                   <button class="switch ${d.followSystemTheme ? "on" : ""}" id="settings-follow-sys-switch" onclick="draftAppearance.followSystemTheme=!draftAppearance.followSystemTheme; if(draftAppearance.followSystemTheme){draftAppearance.theme=getSystemPolarity();} renderSettingsView();"></button>
                 </div>
@@ -8340,15 +8340,15 @@
                   <div class="setting-label">全局视觉主题</div>
                   <div class="ascii-slot-grid">
                     ${[
-                      ["meadow", "晴日草地 / 月下草坡", "首页互动拂草与微弧割字 RLA + 全应用日光/暗夜彩铅草木配色", false],
-                      ["paper", "静默暖纸", "无背景动画，经典暖陶土色板", false],
-                      ["ascii-grass", "草丝微风 · Living-ASCII（默认）", "yusen-dev/living-ascii 鱼群式摆动草丝与转角字符画（日/夜）", true],
+                      ["meadow", "晴日草地 / 月下草坡", "草坡割字 RLA 与日光/暗夜彩铅配色", false],
+                      ["paper", "静默暖纸", "无背景动画，暖陶土纸面配色", false],
+                      ["ascii-grass", "草丝微风 · Living-ASCII（默认）", "摆动草丝与转角字符画（日/夜）", true],
                       ["ascii-ocean", "潮涌海洋 · Living-ASCII", "Gerstner 涌浪、浪花碎沫与转角字符海面（日/夜）", false],
-                      ["ascii-koi", "墨池游鲤 · Living-ASCII", "仿 @kail_designs 像素网格池塘与单尾游弋荧光锦鲤（日/夜）", false],
-                      ["grad-blue-leak", "沧蓝漏光 · 流光渐变", "水平光学微棱横纹、深海明暗与右侧柔光交叉漏光（日/夜）", true],
-                      ["grad-fractal-glass", "棱镜玻璃 · 流光渐变", "竖向圆柱棱镜玻璃折射条纹与冰蓝紫罗兰光穹（日/夜）", false],
-                      ["grad-amber-satin", "暮色琥珀 · 流光渐变", "电影感暖琥珀地平线光晕、丝绒明暗与细腻胶片颗粒（日/夜）", false],
-                      ["custom", "+ 自定义视觉主题", "导入本地图片/视频或选用多点网格渐变，叠加光学漏光/分形玻璃滤镜与自动取色", true]
+                      ["ascii-koi", "墨池游鲤 · Living-ASCII", "像素格网池塘与单尾游鲤（日/夜）", false],
+                      ["grad-blue-leak", "沧蓝漏光 · 流光渐变", "水平微棱横纹、深海明暗与右侧柔光漏光（日/夜）", true],
+                      ["grad-fractal-glass", "棱镜玻璃 · 流光渐变", "竖向棱镜折射条纹与冰蓝紫罗兰光穹（日/夜）", false],
+                      ["grad-amber-satin", "暮色琥珀 · 流光渐变", "暖琥珀地平线光晕、丝绒明暗与胶片颗粒（日/夜）", false],
+                      ["custom", "+ 自定义视觉主题", "导入本地图片或视频，或使用多点网格渐变与光学滤镜", true]
                     ].map(([k, t, desc, feat]) => `
                       <button class="radio-card ${feat ? "featured " : ""}${d.visualTheme === k ? "active" : ""}" onclick="draftAppearance.visualTheme='${k}'; renderSettingsView();">
                         <span style="font-size:13px; font-weight:600;">${t}</span>
@@ -8389,7 +8389,7 @@
                       </div>
                       <div class="form-grid-2" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
                         <div class="form-field">
-                          <label class="form-label" id="custom-blur-label">背景柔焦：${ct.blurPx}px</label>
+                          <label class="form-label" id="custom-blur-label">背景柔焦：${ct.blurPx} px</label>
                           <input type="range" min="0" max="14" step="1" value="${ct.blurPx}" oninput="draftAppearance.customTheme.blurPx=Number(this.value); refreshAppearancePreviewOnly();" />
                         </div>
                         <div class="form-field">
@@ -8402,7 +8402,7 @@
                         </div>
                       </div>
                       <div style="font-size:11px; color:var(--ink-muted); line-height:1.45;">
-                        导入本地图片或 MP4/WebM 后会在点击「应用到全局」时加密留存在本机 IndexedDB，刷新仍有效且不上传任何云端。
+                        导入的本地图片或 MP4/WebM 在点击「应用到全局」后保存在本机 IndexedDB，刷新仍保留，不上传云端。
                       </div>
                     </div>` : ""}
                 </div>
@@ -8451,7 +8451,7 @@
               <div class="card">
                 <div class="card-head">
                   <span style="font-size:13.5px; font-weight:600;">效果预览</span>
-                  <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "未应用预览" : "已同步全局"}</span>
+                  <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "尚未应用" : "已同步"}</span>
                 </div>
                 <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};${hasAnimPreview ? " padding-top:76px;" : ""}">
                   <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
@@ -8477,7 +8477,7 @@
               </div>
 
               <div class="apply-bar">
-                <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到主界面" : "已同步至全局"}</span>
+                <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到全局" : "已同步到全局"}</span>
                 <div style="display:flex; gap:8px;">
                   <button class="btn sm" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="resetAppearanceDraft()">重置</button>
                   <button class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : "disabled style='opacity:0.45; cursor:not-allowed;'"} onclick="applyAppearanceDraft()">应用到全局</button>
@@ -8772,8 +8772,8 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（开箱即用 · 无需外部软件）</div>
-                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">已随应用内置版面与公式保留翻译组件，无需用户手动安装 Python 或外部命令行；可按需切换本地或在线翻译模型。</div>
+                <div style="font-size:14px; font-weight:600;">内置双语翻译引擎</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">已内置版面与公式保留翻译组件，无需手动安装 Python 或命令行工具，可切换本地或在线模型。</div>
               </div>
               <button class="switch ${state.pdf2zhEnabled ? "on" : ""}" onclick="state.pdf2zhEnabled=!state.pdf2zhEnabled; renderFieldStageOnly();"></button>
             </div>
@@ -8798,8 +8798,8 @@
             </div>
             <div class="setting-row">
               <div>
-                <div class="setting-label">内置翻译运行时</div>
-                <div class="setting-desc">应用打包自带版面与公式保留引擎，开箱可用</div>
+                <div class="setting-label">内置运行时状态</div>
+                <div class="setting-desc">已内置版面与公式保留组件，可直接使用</div>
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
                 <span class="pill sage" style="flex-shrink:0;">${escapeHtml(state.pdf2zhCliStatus)}</span>
@@ -8825,8 +8825,8 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选外部集成）</div>
-                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可 100% 独立使用 RLA 的文献管理、双语阅读与笔记功能；仅在需要与现有 Zotero 库协同核对时开启。</div>
+                <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选）</div>
+                <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可使用文献管理、双语阅读与笔记功能；需要与 Zotero 库只读核对时再开启。</div>
               </div>
               <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
                 <span class="pill ${state.zoteroEnabled && state.zoteroStatus === "已连通 (v10)" ? "sage" : ""}">${state.zoteroEnabled ? state.zoteroStatus : "独立运行（未启用）"}</span>
@@ -8843,7 +8843,7 @@
                   </div>
                 </div>
                 <div class="setting-row">
-                  <div><div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div><div class="setting-desc">将本地「主专题 / 子专题」分级结构与 Zotero Local API v3 collections + parentCollection 只读对齐</div></div>
+                  <div><div class="setting-label">自动提取 PDF 首页与 Jasminum 元数据</div><div class="setting-desc">将本地「主专题 / 子专题」结构与 Zotero Local API v3 只读映射</div></div>
                   <button class="switch ${state.autoJasminum ? "on" : ""}" onclick="state.autoJasminum=!state.autoJasminum; renderFieldStageOnly();"></button>
                 </div>
               </div>` : ""}
@@ -8889,17 +8889,17 @@
         <div class="card">
           <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
           <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
-            Rust 8-crate 核心 + Tauri 2 无边框桌面 + 离线 PDF.js + 原生 WebGL Living-ASCII 槽位。
+            Rust 8-crate 核心 + Tauri 2 桌面框架 + 离线 PDF.js + WebGL 视觉槽位（Living-ASCII / 流光渐变）。
           </div>
           <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
             致谢：<strong>caelyreth/incipit</strong>（交互与暖纸美学借鉴，不复用其 AGPL-3.0 源码及品牌资产）；<strong>Koshish Shrestha</strong>（<span style="font-family:var(--font-mono);">Desmosy/ranch-component</span> MIT / <span style="font-family:var(--font-mono);">koshish.dev/ranch/leaf-shadow</span> Crayon 彩铅笔触与纸纹着色思路、<span style="font-family:var(--font-mono);">garden.koshish.dev</span>）与 <strong>Jony（@JonyChen95）</strong>（草地割字主视觉灵感）；<strong>yusen-dev/living-ascii</strong>（MIT，草丝鱼群摆动与 5×7 旋转笔触字符着色管线，驱动草丝微风与潮涌海洋主题）；<strong>Kailash（@kail_designs · ASCII Magic）</strong>（像素格网发光游鲤字符美学灵感）；字体采用 SIL OFL-1.1 开放字族（Source Serif 4 / Noto Serif SC / Geist / Noto Sans SC / JetBrains Mono）。
           </div>
           <div class="setting-row" style="margin-top:4px;">
             <div>
-              <div class="setting-label">新手使用引导</div>
-              <div class="setting-desc">随时重新查看四边空间动线、主题氛围与独立使用说明</div>
+              <div class="setting-label">使用引导</div>
+              <div class="setting-desc">重新查看四边空间导航与内置翻译说明</div>
             </div>
-            <button type="button" class="btn sm primary" id="about-replay-onboarding-btn" onclick="openOnboarding(0)">重新查看新手引导</button>
+            <button type="button" class="btn sm primary" id="about-replay-onboarding-btn" onclick="openOnboarding(0)">重新查看使用引导</button>
           </div>
         </div>
       `;
@@ -13841,7 +13841,7 @@ void main() {
       syncCustomThemeBg();
       if (state.view === "studio" && ["settings", "tools"].includes(state.fieldMode)) renderFieldStageOnly();
       renderOnboardingOverlay(false);
-      showToast(`已切换氛围：${THEME_TOKENS[themeKey].label}`);
+      showToast(`已切换主题：${THEME_TOKENS[themeKey].label}`);
     }
 
     function setOnboardingPolarity(mode) {
@@ -13889,9 +13889,9 @@ void main() {
               <div class="ob-hero-tag">Keep what you read.</div>
             </div>
             <div>
-              <h2 class="ob-title" id="onboarding-title">静谧、本地优先的科研文献研究工作台</h2>
+              <h2 class="ob-title" id="onboarding-title">本地优先的科研文献研究工作台</h2>
               <p class="ob-desc" style="margin-top:6px;">
-                在这里管理文献、精读原文与双语对照、沉淀永久属于你自己的批注。所有核心能力开箱即用，无须事先安装其他文献软件或命令行环境。
+                在这里管理文献、阅读原文与双语对照并记录个人批注。核心能力内置完整，无需预先安装其他文献软件或命令行工具。
               </p>
             </div>
             <div class="ob-feature-grid">
@@ -13900,21 +13900,21 @@ void main() {
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
                 </div>
                 <div class="ob-feature-title">无需 Zotero 独立使用</div>
-                <div class="ob-feature-desc">本地建库、多级专题管理与 PDF 导入完整独立，Zotero 仅为按需可选连接器。</div>
+                <div class="ob-feature-desc">本地建库、多级专题与 PDF 导入独立运行，Zotero 仅作按需连接。</div>
               </div>
               <div class="ob-feature-card">
                 <div class="ob-feature-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
                 </div>
                 <div class="ob-feature-title">内置双语翻译引擎</div>
-                <div class="ob-feature-desc">随应用内置版面与公式保留翻译引擎，无需手动装环境，一键生成双语对照。</div>
+                <div class="ob-feature-desc">内置版面与公式保留翻译组件，无需手动配置环境，一键生成双语对照。</div>
               </div>
               <div class="ob-feature-card">
                 <div class="ob-feature-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </div>
                 <div class="ob-feature-title">笔记归属严格隔离</div>
-                <div class="ob-feature-desc">所有原始 PDF、高亮与手写笔记留在本地；写前生成快照并支持一键撤销。</div>
+                <div class="ob-feature-desc">原始 PDF、高亮与手写笔记留在本地；写前生成快照，支持撤销。</div>
               </div>
             </div>
           </div>
@@ -13924,8 +13924,8 @@ void main() {
         bodyHtml = `
           <div class="${paneCls}">
             <div>
-              <h2 class="ob-title" id="onboarding-title">挑选你的书房氛围</h2>
-              <p class="ob-desc" style="margin-top:4px;">点击下方主题或切换日夜极性，背景画布会立即同步响应（稍后也可在工具箱或设置中微调）。</p>
+              <h2 class="ob-title" id="onboarding-title">选择全局视觉主题</h2>
+              <p class="ob-desc" style="margin-top:4px;">选择主题或切换日夜极性，背景画布会立即更新（也可稍后在工具箱或设置中调整）。</p>
             </div>
             <div class="ob-theme-grid">
               ${themeChoices.map((t) => {
@@ -13947,7 +13947,7 @@ void main() {
             <div class="ob-polarity-bar">
               <div>
                 <div style="font-size:12.5px; font-weight:600;">明暗极性</div>
-                <div style="font-size:11px; color:var(--ink-muted);">支持固定日间/暗夜，或跟随操作系统切换</div>
+                <div style="font-size:11px; color:var(--ink-muted);">支持固定日间或暗夜，或跟随系统切换</div>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button type="button" class="btn sm ${polarityMode === "light" ? "primary" : ""}" onclick="setOnboardingPolarity('light')">${SVG_SUN} 日间晴朗</button>
@@ -13961,8 +13961,8 @@ void main() {
         bodyHtml = `
           <div class="${paneCls}">
             <div>
-              <h2 class="ob-title" id="onboarding-title">四边空间与连续画布动线</h2>
-              <p class="ob-desc" style="margin-top:4px;">屏幕四周保持静谧留白：左右边缘收拢着你的研究切片，需要时悬停露边或轻点即开。</p>
+              <h2 class="ob-title" id="onboarding-title">四边空间与工作区导航</h2>
+              <p class="ob-desc" style="margin-top:4px;">主界面保持留白：左右边缘收纳不同阅读阶段的文献，悬停或点击即可展开。</p>
             </div>
             <div class="ob-spatial-map">
               <div class="ob-spatial-grid">
@@ -13973,27 +13973,27 @@ void main() {
                   </div>
                   <div class="ob-spatial-zone">
                     <strong>待整理 · 新导入区</strong>
-                    <span>待分类 PDF 与新入库文献，支持拖拽或由 Agent 联合建议归档。</span>
+                    <span>存放待分类 PDF 与新入库文献，支持拖拽或由 Agent 生成归档建议。</span>
                   </div>
                 </div>
                 <div class="ob-spatial-center">
                   <div style="font-family:var(--font-display); font-size:18px; letter-spacing:0.16em;">RLA</div>
                   <div style="padding:4px 10px; border-radius:999px; background:var(--bg-canvas); border:1px solid var(--border); font-size:11.5px; color:var(--ink-muted);">居中搜索文献、DOI 与作者</div>
-                  <div style="font-size:11px; color:var(--ink-faint); line-height:1.45;">悬停左右露边白纸查看前 3 篇摘要；点击空白或按 Esc 逐级返回静谧主页。</div>
+                  <div style="font-size:11px; color:var(--ink-faint); line-height:1.45;">悬停左右边缘卡片查看前 3 篇摘要；点击空白处或按 Esc 逐级回到主页。</div>
                 </div>
                 <div class="ob-spatial-rail">
                   <div class="ob-spatial-zone">
                     <strong>在读 · 案头阅读</strong>
-                    <span>正在研读与跟踪的文献，阅读顶栏支持一键切换。</span>
+                    <span>存放正在研读的文献，阅读顶栏支持一键切换。</span>
                   </div>
                   <div class="ob-spatial-zone">
                     <strong>精读 · 重点对比</strong>
-                    <span>放入重点研读论文，随时批量导出或交由 AI 对比机制。</span>
+                    <span>存放重点研读的文献，支持批量导出或提交给 AI 对比。</span>
                   </div>
                 </div>
               </div>
               <div class="ob-spatial-bottom">
-                <span>左下角：齿轮进入「设置」 · 三点展开「工具箱（导出 / 热力图统计 / 历史 / 主题）」</span>
+                <span>左下角：齿轮打开「设置」 · 三点打开「工具箱（导出 / 统计 / 历史 / 主题）」</span>
                 <span>底边把手 / 快捷键 <span style="font-family:var(--font-mono);">/</span>：可收纳 Agent 对话台</span>
               </div>
             </div>
@@ -14003,8 +14003,8 @@ void main() {
         bodyHtml = `
           <div class="${paneCls}">
             <div>
-              <h2 class="ob-title" id="onboarding-title">双语阅读、手写笔记与可选集成</h2>
-              <p class="ob-desc" style="margin-top:4px;">每一篇文献都可以直接在应用内完成研读、双语对照与标注沉淀。</p>
+              <h2 class="ob-title" id="onboarding-title">双语阅读、批注与可选集成</h2>
+              <p class="ob-desc" style="margin-top:4px;">每篇文献均可直接在应用内完成原文阅读、双语对照与批注记录。</p>
             </div>
             <div class="ob-pillar-list">
               <div class="ob-pillar-row">
@@ -14013,7 +14013,7 @@ void main() {
                 </div>
                 <div>
                   <div class="ob-feature-title">三模式阅读与一键双语对照</div>
-                  <div class="ob-feature-desc">在阅读顶栏自由切换「原文 + 笔记 / 双语对照 / 专注阅读」。未翻译文献可直接在右栏点击「立即翻译此文」，内置引擎保留公式与图表。</div>
+                  <div class="ob-feature-desc">在阅读顶栏切换「原文 + 笔记 / 双语对照 / 专注阅读」。未翻译文献可在右栏点击「立即翻译此文」，保留公式与图表版面。</div>
                 </div>
               </div>
               <div class="ob-pillar-row">
@@ -14022,7 +14022,7 @@ void main() {
                 </div>
                 <div>
                   <div class="ob-feature-title">划词高亮、多色注释与严格所有权</div>
-                  <div class="ob-feature-desc">正文拖选立即出现复制、四色高亮与直接注释浮层，批注安全落盘本机，且手写内容默认不会外发至外部服务。</div>
+                  <div class="ob-feature-desc">选中正文后可复制、添加四色高亮或直接注释；批注只保存在本地，手写内容默认不外发。</div>
                 </div>
               </div>
               <div class="ob-pillar-row">
@@ -14031,7 +14031,7 @@ void main() {
                 </div>
                 <div>
                   <div class="ob-feature-title">按需接入本地模型或可选 Zotero</div>
-                  <div class="ob-feature-desc">在「设置 · 翻译与集成」中配置 Ollama / API，或按需开启可选的 Zotero Local API 只读核对；以后也可随时在设置「关于」重开本引导。</div>
+                  <div class="ob-feature-desc">在「设置 · 翻译与集成」中配置 Ollama 或模型接口，也可按需开启 Zotero Local API 只读核对；随时可在设置「关于」重开本引导。</div>
                 </div>
               </div>
             </div>

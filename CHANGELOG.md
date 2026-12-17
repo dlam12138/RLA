@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### 优化
+
+- 对齐交互原型 [rla-home-v3.html](docs/prototypes/rla-home-v3.html) 工具箱顶部工具条与 3 列概览网格（`.tools-stage-wrap`，`max-width: 940px`）为上下等宽，消除两侧错位；参考 [Fenng/Tech-Doc-Style-Chinese](https://github.com/Fenng/Tech-Doc-Style-Chinese) 精简并统一 [README.md](README.md) 与 [rla-home-v3.html](docs/prototypes/rla-home-v3.html) 的界面及文档措辞，修正「在读 / 精读」旧术语、全角标点空格与 IndexedDB 本地持久化说明（本次未修改 `rust/` 源码）。
+
 ### 新增
 
 - 为交互原型 [rla-home-v3.html](docs/prototypes/rla-home-v3.html) 与 [独立 Rust 设计](docs/RUST_WORKBENCH_DESIGN.md#10-首页静谧书房交互与字体规范登记v3-原型) 新增纯程序化「`流光渐变`」主题组并升级「`+ 自定义视觉主题`」工作台（零第三方静态图版权捆绑）：① **原创 WebGL2 + Canvas2D 光学渐变引擎（`#living-gradient-canvas`）**：新增`沧蓝漏光`（`grad-blue-leak`，水平光学微棱横纹、深海明暗与右侧交叉漏光及光标轻移视差）、`棱镜玻璃`（`grad-fractal-glass`，竖向圆柱棱镜玻璃折射与冰蓝紫罗兰光穹）与`暮色琥珀`（`grad-amber-satin`，域扭曲暖琥珀地平线光晕与胶片颗粒），均配备日/夜完整色板并融入工具箱手绘三叉二级分支、设置外观卡片及首次引导第 2 步预览（保持 `ascii-grass` 为默认开启主题）；② **增强「`+ 自定义视觉主题`（`custom`）」**：将预设渐变升级为 6 组多点动态网格（含`沧蓝漏光`、`棱镜霜蓝`），新增`光学漏光横纹`（`ribbed`）与`分形玻璃竖纹`（`fractal`）两种渲染滤镜及`细腻颗粒噪点`滑块，支持导入本机图片后自动提取主强调色与画面明暗对比（`data-custom-surface` 自适应保持 `RLA` 与四边字标可读），并在点击「应用到全局」后持久保存在本地 `IndexedDB` 供刷新恢复。
