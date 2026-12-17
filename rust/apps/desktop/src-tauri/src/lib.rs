@@ -126,24 +126,181 @@ fn configure_workspace_jsonl_tracing(workspace_dir: &Path) -> Result<(), RlaErro
     Ok(())
 }
 
+pub const DEFAULT_PROJECT_SUBFOLDER: &str = "RLA";
+const ACTIVE_WORKSPACE_FILE: &str = "active-workspace.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ActiveWorkspacePointer {
+    workspace_dir: String,
+}
+
+fn non_empty_path(raw: Option<&str>) -> Option<PathBuf> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn resolve_documents_workspace_from_hints(
+    explicit_override: Option<&str>,
+    doc_dir_hint: Option<PathBuf>,
+    userprofile: Option<&str>,
+    home: Option<&str>,
+    local_app: Option<&str>,
+) -> PathBuf {
+    if let Some(explicit) = non_empty_path(explicit_override) {
+        return explicit;
+    }
+    if let Some(doc_dir) = doc_dir_hint {
+        if !doc_dir.as_os_str().is_empty() {
+            return doc_dir.join(DEFAULT_PROJECT_SUBFOLDER);
+        }
+    }
+    if cfg!(target_os = "windows") {
+        if let Some(profile) = non_empty_path(userprofile) {
+            return profile.join("Documents").join(DEFAULT_PROJECT_SUBFOLDER);
+        }
+    }
+    if let Some(home_dir) = non_empty_path(home) {
+        return home_dir.join("Documents").join(DEFAULT_PROJECT_SUBFOLDER);
+    }
+    if let Some(profile) = non_empty_path(userprofile) {
+        return profile.join("Documents").join(DEFAULT_PROJECT_SUBFOLDER);
+    }
+    if let Some(local_dir) = non_empty_path(local_app) {
+        return local_dir.join(DEFAULT_PROJECT_SUBFOLDER);
+    }
+    std::env::temp_dir().join("rla-workbench-v2")
+}
+
+pub fn default_documents_workspace_dir(doc_dir_hint: Option<PathBuf>) -> PathBuf {
+    let explicit = std::env::var("RLA_WORKSPACE_DIR").ok();
+    let userprofile = std::env::var("USERPROFILE").ok();
+    let home = std::env::var("HOME").ok();
+    let local_app = std::env::var("LOCALAPPDATA").ok();
+    resolve_documents_workspace_from_hints(
+        explicit.as_deref(),
+        doc_dir_hint,
+        userprofile.as_deref(),
+        home.as_deref(),
+        local_app.as_deref(),
+    )
+}
+
 pub fn default_workspace_dir() -> PathBuf {
-    if let Ok(explicit) = std::env::var("RLA_WORKSPACE_DIR") {
+    default_documents_workspace_dir(None)
+}
+
+pub fn default_app_config_dir(app_data_hint: Option<PathBuf>) -> PathBuf {
+    if let Ok(explicit) = std::env::var("RLA_APP_CONFIG_DIR") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
     }
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        if !local_app.trim().is_empty() {
-            return PathBuf::from(local_app).join("RLA").join("workbench-v2");
+    if let Some(hint) = app_data_hint {
+        if !hint.as_os_str().is_empty() {
+            return hint;
         }
     }
-    std::env::temp_dir().join("rla-workbench-v2")
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local_app.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("RLA").join("desktop-config");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join(".config").join("rla-desktop");
+        }
+    }
+    std::env::temp_dir().join("rla-desktop-config")
+}
+
+pub fn sanitize_subfolder_name(raw: Option<&str>) -> String {
+    let cleaned: String = raw
+        .unwrap_or(DEFAULT_PROJECT_SUBFOLDER)
+        .trim()
+        .chars()
+        .filter(|ch| {
+            !ch.is_control()
+                && !matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|ch: char| ch == '.' || ch.is_whitespace());
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        DEFAULT_PROJECT_SUBFOLDER.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn resolve_switch_workspace_dir(
+    selected_dir: &std::path::Path,
+    create_subfolder: bool,
+    subfolder_name: Option<&str>,
+) -> PathBuf {
+    if selected_dir.join(DB_FILENAME).exists() || !create_subfolder {
+        return selected_dir.to_path_buf();
+    }
+    let folder = sanitize_subfolder_name(subfolder_name);
+    let already_named_match = selected_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(&folder));
+    if already_named_match {
+        selected_dir.to_path_buf()
+    } else {
+        selected_dir.join(folder)
+    }
+}
+
+pub fn load_active_workspace_pointer(config_dir: &std::path::Path) -> Option<PathBuf> {
+    let path = config_dir.join(ACTIVE_WORKSPACE_FILE);
+    let raw = fs::read_to_string(path).ok()?;
+    let ptr: ActiveWorkspacePointer = serde_json::from_str(&raw).ok()?;
+    let trimmed = ptr.workspace_dir.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+pub fn save_active_workspace_pointer(
+    config_dir: &std::path::Path,
+    workspace_dir: &std::path::Path,
+) -> Result<(), RlaError> {
+    fs::create_dir_all(config_dir).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed creating config dir {}: {e}", config_dir.display()),
+            "Verify write permissions on local application data directory.",
+        )
+    })?;
+    let payload = ActiveWorkspacePointer {
+        workspace_dir: workspace_dir.display().to_string(),
+    };
+    let json = serde_json::to_string_pretty(&payload).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed serializing workspace pointer: {e}"),
+            "Retry workspace selection.",
+        )
+    })?;
+    fs::write(config_dir.join(ACTIVE_WORKSPACE_FILE), json).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed writing active workspace pointer: {e}"),
+            "Verify disk space and permissions.",
+        )
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceSnapshotDto {
     pub workspace_dir: String,
+    pub default_workspace_dir: String,
     pub categories: Vec<Category>,
     pub papers: Vec<Paper>,
     pub highlights: Vec<PdfHighlight>,
@@ -181,11 +338,21 @@ pub struct ExportPreviewDto {
 
 pub struct DesktopController {
     pub workspace_dir: PathBuf,
+    pub default_workspace_dir: PathBuf,
+    pub config_dir: Option<PathBuf>,
     pub app: WorkbenchApp<SqliteStorage>,
 }
 
 impl DesktopController {
     pub fn open_or_init_dir(workspace_dir: PathBuf) -> Result<Self, RlaError> {
+        Self::open_or_init_with_paths(workspace_dir, default_workspace_dir(), None)
+    }
+
+    pub fn open_or_init_with_paths(
+        workspace_dir: PathBuf,
+        default_workspace_dir: PathBuf,
+        config_dir: Option<PathBuf>,
+    ) -> Result<Self, RlaError> {
         let db_path = workspace_dir.join(DB_FILENAME);
         let app = if db_path.exists() {
             let storage = SqliteStorage::open_existing(&db_path)?;
@@ -213,7 +380,12 @@ impl DesktopController {
 
         configure_workspace_jsonl_tracing(&workspace_dir)?;
         info!(workspace = %workspace_dir.display(), "desktop workbench initialized");
-        Ok(Self { workspace_dir, app })
+        Ok(Self {
+            workspace_dir,
+            default_workspace_dir,
+            config_dir,
+            app,
+        })
     }
 
     pub fn snapshot(&mut self) -> Result<WorkspaceSnapshotDto, RlaError> {
@@ -268,6 +440,7 @@ impl DesktopController {
         let doctor = self.run_doctor()?;
         Ok(WorkspaceSnapshotDto {
             workspace_dir: self.workspace_dir.display().to_string(),
+            default_workspace_dir: self.default_workspace_dir.display().to_string(),
             categories,
             papers,
             highlights,
@@ -280,7 +453,14 @@ impl DesktopController {
     }
 
     pub fn switch_workspace(&mut self, new_dir: PathBuf) -> Result<WorkspaceSnapshotDto, RlaError> {
-        let mut next = Self::open_or_init_dir(new_dir)?;
+        let mut next = Self::open_or_init_with_paths(
+            new_dir.clone(),
+            self.default_workspace_dir.clone(),
+            self.config_dir.clone(),
+        )?;
+        if let Some(config_dir) = &self.config_dir {
+            save_active_workspace_pointer(config_dir, &new_dir)?;
+        }
         let snap = next.snapshot()?;
         *self = next;
         Ok(snap)
@@ -942,12 +1122,41 @@ fn get_workspace_snapshot(state: State<'_, ManagedWorkbench>) -> Result<Workspac
 }
 
 #[tauri::command]
+fn preview_workspace_target(
+    workspace_dir: String,
+    create_subfolder: Option<bool>,
+    subfolder_name: Option<String>,
+) -> Result<String, String> {
+    let trimmed = workspace_dir.trim();
+    if trimmed.is_empty() {
+        return Err("工作区路径不能为空。".to_string());
+    }
+    let resolved = resolve_switch_workspace_dir(
+        std::path::Path::new(trimmed),
+        create_subfolder.unwrap_or(true),
+        subfolder_name.as_deref(),
+    );
+    Ok(resolved.display().to_string())
+}
+
+#[tauri::command]
 fn switch_workspace(
     state: State<'_, ManagedWorkbench>,
     workspace_dir: String,
+    create_subfolder: Option<bool>,
+    subfolder_name: Option<String>,
 ) -> Result<WorkspaceSnapshotDto, String> {
+    let trimmed = workspace_dir.trim();
+    if trimmed.is_empty() {
+        return Err("工作区路径不能为空。".to_string());
+    }
     let mut ctrl = lock_ctrl(&state)?;
-    ctrl.switch_workspace(PathBuf::from(workspace_dir)).map_err(err_str)
+    let resolved = resolve_switch_workspace_dir(
+        std::path::Path::new(trimmed),
+        create_subfolder.unwrap_or(true),
+        subfolder_name.as_deref(),
+    );
+    ctrl.switch_workspace(resolved).map_err(err_str)
 }
 
 #[tauri::command]
@@ -1184,15 +1393,45 @@ fn run_doctor(state: State<'_, ManagedWorkbench>) -> Result<DoctorStorageStatus,
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let ws = default_workspace_dir();
-    let controller = DesktopController::open_or_init_dir(ws)
-        .expect("failed to initialize RLA desktop workspace");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(ManagedWorkbench(Mutex::new(controller)))
+        .setup(|app| {
+            use tauri::Manager;
+            let doc_dir = app.path().document_dir().ok();
+            let app_data_dir = app.path().app_local_data_dir().ok();
+            let default_ws = default_documents_workspace_dir(doc_dir);
+            let config_dir = default_app_config_dir(app_data_dir);
+            let env_override = std::env::var("RLA_WORKSPACE_DIR")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from);
+            let initial_ws = if let Some(override_dir) = env_override {
+                override_dir
+            } else if let Some(saved_ws) = load_active_workspace_pointer(&config_dir) {
+                saved_ws
+            } else {
+                default_ws.clone()
+            };
+            let controller = match DesktopController::open_or_init_with_paths(
+                initial_ws.clone(),
+                default_ws.clone(),
+                Some(config_dir.clone()),
+            ) {
+                Ok(ctrl) => ctrl,
+                Err(_) if initial_ws != default_ws => DesktopController::open_or_init_with_paths(
+                    default_ws.clone(),
+                    default_ws,
+                    Some(config_dir),
+                )
+                .map_err(|e| std::io::Error::other(err_str(e)))?,
+                Err(err) => return Err(std::io::Error::other(err_str(err)).into()),
+            };
+            app.manage(ManagedWorkbench(Mutex::new(controller)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_workspace_snapshot,
+            preview_workspace_target,
             switch_workspace,
             upgrade_workspace_v1_to_v2,
             search_papers,
@@ -1338,5 +1577,127 @@ mod tests {
         assert!(!html.contains("http://localhost"));
         assert!(!html.contains("fonts.googleapis.com"));
         assert!(!html.contains("fonts.gstatic.com"));
+    }
+
+    #[test]
+    fn documents_workspace_defaults_cleanly_for_windows_and_mac_hints() {
+        let win_ws = resolve_documents_workspace_from_hints(
+            None,
+            None,
+            Some("C:\\Users\\Alice"),
+            None,
+            None,
+        );
+        assert_eq!(
+            win_ws,
+            PathBuf::from("C:\\Users\\Alice")
+                .join("Documents")
+                .join("RLA")
+        );
+
+        let mac_hint = resolve_documents_workspace_from_hints(
+            None,
+            Some(PathBuf::from("/Users/alice/Documents")),
+            None,
+            Some("/Users/alice"),
+            None,
+        );
+        assert_eq!(mac_hint, PathBuf::from("/Users/alice/Documents").join("RLA"));
+    }
+
+    #[test]
+    fn switch_workspace_resolution_creates_project_subfolder_without_double_nesting() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent_dir = temp.path().join("Research");
+        fs::create_dir_all(&parent_dir).unwrap();
+
+        // Empty folder gets RLA subfolder
+        let resolved = resolve_switch_workspace_dir(&parent_dir, true, None);
+        assert_eq!(resolved, parent_dir.join("RLA"));
+
+        // Folder already named RLA (case-insensitive) does not double-nest RLA\RLA
+        let already_rla = temp.path().join("rla");
+        fs::create_dir_all(&already_rla).unwrap();
+        assert_eq!(
+            resolve_switch_workspace_dir(&already_rla, true, Some("RLA")),
+            already_rla
+        );
+
+        // Existing workspace containing rla.sqlite3 opens directly without nesting
+        let existing_ws = temp.path().join("LegacyWs");
+        fs::create_dir_all(&existing_ws).unwrap();
+        fs::write(existing_ws.join(DB_FILENAME), b"sqlite").unwrap();
+        assert_eq!(
+            resolve_switch_workspace_dir(&existing_ws, true, Some("RLA")),
+            existing_ws
+        );
+
+        // Custom subfolder name is sanitized and appended
+        assert_eq!(
+            resolve_switch_workspace_dir(&parent_dir, true, Some("Bio:Lab/01")),
+            parent_dir.join("BioLab01")
+        );
+
+        // Disabling create_subfolder keeps selected_dir directly
+        assert_eq!(
+            resolve_switch_workspace_dir(&parent_dir, false, Some("RLA")),
+            parent_dir
+        );
+    }
+
+    #[test]
+    fn active_workspace_pointer_persists_across_switch() {
+        let temp = tempfile::tempdir().unwrap();
+        let ws_a = temp.path().join("WsA");
+        let ws_b_parent = temp.path().join("WsBParent");
+        fs::create_dir_all(&ws_b_parent).unwrap();
+        let cfg_dir = temp.path().join("config");
+        let default_ws = temp.path().join("DefaultDocs").join("RLA");
+
+        let mut ctrl = DesktopController::open_or_init_with_paths(
+            ws_a,
+            default_ws.clone(),
+            Some(cfg_dir.clone()),
+        )
+        .unwrap();
+        let ws_b_resolved = resolve_switch_workspace_dir(&ws_b_parent, true, Some("MyRLA"));
+        let snap = ctrl.switch_workspace(ws_b_resolved.clone()).unwrap();
+        assert_eq!(PathBuf::from(&snap.workspace_dir), ws_b_resolved);
+        assert_eq!(
+            PathBuf::from(&snap.default_workspace_dir),
+            default_ws
+        );
+        assert_eq!(
+            load_active_workspace_pointer(&cfg_dir),
+            Some(ws_b_resolved)
+        );
+    }
+
+    #[test]
+    fn legacy_preferences_json_deserializes_with_new_agent_and_ui_defaults() {
+        let legacy_json = r#"{
+            "theme": "dark",
+            "agent_config": {
+                "mode": "acp",
+                "acp_agent": "claude",
+                "thinking_effort": 9
+            }
+        }"#;
+        let mut prefs: AppPreferences = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(prefs.agent_config.custom_protocol, "openai");
+        assert!(prefs.agent_config.mcp_server_enabled);
+        assert_eq!(prefs.agent_config.min_cluster, 3);
+        assert_eq!(prefs.agent_config.max_categories, 2);
+        assert!(!prefs.pdf_warm_paper_in_dark);
+
+        prefs.agent_config.custom_protocol = "invalid".to_string();
+        prefs.agent_config.min_cluster = 0;
+        prefs.agent_config.max_categories = 8;
+        prefs.sanitize();
+
+        assert_eq!(prefs.agent_config.custom_protocol, "openai");
+        assert_eq!(prefs.agent_config.thinking_effort, 4);
+        assert_eq!(prefs.agent_config.min_cluster, 2);
+        assert_eq!(prefs.agent_config.max_categories, 3);
     }
 }

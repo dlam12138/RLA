@@ -23,6 +23,7 @@ export function applyGlobalAppearanceVars(onCustomColorDetected?: () => void): v
   root.setAttribute("data-theme", polarity);
   root.setAttribute("data-visual-theme", prefs.visual_theme);
   root.classList.toggle("has-global-ascii", prefs.visual_theme !== "paper");
+  root.classList.toggle("pdf-warm-paper", Boolean(prefs.pdf_warm_paper_in_dark));
 
   const customProps = [
     "--accent",

@@ -86,11 +86,15 @@ export interface AgentConfig {
   local_engine: string;
   local_endpoint_url: string;
   local_model: string;
+  custom_protocol: string;
   custom_base_url: string;
   custom_model: string;
   thinking_effort: number;
   approval_mode: string;
   anti_fragment: boolean;
+  mcp_server_enabled: boolean;
+  min_cluster: number;
+  max_categories: number;
 }
 
 export interface TranslatorConfig {
@@ -119,6 +123,7 @@ export interface AppPreferences {
   ui_size: number;
   read_leading: number;
   pangu_spacing: boolean;
+  pdf_warm_paper_in_dark: boolean;
   custom_theme: CustomThemeConfig;
   agent_config: AgentConfig;
   translator_config: TranslatorConfig;
@@ -182,6 +187,7 @@ export interface DoctorStorageStatus {
 
 export interface WorkspaceSnapshot {
   workspace_dir: string;
+  default_workspace_dir: string;
   categories: Category[];
   papers: Paper[];
   highlights: PdfHighlight[];
@@ -275,8 +281,26 @@ export async function getWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
   return callCmd("get_workspace_snapshot");
 }
 
-export async function switchWorkspace(workspaceDir: string): Promise<WorkspaceSnapshot> {
-  return callCmd("switch_workspace", { workspaceDir });
+export async function previewWorkspaceTarget(
+  workspaceDir: string,
+  options?: { createSubfolder?: boolean; subfolderName?: string },
+): Promise<string> {
+  return callCmd("preview_workspace_target", {
+    workspaceDir,
+    createSubfolder: options?.createSubfolder,
+    subfolderName: options?.subfolderName,
+  });
+}
+
+export async function switchWorkspace(
+  workspaceDir: string,
+  options?: { createSubfolder?: boolean; subfolderName?: string },
+): Promise<WorkspaceSnapshot> {
+  return callCmd("switch_workspace", {
+    workspaceDir,
+    createSubfolder: options?.createSubfolder,
+    subfolderName: options?.subfolderName,
+  });
 }
 
 export async function upgradeWorkspaceV1ToV2(workspaceDir: string): Promise<UpgradeWorkspaceResult> {

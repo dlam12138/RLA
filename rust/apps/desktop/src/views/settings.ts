@@ -5,6 +5,7 @@ import {
   parseIpcError,
   pickCustomMediaDialog,
   pickWorkspaceDirDialog,
+  previewWorkspaceTarget,
   readCustomMediaBytes,
   runDoctor,
   savePreferences,
@@ -31,10 +32,18 @@ import {
 import type { SettingsTab } from "../state/types";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
+  alignModelToBucket,
+  bindModelAndEffortEvents,
+  buildEffortSliderHtml,
+  buildModelPickerHtml,
+} from "./agentControls";
+import {
   backToSettingsOverview,
+  getActiveAgentBucket,
   openOnboardingAt,
   openSettingsDetail,
   persistPreferencesSafe,
+  refreshAgentConfigPopoverUi,
   returnToReadingFromStudio,
   selectFieldMode,
   toggleFollowSystemTheme,
@@ -50,8 +59,6 @@ const TAB_LABELS: Record<SettingsTab, string> = {
   doctor: "工作区体检",
   about: "关于",
 };
-
-const EFFORT_LABELS = ["关闭", "低", "均衡", "深度", "极深"];
 
 export function syncSettingsNavThumb(animate = true): void {
   const nav = document.getElementById("settings-detail-nav");
@@ -163,7 +170,7 @@ export function buildSettingsFieldHtml(): string {
         items: [
           { title: "存储体检与迁移", desc: "SQLite WAL + FTS5 + v1 备份升级至 v2" },
           { title: "关于与开源致谢", desc: "字体许可、数据边界与技术致谢", targetTab: "about" },
-          { title: "使用引导", desc: "重新查看四步使用引导", isOnboarding: true },
+          { title: "使用引导", desc: "重新查看五步使用引导", isOnboarding: true },
         ],
       },
     ];
@@ -253,7 +260,13 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     const dirty = isAppearanceDirty();
     const hasAnimPreview = d.visual_theme !== "paper";
     const previewBarBg = hasAnimPreview ? `color-mix(in srgb, ${pal.paper} 88%, transparent)` : pal.paper;
-    const previewCardBg = hasAnimPreview ? `color-mix(in srgb, ${pal.sheet} 92%, transparent)` : pal.sheet;
+    const previewCardBg =
+      d.theme === "dark" && d.pdf_warm_paper_in_dark
+        ? "#f7f4ec"
+        : hasAnimPreview
+          ? `color-mix(in srgb, ${pal.sheet} 92%, transparent)`
+          : pal.sheet;
+    const previewSheetInk = d.theme === "dark" && d.pdf_warm_paper_in_dark ? "#1c1917" : pal.sheetInk;
     const previewFrost = hasAnimPreview ? " backdrop-filter:blur(8px);" : "";
     const ct = d.custom_theme;
 
@@ -385,6 +398,10 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <div class="setting-label" id="draft-opacity-label">背景动态强度：${Math.round(d.bg_motion * 100)}%</div>
               <input type="range" min="0.06" max="0.44" step="0.02" value="${d.bg_motion}" data-action="draft-bg-motion" />
             </div>
+            <div class="setting-row">
+              <div class="setting-label">暗夜模式下保持 PDF 白纸底色</div>
+              <button type="button" class="switch ${d.pdf_warm_paper_in_dark ? "on" : ""}" data-action="draft-pdf-warm-paper"></button>
+            </div>
           </div>
 
           <div class="card">
@@ -409,7 +426,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
             <div class="setting-row">
               <div class="setting-label" id="draft-uisize-label">界面字号：${d.ui_size} px</div>
-              <input type="range" min="13" max="17" step="0.5" value="${d.ui_size}" data-action="draft-ui-size" />
+              <input type="range" min="13" max="17" step="1" value="${d.ui_size}" data-action="draft-ui-size" />
             </div>
             <div class="setting-row">
               <div class="setting-label" id="draft-leading-label">正文行高：${d.read_leading.toFixed(2)}</div>
@@ -441,7 +458,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                     <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
                   </div>
                 </div>
-                <div class="preview-mini-paper" style="background:${previewCardBg}; color:${pal.sheetInk}; border:1px solid ${pal.border};${previewFrost}">
+                <div class="preview-mini-paper" style="background:${previewCardBg}; color:${previewSheetInk}; border:1px solid ${pal.border};${previewFrost}">
                   <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latin_font)} + ${escapeHtml(d.cjk_font)}</div>
                   <div id="preview-paper-excerpt" style="font-size:${d.ui_size}px; line-height:${d.read_leading};">
                     Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
@@ -465,7 +482,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
 
   if (tab === "ai") {
     const ag = s.preferences.agent_config;
-    const effortIdx = Math.max(0, Math.min(4, ag.thinking_effort));
+    const activeBucket = getActiveAgentBucket();
     let subForm = "";
     if (ag.mode === "acp") {
       subForm = `
@@ -494,8 +511,31 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.acp_command)}" data-action="ai-acp-command" />
             </div>
             <div class="form-field">
-              <label class="form-label">默认推理模型 ID</label>
-              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.acp_model)}" data-action="ai-acp-model" />
+              <label class="form-label">Agent 提供模型（ACP 会话列表）</label>
+              ${buildModelPickerHtml({
+                bucket: `acp:${ag.acp_agent}`,
+                selectedId: ag.acp_model,
+                targetField: "agent",
+              })}
+            </div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">RLA 本地 MCP Server</div>
+              <div class="setting-desc">供外部 Lody / Claude / Codex 反调只读文献工具</div>
+            </div>
+            <button type="button" class="switch ${ag.mcp_server_enabled ? "on" : ""}" data-action="ai-mcp-toggle"></button>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">search_library</span>
+              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">get_highlights</span>
+              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">get_paper_text</span>
+              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">propose_categories</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") || s.testStatusAgent.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
+              <button type="button" class="btn sm" data-action="test-acp-handshake">检查 ACP 启动配置</button>
             </div>
           </div>
         </div>`;
@@ -525,26 +565,58 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.local_endpoint_url)}" data-action="ai-local-url" />
             </div>
             <div class="form-field">
-              <label class="form-label">本地模型名称</label>
-              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.local_model)}" data-action="ai-local-model" />
+              <label class="form-label">本地模型选择</label>
+              ${buildModelPickerHtml({
+                bucket: `local:${ag.local_engine}`,
+                selectedId: ag.local_model,
+                targetField: "agent",
+                buttonText: "拉取本地模型",
+              })}
             </div>
           </div>
-          <span class="pill sage">纯离线本地推理 · 不经云端中转</span>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span class="pill sage">纯离线本地推理 · 零外发</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
+              <button type="button" class="btn sm" data-action="test-local-agent">检测本地模型</button>
+            </div>
+          </div>
         </div>`;
     } else {
       subForm = `
         <div class="dynamic-subpanel">
+          <div class="setting-row" style="padding-top:0;">
+            <div class="setting-label">接口协议</div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn sm ${ag.custom_protocol !== "anthropic" ? "primary" : ""}" data-action="ai-custom-protocol" data-val="openai">OpenAI 兼容</button>
+              <button type="button" class="btn sm ${ag.custom_protocol === "anthropic" ? "primary" : ""}" data-action="ai-custom-protocol" data-val="anthropic">Anthropic 兼容</button>
+            </div>
+          </div>
           <div class="form-grid-2">
             <div class="form-field">
               <label class="form-label">API Base URL</label>
-              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.custom_base_url)}" data-action="ai-custom-url" />
+              <input type="text" class="field-input" spellcheck="false" placeholder="https://api.example.com/v1" value="${escapeAttr(ag.custom_base_url)}" data-action="ai-custom-url" />
             </div>
             <div class="form-field">
-              <label class="form-label">模型名称</label>
-              <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(ag.custom_model)}" data-action="ai-custom-model" />
+              <label class="form-label">模型名称（官方 / 端点列表）</label>
+              ${buildModelPickerHtml({
+                bucket: activeBucket,
+                selectedId: ag.custom_model,
+                targetField: "agent",
+                buttonText: "同步官方快照",
+              })}
+            </div>
+          </div>
+          <div class="form-field">
+            <label class="form-label">API Key（仅当前会话内存使用，不写入 workspace SQLite）</label>
+            <div class="secret-wrap">
+              <input type="${s.showCustomApiKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionCustomApiKey)}" data-action="ai-custom-key" />
+              <button type="button" class="btn sm" data-action="ai-toggle-custom-key">${s.showCustomApiKey ? "隐藏" : "显示"}</button>
+              <button type="button" class="btn sm primary" data-action="test-custom-agent">验证配置</button>
             </div>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") ? "sage" : "accent"}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
             <span class="pill">禁止外发：手写笔记</span>
             <span class="pill">禁止外发：原始 PDF</span>
             <span class="pill sage">写前 SHA-256 快照</span>
@@ -555,7 +627,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     return `
       <div class="card">
         <div class="card-head">
-          <div style="font-size:14px; font-weight:600;">Agent 接入模式与思考强度</div>
+          <div style="font-size:14px; font-weight:600;">Agent 接入模式、模型列表与思考强度</div>
           <button type="button" class="btn sm primary" data-action="save-prefs-now">保存配置</button>
         </div>
         <div class="radio-grid">
@@ -576,13 +648,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             .join("")}
         </div>
         ${subForm}
-        <div class="effort-slider-wrap">
-          <div class="effort-slider-head">
-            <span class="form-label" style="margin:0; font-weight:600; color:var(--ink);">思考强度</span>
-            <span class="effort-readout">${EFFORT_LABELS[effortIdx] ?? "均衡"}（${effortIdx} / 4）</span>
-          </div>
-          <input type="range" min="0" max="4" step="1" value="${effortIdx}" data-action="ai-effort" />
-        </div>
+        ${buildEffortSliderHtml("settings")}
         <div class="setting-row">
           <div>
             <div class="setting-label">操作权限（手写笔记与原始 PDF 始终禁止外发）</div>
@@ -604,12 +670,38 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         </div>
       </div>
       <div class="card">
-        <div class="setting-row" style="border-top:none;">
+        <div style="font-size:14px; font-weight:600;">防碎片化分类规则</div>
+        <div class="setting-row">
           <div>
             <div class="setting-label">启用防碎片化分类规则</div>
             <div class="setting-desc">优先匹配已有上位专题树与典型样本文献，避免单篇孤立分类</div>
           </div>
           <button type="button" class="switch ${ag.anti_fragment ? "on" : ""}" data-action="ai-anti-fragment"></button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">新建专题最低聚类篇数</div>
+            <div class="setting-desc">未达门槛优先归入已有主分类与标签</div>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            ${[2, 3, 4, 5]
+              .map(
+                (n) =>
+                  `<button type="button" class="btn sm ${ag.min_cluster === n ? "primary" : ""}" data-action="ai-min-cluster" data-val="${n}">${n} 篇</button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">单篇最大主分类数</div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            ${[1, 2, 3]
+              .map(
+                (n) =>
+                  `<button type="button" class="btn sm ${ag.max_categories === n ? "primary" : ""}" data-action="ai-max-categories" data-val="${n}">${n} 个</button>`,
+              )
+              .join("")}
+          </div>
         </div>
       </div>
     `;
@@ -623,7 +715,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         <div class="card-head">
           <div>
             <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar 预留接口）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">规划在 Phase R4 接入独立布局与公式保留翻译二进制进程；此处先保存模型服务与输出版式偏好。</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">规划接入独立布局与公式保留翻译进程；此处保存翻译模型与输出版式偏好。</div>
           </div>
           <button type="button" class="switch ${tr.enabled ? "on" : ""}" data-action="tr-enabled"></button>
         </div>
@@ -650,17 +742,64 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             tr.service === "ollama"
               ? `<div class="form-grid-2">
                   <div class="form-field"><label class="form-label">Ollama 地址</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_url)}" data-action="tr-ollama-url" /></div>
-                  <div class="form-field"><label class="form-label">本地模型</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_model)}" data-action="tr-ollama-model" /></div>
+                  <div class="form-field">
+                    <label class="form-label">翻译模型（本地列表）</label>
+                    ${buildModelPickerHtml({
+                      bucket: "translator:ollama",
+                      selectedId: tr.ollama_model,
+                      targetField: "tr-ollama",
+                      buttonText: "拉取本地列表",
+                    })}
+                  </div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="pill sage">纯本地推理 · 无需外发 API Key</span>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("连通") || s.testStatusTranslator.includes("就绪") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+                    <button type="button" class="btn sm" data-action="test-translator-service">测试服务</button>
+                  </div>
                 </div>`
               : tr.service === "deepseek"
                 ? `<div class="form-grid-2">
                     <div class="form-field"><label class="form-label">DeepSeek Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_url)}" data-action="tr-deepseek-url" /></div>
-                    <div class="form-field"><label class="form-label">模型名称</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_model)}" data-action="tr-deepseek-model" /></div>
+                    <div class="form-field">
+                      <label class="form-label">模型名称（官方目录）</label>
+                      ${buildModelPickerHtml({
+                        bucket: "translator:deepseek",
+                        selectedId: tr.deepseek_model,
+                        targetField: "tr-deepseek",
+                        buttonText: "同步官方快照",
+                      })}
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label class="form-label">DeepSeek API Key（仅当前会话内存使用）</label>
+                    <div class="secret-wrap">
+                      <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                      <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                      <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                    </div>
                   </div>`
                 : tr.service === "openai"
                   ? `<div class="form-grid-2">
-                      <div class="form-field"><label class="form-label">OpenAI Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_url)}" data-action="tr-openai-url" /></div>
-                      <div class="form-field"><label class="form-label">模型名称</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_model)}" data-action="tr-openai-model" /></div>
+                      <div class="form-field"><label class="form-label">OpenAI 兼容 Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_url)}" data-action="tr-openai-url" /></div>
+                      <div class="form-field">
+                        <label class="form-label">模型名称（官方目录）</label>
+                        ${buildModelPickerHtml({
+                          bucket: "translator:openai",
+                          selectedId: tr.openai_model,
+                          targetField: "tr-openai",
+                          buttonText: "同步官方快照",
+                        })}
+                      </div>
+                    </div>
+                    <div class="form-field">
+                      <label class="form-label">API Key（仅当前会话内存使用）</label>
+                      <div class="secret-wrap">
+                        <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                        <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                      </div>
                     </div>`
                   : `<div class="setting-row" style="border-top:none; padding-top:0;">
                       <div class="setting-label">DeepL API 等级</div>
@@ -668,9 +807,20 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                         <button type="button" class="btn sm ${tr.deepl_tier === "free" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="free">API Free</button>
                         <button type="button" class="btn sm ${tr.deepl_tier === "pro" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="pro">API Pro</button>
                       </div>
+                    </div>
+                    <div class="form-field">
+                      <label class="form-label">DeepL Auth Key（仅当前会话内存使用）</label>
+                      <div class="secret-wrap">
+                        <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                        <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                      </div>
                     </div>`
           }
-          <div style="font-size:11.5px; color:var(--ink-muted);">API Key 不写入 workspace SQLite；后续由系统凭据或运行期环境变量注入 Sidecar 进程。</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span style="font-size:11.5px; color:var(--ink-muted);">API Key 不写入 workspace SQLite，仅在启动翻译进程时由环境变量注入。</span>
+            ${tr.service !== "ollama" && s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+          </div>
         </div>
         <div class="setting-row">
           <div class="setting-label">译文输出版式</div>
@@ -713,14 +863,20 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选）</div>
             <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可独立使用；默认关闭，按需通过本机回环接口只读核对。</div>
           </div>
-          <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="pill ${p.zotero_enabled && s.testStatusZotero.includes("连通") ? "sage" : ""}">${p.zotero_enabled ? s.testStatusZotero || "已启用" : "独立运行（未启用）"}</span>
+            <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
+          </div>
         </div>
         ${
           p.zotero_enabled
             ? `<div class="dynamic-subpanel">
                 <div class="setting-row" style="border-top:none; padding-top:0;">
-                  <div><div class="setting-label">Zotero Local API 端口</div><div class="setting-desc">仅访问 127.0.0.1，不读写 Zotero SQLite 文件</div></div>
-                  <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
+                  <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅访问 127.0.0.1，不读写 Zotero SQLite 文件</div></div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
+                    <button type="button" class="btn sm" data-action="test-zotero-conn">探测端口</button>
+                  </div>
                 </div>
                 <div class="setting-row">
                   <div><div class="setting-label">支持多级专题与 Jasminum 元数据对齐</div></div>
@@ -760,11 +916,30 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           <div>
             <div style="font-size:14px; font-weight:600;">工作区与存储体检</div>
             <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono);">${escapeHtml(s.workspaceDir)}</div>
+            <div style="font-size:11px; color:var(--ink-faint); margin-top:2px; font-family:var(--font-mono);">系统默认文档工作区：${escapeHtml(s.defaultWorkspaceDir)}</div>
           </div>
-          <div style="display:flex; gap:8px;">
-            ${isTauriRuntime() ? `<button type="button" class="btn sm" data-action="pick-workspace">切换工作区</button>` : ""}
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${isTauriRuntime() ? `<button type="button" class="btn sm" data-action="pick-workspace">选择工作区目录</button>` : ""}
+            ${s.workspaceDir !== s.defaultWorkspaceDir ? `<button type="button" class="btn sm" data-action="restore-default-workspace">恢复默认文档目录</button>` : ""}
             <button type="button" class="btn sm primary" data-action="run-doctor">运行体检</button>
           </div>
+        </div>
+        <div class="dynamic-subpanel">
+          <div class="setting-row" style="border-top:none; padding-top:0;">
+            <div>
+              <div class="setting-label">切换目录时默认新建项目子文件夹</div>
+              <div class="setting-desc">选择已有 RLA 工作区（含 rla.sqlite3）或同名目录时直接打开，避免重复嵌套</div>
+            </div>
+            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" data-action="ws-toggle-subfolder"></button>
+          </div>
+          ${
+            s.workspaceCreateSubfolder
+              ? `<div class="form-field">
+                  <label class="form-label">项目子文件夹名称</label>
+                  <input type="text" class="field-input" spellcheck="false" style="max-width:240px;" placeholder="RLA" value="${escapeAttr(s.workspaceSubfolderName)}" data-action="ws-subfolder-name" />
+                </div>`
+              : ""
+          }
         </div>
         <div class="setting-row"><div class="setting-label">数据库引擎</div><span class="pill ${doc.integrity_ok ? "sage" : "accent"}">${escapeHtml(doc.backend)} · Schema v${doc.schema_version} · ${doc.integrity_ok ? "正常" : "异常"}</span></div>
         <div class="setting-row"><div class="setting-label">文献与专题记录</div><span class="pill">${doc.paper_count} 篇文献 · ${doc.category_count} 个专题</span></div>
@@ -797,7 +972,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="setting-row" style="margin-top:4px;">
         <div>
           <div class="setting-label">使用引导</div>
-          <div class="setting-desc">重新查看四步使用引导</div>
+          <div class="setting-desc">重新查看五步使用引导</div>
         </div>
         <button type="button" class="btn sm primary" id="about-replay-onboarding-btn" data-action="open-onboarding">重温初次使用引导</button>
       </div>
@@ -879,6 +1054,10 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         d.pangu_spacing = !d.pangu_spacing;
         rerenderStage();
         break;
+      case "draft-pdf-warm-paper":
+        d.pdf_warm_paper_in_dark = !d.pdf_warm_paper_in_dark;
+        rerenderStage();
+        break;
       case "custom-preset": {
         const pk = target.dataset.val || "blueleak";
         d.custom_theme.media_type = "gradient";
@@ -943,30 +1122,71 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       case "appearance-apply":
         void applyAppearanceDraft(rerenderStage);
         break;
-      case "ai-mode":
-        s.preferences.agent_config.mode = target.dataset.val || "acp";
+      case "ai-mode": {
+        const nextMode = target.dataset.val || "acp";
+        const ag = s.preferences.agent_config;
+        ag.mode = nextMode;
+        if (nextMode === "acp") ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
+        else if (nextMode === "local") ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
+        else ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
+        s.testStatusAgent = "";
         updateGlobalBadges();
         rerenderStage();
+        refreshAgentConfigPopoverUi();
         void persistPreferencesSafe();
         break;
-      case "ai-acp-agent":
-        s.preferences.agent_config.acp_agent = target.dataset.val || "dsh";
-        s.preferences.agent_config.acp_command = target.dataset.cmd || "dsh --profile acp";
+      }
+      case "ai-acp-agent": {
+        const ag = s.preferences.agent_config;
+        ag.acp_agent = target.dataset.val || "dsh";
+        ag.acp_command = target.dataset.cmd || "dsh --profile acp";
+        ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
+        s.testStatusAgent = "";
         updateGlobalBadges();
         rerenderStage();
+        refreshAgentConfigPopoverUi();
         void persistPreferencesSafe();
         break;
-      case "ai-local-engine":
-        s.preferences.agent_config.local_engine = target.dataset.val || "ollama";
-        s.preferences.agent_config.local_endpoint_url = target.dataset.url || "http://127.0.0.1:11434";
+      }
+      case "ai-local-engine": {
+        const ag = s.preferences.agent_config;
+        ag.local_engine = target.dataset.val || "ollama";
+        ag.local_endpoint_url = target.dataset.url || "http://127.0.0.1:11434";
+        ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
+        s.testStatusAgent = "";
         updateGlobalBadges();
+        rerenderStage();
+        refreshAgentConfigPopoverUi();
+        void persistPreferencesSafe();
+        break;
+      }
+      case "ai-custom-protocol": {
+        const ag = s.preferences.agent_config;
+        ag.custom_protocol = target.dataset.val === "anthropic" ? "anthropic" : "openai";
+        ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
+        s.testStatusAgent = "";
+        updateGlobalBadges();
+        rerenderStage();
+        refreshAgentConfigPopoverUi();
+        void persistPreferencesSafe();
+        break;
+      }
+      case "ai-toggle-custom-key":
+        s.showCustomApiKey = !s.showCustomApiKey;
+        rerenderStage();
+        break;
+      case "ai-mcp-toggle":
+        s.preferences.agent_config.mcp_server_enabled = !s.preferences.agent_config.mcp_server_enabled;
         rerenderStage();
         void persistPreferencesSafe();
         break;
       case "ai-approval":
         s.preferences.agent_config.approval_mode = target.dataset.val || "propose";
+        s.preferences.agent_config.mcp_server_enabled =
+          s.preferences.agent_config.approval_mode === "propose_mcp";
         updateGlobalBadges();
         rerenderStage();
+        refreshAgentConfigPopoverUi();
         void persistPreferencesSafe();
         break;
       case "ai-anti-fragment":
@@ -974,6 +1194,66 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         void persistPreferencesSafe();
         break;
+      case "ai-min-cluster":
+        s.preferences.agent_config.min_cluster = Math.max(2, Math.min(5, Number(target.dataset.val || 3)));
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "ai-max-categories":
+        s.preferences.agent_config.max_categories = Math.max(1, Math.min(3, Number(target.dataset.val || 2)));
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "test-acp-handshake": {
+        const cmd = s.preferences.agent_config.acp_command.trim();
+        s.testStatusAgent = cmd ? "启动命令与配置就绪" : "请先填写 stdio 启动命令";
+        rerenderStage();
+        showToast(cmd ? `ACP 启动命令配置就绪：${cmd}` : "请先填写 stdio 启动命令");
+        break;
+      }
+      case "test-local-agent":
+        void (async () => {
+          const base = s.preferences.agent_config.local_endpoint_url.trim().replace(/\/$/, "");
+          const isLoopback =
+            base.toLowerCase().startsWith("http://127.0.0.1") ||
+            base.toLowerCase().startsWith("http://localhost");
+          let reachable = false;
+          if (isLoopback) {
+            const ctrl = new AbortController();
+            const timer = window.setTimeout(() => ctrl.abort(), 900);
+            try {
+              const probeUrl =
+                s.preferences.agent_config.local_engine === "ollama"
+                  ? `${base}/api/tags`
+                  : base.endsWith("/v1")
+                    ? `${base}/models`
+                    : `${base}/v1/models`;
+              const res = await fetch(probeUrl, { signal: ctrl.signal });
+              reachable = res.ok;
+            } catch {
+              reachable = false;
+            } finally {
+              window.clearTimeout(timer);
+            }
+          }
+          s.testStatusAgent = reachable ? "本机模型服务已连通" : "本机服务未启动（可使用离线目录）";
+          rerenderStage();
+          showToast(s.testStatusAgent);
+        })();
+        break;
+      case "test-custom-agent": {
+        const ag = s.preferences.agent_config;
+        const okUrl = /^https?:\/\/.+/.test(ag.custom_base_url.trim());
+        const okKey = s.sessionCustomApiKey.trim().length > 0;
+        s.testStatusAgent = !okUrl
+          ? "请填写有效 Base URL"
+          : !okKey
+            ? "未填写本会话 API Key"
+            : "端点与协议参数就绪";
+        rerenderStage();
+        showToast(s.testStatusAgent);
+        break;
+      }
       case "tr-enabled":
         s.preferences.translator_config.enabled = !s.preferences.translator_config.enabled;
         rerenderStage();
@@ -981,8 +1261,44 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         break;
       case "tr-service":
         s.preferences.translator_config.service = target.dataset.val || "ollama";
+        s.testStatusTranslator = "";
         rerenderStage();
         void persistPreferencesSafe();
+        break;
+      case "tr-toggle-key":
+        s.showPdf2zhKey = !s.showPdf2zhKey;
+        rerenderStage();
+        break;
+      case "test-translator-service":
+        void (async () => {
+          const tr = s.preferences.translator_config;
+          if (tr.service === "ollama") {
+            const base = tr.ollama_url.trim().replace(/\/$/, "");
+            let ok = false;
+            if (
+              base.toLowerCase().startsWith("http://127.0.0.1") ||
+              base.toLowerCase().startsWith("http://localhost")
+            ) {
+              const ctrl = new AbortController();
+              const timer = window.setTimeout(() => ctrl.abort(), 900);
+              try {
+                const res = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
+                ok = res.ok;
+              } catch {
+                ok = false;
+              } finally {
+                window.clearTimeout(timer);
+              }
+            }
+            s.testStatusTranslator = ok ? "Ollama 本地已连通" : "本机 Ollama 未启动";
+          } else {
+            s.testStatusTranslator = s.sessionTranslatorKey.trim()
+              ? "配置就绪（密钥仅存当前会话内存）"
+              : "未填写本会话 API Key";
+          }
+          rerenderStage();
+          showToast(s.testStatusTranslator);
+        })();
         break;
       case "tr-layout":
         s.preferences.translator_config.output_layout = target.dataset.val || "mono";
@@ -1010,6 +1326,33 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         void persistPreferencesSafe();
         break;
+      case "test-zotero-conn":
+        void (async () => {
+          const port = Number(s.preferences.zotero_port.trim());
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            s.testStatusZotero = "端口号无效";
+            rerenderStage();
+            showToast("Zotero Local API 端口号须在 1 到 65535 之间");
+            return;
+          }
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), 900);
+          let ok = false;
+          try {
+            const res = await fetch(`http://127.0.0.1:${port}/api/users/0/items?limit=1`, {
+              signal: ctrl.signal,
+            });
+            ok = res.ok;
+          } catch {
+            ok = false;
+          } finally {
+            window.clearTimeout(timer);
+          }
+          s.testStatusZotero = ok ? "已连通 (127.0.0.1)" : "本机 Zotero 未响应";
+          rerenderStage();
+          showToast(s.testStatusZotero);
+        })();
+        break;
       case "zotero-jasminum":
         s.preferences.auto_jasminum = !s.preferences.auto_jasminum;
         rerenderStage();
@@ -1020,6 +1363,7 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
           try {
             s.preferences = await savePreferences(s.preferences);
             updateGlobalBadges();
+            refreshAgentConfigPopoverUi();
             showToast("设置已持久化保存");
           } catch (err) {
             showToast(parseIpcError(err).message);
@@ -1039,22 +1383,48 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
           }
         })();
         break;
+      case "ws-toggle-subfolder":
+        s.workspaceCreateSubfolder = !s.workspaceCreateSubfolder;
+        rerenderStage();
+        break;
+      case "restore-default-workspace":
+        void (async () => {
+          try {
+            const snap = await switchWorkspace(s.defaultWorkspaceDir, {
+              createSubfolder: false,
+            });
+            applyWorkspaceSnapshot(snap);
+            applyGlobalAppearanceVars();
+            updateGlobalBadges();
+            rerenderStage();
+            showToast(`已恢复默认文档工作区：${snap.workspace_dir}`);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
       case "pick-workspace":
         void (async () => {
           try {
             const dir = await pickWorkspaceDirDialog();
             if (!dir) return;
+            const opts = {
+              createSubfolder: s.workspaceCreateSubfolder,
+              subfolderName: s.workspaceSubfolderName,
+            };
+            let resolvedDir = dir;
             try {
-              const snap = await switchWorkspace(dir);
+              resolvedDir = await previewWorkspaceTarget(dir, opts);
+              const snap = await switchWorkspace(dir, opts);
               applyWorkspaceSnapshot(snap);
               applyGlobalAppearanceVars();
               updateGlobalBadges();
               rerenderStage();
-              showToast(`已切换工作区：${dir}`);
+              showToast(`已切换工作区：${snap.workspace_dir}`);
             } catch (err) {
               const parsed = parseIpcError(err);
               if (parsed.code === "SchemaVersionMismatch") {
-                s.pendingMigrationDir = dir;
+                s.pendingMigrationDir = resolvedDir;
                 s.pendingMigrationError = parsed.message;
                 rerenderStage();
               } else {
@@ -1127,45 +1497,32 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       case "ai-acp-command":
         s.preferences.agent_config.acp_command = target.value;
         break;
-      case "ai-acp-model":
-        s.preferences.agent_config.acp_model = target.value;
-        break;
       case "ai-local-url":
         s.preferences.agent_config.local_endpoint_url = target.value;
-        break;
-      case "ai-local-model":
-        s.preferences.agent_config.local_model = target.value;
         break;
       case "ai-custom-url":
         s.preferences.agent_config.custom_base_url = target.value;
         break;
-      case "ai-custom-model":
-        s.preferences.agent_config.custom_model = target.value;
-        break;
-      case "ai-effort":
-        s.preferences.agent_config.thinking_effort = Number(target.value);
-        updateGlobalBadges();
+      case "ai-custom-key":
+        s.sessionCustomApiKey = target.value;
         break;
       case "tr-ollama-url":
         s.preferences.translator_config.ollama_url = target.value;
         break;
-      case "tr-ollama-model":
-        s.preferences.translator_config.ollama_model = target.value;
-        break;
       case "tr-deepseek-url":
         s.preferences.translator_config.deepseek_url = target.value;
-        break;
-      case "tr-deepseek-model":
-        s.preferences.translator_config.deepseek_model = target.value;
         break;
       case "tr-openai-url":
         s.preferences.translator_config.openai_url = target.value;
         break;
-      case "tr-openai-model":
-        s.preferences.translator_config.openai_model = target.value;
+      case "tr-session-key":
+        s.sessionTranslatorKey = target.value;
         break;
       case "tr-custom-cli":
         s.preferences.translator_config.custom_cli_path = target.value;
+        break;
+      case "ws-subfolder-name":
+        s.workspaceSubfolderName = target.value;
         break;
       case "zotero-port":
         s.preferences.zotero_port = target.value;
@@ -1174,6 +1531,11 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.preferences.obsidian_vault = target.value;
         break;
     }
+  });
+
+  bindModelAndEffortEvents(root, () => {
+    rerenderStage();
+    refreshAgentConfigPopoverUi();
   });
 
   root.addEventListener("change", (e) => {
@@ -1208,6 +1570,15 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       } else {
         rerenderStage();
       }
+    } else if (action === "ai-custom-url") {
+      s.preferences.agent_config.custom_model = alignModelToBucket(
+        s.preferences.agent_config.custom_model,
+        getActiveAgentBucket(),
+      );
+      updateGlobalBadges();
+      rerenderStage();
+      refreshAgentConfigPopoverUi();
+      void persistPreferencesSafe();
     }
   });
 }
@@ -1224,6 +1595,7 @@ async function applyAppearanceDraft(rerenderStage: () => void): Promise<void> {
   s.preferences.ui_size = d.ui_size;
   s.preferences.read_leading = d.read_leading;
   s.preferences.pangu_spacing = d.pangu_spacing;
+  s.preferences.pdf_warm_paper_in_dark = d.pdf_warm_paper_in_dark;
   s.preferences.custom_theme = structuredClone(d.custom_theme);
   s.customMediaBlobUrl = s.draftCustomMediaBlobUrl;
   s.toolsOpenBranch = null;

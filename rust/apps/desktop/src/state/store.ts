@@ -39,6 +39,7 @@ export function extractAppearanceDraft(snap: WorkspaceSnapshot): AppearanceDraft
     ui_size: p.ui_size,
     read_leading: p.read_leading,
     pangu_spacing: p.pangu_spacing,
+    pdf_warm_paper_in_dark: p.pdf_warm_paper_in_dark,
     custom_theme: structuredClone(p.custom_theme),
   };
 }
@@ -46,6 +47,9 @@ export function extractAppearanceDraft(snap: WorkspaceSnapshot): AppearanceDraft
 export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
   return {
     workspaceDir: snap.workspace_dir,
+    defaultWorkspaceDir: snap.default_workspace_dir || snap.workspace_dir,
+    workspaceSubfolderName: "RLA",
+    workspaceCreateSubfolder: true,
     categories: snap.categories,
     papers: snap.papers,
     highlights: snap.highlights,
@@ -93,6 +97,16 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     showAdvancedTranslatorCli: false,
     showPdf2zhKey: false,
     showCustomApiKey: false,
+    fetchedModels: {},
+    modelFetchMeta: {},
+    fetchingBucket: null,
+    customModelInputOpen: {},
+    sessionCustomApiKey: "",
+    sessionTranslatorKey: "",
+    testStatusAgent: "",
+    testStatusMcp: "",
+    testStatusTranslator: "",
+    testStatusZotero: "",
     loadedSnapshot: snap,
   };
 }
@@ -111,6 +125,7 @@ export function getState(): DesktopState {
 export function applyWorkspaceSnapshot(snap: WorkspaceSnapshot): void {
   const s = getState();
   s.workspaceDir = snap.workspace_dir;
+  s.defaultWorkspaceDir = snap.default_workspace_dir || s.defaultWorkspaceDir || snap.workspace_dir;
   s.categories = snap.categories;
   s.papers = snap.papers;
   s.highlights = snap.highlights;
@@ -167,6 +182,7 @@ export function syncDraftFromApplied(): void {
     ui_size: s.preferences.ui_size,
     read_leading: s.preferences.read_leading,
     pangu_spacing: s.preferences.pangu_spacing,
+    pdf_warm_paper_in_dark: s.preferences.pdf_warm_paper_in_dark,
     custom_theme: structuredClone(s.preferences.custom_theme),
   };
   s.draftCustomMediaBlobUrl = s.customMediaBlobUrl;
@@ -186,6 +202,7 @@ export function isAppearanceDirty(): boolean {
     a.ui_size !== d.ui_size ||
     Math.abs(a.read_leading - d.read_leading) > 0.001 ||
     a.pangu_spacing !== d.pangu_spacing ||
+    a.pdf_warm_paper_in_dark !== d.pdf_warm_paper_in_dark ||
     JSON.stringify(a.custom_theme) !== JSON.stringify(d.custom_theme)
   );
 }

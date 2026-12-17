@@ -42,6 +42,7 @@ export interface AppearanceDraft {
   ui_size: number;
   read_leading: number;
   pangu_spacing: boolean;
+  pdf_warm_paper_in_dark: boolean;
   custom_theme: CustomThemeConfig;
 }
 
@@ -55,6 +56,9 @@ export interface AgentChatMessage {
 
 export interface DesktopState {
   workspaceDir: string;
+  defaultWorkspaceDir: string;
+  workspaceSubfolderName: string;
+  workspaceCreateSubfolder: boolean;
   categories: Category[];
   papers: Paper[];
   highlights: PdfHighlight[];
@@ -111,6 +115,17 @@ export interface DesktopState {
   showAdvancedTranslatorCli: boolean;
   showPdf2zhKey: boolean;
   showCustomApiKey: boolean;
+
+  fetchedModels: Record<string, string[]>;
+  modelFetchMeta: Record<string, string>;
+  fetchingBucket: string | null;
+  customModelInputOpen: Record<string, boolean>;
+  sessionCustomApiKey: string;
+  sessionTranslatorKey: string;
+  testStatusAgent: string;
+  testStatusMcp: string;
+  testStatusTranslator: string;
+  testStatusZotero: string;
 
   loadedSnapshot?: WorkspaceSnapshot;
 }

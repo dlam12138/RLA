@@ -135,6 +135,8 @@ export function getActiveAgentBucket(): string {
   const ag = getState().preferences.agent_config;
   if (ag.mode === "acp") return `acp:${ag.acp_agent}`;
   if (ag.mode === "local") return `local:${ag.local_engine}`;
+  if (ag.custom_protocol === "anthropic") return "custom:anthropic";
+  if ((ag.custom_base_url || "").toLowerCase().includes("deepseek")) return "custom:deepseek";
   return "custom:openai";
 }
 
@@ -558,9 +560,15 @@ export function openOnboardingAt(step = 0): void {
   if (s.agentConfigOpen) callbacks.closeAgentConfigPopover?.();
   if (s.agentExpanded || s.agentChatOpen) callbacks.collapseAgentDock?.();
   s.onboardingDir = "next";
-  s.onboardingStep = Math.max(0, Math.min(3, step));
+  s.onboardingStep = Math.max(0, Math.min(4, step));
   s.onboardingOpen = true;
   callbacks.renderOnboardingOverlay?.(true);
+}
+
+export function refreshAgentConfigPopoverUi(): void {
+  if (getState().agentConfigOpen) {
+    callbacks.renderAgentConfigPopover?.();
+  }
 }
 
 export function triggerAgentPrompt(text: string): void {

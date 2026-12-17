@@ -6,6 +6,12 @@
 
 ### 新增
 
+- 对齐 `Phase R1 + R2` 桌面端 P1/P2 交互细节并新增跨平台工作区位置引导（`rust/`）：
+  - **工作区默认路径与子文件夹规则**（`rust/apps/desktop/src-tauri/src/lib.rs`）：Windows 与 macOS 均默认使用用户「文档」目录下的 `RLA` 目录（`app.path().document_dir()` 及系统环境回退）；新增 `preview_workspace_target` 命令、`active-workspace.json` 跨重启工作区指针及 `switch_workspace` 智能子文件夹判定（若目标目录已含 `rla.sqlite3` 或末尾同名则直接打开，避免重复嵌套）。
+  - **首次使用引导升级为 5 步**（`src/views/onboarding.ts`、`src/main.ts`、`src/views/tools.ts`）：在原 4 步之间插入第 2 步（`02 / 05`）「设置本地工作区位置」，支持查看系统默认文档目录、开关与自定义项目子文件夹名、切换目录/恢复默认及内联 v1→v2 备份升级确认。
+  - **对齐 P1 浮窗与 P2 设置细节**（`rla-domain`、`src/views/agentControls.ts`、`src/views/agentDock.ts`、`src/views/settings.ts`）：扩展 `AgentConfig`（`custom_protocol`、`mcp_server_enabled`、`min_cluster`、`max_categories`）与 `AppPreferences`（`pdf_warm_paper_in_dark`）；抽离共享模型目录选择器（离线目录快照 + 仅本机回环拉取 + 手动 ID）与 5 档分格连续滑动条（`step="0.01"` + 150 ms 缓动贴靠 + P1/P2 双向实时同步）；补充 `RLA 本地 MCP Server` 工具胶囊、协议与仅当前会话内存生效的 API Key 输入框（不写入 `AppPreferences` / SQLite）、防碎片化聚类参数、工作区体检子文件夹控制与暗夜白纸开关，并将 `ui_size` 滑块步进修正为 `step="1"`。
+  - **验证快照**：`npm run typecheck`、`npm run build`（45 个模块、220 个 WOFF2 子集、`dist/` `12.81 MB`、`ExternalCDNMatches=0`）、工作区 `cargo test --workspace --locked`（20/20）、`src-tauri` `cargo test`（6/6）、双方严格 `clippy -D warnings` 与扩展后的无头 Edge WebGL2 Playwright 校验全项通过。
+
 - 落地独立 Rust 桌面工作台 **Phase R1 + R2**：
   - **领域与存储 Schema v2**（`rust/crates/*`、`rla-cli`）：为 `Category` 增加 `parent_id` 层级字段，为 `Paper` 增加 `in_reading`、`in_deep_read`、`abstract_text`、`keywords`、`translated_pdf_path`；新增 `PdfHighlight`、`ReadingActivityEntry`、`CustomMediaMeta`、`TranslationJob`、`AppPreferences` 领域模型；SQLite 升级至 Schema v2（11 张表，含 `highlights`、`reading_activity`、`preferences`、`translation_jobs`、`media_assets`），拒绝静默升级并提供带 `.bak` + `.sha256` 校验的显式迁移 `backup_and_upgrade_v1_to_v2` 与 `rla migrate-v1-to-v2` 命令，示例库扩展为 6 个层级专题与 8 篇文献。
   - **Tauri 2 无边框宿主与 IPC**（`rust/apps/desktop/src-tauri`）：配置 `decorations: false`、8 项 `core:window:allow-*` 能力权限、顶部透明拖拽区与 8 向缩放手柄；默认工作区目录迁至 `workbench-v2`，扩展至 25 个 `#[tauri::command]`（新增本地导入 PDF、读写自定义背景媒体副本、高亮增删、阅读时长打卡、偏好持久化及显式 v1→v2 迁移）。

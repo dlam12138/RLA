@@ -32,6 +32,7 @@ const DEFAULT_PREFS: AppPreferences = {
   ui_size: 14,
   read_leading: 1.75,
   pangu_spacing: true,
+  pdf_warm_paper_in_dark: false,
   custom_theme: {
     media_type: "gradient",
     media_hash: null,
@@ -53,11 +54,15 @@ const DEFAULT_PREFS: AppPreferences = {
     local_engine: "ollama",
     local_endpoint_url: "http://127.0.0.1:11434",
     local_model: "qwen2.5:14b",
+    custom_protocol: "openai",
     custom_base_url: "https://api.openai.com/v1",
     custom_model: "gpt-4.1-mini",
     thinking_effort: 2,
     approval_mode: "propose",
     anti_fragment: true,
+    mcp_server_enabled: true,
+    min_cluster: 3,
+    max_categories: 2,
   },
   translator_config: {
     enabled: true,
@@ -316,7 +321,33 @@ function makeSeedActivity(): ReadingActivityEntry[] {
   return out;
 }
 
+const DEFAULT_FALLBACK_WORKSPACE = "C:\\Users\\Demo\\Documents\\RLA";
+
+function sanitizeFallbackSubfolder(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
+  return !cleaned || cleaned === "." || cleaned === ".." ? "RLA" : cleaned;
+}
+
+function resolveFallbackWorkspaceTarget(
+  dir: string,
+  createSubfolder = true,
+  subfolderName = "RLA",
+): string {
+  const trimmed = dir.trim().replace(/[\\/]+$/, "");
+  if (!trimmed || !createSubfolder) return trimmed || DEFAULT_FALLBACK_WORKSPACE;
+  const folder = sanitizeFallbackSubfolder(subfolderName);
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  const last = parts[parts.length - 1] ?? "";
+  if (last.toLowerCase() === folder.toLowerCase()) return trimmed;
+  const sep = trimmed.includes("/") && !trimmed.includes("\\") ? "/" : "\\";
+  return `${trimmed}${sep}${folder}`;
+}
+
 const memStore: {
+  workspaceDir: string;
   papers: Paper[];
   highlights: PdfHighlight[];
   activity: ReadingActivityEntry[];
@@ -324,6 +355,7 @@ const memStore: {
   opLogs: OpLogEntry[];
   snapshots: Map<string, Paper[]>;
 } = {
+  workspaceDir: DEFAULT_FALLBACK_WORKSPACE,
   papers: makeInitialPapers(),
   highlights: [],
   activity: makeSeedActivity(),
@@ -342,7 +374,8 @@ function snapshot(): WorkspaceSnapshot {
     op_log_count: memStore.opLogs.length,
   };
   return {
-    workspace_dir: "browser-preview://workbench-v2",
+    workspace_dir: memStore.workspaceDir,
+    default_workspace_dir: DEFAULT_FALLBACK_WORKSPACE,
     categories: DEMO_CATEGORIES,
     papers: structuredClone(memStore.papers),
     highlights: structuredClone(memStore.highlights),
@@ -357,8 +390,24 @@ function snapshot(): WorkspaceSnapshot {
 export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (cmd) {
     case "get_workspace_snapshot":
-    case "switch_workspace":
       return snapshot() as T;
+    case "preview_workspace_target":
+      return resolveFallbackWorkspaceTarget(
+        String(args.workspaceDir ?? DEFAULT_FALLBACK_WORKSPACE),
+        args.createSubfolder !== false,
+        String(args.subfolderName ?? "RLA"),
+      ) as T;
+    case "switch_workspace": {
+      const target = String(args.workspaceDir ?? "").trim();
+      if (target) {
+        memStore.workspaceDir = resolveFallbackWorkspaceTarget(
+          target,
+          args.createSubfolder !== false,
+          String(args.subfolderName ?? "RLA"),
+        );
+      }
+      return snapshot() as T;
+    }
     case "search_papers": {
       const q = String(args.query ?? "").trim().toLowerCase();
       if (!q) return structuredClone(memStore.papers) as T;

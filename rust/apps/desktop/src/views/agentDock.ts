@@ -9,14 +9,20 @@ import {
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
+  alignModelToBucket,
+  bindModelAndEffortEvents,
+  buildEffortSliderHtml,
+  buildModelPickerHtml,
+} from "./agentControls";
+import {
+  getActiveAgentBucket,
+  getActiveAgentModelId,
   openPaperInReader,
   persistPreferencesSafe,
   trayPapers,
   updateGlobalBadges,
 } from "./navigation";
 import { renderFieldStageOnly } from "./studio";
-
-const EFFORT_LABELS = ["关闭", "低", "均衡", "深度", "极深"];
 
 export function expandAgentDock(): void {
   if (document.body.classList.contains("agent-hidden")) return;
@@ -66,7 +72,8 @@ export function renderAgentConfigPopover(): void {
   if (!s.agentConfigOpen) return;
 
   const ag = s.preferences.agent_config;
-  const effortIdx = Math.max(0, Math.min(4, ag.thinking_effort));
+  const activeBucket = getActiveAgentBucket();
+  const activeModel = getActiveAgentModelId();
 
   pop.innerHTML = `
     <div style="display:flex; align-items:center; justify-content:space-between;">
@@ -84,20 +91,24 @@ export function renderAgentConfigPopover(): void {
       </div>
     </div>
     <div>
-      <div class="effort-slider-head" style="margin-bottom:6px;">
-        <span class="popover-sec-label" style="margin:0;">思考强度</span>
-        <span class="effort-readout">${EFFORT_LABELS[effortIdx] ?? "均衡"}（${effortIdx}/4）</span>
-      </div>
-      <input type="range" min="0" max="4" step="1" value="${effortIdx}" data-pop-action="effort" style="width:100%;" />
+      <div class="popover-sec-label">${activeBucket.startsWith("acp:") ? "Agent 提供模型（ACP 会话能力）" : "模型选择（官方 / 端点列表）"}</div>
+      ${buildModelPickerHtml({
+        bucket: activeBucket,
+        selectedId: activeModel,
+        targetField: "agent",
+      })}
     </div>
     <div>
-      <div class="popover-sec-label">操作权限（手写笔记与原始 PDF 始终禁止外发）</div>
+      ${buildEffortSliderHtml("popover")}
+    </div>
+    <div>
+      <div class="popover-sec-label">操作权限（手写笔记与原始 PDF 始终锁定禁止外发）</div>
       <div class="chip-row">
         ${(
           [
             ["readonly", "只读问答"],
             ["propose", "提议修改（需快照确认）"],
-            ["propose_mcp", "提议 + 本地 MCP"],
+            ["propose_mcp", "提议 + 本地 MCP 检索"],
           ] as const
         )
           .map(
@@ -283,6 +294,12 @@ export function bindAgentDockEvents(): void {
   });
 
   const pop = document.getElementById("agent-config-popover");
+  const syncAfterPopoverChange = () => {
+    renderAgentConfigPopover();
+    if (getState().view === "studio" && getState().fieldMode === "settings" && getState().settingsTab === "ai") {
+      renderFieldStageOnly();
+    }
+  };
   pop?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-pop-action]");
     if (!btn) return;
@@ -296,23 +313,23 @@ export function bindAgentDockEvents(): void {
       ag.mode = "acp";
       ag.acp_agent = btn.dataset.agent || "dsh";
       ag.acp_command = btn.dataset.cmd || "dsh --profile acp";
+      ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
     } else if (act === "local") {
       ag.mode = "local";
+      ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
     } else if (act === "custom") {
       ag.mode = "custom";
+      ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
     } else if (act === "perm" && btn.dataset.perm) {
       ag.approval_mode = btn.dataset.perm;
+      ag.mcp_server_enabled = ag.approval_mode === "propose_mcp";
     }
     updateGlobalBadges();
+    syncAfterPopoverChange();
     void persistPreferencesSafe();
   });
 
-  pop?.addEventListener("input", (e) => {
-    const t = e.target as HTMLInputElement | null;
-    if (t?.dataset.popAction === "effort") {
-      getState().preferences.agent_config.thinking_effort = Number(t.value);
-      updateGlobalBadges();
-      void persistPreferencesSafe();
-    }
-  });
+  if (pop) {
+    bindModelAndEffortEvents(pop, syncAfterPopoverChange);
+  }
 }

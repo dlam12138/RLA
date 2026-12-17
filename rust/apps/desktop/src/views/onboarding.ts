@@ -1,7 +1,16 @@
-import { savePreferences } from "../ipc";
+import {
+  isTauriRuntime,
+  parseIpcError,
+  pickWorkspaceDirDialog,
+  previewWorkspaceTarget,
+  savePreferences,
+  switchWorkspace,
+  upgradeWorkspaceV1ToV2,
+} from "../ipc";
 import { applyGlobalAppearanceVars } from "../renderers/themeManager";
 import { getSystemPolarity, THEME_TOKENS } from "../renderers/themeTokens";
 import {
+  applyWorkspaceSnapshot,
   getState,
   showToast,
   SVG_CLOSE,
@@ -9,6 +18,7 @@ import {
   SVG_SUN,
   syncDraftFromApplied,
 } from "../state/store";
+import { escapeAttr, escapeHtml } from "../utils/html";
 import { openSettingsDetail, selectFieldMode, updateGlobalBadges } from "./navigation";
 import { renderFieldStageOnly } from "./studio";
 
@@ -50,7 +60,7 @@ async function markOnboardingDone(after?: () => void): Promise<void> {
 
 export function goOnboardingStep(nextStep: number): void {
   const s = getState();
-  const clamped = Math.max(0, Math.min(3, nextStep));
+  const clamped = Math.max(0, Math.min(4, nextStep));
   if (clamped === s.onboardingStep) return;
   s.onboardingDir = clamped > s.onboardingStep ? "next" : "prev";
   s.onboardingStep = clamped;
@@ -72,7 +82,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
   }
 
   const step = s.onboardingStep;
-  const stepLabel = `0${step + 1} / 04`;
+  const stepLabel = `0${step + 1} / 05`;
   const dirClass = s.onboardingDir === "prev" ? "step-backward" : "step-forward";
   const paneCls = animateStep ? `onboarding-step-pane ${dirClass}` : "onboarding-step-pane";
 
@@ -115,6 +125,70 @@ export function renderOnboardingOverlay(animateStep = false): void {
         </div>
       </div>`;
   } else if (step === 1) {
+    const isDefaultWs = s.workspaceDir === s.defaultWorkspaceDir;
+    bodyHtml = `
+      <div class="${paneCls}">
+        <div>
+          <h2 class="ob-title" id="onboarding-title">设置本地工作区位置</h2>
+          <p class="ob-desc" style="margin-top:4px;">Windows 与 macOS 均默认置于用户「文档」目录下的 RLA 文件夹；切换其他位置时默认新建项目子文件夹，避免散落文件。</p>
+        </div>
+        <div class="dynamic-subpanel">
+          <div class="setting-row" style="border-top:none; padding-top:0;">
+            <div style="min-width:0; flex:1;">
+              <div class="setting-label">当前工作区路径</div>
+              <div id="ob-workspace-path" style="font-size:12px; color:var(--ink); font-family:var(--font-mono); margin-top:3px; word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
+              <div style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono); margin-top:2px; word-break:break-all;">系统默认文档目录：${escapeHtml(s.defaultWorkspaceDir)}</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
+              ${isTauriRuntime() ? `<button type="button" class="btn sm primary" id="ob-pick-workspace-btn" data-ob-action="pick-workspace">选择其他目录</button>` : ""}
+              ${
+                isDefaultWs
+                  ? `<span class="pill sage">已使用默认文档位置</span>`
+                  : `<button type="button" class="btn sm" id="ob-restore-workspace-btn" data-ob-action="restore-workspace">恢复默认文档目录</button>`
+              }
+            </div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">切换工作区时默认新建项目子文件夹</div>
+              <div class="setting-desc">若所选目录已包含 rla.sqlite3 或同名目录，则直接打开，不再重复嵌套</div>
+            </div>
+            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" id="ob-ws-subfolder-switch" data-ob-action="ws-toggle-subfolder"></button>
+          </div>
+          ${
+            s.workspaceCreateSubfolder
+              ? `<div class="form-field">
+                  <label class="form-label">项目子文件夹名称</label>
+                  <input type="text" class="field-input" id="ob-ws-subfolder-input" spellcheck="false" style="max-width:240px;" placeholder="RLA" value="${escapeAttr(s.workspaceSubfolderName)}" data-ob-input="ws-subfolder-name" />
+                </div>`
+              : ""
+          }
+          ${
+            !isTauriRuntime()
+              ? `<div class="form-field">
+                  <label class="form-label">切换目标目录（浏览器预览验证）</label>
+                  <div class="secret-wrap">
+                    <input type="text" class="field-input" id="ob-preview-dir-input" spellcheck="false" placeholder="例如 D:\\Research" value="" />
+                    <button type="button" class="btn sm primary" id="ob-apply-preview-dir-btn" data-ob-action="apply-preview-dir">切换测试目录</button>
+                  </div>
+                </div>`
+              : ""
+          }
+          ${
+            s.pendingMigrationDir
+              ? `<div class="dynamic-subpanel" style="margin-top:6px;">
+                  <div style="font-size:12.5px; font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
+                  <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${escapeHtml(s.pendingMigrationError)}</div>
+                  <div style="display:flex; gap:8px; margin-top:6px;">
+                    <button type="button" class="btn sm primary" data-ob-action="confirm-upgrade-v2">先自动备份并升级到 v2</button>
+                    <button type="button" class="btn sm" data-ob-action="cancel-upgrade-v2">取消</button>
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+      </div>`;
+  } else if (step === 2) {
     const prefs = s.preferences;
     const polarityMode = prefs.follow_system_theme ? "system" : prefs.theme;
     bodyHtml = `
@@ -151,7 +225,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
           </div>
         </div>
       </div>`;
-  } else if (step === 2) {
+  } else if (step === 3) {
     bodyHtml = `
       <div class="${paneCls}">
         <div>
@@ -231,7 +305,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
       </div>`;
   }
 
-  const dotsHtml = [0, 1, 2, 3]
+  const dotsHtml = [0, 1, 2, 3, 4]
     .map(
       (i) =>
         `<button type="button" class="ob-dot ${step === i ? "active" : ""}" aria-label="第 ${i + 1} 步" data-ob-action="step" data-val="${i}"></button>`,
@@ -239,7 +313,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
     .join("");
 
   const rightBtnsHtml =
-    step < 3
+    step < 4
       ? `${step > 0 ? `<button type="button" class="btn" id="onboarding-prev-btn" data-ob-action="prev">上一步</button>` : ""}
          <button type="button" class="btn primary" id="onboarding-next-btn" data-ob-action="next">下一步</button>`
       : `<button type="button" class="btn" id="onboarding-prev-btn" data-ob-action="prev">上一步</button>
@@ -314,6 +388,86 @@ export function bindStaticOnboardingEvents(): void {
         }
         break;
       }
+      case "ws-toggle-subfolder":
+        s.workspaceCreateSubfolder = !s.workspaceCreateSubfolder;
+        renderOnboardingOverlay(false);
+        break;
+      case "restore-workspace":
+        void (async () => {
+          try {
+            const snap = await switchWorkspace(s.defaultWorkspaceDir, { createSubfolder: false });
+            applyWorkspaceSnapshot(snap);
+            applyGlobalAppearanceVars();
+            updateGlobalBadges();
+            if (s.view === "studio") renderFieldStageOnly();
+            renderOnboardingOverlay(false);
+            showToast(`已恢复默认文档工作区：${snap.workspace_dir}`);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "pick-workspace":
+      case "apply-preview-dir":
+        void (async () => {
+          try {
+            const dir =
+              act === "pick-workspace"
+                ? await pickWorkspaceDirDialog()
+                : (document.getElementById("ob-preview-dir-input") as HTMLInputElement | null)?.value.trim() || null;
+            if (!dir) return;
+            const opts = {
+              createSubfolder: s.workspaceCreateSubfolder,
+              subfolderName: s.workspaceSubfolderName,
+            };
+            let resolvedDir = dir;
+            try {
+              resolvedDir = await previewWorkspaceTarget(dir, opts);
+              const snap = await switchWorkspace(dir, opts);
+              applyWorkspaceSnapshot(snap);
+              applyGlobalAppearanceVars();
+              updateGlobalBadges();
+              if (s.view === "studio") renderFieldStageOnly();
+              renderOnboardingOverlay(false);
+              showToast(`已设置工作区：${snap.workspace_dir}`);
+            } catch (err) {
+              const parsed = parseIpcError(err);
+              if (parsed.code === "SchemaVersionMismatch") {
+                s.pendingMigrationDir = resolvedDir;
+                s.pendingMigrationError = parsed.message;
+                renderOnboardingOverlay(false);
+              } else {
+                showToast(parsed.message);
+              }
+            }
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "confirm-upgrade-v2":
+        if (s.pendingMigrationDir) {
+          const targetDir = s.pendingMigrationDir;
+          void (async () => {
+            try {
+              const res = await upgradeWorkspaceV1ToV2(targetDir);
+              applyWorkspaceSnapshot(res.snapshot);
+              applyGlobalAppearanceVars();
+              updateGlobalBadges();
+              if (s.view === "studio") renderFieldStageOnly();
+              renderOnboardingOverlay(false);
+              showToast(`已备份至 ${res.backup_path} 并升级到 Schema v2`);
+            } catch (err) {
+              showToast(parseIpcError(err).message);
+            }
+          })();
+        }
+        break;
+      case "cancel-upgrade-v2":
+        s.pendingMigrationDir = null;
+        s.pendingMigrationError = "";
+        renderOnboardingOverlay(false);
+        break;
       case "pol": {
         const mode = target.dataset.val || "light";
         s.preferences.follow_system_theme = mode === "system";
@@ -327,6 +481,13 @@ export function bindStaticOnboardingEvents(): void {
         renderOnboardingOverlay(false);
         break;
       }
+    }
+  });
+
+  overlay.addEventListener("input", (e) => {
+    const inp = e.target as HTMLInputElement | null;
+    if (inp?.dataset.obInput === "ws-subfolder-name") {
+      getState().workspaceSubfolderName = inp.value;
     }
   });
 }

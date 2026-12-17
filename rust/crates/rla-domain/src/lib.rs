@@ -215,6 +215,7 @@ impl Default for CustomThemeConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AgentConfig {
     pub mode: String,
     pub acp_agent: String,
@@ -223,11 +224,15 @@ pub struct AgentConfig {
     pub local_engine: String,
     pub local_endpoint_url: String,
     pub local_model: String,
+    pub custom_protocol: String,
     pub custom_base_url: String,
     pub custom_model: String,
     pub thinking_effort: u32,
     pub approval_mode: String,
     pub anti_fragment: bool,
+    pub mcp_server_enabled: bool,
+    pub min_cluster: u32,
+    pub max_categories: u32,
 }
 
 impl Default for AgentConfig {
@@ -240,11 +245,15 @@ impl Default for AgentConfig {
             local_engine: "ollama".to_string(),
             local_endpoint_url: "http://127.0.0.1:11434".to_string(),
             local_model: "qwen2.5:14b".to_string(),
+            custom_protocol: "openai".to_string(),
             custom_base_url: "https://api.openai.com/v1".to_string(),
             custom_model: "gpt-4.1-mini".to_string(),
             thinking_effort: 2,
             approval_mode: "propose".to_string(),
             anti_fragment: true,
+            mcp_server_enabled: true,
+            min_cluster: 3,
+            max_categories: 2,
         }
     }
 }
@@ -300,6 +309,7 @@ pub struct AppPreferences {
     pub ui_size: u32,
     pub read_leading: f64,
     pub pangu_spacing: bool,
+    pub pdf_warm_paper_in_dark: bool,
     pub custom_theme: CustomThemeConfig,
     pub agent_config: AgentConfig,
     pub translator_config: TranslatorConfig,
@@ -322,6 +332,7 @@ impl Default for AppPreferences {
             ui_size: 14,
             read_leading: 1.75,
             pangu_spacing: true,
+            pdf_warm_paper_in_dark: false,
             custom_theme: CustomThemeConfig::default(),
             agent_config: AgentConfig::default(),
             translator_config: TranslatorConfig::default(),
@@ -345,7 +356,12 @@ impl AppPreferences {
         self.custom_theme.grain = self.custom_theme.grain.min(100);
         self.custom_theme.blur_px = self.custom_theme.blur_px.min(48);
         self.custom_theme.veil_opacity = self.custom_theme.veil_opacity.min(95);
+        if self.agent_config.custom_protocol != "anthropic" {
+            self.agent_config.custom_protocol = "openai".to_string();
+        }
         self.agent_config.thinking_effort = self.agent_config.thinking_effort.min(4);
+        self.agent_config.min_cluster = self.agent_config.min_cluster.clamp(2, 5);
+        self.agent_config.max_categories = self.agent_config.max_categories.clamp(1, 3);
     }
 }
 
@@ -491,5 +507,26 @@ mod tests {
             compute_sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn agent_config_and_preferences_sanitize_clamp_ranges() {
+        let mut prefs = AppPreferences::default();
+        assert_eq!(prefs.agent_config.custom_protocol, "openai");
+        assert!(prefs.agent_config.mcp_server_enabled);
+        assert_eq!(prefs.agent_config.min_cluster, 3);
+        assert_eq!(prefs.agent_config.max_categories, 2);
+        assert!(!prefs.pdf_warm_paper_in_dark);
+
+        prefs.agent_config.custom_protocol = "unknown".to_string();
+        prefs.agent_config.thinking_effort = 9;
+        prefs.agent_config.min_cluster = 0;
+        prefs.agent_config.max_categories = 9;
+        prefs.sanitize();
+
+        assert_eq!(prefs.agent_config.custom_protocol, "openai");
+        assert_eq!(prefs.agent_config.thinking_effort, 4);
+        assert_eq!(prefs.agent_config.min_cluster, 2);
+        assert_eq!(prefs.agent_config.max_categories, 3);
     }
 }

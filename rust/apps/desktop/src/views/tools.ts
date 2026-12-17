@@ -281,7 +281,7 @@ export function buildToolsFieldHtml(): string {
       id: "onboarding",
       title: "使用引导",
       desc: "基础操作与独立边界",
-      badge: "4 步",
+      badge: "5 步",
     },
   ];
 

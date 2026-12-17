@@ -110,7 +110,7 @@ function bindGlobalStaticEvents(): void {
         closeOnboarding();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        if (s.onboardingStep < 3) goOnboardingStep(s.onboardingStep + 1);
+        if (s.onboardingStep < 4) goOnboardingStep(s.onboardingStep + 1);
         else closeOnboarding();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
