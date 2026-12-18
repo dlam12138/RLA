@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### 优化
+
+- 基于四项界面原则重构桌面端（`rust/apps/desktop`）信息层级与交互组件（零新增外部依赖、不改 SQLite Schema、`Research-Library-Automation-Integrated/` 与 `rust/apps/gpui-future/` 保持未改动）：
+  - **共享语义组件**（`src/utils/uiComponents.ts`）：抽取作者首字母头像叠层组（`renderAuthorAvatarGroupHtml`，确定性配色并支持中英文名与 `+N` 折叠）、比例进度条与分段堆叠条（`renderProgressBarHtml`、`renderStackedBarHtml`），以及行内可变阅读状态选择器（`renderStatusSelectHtml`）。
+  - **弱分隔与操作分级**（`src/styles/v3.css`、`index.html`）：收敛非独立可操作元素的装饰边框与虚线内框（新增 `.btn.ghost` 静默低频按钮、取消 `.pill` 与 `.dynamic-subpanel` / `.effort-slider-wrap` / `.sidecar-progress-box` / `.sys-theme-row` 外框、将 `.acp-adapter-row` / `.search-result-row` / `.diag-log-line` / `.history-row` 改为细分割线分隔、将 `.zotero-setup-hint-box` 与 `.callout-soft` 改为左侧色条）；统一浅色/深色及动画主题半透明适配。
+  - **文献卡片四角定位与工具栏进度**（`src/views/studio.ts`）：文献卡片固定四角语义（左上分类入口、右上可变状态 `<select data-action="card-set-status">` + 收藏、中段标题 + 作者头像组 + 来源年份 + 手写引文、左下紧凑状态圆点信号、右下分级操作按钮），并在集合工具栏新增已读进度条（`.library-progress-inline`）；同步精简主页搜索结果抽屉排版。
+  - **阅读页顶栏收拢与扁平侧栏**（`src/views/reading.ts`）：阅读顶栏合并原有 3 枚状态按钮为单个 `#reading-status-select`、将书架开关明确命名为 `精读架` 并降低低频按钮视觉权重；将右侧三张独立边框 `.card` 扁平化为单一 `.reading-sidebar-surface`（细线分区：作者头像 + 2 列元数据块 + 柔和摘要带 + 核验进度条 + 左侧色条可跳转高亮）。
+  - **设置、统计与审计去框重组织**（`src/views/settings.ts`、`src/views/tools.ts`）：整理「Agent 接入与分类」只读工具列表与配置摘要带、为「工作区体检」增加 3 列核心指标带（`.kv-grid-3`）、PDF 覆盖率与阅读完成率进度条（`.progress-grid-2`）及会话日志缓冲进度条，将「阅读统计」顶部 KPI 升级为一体式 4 列指标带（`.stats-kpi-strip`）并补充全库阅读状态堆叠条与本周阅读目标进度条，「操作历史」合并为单卡细线审计行。
+  - **验证快照**：`npm run typecheck`（`0` 错误）、`npm run build`（`47` 模块、`220` 枚 `.woff2`、`12.92 MB`、`ExternalCDNMatches=0`）、`src-tauri` `cargo test`（`29` 通过、`0` 失败、`1` 跳过真机 `live_host_dsh_acp_handshake_smoke`）、严格 `cargo clippy --all-targets -- -D warnings`（`0` 警告）、Playwright 扩展回归 `ALL_PLAYWRIGHT_CHECKS_PASSED` 及关键界面复查截图均已通过（本轮因宿主机旧版 `rla-desktop.exe` PID `25168` 仍在运行，按计划跳过 `cargo build` 覆写 `.exe`）。
+
 ### 新增
 
 - 完成桌面端（`rust/apps/desktop`）3 项实机反馈修复与阅读伴读升级（`Research-Library-Automation-Integrated/` 与 `rust/apps/gpui-future/` 保持未改动）：

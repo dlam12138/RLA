@@ -26,6 +26,7 @@ import {
 } from "../state/store";
 import type { ExportUiFormat } from "../state/types";
 import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../utils/html";
+import { renderProgressBarHtml, renderStackedBarHtml } from "../utils/uiComponents";
 import {
   closeToolsThemeBranch,
   currentPaper,
@@ -525,7 +526,7 @@ export function buildToolsFieldHtml(): string {
           ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
           <span style="font-size:12.5px; color:var(--ink-muted);">当前主题：${escapeHtml(THEME_TOKENS[prefs.visual_theme]?.label ?? prefs.visual_theme)}</span>
         </div>
-        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+        <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
       ${
         columns.length === 0
@@ -636,40 +637,65 @@ export function buildStatsFieldHtml(): string {
     .filter((x): x is Paper => Boolean(x));
   const maxTopicCnt = Math.max(1, ...rep.topics.map((t) => t[1]));
 
+  const thisWeekRep = getStatsPeriodData("week", 0);
+  const unreadCnt = s.papers.filter((p) => p.reading === "Unread").length;
+  const readOnlyCnt = s.papers.filter((p) => p.reading === "Read").length;
+  const deepReadCnt = s.papers.filter((p) => p.reading === "DeepRead").length;
+
   return `
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
-        <button type="button" class="btn sm" data-action="goto-tools">← 工具箱</button>
+        <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
         <span style="font-size:12.5px; color:var(--ink-muted);">阅读统计（仅存本地）</span>
       </div>
-      <div style="display:flex; gap:8px;">
-        <button type="button" class="btn sm" data-action="export-stats-md">复制统计简报 (.md)</button>
-        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="btn sm ghost" data-action="export-stats-md">复制统计简报 (.md)</button>
+        <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
     </div>
 
     <div style="display:flex; flex-direction:column; gap:14px;">
-      <div class="stats-kpi-grid">
-        <div class="stats-kpi-card">
+      <div class="stats-kpi-strip">
+        <div class="stats-kpi-cell">
           <span style="font-size:11.5px; color:var(--ink-muted);">近 365 天累计阅读</span>
           <span class="stats-kpi-val">${(streaks.totalMinutes / 60).toFixed(1)} h</span>
           <span class="stats-kpi-sub">活跃 ${streaks.totalDays} 天</span>
         </div>
-        <div class="stats-kpi-card">
+        <div class="stats-kpi-cell">
           <span style="font-size:11.5px; color:var(--ink-muted);">连续阅读</span>
           <span class="stats-kpi-val">${streaks.current} 天</span>
           <span class="stats-kpi-sub">历史最长 ${streaks.longest} 天</span>
         </div>
-        <div class="stats-kpi-card">
+        <div class="stats-kpi-cell">
           <span style="font-size:11.5px; color:var(--ink-muted);">已读 / 精读文献</span>
           <span class="stats-kpi-val">${streaks.completedPapers} 篇</span>
           <span class="stats-kpi-sub">其中精读 ${streaks.intensivePapers} 篇</span>
         </div>
-        <div class="stats-kpi-card">
+        <div class="stats-kpi-cell">
           <span style="font-size:11.5px; color:var(--ink-muted);">高亮与注释</span>
           <span class="stats-kpi-val">${streaks.totalAnnotations} 条</span>
           <span class="stats-kpi-sub">含批注与随笔记录</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="progress-grid-2">
+          ${renderStackedBarHtml({
+            label: "文献阅读状态分布",
+            segments: [
+              { label: "精读", value: deepReadCnt, tone: "accent" },
+              { label: "已读", value: readOnlyCnt, tone: "sage" },
+              { label: "未读", value: unreadCnt, tone: "muted" },
+            ],
+          })}
+          ${renderProgressBarHtml({
+            label: "本周阅读目标（300 分钟）",
+            value: thisWeekRep.totalMinutes,
+            max: 300,
+            displayText: `${thisWeekRep.totalMinutes} / 300 分钟`,
+            tone: "accent",
+          })}
         </div>
       </div>
 
@@ -734,9 +760,9 @@ export function buildStatsFieldHtml(): string {
               .join("")}
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
-            <button type="button" class="btn sm" data-action="stats-offset" data-delta="-1">‹ 上一期</button>
+            <button type="button" class="btn sm ghost" data-action="stats-offset" data-delta="-1">‹ 上一期</button>
             <span style="font-size:13px; font-weight:600; min-width:160px; text-align:center;">${escapeHtml(rep.title)}</span>
-            <button type="button" class="btn sm" ${s.statsOffset >= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed;"' : ""} data-action="stats-offset" data-delta="1">下一期 ›</button>
+            <button type="button" class="btn sm ghost" ${s.statsOffset >= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed;"' : ""} data-action="stats-offset" data-delta="1">下一期 ›</button>
           </div>
         </div>
 
@@ -746,7 +772,7 @@ export function buildStatsFieldHtml(): string {
             ${barChartSvg}
           </div>
           <div style="display:flex; flex-direction:column; gap:10px;">
-            <div style="padding:10px 12px; border-radius:9px; background:var(--bg-canvas); border:1px solid var(--border); font-size:12.5px; line-height:1.6;">
+            <div class="callout-soft">
               ${escapeHtml(rep.insight)}
             </div>
             <div style="font-size:12px; font-weight:600;">专题阅读比重</div>
@@ -907,11 +933,11 @@ export function buildExportFieldHtml(): string {
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
-        <button type="button" class="btn sm" data-action="goto-tools">← 工具箱</button>
+        <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
         <span style="font-size:12.5px; color:var(--ink-muted);">仅新建文件，不覆盖已有文件</span>
       </div>
-      <div style="display:flex; gap:8px;">
-        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
         <button type="button" class="btn sm primary" data-action="execute-export">${isPdf ? "打印或保存 PDF" : "导出新文件"}</button>
       </div>
     </div>
@@ -1009,36 +1035,36 @@ export function buildHistoryFieldHtml(): string {
   return `
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px;">
-        <button type="button" class="btn sm" data-action="goto-tools">← 工具箱</button>
+        <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
         <span style="font-size:12.5px; color:var(--ink-muted);">写前生成 SHA-256 快照，支持撤销</span>
       </div>
-      <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+      <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
     </div>
-    <div style="display:flex; flex-direction:column; gap:12px;">
-      ${
-        s.opLogs.length === 0
-          ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">当前工作区暂无写操作审计记录</div>`
-          : s.opLogs
+    ${
+      s.opLogs.length === 0
+        ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">当前工作区暂无写操作审计记录</div>`
+        : `<div class="card">
+            ${s.opLogs
               .map(
                 (log) => `
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <span style="font-size:13.5px; font-weight:600;">${escapeHtml(log.title)}</span>
-                <span style="font-size:11.5px; color:var(--ink-faint); margin-left:8px;">${escapeHtml(log.created_at_utc.slice(0, 19).replace("T", " "))}</span>
-              </div>
-              <div style="display:flex; gap:6px; align-items:center;">
-                <span class="pill ${log.status === "Applied" ? "sage" : ""}">${log.status === "Applied" ? "已应用" : "已撤销"}</span>
-                ${log.snapshot_id && log.status === "Applied" ? `<button type="button" class="btn sm accent" data-action="undo-op" data-op-id="${escapeAttr(log.op_id)}">撤销</button>` : ""}
-              </div>
-            </div>
-            <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(log.diff_preview || "工作区状态变更")}</div>
-            <div style="font-size:11px; color:var(--ink-faint); font-family:var(--font-mono);">op_id: ${escapeHtml(log.op_id)} · digest: ${escapeHtml(log.plan_digest_hex.slice(0, 16))}…</div>
-          </div>`,
+              <div class="history-row">
+                <div class="card-head">
+                  <div>
+                    <span style="font-size:13.5px; font-weight:600;">${escapeHtml(log.title)}</span>
+                    <span style="font-size:11.5px; color:var(--ink-faint); margin-left:8px;">${escapeHtml(log.created_at_utc.slice(0, 19).replace("T", " "))}</span>
+                  </div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <span class="pill ${log.status === "Applied" ? "sage" : ""}">${log.status === "Applied" ? "已应用" : "已撤销"}</span>
+                    ${log.snapshot_id && log.status === "Applied" ? `<button type="button" class="btn sm primary" data-action="undo-op" data-op-id="${escapeAttr(log.op_id)}">撤销</button>` : ""}
+                  </div>
+                </div>
+                <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(log.diff_preview || "工作区状态变更")}</div>
+                <div style="font-size:11px; color:var(--ink-faint); font-family:var(--font-mono);">op_id: ${escapeHtml(log.op_id)} · digest: ${escapeHtml(log.plan_digest_hex.slice(0, 16))}…</div>
+              </div>`,
               )
-              .join("")
-      }
-    </div>
+              .join("")}
+          </div>`
+    }
   `;
 }
 

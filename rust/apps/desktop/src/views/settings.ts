@@ -51,6 +51,7 @@ import {
 import type { SettingsTab } from "../state/types";
 import { openZoteroImportModal } from "./zoteroImportModal";
 import { escapeAttr, escapeHtml } from "../utils/html";
+import { renderProgressBarHtml } from "../utils/uiComponents";
 import {
   alignModelToBucket,
   bindModelAndEffortEvents,
@@ -268,7 +269,7 @@ export function buildSettingsFieldHtml(): string {
           ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
           <span style="font-size:12.5px; color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
         </div>
-        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+        <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
       ${
         visibleGroups.length === 0
@@ -306,7 +307,7 @@ export function buildSettingsFieldHtml(): string {
     <div class="field-toolbar settings-detail-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
-        <button type="button" class="btn sm" data-action="back-overview">← 全部设置</button>
+        <button type="button" class="btn sm ghost" data-action="back-overview">← 全部设置</button>
       </div>
       <nav class="settings-nav" id="settings-detail-nav" role="tablist" aria-label="设置分类">
         <span class="settings-nav-thumb" aria-hidden="true"></span>
@@ -316,7 +317,7 @@ export function buildSettingsFieldHtml(): string {
         ).join("")}
       </nav>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn sm" data-action="goto-home">回到主页</button>
+        <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
     </div>
     <div class="settings-detail-layout">
@@ -604,12 +605,10 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
             <button type="button" class="switch ${ag.mcp_server_enabled ? "on" : ""}" data-action="ai-mcp-toggle"></button>
           </div>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-            <div style="display:flex; flex-wrap:wrap; gap:6px;">
-              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">search_library</span>
-              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">get_highlights</span>
-              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">get_paper_text</span>
-              <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">propose_categories</span>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
+              <span style="font-size:11px; color:var(--ink-faint);">只读工具列表 (${ag.mcp_server_enabled ? "已开启" : "已停用"})</span>
+              <span class="inline-mono-list">search_library · get_highlights · get_paper_text · propose_categories</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="pill ${s.acpSessionStatus?.active ? "sage" : ""}">
@@ -620,26 +619,26 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 }
               </span>
               ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") || s.testStatusAgent.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
-              <button type="button" class="btn sm" id="acp-reset-session-btn" data-action="reset-acp-session" ${s.acpSessionStatus?.active ? "" : 'disabled style="opacity:0.45;"'}>重置常驻会话</button>
+              <button type="button" class="btn sm ghost" id="acp-reset-session-btn" data-action="reset-acp-session" ${s.acpSessionStatus?.active ? "" : 'disabled style="opacity:0.45;"'}>重置常驻会话</button>
               <button type="button" class="btn sm" data-action="test-acp-handshake">测试 ACP 握手与模型列表</button>
             </div>
           </div>
           ${
             (s.acpSessionStatus?.config_options?.length ?? 0) > 0
-              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+              ? `<div class="kv-inline-strip" style="margin-top:4px;">
                   ${(s.acpSessionStatus?.config_options ?? [])
                     .map(
                       (opt) =>
-                        `<span class="pill sage">${escapeHtml(opt.name || opt.id)}=${escapeHtml(opt.current_value || "默认")}</span>`,
+                        `<span>${escapeHtml(opt.name || opt.id)}: <strong style="color:var(--ink); font-family:var(--font-mono); font-size:11px;">${escapeHtml(opt.current_value || "默认")}</strong></span>`,
                     )
                     .join("")}
                 </div>`
               : ""
           }
-          <div id="acp-adapters-panel" style="margin-top:10px; padding-top:10px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:8px;">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <div id="acp-adapters-panel" style="margin-top:6px; padding-top:10px; border-top:1px solid color-mix(in srgb, var(--border) 72%, transparent); display:flex; flex-direction:column; gap:0;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
               <span class="form-label" style="margin:0;">应用托管 ACP 适配器（安装后直连本地入口，免每次 npx 联网拉包）</span>
-              <button type="button" class="btn sm" data-action="refresh-acp-adapters">刷新适配器状态</button>
+              <button type="button" class="btn sm ghost" data-action="refresh-acp-adapters">刷新适配器状态</button>
             </div>
             ${(s.acpAdapters.length
               ? s.acpAdapters
@@ -662,7 +661,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>
                       <div style="font-size:11.5px; color:var(--ink-muted);">${escapeHtml(ad.status_text)}</div>
                     </div>
-                    <button type="button" class="btn sm ${ad.installed_managed ? "" : "primary"}" ${isBusy ? "disabled" : ""} data-action="install-acp-adapter" data-adapter-id="${escapeAttr(ad.id)}">
+                    <button type="button" class="btn sm ${ad.installed_managed ? "ghost" : "primary"}" ${isBusy ? "disabled" : ""} data-action="install-acp-adapter" data-adapter-id="${escapeAttr(ad.id)}">
                       ${isThisBusy ? "安装中…" : ad.installed_managed ? "重新安装" : "安装到应用"}
                     </button>
                   </div>`;
@@ -671,7 +670,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           ${
             s.acpLiveProbe && !s.acpLiveProbe.available && s.acpLiveProbe.stderr_excerpt
-              ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border); font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
+              ? `<div class="callout-soft" style="margin-top:6px; font-size:11.5px; font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
               : ""
           }
         </div>`;
@@ -750,19 +749,24 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
             <div class="secret-wrap">
               <input type="${s.showCustomApiKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionCustomApiKey)}" data-action="ai-custom-key" />
-              <button type="button" class="btn sm" data-action="ai-toggle-custom-key">${s.showCustomApiKey ? "隐藏" : "显示"}</button>
+              <button type="button" class="btn sm ghost" data-action="ai-toggle-custom-key">${s.showCustomApiKey ? "隐藏" : "显示"}</button>
               <button type="button" class="btn sm" id="save-custom-key-btn" data-action="save-custom-key">加密保存</button>
-              ${s.savedSecrets["agent:custom"] ? `<button type="button" class="btn sm" id="clear-custom-key-btn" data-action="clear-custom-key">清除</button>` : ""}
+              ${s.savedSecrets["agent:custom"] ? `<button type="button" class="btn sm ghost" id="clear-custom-key-btn" data-action="clear-custom-key">清除</button>` : ""}
               <button type="button" class="btn sm primary" data-action="test-custom-agent">验证配置</button>
             </div>
             <div style="font-size:11.5px; color:var(--ink-muted); margin-top:4px;">采用 ${escapeHtml(s.secretCipherLabel)} 存于本机应用配置目录，不写入 workspace SQLite。</div>
           </div>
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") ? "sage" : "accent"}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
-            <span class="pill">禁止外发：手写笔记</span>
-            <span class="pill">禁止外发：原始 PDF</span>
-            <span class="pill sage">写前 SHA-256 快照</span>
+          <div class="kv-grid-2" style="padding-top:6px;">
+            <div class="kv-cell">
+              <span class="kv-label">默认外发字段</span>
+              <span class="kv-val">标题 / DOI / 期刊 · 写前 SHA-256 快照</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-label">严格本地留存</span>
+              <span class="kv-val">手写笔记 / 原始 PDF（禁止外发）</span>
+            </div>
           </div>
+          ${s.testStatusAgent ? `<div><span class="pill ${s.testStatusAgent.includes("就绪") ? "sage" : "accent"}">${escapeHtml(s.testStatusAgent)}</span></div>` : ""}
         </div>`;
     }
 
@@ -921,9 +925,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                     </div>
                     <div class="secret-wrap">
                       <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                      <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                      <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
                       <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                      ${s.savedSecrets["translator:deepseek"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                      ${s.savedSecrets["translator:deepseek"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                       <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                     </div>
                   </div>`
@@ -947,9 +951,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>
                       <div class="secret-wrap">
                         <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                        <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
                         <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                        ${s.savedSecrets["translator:openai"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                        ${s.savedSecrets["translator:openai"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                         <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                       </div>
                     </div>`
@@ -967,9 +971,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>
                       <div class="secret-wrap">
                         <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                        <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
                         <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                        ${s.savedSecrets["translator:deepl"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                        ${s.savedSecrets["translator:deepl"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                         <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                       </div>
                     </div>`
@@ -999,7 +1003,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex-shrink:0;">
             <span class="pill ${s.sidecarProbe?.available ? "sage" : ""}">${s.sidecarProbe ? (s.sidecarProbe.available ? `已检测到 ${escapeHtml(s.sidecarProbe.engine_kind)}` : "未检测到 Sidecar") : "尚未检测"}</span>
-            <button type="button" class="btn sm" data-action="detect-sidecar">检测 Sidecar</button>
+            <button type="button" class="btn sm ghost" data-action="detect-sidecar">检测 Sidecar</button>
             <button type="button" class="btn sm ${s.showSidecarInstaller ? "primary" : ""}" id="toggle-sidecar-installer-btn" data-action="toggle-sidecar-installer">下载翻译引擎到应用</button>
           </div>
         </div>
@@ -1066,7 +1070,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             : ""
         }
         <div style="padding-top:4px;">
-          <button type="button" class="btn sm" data-action="tr-toggle-cli">${s.showAdvancedTranslatorCli ? "收起自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
+          <button type="button" class="btn sm ghost" data-action="tr-toggle-cli">${s.showAdvancedTranslatorCli ? "收起自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
           ${
             s.showAdvancedTranslatorCli
               ? `<div class="dynamic-subpanel" style="margin-top:8px;">
@@ -1087,7 +1091,6 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">自动发现本机运行中的 Zotero，无需手动记端口号，不读写 Zotero SQLite 文件。</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            ${s.zoteroProbe?.running ? `<button type="button" class="btn sm primary" data-action="open-zotero-import">预览并勾选导入...</button>` : ""}
             <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连接")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? escapeHtml(s.zoteroProbe.message) : p.zotero_enabled ? s.testStatusZotero || "已启用（等待检测）" : "独立运行（未启用）"}</span>
             <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
           </div>
@@ -1115,7 +1118,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   <button type="button" class="switch ${p.auto_jasminum ? "on" : ""}" data-action="zotero-jasminum"></button>
                 </div>
                 <div style="padding-top:4px;">
-                  <button type="button" class="btn sm" id="toggle-zotero-advanced-port" data-action="toggle-zotero-advanced-port">${s.showAdvancedZoteroPort ? "收起手动端口" : "高级：手动指定端口（默认自动检测）"}</button>
+                  <button type="button" class="btn sm ghost" id="toggle-zotero-advanced-port" data-action="toggle-zotero-advanced-port">${s.showAdvancedZoteroPort ? "收起手动端口" : "高级：手动指定端口（默认自动检测）"}</button>
                   ${
                     s.showAdvancedZoteroPort
                       ? `<div class="setting-row" style="margin-top:8px; padding-bottom:0;">
@@ -1142,12 +1145,14 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           <label class="form-label">Obsidian 派生笔记导出目录（Handwritten 目录只读不覆写）</label>
           <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(p.obsidian_vault)}" data-action="obsidian-vault" />
         </div>
-        <div class="setting-row">
-          <div class="setting-label">默认外发白名单约束</div>
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            <span class="pill sage">允许：标题 / DOI / 期刊</span>
-            <span class="pill">禁止：手写笔记</span>
-            <span class="pill">禁止：原始 PDF</span>
+        <div class="kv-grid-2" style="padding-top:4px;">
+          <div class="kv-cell">
+            <span class="kv-label">默认允许外发</span>
+            <span class="kv-val">标题 / DOI / 期刊</span>
+          </div>
+          <div class="kv-cell">
+            <span class="kv-label">严格禁止外发</span>
+            <span class="kv-val">手写笔记 / 原始 PDF</span>
           </div>
         </div>
       </div>
@@ -1157,6 +1162,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
   if (tab === "doctor") {
     const doc = s.doctor;
     const diag = s.diagnosticsSummary;
+    const pdfCount = s.papers.filter((p) => Boolean(p.pdf_path)).length;
+    const completedCount = s.papers.filter((p) => p.reading !== "Unread").length;
+    const totalPapers = s.papers.length;
     const diagModules: Array<[string, string]> = [
       ["app", "应用内核"],
       ["storage", "SQLite 存储"],
@@ -1172,15 +1180,15 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     return `
       <div class="card">
         <div class="card-head">
-          <div>
+          <div style="min-width:0;">
             <div style="font-size:14px; font-weight:600;">工作区与存储体检</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono);">${escapeHtml(s.workspaceDir)}</div>
-            <div style="font-size:11px; color:var(--ink-faint); margin-top:2px; font-family:var(--font-mono);">系统默认文档工作区：${escapeHtml(s.defaultWorkspaceDir)}</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
+            <div style="font-size:11px; color:var(--ink-faint); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">系统默认文档工作区：${escapeHtml(s.defaultWorkspaceDir)}</div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            ${isTauriRuntime() ? `<button type="button" class="btn sm" data-action="pick-workspace">选择工作区目录</button>` : ""}
-            ${s.workspaceDir !== s.defaultWorkspaceDir ? `<button type="button" class="btn sm" data-action="restore-default-workspace">恢复默认文档目录</button>` : ""}
-            <button type="button" class="btn sm" id="doctor-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
+            ${isTauriRuntime() ? `<button type="button" class="btn sm ghost" data-action="pick-workspace">选择工作区目录</button>` : ""}
+            ${s.workspaceDir !== s.defaultWorkspaceDir ? `<button type="button" class="btn sm ghost" data-action="restore-default-workspace">恢复默认文档目录</button>` : ""}
+            <button type="button" class="btn sm ghost" id="doctor-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
             <button type="button" class="btn sm primary" data-action="run-doctor">运行体检</button>
           </div>
         </div>
@@ -1201,17 +1209,46 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               : ""
           }
         </div>
-        <div class="setting-row"><div class="setting-label">数据库引擎</div><span class="pill ${doc.integrity_ok ? "sage" : "accent"}">${escapeHtml(doc.backend)} · Schema v${doc.schema_version} · ${doc.integrity_ok ? "正常" : "异常"}</span></div>
-        <div class="setting-row"><div class="setting-label">文献与专题记录</div><span class="pill">${doc.paper_count} 篇文献 · ${doc.category_count} 个专题</span></div>
-        <div class="setting-row"><div class="setting-label">写前审计日志</div><span class="pill">${doc.op_log_count} 条记录</span></div>
+        <div class="kv-grid-3">
+          <div class="kv-cell">
+            <span class="kv-label">数据库引擎</span>
+            <span class="kv-val" style="color:${doc.integrity_ok ? "var(--sage)" : "var(--accent)"};">${escapeHtml(doc.backend)} · Schema v${doc.schema_version} · ${doc.integrity_ok ? "正常" : "异常"}</span>
+          </div>
+          <div class="kv-cell">
+            <span class="kv-label">文献与专题记录</span>
+            <span class="kv-val">${doc.paper_count} 篇文献 · ${doc.category_count} 个专题</span>
+          </div>
+          <div class="kv-cell">
+            <span class="kv-label">写前审计日志</span>
+            <span class="kv-val">${doc.op_log_count} 条记录</span>
+          </div>
+        </div>
+        <div class="progress-grid-2">
+          ${renderProgressBarHtml({
+            label: "PDF 附件覆盖率",
+            value: pdfCount,
+            max: totalPapers,
+            displayText: `${pdfCount} / ${totalPapers} 篇`,
+            tone: "sage",
+            compact: true,
+          })}
+          ${renderProgressBarHtml({
+            label: "文献阅读完成率",
+            value: completedCount,
+            max: totalPapers,
+            displayText: `${completedCount} / ${totalPapers} 篇`,
+            tone: "accent",
+            compact: true,
+          })}
+        </div>
         ${
           s.pendingMigrationDir
-            ? `<div class="dynamic-subpanel" style="margin-top:10px;">
+            ? `<div class="dynamic-subpanel" style="margin-top:6px;">
                 <div style="font-size:13px; font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
                 <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(s.pendingMigrationError)}</div>
                 <div style="display:flex; gap:8px; margin-top:6px;">
                   <button type="button" class="btn sm primary" data-action="confirm-upgrade-v2">先自动备份并升级到 v2</button>
-                  <button type="button" class="btn sm" data-action="cancel-upgrade-v2">取消</button>
+                  <button type="button" class="btn sm ghost" data-action="cancel-upgrade-v2">取消</button>
                 </div>
               </div>`
             : ""
@@ -1229,14 +1266,23 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <button type="button" class="switch ${s.preferences.diagnostic_session_logging ? "on" : ""}" id="diag-logging-switch" data-action="diag-toggle-logging"></button>
           </div>
         </div>
-        <div class="setting-row">
-          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-            <span class="pill" style="font-family:var(--font-mono);">会话 ${escapeHtml(diag?.session_id || "初始化中")}</span>
-            <span class="pill sage">本会话记录 ${diag?.total_entries ?? 0} 条</span>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
+          <div style="display:flex; gap:14px; align-items:center; flex:1 1 280px; min-width:0; flex-wrap:wrap;">
+            <span style="font-size:11.5px; font-family:var(--font-mono); color:var(--ink-muted);">会话 ${escapeHtml(diag?.session_id || "初始化中")}</span>
+            <div style="flex:1 1 180px; max-width:260px;">
+              ${renderProgressBarHtml({
+                label: "本次会话记录缓冲",
+                value: diag?.total_entries ?? 0,
+                max: 2000,
+                displayText: `${diag?.total_entries ?? 0} / 2000 条`,
+                tone: "sage",
+                compact: true,
+              })}
+            </div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn sm" data-action="diag-refresh">刷新计数</button>
-            <button type="button" class="btn sm" data-action="diag-clear">清空本次缓冲</button>
+            <button type="button" class="btn sm ghost" data-action="diag-refresh">刷新计数</button>
+            <button type="button" class="btn sm ghost" data-action="diag-clear">清空本次缓冲</button>
           </div>
         </div>
         <div>
@@ -1263,11 +1309,11 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           diag && diag.recent_entries.length > 0
             ? `<details style="margin-top:6px;">
                 <summary style="cursor:pointer; font-size:12px; color:var(--ink-muted);">查看最近 ${Math.min(10, diag.recent_entries.length)} 条本次会话日志</summary>
-                <div style="margin-top:8px; display:flex; flex-direction:column; gap:4px; max-height:220px; overflow-y:auto;">
+                <div class="diag-log-console">
                   ${diag.recent_entries
                     .slice(0, 10)
                     .map(
-                      (e) => `<div style="font-size:11px; font-family:var(--font-mono); padding:5px 8px; border-radius:6px; background:var(--bg-canvas); border:1px solid var(--border); word-break:break-all;">[${escapeHtml(e.level.toUpperCase())}] [${escapeHtml(e.module)}] ${escapeHtml(e.message)}${e.detail ? ` — ${escapeHtml(e.detail)}` : ""}</div>`,
+                      (e) => `<div class="diag-log-line">[${escapeHtml(e.level.toUpperCase())}] [${escapeHtml(e.module)}] ${escapeHtml(e.message)}${e.detail ? ` — ${escapeHtml(e.detail)}` : ""}</div>`,
                     )
                     .join("")}
                 </div>

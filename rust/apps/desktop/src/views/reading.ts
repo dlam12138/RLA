@@ -37,7 +37,12 @@ import {
   SVG_STAR_ON,
 } from "../state/store";
 import type { ReadMode } from "../state/types";
-import { escapeAttr, escapeHtml } from "../utils/html";
+import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
+import {
+  renderAuthorAvatarGroupHtml,
+  renderProgressBarHtml,
+  renderStatusSelectHtml,
+} from "../utils/uiComponents";
 import {
   currentPaper,
   deskPapers,
@@ -391,13 +396,14 @@ function buildOrigPdfStageHtml(p: Paper): string {
   return `
     <div class="pdf-stage">
       <div class="pdf-toolbar">
-        <div style="display:flex; align-items:center; gap:5px;">
-          <button type="button" class="btn sm" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
+        <div style="display:flex; align-items:center; gap:3px;">
+          <button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
           <span id="rla-pdf-page-ind" style="font-size:12px; font-family:var(--font-mono); padding:0 4px;">${pdfViewerState.pageNum} / ${pageTotal}</span>
-          <button type="button" class="btn sm" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
-          <button type="button" class="btn sm" data-action="pdf-zoom-out" title="缩小">-</button>
-          <button type="button" class="btn sm" id="rla-pdf-zoom-reset" data-action="pdf-zoom-reset" title="重置缩放">${zoomPct}%</button>
-          <button type="button" class="btn sm" data-action="pdf-zoom-in" title="放大">+</button>
+          <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
+          <span class="topbar-divider" aria-hidden="true"></span>
+          <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
+          <button type="button" class="btn sm ghost" id="rla-pdf-zoom-reset" data-action="pdf-zoom-reset" title="重置缩放">${zoomPct}%</button>
+          <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           <span id="rla-pdf-status" style="font-size:11.5px; color:var(--ink-muted);"></span>
@@ -444,12 +450,12 @@ function buildBilingualSecondaryHtml(p: Paper): string {
                 ? `<span id="rla-trans-page-ind" style="font-size:11.5px; font-family:var(--font-mono); color:var(--ink-muted);">${pdfViewerState.transPageNum} / ${transTotal}</span>`
                 : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
             }
-            <button type="button" class="btn sm ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步滚动</button>
+            <button type="button" class="btn sm ghost ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步滚动</button>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn sm primary" id="reading-translate-btn" ${!p.pdf_path || translating ? "disabled" : ""} data-action="translate-paper">${translating ? "翻译中……" : "立即翻译此文"}</button>
+          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <button type="button" class="btn sm ghost" data-action="open-translator-settings">引擎设置</button>
             <button type="button" class="btn sm" data-action="attach-translated-pdf">关联已有译文</button>
-            <button type="button" class="btn sm" data-action="open-translator-settings">引擎设置</button>
+            <button type="button" class="btn sm primary" id="reading-translate-btn" ${!p.pdf_path || translating ? "disabled" : ""} data-action="translate-paper">${translating ? "翻译中……" : "立即翻译此文"}</button>
           </div>
         </div>
         <div class="pdf-viewport-wrap" id="pdf-wrap-mirror">
@@ -465,9 +471,7 @@ function buildBilingualSecondaryHtml(p: Paper): string {
                      </div>
                      ${
                        p.abstract_text
-                         ? `<div style="padding:10px 12px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border); font-size:12.5px; line-height:1.7; width:100%;">
-                              <strong>摘要参考：</strong>${escapeHtml(p.abstract_text)}
-                            </div>`
+                         ? `<div class="callout-soft"><strong>摘要参考：</strong>${escapeHtml(p.abstract_text)}</div>`
                          : ""
                      }
                    </article>`
@@ -488,6 +492,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
     Terracotta: "#d8835a",
     Rose: "#e06c8e",
   };
+  const verifiedEvidenceCount = p.evidence.filter((ev) => ev.verified_by_human).length;
 
   return `
     <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
@@ -495,50 +500,68 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
         <button type="button" class="reading-side-tab ${!s.readingAiOpen ? "active" : ""}" id="reading-tab-notes" data-action="reading-side-tab" data-tab="notes">笔记与摘要</button>
         <button type="button" class="reading-side-tab ${s.readingAiOpen ? "active" : ""}" id="reading-tab-ai" data-action="reading-side-tab" data-tab="ai">AI 伴读</button>
       </div>
-      <aside class="reading-sidebar">
-        <div class="card">
-          <div class="card-head">
-            <span style="font-size:12.5px; font-weight:600;">文献信息</span>
-            <span class="pill">${escapeHtml(p.id.toUpperCase())} · ${p.year}</span>
+      <aside class="reading-sidebar reading-sidebar-surface">
+        <section class="rs-section">
+          <div class="rs-section-head">
+            <span class="rs-section-title">文献信息</span>
+            <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(p.id.toUpperCase())}</span>
           </div>
-          <div style="font-size:13.5px; font-weight:600; line-height:1.4;">${escapeHtml(p.title)}</div>
-          ${p.title_zh ? `<div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(p.title_zh)}</div>` : ""}
-          <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(p.authors)}</div>
-          <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(p.venue)} · ${p.year}</div>
-          ${p.doi ? `<div style="font-size:12px; color:var(--accent); font-family:var(--font-mono);">DOI: ${escapeHtml(p.doi)}</div>` : ""}
+          <div style="font-size:13.5px; font-weight:600; line-height:1.42;">${escapeHtml(p.title)}</div>
+          ${p.title_zh ? `<div style="font-size:12px; color:var(--ink-muted); line-height:1.45;">${escapeHtml(p.title_zh)}</div>` : ""}
+          ${renderAuthorAvatarGroupHtml(p.authors, { maxVisible: 4, showText: true })}
+          <div class="kv-grid-2">
+            <div class="kv-cell" style="padding-right:0;">
+              <span class="kv-label">来源与年份</span>
+              <span class="kv-val">${escapeHtml(p.venue)} · ${p.year}</span>
+            </div>
+            <div class="kv-cell" style="padding-right:0;">
+              <span class="kv-label">阅读状态</span>
+              <span class="kv-val" id="reading-sidebar-status">${escapeHtml(readingStatusLabel(p.reading))}</span>
+            </div>
+          </div>
+          ${p.doi ? `<div style="font-size:11.5px; color:var(--accent); font-family:var(--font-mono); word-break:break-all;">DOI: ${escapeHtml(p.doi)}</div>` : ""}
           ${p.keywords.length ? `<div class="chip-row">${p.keywords.map((k) => `<span class="pill">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
-          ${p.abstract_text ? `<div style="padding:8px 10px; border-radius:8px; background:var(--bg-canvas); font-size:12px; line-height:1.6; color:var(--ink-muted);">${escapeHtml(p.abstract_text)}</div>` : ""}
-        </div>
+          ${p.abstract_text ? `<div class="rs-abstract">${escapeHtml(p.abstract_text)}</div>` : ""}
+        </section>
 
-        <div class="card">
-          <div class="card-head">
-            <span style="font-size:12.5px; font-weight:600;">核验指标与高亮 (${p.evidence.length + pHighlights.length})</span>
+        <section class="rs-section">
+          <div class="rs-section-head">
+            <span class="rs-section-title">核验指标与高亮 (${p.evidence.length + pHighlights.length})</span>
           </div>
+          ${
+            p.evidence.length > 0
+              ? renderProgressBarHtml({
+                  label: "人工核验进度",
+                  value: verifiedEvidenceCount,
+                  max: p.evidence.length,
+                  displayText: `${verifiedEvidenceCount} / ${p.evidence.length} 已核验`,
+                  tone: "sage",
+                  compact: true,
+                })
+              : ""
+          }
           ${
             p.evidence.length === 0 && pHighlights.length === 0
               ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
               : `${p.evidence
                   .map(
                     (ev) => `
-                  <div class="paper-item" style="padding:8px 10px;">
-                    <div style="display:flex; justify-content:space-between; gap:6px; font-size:11.5px;">
+                  <div class="rs-evidence-item">
+                    <div style="display:flex; justify-content:space-between; gap:6px; font-size:11.5px; align-items:center;">
                       <strong>${escapeHtml(ev.label)}</strong>
                       <span class="pill ${ev.verified_by_human ? "sage" : ""}">P${ev.page} · ${ev.verified_by_human ? "已人工核验" : "待核验"}</span>
                     </div>
-                    <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(ev.value)}</div>
+                    <div style="font-size:12px; color:var(--ink-muted); line-height:1.5;">${escapeHtml(ev.value)}</div>
                   </div>`,
                   )
                   .join("")}
                 ${pHighlights
                   .map(
                     (hl) => `
-                  <div class="paper-item" style="padding:8px 10px; cursor:pointer;" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
+                  <div class="rs-hl-item" style="--hl-bar:${dotColor[hl.color] || "#f5c242"};" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                      <div style="display:flex; align-items:center; gap:6px;">
-                        <span style="width:8px;height:8px;border-radius:999px;background:${dotColor[hl.color] || "#f5c242"};"></span>
-                        <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
-                      </div>
-                      <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}">${SVG_CLOSE}</button>
+                      <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
+                      <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}" title="删除高亮">${SVG_CLOSE}</button>
                     </div>
                     <div style="font-size:12px; line-height:1.5;">${escapeHtml(hl.quote)}</div>
                     ${hl.comment ? `<div class="paper-item-quote">${escapeHtml(hl.comment)}</div>` : ""}
@@ -546,15 +569,15 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
                   )
                   .join("")}`
           }
-        </div>
+        </section>
 
-        <div class="card">
-          <div class="card-head">
-            <span style="font-size:12.5px; font-weight:600;">手写笔记</span>
+        <section class="rs-section">
+          <div class="rs-section-head">
+            <span class="rs-section-title">手写笔记</span>
             <button type="button" class="btn sm primary" id="reading-save-note-btn" data-action="save-note">保存笔记</button>
           </div>
           <textarea class="note-area" id="reading-note-textarea" placeholder="记录阅读笔记（仅保存在本地，默认不外发）……">${escapeHtml(p.handwritten_note)}</textarea>
-        </div>
+        </section>
       </aside>
     </div>
   `;
@@ -623,7 +646,7 @@ export function renderReadingView(): void {
   const deskSwitcher = deskPapers()
     .map(
       (dp) =>
-        `<button type="button" class="btn sm ${dp.id === p.id ? "toggled" : ""}" data-action="open-paper-switch" data-paper-id="${escapeAttr(dp.id)}">${escapeHtml(dp.id.toUpperCase())}</button>`,
+        `<button type="button" class="btn sm ghost ${dp.id === p.id ? "toggled" : ""}" data-action="open-paper-switch" data-paper-id="${escapeAttr(dp.id)}">${escapeHtml(dp.id.toUpperCase())}</button>`,
     )
     .join("");
 
@@ -631,7 +654,7 @@ export function renderReadingView(): void {
     <div class="reading-shell">
       <header class="reading-topbar">
         <div class="reading-top-left">
-          <button type="button" class="btn sm" id="reading-back-btn" data-action="back-studio">← 返回工作台</button>
+          <button type="button" class="btn sm ghost" id="reading-back-btn" data-action="back-studio">← 返回工作台</button>
           <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
           ${deskSwitcher ? `<div class="reading-desk-switcher"><span style="font-size:11px;color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
         </div>
@@ -644,23 +667,13 @@ export function renderReadingView(): void {
         </div>
 
         <div class="reading-top-right">
-          ${(
-            [
-              ["Unread", "未读"],
-              ["Read", "已读"],
-              ["DeepRead", "精读"],
-            ] as const
-          )
-            .map(
-              ([st, lbl]) =>
-                `<button type="button" class="btn sm ${p.reading === st ? "primary" : ""}" data-action="set-status" data-status="${st}">${lbl}</button>`,
-            )
-            .join("")}
-          <button type="button" class="btn sm ${p.starred ? "toggled" : ""}" data-action="toggle-star" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
-          <button type="button" class="btn sm ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading">在读</button>
-          <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read">精读</button>
-          <button type="button" class="btn sm" data-action="goto-export">导出</button>
-          <button type="button" class="btn sm" data-action="goto-settings">设置</button>
+          ${renderStatusSelectHtml({ id: "reading-status-select", paperId: p.id, status: p.reading, action: "set-status-select" })}
+          <button type="button" class="btn sm ghost ${p.starred ? "toggled" : ""}" data-action="toggle-star" title="${p.starred ? "取消收藏" : "收藏"}">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
+          <button type="button" class="btn sm ghost ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading">在读</button>
+          <button type="button" class="btn sm ghost ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read">精读架</button>
+          <span class="topbar-divider" aria-hidden="true"></span>
+          <button type="button" class="btn sm ghost" data-action="goto-export">导出</button>
+          <button type="button" class="btn sm ghost" data-action="goto-settings">设置</button>
           <button type="button" class="btn sm ${s.readingAiOpen ? "toggled" : ""}" id="reading-ai-toggle-btn" data-action="toggle-reading-ai" title="打开/收起右侧 AI 伴读 (/)">AI 伴读</button>
         </div>
       </header>
@@ -692,6 +705,30 @@ export function renderReadingView(): void {
 export function bindStaticReadingEvents(): void {
   const el = document.getElementById("view-reading");
   if (!el) return;
+
+  el.addEventListener("change", (e) => {
+    const sel = (e.target as HTMLElement | null)?.closest<HTMLSelectElement>(
+      'select[data-action="set-status-select"]',
+    );
+    if (!sel) return;
+    const p = currentPaper();
+    const st = sel.value as ReadingStatus;
+    if (!p || !st) return;
+    void (async () => {
+      try {
+        const updated = await setReadingStatus(p.id, st);
+        replacePaperInStore(updated);
+        sel.className = `status-select status-${updated.reading.toLowerCase()}`;
+        const statusCell = document.getElementById("reading-sidebar-status");
+        if (statusCell) statusCell.textContent = readingStatusLabel(updated.reading);
+        await recordActivityDelta(st === "DeepRead" ? 15 : 5, p.id, 0);
+        updateGlobalBadges();
+        showToast(`已更新阅读状态：${readingStatusLabel(updated.reading)}`);
+      } catch (err) {
+        showToast(parseIpcError(err).message);
+      }
+    })();
+  });
 
   el.addEventListener("input", (e) => {
     const t = e.target as HTMLTextAreaElement | null;
@@ -837,7 +874,7 @@ export function bindStaticReadingEvents(): void {
     }
 
     const target = rawTarget.closest<HTMLElement>("[data-action]");
-    if (!target) return;
+    if (!target || target.tagName === "SELECT") return;
     const action = target.dataset.action;
     const p = currentPaper();
     const s = getState();
@@ -1005,7 +1042,7 @@ export function bindStaticReadingEvents(): void {
               replacePaperInStore(updated);
               updateGlobalBadges();
               renderReadingView();
-              showToast(updated.in_deep_read ? "已标记精读" : "已取消精读");
+              showToast(updated.in_deep_read ? "已加入精读架" : "已移出精读架");
             } catch (err) {
               showToast(parseIpcError(err).message);
             }

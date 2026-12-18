@@ -5,11 +5,13 @@ import {
   parseIpcError,
   pickLocalPdfDialog,
   searchPapers,
+  setReadingStatus,
   toggleInDeepRead,
   toggleInReading,
   toggleStarred,
   undoOperation,
   type Paper,
+  type ReadingStatus,
 } from "../ipc";
 import { syncPreviewAscii } from "../renderers/livingAscii";
 import { syncAllThemeEngines } from "../renderers/themeManager";
@@ -22,6 +24,11 @@ import {
   SVG_STAR_ON,
 } from "../state/store";
 import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
+import {
+  renderAuthorAvatarGroupHtml,
+  renderProgressBarHtml,
+  renderStatusSelectHtml,
+} from "../utils/uiComponents";
 import {
   backToSettingsOverview,
   countCategoryPapers,
@@ -92,8 +99,8 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
         <div class="search-results-head">
           <span style="font-size:12.5px; color:var(--ink-muted);">找到 <strong style="color:var(--ink);">${filtered.length}</strong> 篇匹配文献</span>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span class="pill">滚轮浏览</span>
-            <button type="button" class="btn sm" data-action="goto-library">文献库全览 →</button>
+            <span style="font-size:11px; color:var(--ink-faint);">滚轮浏览</span>
+            <button type="button" class="btn sm ghost" data-action="goto-library">文献库全览 →</button>
           </div>
         </div>
         ${
@@ -103,30 +110,25 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                  ${filtered
                    .map((p) => {
                      const colKeys = p.categories.filter((k) => k !== "inbox");
-                     const colPills = colKeys.length
-                       ? colKeys
-                           .slice(0, 2)
-                           .map(
-                             (k) =>
-                               `<button type="button" class="pill" style="cursor:pointer;" data-action="jump-category" data-cat-id="${escapeAttr(k)}" title="按此专题分级筛选">${escapeHtml(getCategoryPath(k))}</button>`,
-                           )
-                           .join("")
-                       : `<span class="pill accent">待整理</span>`;
+                     const colHtml = colKeys.length
+                       ? `<button type="button" class="cat-chip-link" data-action="jump-category" data-cat-id="${escapeAttr(colKeys[0])}" title="按此专题分级筛选"><span class="cat-dot"></span><span>${escapeHtml(getCategoryPath(colKeys[0]))}</span></button>`
+                       : `<span class="cat-chip-link" style="cursor:default;"><span class="cat-dot accent"></span><span>待整理</span></span>`;
                      return `
                        <div class="search-result-row">
                          <div class="search-result-main">
                            <div class="paper-item-title" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">${escapeHtml(p.title)}</div>
-                           <div class="paper-item-meta">
-                             <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                             ${colPills}
-                             <span class="pill">${escapeHtml(readingStatusLabel(p.reading))}</span>
+                           <div class="paper-card-meta-row" style="justify-content:flex-start;">
+                             ${renderAuthorAvatarGroupHtml(p.authors, { maxVisible: 2, showText: true, compact: true })}
+                             <span class="paper-venue-year">${escapeHtml(p.venue)} · ${p.year}</span>
+                             ${colHtml}
+                             <span style="font-size:11px; color:var(--ink-faint);">${escapeHtml(readingStatusLabel(p.reading))}</span>
                            </div>
                            ${p.handwritten_note ? `<div class="search-result-note">${escapeHtml(p.handwritten_note)}</div>` : ""}
                          </div>
                          <div class="search-result-actions">
-                           <button type="button" class="btn sm ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
-                           <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读</button>
-                           <button type="button" class="btn sm" data-action="open-reader-bilingual" data-paper-id="${escapeAttr(p.id)}">双语</button>
+                           <button type="button" class="btn sm ghost ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
+                           <button type="button" class="btn sm ghost ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读架</button>
+                           <button type="button" class="btn sm ghost" data-action="open-reader-bilingual" data-paper-id="${escapeAttr(p.id)}">双语</button>
                            <button type="button" class="btn sm primary" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">打开</button>
                          </div>
                        </div>`;
@@ -138,27 +140,41 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
     `;
   }
 
+  const completedCount = filtered.filter((p) => p.reading !== "Unread").length;
+  const progressBlock =
+    filtered.length > 0
+      ? `<div class="library-progress-inline">${renderProgressBarHtml({
+          label: "已读进度",
+          value: completedCount,
+          max: filtered.length,
+          displayText: `${completedCount}/${filtered.length}`,
+          tone: "sage",
+          compact: true,
+        })}</div>`
+      : "";
+
   const toolbarRight =
     s.fieldMode === "inbox"
-      ? `<div style="display:flex; gap:8px;">
+      ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+           ${progressBlock}
            <button type="button" class="btn sm" data-action="import-pdf">+ 导入 PDF</button>
            <button type="button" class="btn sm accent" data-action="agent-classify-inbox">交给 Agent 整理</button>
          </div>`
       : s.fieldMode === "tray"
-        ? `<div style="display:flex; gap:8px;">
+        ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+             ${progressBlock}
              <button type="button" class="btn sm" data-action="export-tray">导出 (${filtered.length})</button>
              <button type="button" class="btn sm accent" data-action="agent-compare-tray">发给 Agent 对比</button>
            </div>`
         : s.fieldMode === "library"
-          ? `<div style="display:flex; gap:6px; align-items:center;">
-               ${
-                 s.preferences.zotero_enabled
-                   ? `<span class="pill sage" title="目录结构映射自本机 Zotero 只读核对">Zotero 只读已配置</span>`
-                   : `<span class="pill sage" title="本地独立多级专题树，无需安装 Zotero">本地多级专题</span>`
-               }
-               <span class="pill">${filtered.length} 篇</span>
+          ? `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+               ${progressBlock}
+               <span style="font-size:11.5px; color:var(--ink-muted);" title="${s.preferences.zotero_enabled ? "目录结构映射自本机 Zotero 只读核对" : "本地独立多级专题树，无需安装 Zotero"}">${s.preferences.zotero_enabled ? "Zotero 只读" : "本地专题"} · ${filtered.length} 篇</span>
              </div>`
-          : `<span class="pill">${filtered.length} 篇</span>`;
+          : `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+               ${progressBlock}
+               <span style="font-size:11.5px; color:var(--ink-muted);">${filtered.length} 篇</span>
+             </div>`;
 
   let toolbarHtml = "";
   if (s.fieldMode === "library") {
@@ -215,6 +231,11 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
     `;
   }
 
+  const hlCountByPaper = new Map<string, number>();
+  for (const h of s.highlights) {
+    hlCountByPaper.set(h.paper_id, (hlCountByPaper.get(h.paper_id) ?? 0) + 1);
+  }
+
   return `
     ${toolbarHtml}
     ${
@@ -227,7 +248,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
             <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:16px;">
               <button type="button" class="btn sm primary" data-action="import-pdf">+ 导入本地 PDF</button>
               <button type="button" class="btn sm" id="studio-empty-zotero-btn" data-action="open-zotero-import">${s.zoteroProbe?.running ? "从 Zotero 10 预览导入（已检测到运行）" : "从 Zotero 10 预览导入..."}</button>
-              <button type="button" class="btn sm" id="studio-empty-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
+              <button type="button" class="btn sm ghost" id="studio-empty-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
             </div>
           </div>`
         : filtered.length === 0
@@ -236,36 +257,47 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
             ${filtered
               .map((p) => {
                 const colKeys = p.categories.filter((k) => k !== "inbox");
-                const colPills = colKeys.length
-                  ? colKeys
-                      .map(
-                        (k) =>
-                          `<button type="button" class="pill" style="cursor:pointer;" data-action="jump-category" data-cat-id="${escapeAttr(k)}" title="按此专题分级筛选">${escapeHtml(getCategoryPath(k))}</button>`,
-                      )
-                      .join("")
-                  : `<span class="pill accent">待整理</span>`;
+                const cornerTlHtml = colKeys.length
+                  ? `<button type="button" class="cat-chip-link" data-action="jump-category" data-cat-id="${escapeAttr(colKeys[0])}" title="按此专题筛选${colKeys.length > 1 ? `（共 ${colKeys.length} 个专题）` : ""}"><span class="cat-dot"></span><span>${escapeHtml(getCategoryPath(colKeys[0]))}</span></button>${colKeys.length > 1 ? `<span class="cat-more-count">+${colKeys.length - 1}</span>` : ""}`
+                  : `<span class="cat-chip-link" style="cursor:default;"><span class="cat-dot accent"></span><span>待整理</span></span>`;
+
+                const hlCnt = hlCountByPaper.get(p.id) ?? 0;
+                const signals: string[] = [];
+                if (p.pdf_path) signals.push(`<span class="signal-tag"><span class="signal-dot sage"></span>PDF</span>`);
+                if (p.translated_pdf_path) signals.push(`<span class="signal-tag"><span class="signal-dot accent"></span>双语</span>`);
+                if (hlCnt > 0) signals.push(`<span class="signal-tag">高亮 ${hlCnt}</span>`);
+                if (p.evidence.length > 0) signals.push(`<span class="signal-tag">证据 ${p.evidence.length}</span>`);
+                if (signals.length === 0) signals.push(`<span class="signal-tag muted">仅题录</span>`);
+
                 return `
-                  <div class="paper-item">
-                    <div class="paper-item-title" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">${escapeHtml(p.title)}</div>
-                    <div class="paper-item-meta">
-                      <span>${escapeHtml(p.venue)} · ${p.year}</span>
-                      ${colPills}
-                      <span class="pill">${escapeHtml(readingStatusLabel(p.reading))}</span>
-                      ${p.pdf_path ? `<span class="pill sage">PDF</span>` : ""}
-                    </div>
-                    ${p.handwritten_note ? `<div class="paper-item-quote">${escapeHtml(p.handwritten_note)}</div>` : ""}
-                    <div class="paper-item-actions">
-                      <div style="display:flex; gap:5px;">
-                        <button type="button" class="btn sm ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
-                        <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读</button>
-                        <button type="button" class="btn sm ${p.starred ? "toggled" : ""}" data-action="toggle-star" data-paper-id="${escapeAttr(p.id)}" title="收藏">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
+                  <article class="paper-item" data-paper-card="${escapeAttr(p.id)}">
+                    <div class="paper-card-top">
+                      <div class="paper-corner-tl">${cornerTlHtml}</div>
+                      <div class="paper-corner-tr">
+                        ${renderStatusSelectHtml({ paperId: p.id, status: p.reading, action: "card-set-status", compact: true })}
+                        <button type="button" class="btn sm ghost ${p.starred ? "toggled" : ""}" data-action="toggle-star" data-paper-id="${escapeAttr(p.id)}" title="${p.starred ? "取消收藏" : "收藏"}">${p.starred ? SVG_STAR_ON : SVG_STAR_OFF}</button>
                       </div>
-                      <div style="display:flex; gap:5px;">
+                    </div>
+
+                    <div class="paper-item-title" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
+
+                    <div class="paper-card-meta-row">
+                      ${renderAuthorAvatarGroupHtml(p.authors, { maxVisible: 3, showText: true, compact: true })}
+                      <span class="paper-venue-year">${escapeHtml(p.venue)} · ${p.year}</span>
+                    </div>
+
+                    ${p.handwritten_note ? `<div class="paper-item-quote">${escapeHtml(p.handwritten_note)}</div>` : ""}
+
+                    <div class="paper-card-bottom">
+                      <div class="paper-corner-bl">${signals.join("")}</div>
+                      <div class="paper-corner-br">
+                        <button type="button" class="btn sm ghost ${p.in_reading ? "toggled" : ""}" data-action="toggle-in-reading" data-paper-id="${escapeAttr(p.id)}">在读</button>
+                        <button type="button" class="btn sm ghost ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read" data-paper-id="${escapeAttr(p.id)}">精读架</button>
                         <button type="button" class="btn sm" data-action="open-reader-bilingual" data-paper-id="${escapeAttr(p.id)}">双语</button>
                         <button type="button" class="btn sm primary" data-action="open-reader" data-paper-id="${escapeAttr(p.id)}">打开</button>
                       </div>
                     </div>
-                  </div>`;
+                  </article>`;
               })
               .join("")}
           </div>`
@@ -299,9 +331,30 @@ export async function handleImportPaperClick(): Promise<void> {
 }
 
 function bindCollectionStageEvents(root: HTMLElement): void {
+  root.addEventListener("change", (e) => {
+    const sel = (e.target as HTMLElement | null)?.closest<HTMLSelectElement>(
+      'select[data-action="card-set-status"]',
+    );
+    if (!sel) return;
+    const pid = sel.dataset.paperId || "";
+    const nextStatus = sel.value as ReadingStatus;
+    if (!pid || !nextStatus) return;
+    void (async () => {
+      try {
+        const updated = await setReadingStatus(pid, nextStatus);
+        replaceUpdatedPaper(updated);
+        updateGlobalBadges();
+        renderFieldStageOnly();
+        showToast(`已更新阅读状态：${readingStatusLabel(updated.reading)}`);
+      } catch (err) {
+        showToast(parseIpcError(err).message);
+      }
+    })();
+  });
+
   root.addEventListener("click", (e) => {
     const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
-    if (!target) return;
+    if (!target || target.tagName === "SELECT") return;
     const action = target.dataset.action;
     const pid = target.dataset.paperId || "";
     const s = getState();
