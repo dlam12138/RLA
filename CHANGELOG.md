@@ -6,6 +6,12 @@
 
 ### 优化
 
+- 基于 `kubai-design-tips`（v2026.12.18）规范完成阅读页放大浏览、单栏纯译文与界面排版整改（`Research-Library-Automation-Integrated/` 与 `rust/apps/gpui-future/` 保持未改动）：
+  - **高倍放大浏览与零跳动定位**（`src/pdf_viewer.ts`、`src/views/reading.ts`、`src/styles/v3.css`）：PDF 工具栏新增 `适宽`（`fitWidth`，按当前栏宽精确重算比例）与 `抓手` 拖拽平移（支持抓手开关、按住空格键或鼠标中键拖动画布，拖动时临时禁用 `.textLayer` 选区干扰），支持 `Ctrl/Cmd + 滚轮` 缩放；`setScale` 在重建页阵前后保持垂直与水平滚动比例并等待可见页重绘完成，同时对隐藏容器加宽高保护以防止跨栏页码误跳；双语滚动绑定升级为纵横双向同步（`scrollTop` + `scrollLeft`）。
+  - **纯译文浏览与可调分栏**（`src/state/types.ts`、`src/state/store.ts`、`src/views/reading.ts`）：在「双语对照」加入 `双栏 | 仅译文 | 仅原文` 视图切换与中线拖拽调宽分隔条 `#reading-pane-resizer`（双击恢复均分）；在「原文 + 笔记」与「专注阅读」支持 `原文 | 译文` 主视口一键切换；跨模式切换保留已挂载的 `.pdf-scroll` 容器、仅更新工具栏，避免重加载闪烁。
+  - **应用 `kubai-design-tips` 细节规则**（`src/styles/v3.css`、`src/views/reading.ts`）：通过 `container-type: inline-size`、精简按键文案与悬停完整提示消除 `1280px` 双栏工具栏右侧裁剪（Tip 029）；引入 `--radius-lg/md/sm` 圆角层级与 `@supports (corner-shape: superellipse(1.25))`（Tip 004）；启用 `:lang(zh)` 渐进式中西混排留白（显式豁免输入框与 `.textLayer`）与 `text-wrap: balance/pretty`（Tip 007）；页码/缩放/计数统一 `tabular-nums` 与固定最小字宽、`scrollbar-gutter: stable` 与细透明滚动条（Tip 028/032）；为浮层与 `#agent-config-popover` 设置触发方向 `transform-origin` 及 `prefers-reduced-motion` 保护（Popover Origin）。
+  - **验证快照**：`npm run typecheck`（`0` 错误）、`npm run build`（`47` 模块、`220` 枚 `.woff2`、`12.93 MB`、`ExternalCDNMatches=0`）、`src-tauri` `cargo test`（`29` 通过、`0` 失败、`1` 跳过真机 `live_host_dsh_acp_handshake_smoke`）、严格 Clippy（`0` 警告）与 Playwright 扩展回归 `ALL_PLAYWRIGHT_CHECKS_PASSED`（含 `1280×800` 双栏防裁剪、`仅译文` 全宽自适应、带笔记切 `译文` 视图及 `tabular-nums`/锚点校验）。
+
 - 基于四项界面原则重构桌面端（`rust/apps/desktop`）信息层级与交互组件（零新增外部依赖、不改 SQLite Schema、`Research-Library-Automation-Integrated/` 与 `rust/apps/gpui-future/` 保持未改动）：
   - **共享语义组件**（`src/utils/uiComponents.ts`）：抽取作者首字母头像叠层组（`renderAuthorAvatarGroupHtml`，确定性配色并支持中英文名与 `+N` 折叠）、比例进度条与分段堆叠条（`renderProgressBarHtml`、`renderStackedBarHtml`），以及行内可变阅读状态选择器（`renderStatusSelectHtml`）。
   - **弱分隔与操作分级**（`src/styles/v3.css`、`index.html`）：收敛非独立可操作元素的装饰边框与虚线内框（新增 `.btn.ghost` 静默低频按钮、取消 `.pill` 与 `.dynamic-subpanel` / `.effort-slider-wrap` / `.sidecar-progress-box` / `.sys-theme-row` 外框、将 `.acp-adapter-row` / `.search-result-row` / `.diag-log-line` / `.history-row` 改为细分割线分隔、将 `.zotero-setup-hint-box` 与 `.callout-soft` 改为左侧色条）；统一浅色/深色及动画主题半透明适配。

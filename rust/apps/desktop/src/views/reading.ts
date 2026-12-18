@@ -36,7 +36,7 @@ import {
   SVG_STAR_OFF,
   SVG_STAR_ON,
 } from "../state/store";
-import type { ReadMode } from "../state/types";
+import type { BilingualPaneMode, ReadMode } from "../state/types";
 import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
 import {
   renderAuthorAvatarGroupHtml,
@@ -79,6 +79,11 @@ let transHandle: MountedPdfHandle | null = null;
 let pendingSel: PendingTextSelection | null = null;
 let selectedHighlightId: string | null = null;
 let scrollSyncLock = false;
+let spaceHeld = false;
+let wheelZoomTimer: number | null = null;
+let pendingWheelZoomSteps = 0;
+let lastPrimaryMountedSide: HighlightSide = "Original";
+let staticReadingBound = false;
 
 export function stopReadingTimer(): void {
   if (readingTimerId !== null) {
@@ -120,20 +125,34 @@ function syncSegmentedThumb(container: HTMLElement | null, animate = true): void
   }
 }
 
+function getPrimarySideForCurrentMode(p: Paper): HighlightSide {
+  const s = getState();
+  return s.readMode !== "bilingual" && p.translated_pdf_path ? s.primaryPdfSide : "Original";
+}
+
 function syncPdfStatusBadge(): void {
+  const s = getState();
   const pageInd = document.getElementById("rla-pdf-page-ind");
   if (pageInd) {
-    const total = pdfViewerState.numPages || 1;
-    pageInd.textContent = `${pdfViewerState.pageNum} / ${total}`;
+    const useTransCount = s.readMode !== "bilingual" && lastPrimaryMountedSide === "Translated";
+    const cur = useTransCount ? pdfViewerState.transPageNum : pdfViewerState.pageNum;
+    const total = (useTransCount ? pdfViewerState.transNumPages : pdfViewerState.numPages) || 1;
+    pageInd.textContent = `${cur} / ${total}`;
   }
   const transInd = document.getElementById("rla-trans-page-ind");
   if (transInd) {
     const total = pdfViewerState.transNumPages || 1;
     transInd.textContent = `${pdfViewerState.transPageNum} / ${total}`;
   }
+  const origScale = origHandle?.getScale() ?? pdfViewerState.scale;
+  const transScale = transHandle?.getScale() ?? pdfViewerState.scale;
   const zoomBtn = document.getElementById("rla-pdf-zoom-reset");
   if (zoomBtn) {
-    zoomBtn.textContent = `${Math.round(pdfViewerState.scale * 100)}%`;
+    zoomBtn.textContent = `${Math.round(origScale * 100)}%`;
+  }
+  const transZoomBtn = document.getElementById("rla-trans-zoom-ind");
+  if (transZoomBtn) {
+    transZoomBtn.textContent = `${Math.round(transScale * 100)}%`;
   }
   const statusEl = document.getElementById("rla-pdf-status");
   if (statusEl) {
@@ -179,13 +198,18 @@ function refreshHighlightLayersAndSidebar(p: Paper): void {
 }
 
 function computeDisplayScaleForMode(mode: ReadMode): number {
+  const s = getState();
   if (mode === "bilingual") {
-    const s = getState();
     const ws = document.getElementById("reading-workspace");
     const sideReserve = s.view === "reading" && s.readingAiOpen ? 454 : 12;
     const availTotal = Math.max(480, (ws?.clientWidth || window.innerWidth) - 12 - sideReserve);
-    const colAvail = Math.max(320, (availTotal - 12) / 2 - 48);
-    return Math.min(pdfViewerState.scale, Math.max(0.6, Number((colAvail / 612).toFixed(2))));
+    if (s.bilingualPaneMode === "split") {
+      const ratio = Math.min(s.bilingualSplitRatio, 1 - s.bilingualSplitRatio);
+      const colAvail = Math.max(300, availTotal * ratio - 48);
+      return Math.min(pdfViewerState.scale, Math.max(0.6, Number((colAvail / 612).toFixed(2))));
+    }
+    const colAvail = Math.max(360, availTotal - 52);
+    return Math.min(1.45, Math.max(0.75, Number((colAvail / 612).toFixed(2))));
   }
   return pdfViewerState.scale;
 }
@@ -202,8 +226,13 @@ export function resyncReadingPdfLayout(): void {
   const s = getState();
   if (s.view !== "reading" || s.readMode !== "bilingual") return;
   const fitScale = computeDisplayScaleForMode("bilingual");
-  void origHandle?.setScale(fitScale, false);
-  void transHandle?.setScale(fitScale, false);
+  if (s.bilingualPaneMode !== "translated") {
+    void origHandle?.setScale(fitScale, s.bilingualPaneMode === "original");
+  }
+  if (s.bilingualPaneMode !== "original") {
+    void transHandle?.setScale(fitScale, s.bilingualPaneMode === "translated");
+  }
+  syncPdfStatusBadge();
 }
 
 function mergeLineRects(rects: NormRect[]): NormRect[] {
@@ -231,12 +260,13 @@ function clampOverlayPos(
   anchorY: number,
   boxW: number,
   boxH: number,
-): { left: number; top: number } {
+): { left: number; top: number; placedAbove: boolean } {
   const wRect = wrap.getBoundingClientRect();
   const left = Math.max(10, Math.min(anchorX - boxW / 2, wRect.width - boxW - 10));
   const preferTop = anchorY - boxH - 12;
-  const top = preferTop >= 10 ? preferTop : Math.min(anchorY + 14, wRect.height - boxH - 10);
-  return { left, top: Math.max(8, top) };
+  const placedAbove = preferTop >= 10;
+  const top = placedAbove ? preferTop : Math.min(anchorY + 14, wRect.height - boxH - 10);
+  return { left, top: Math.max(8, top), placedAbove };
 }
 
 function showSelectionToolbar(sel: PendingTextSelection): void {
@@ -255,6 +285,7 @@ function showSelectionToolbar(sel: PendingTextSelection): void {
   const pos = clampOverlayPos(sel.wrapEl, sel.anchorX, sel.anchorY, 240, 38);
   bar.style.left = `${pos.left}px`;
   bar.style.top = `${pos.top}px`;
+  bar.style.transformOrigin = pos.placedAbove ? "bottom center" : "top center";
   sel.wrapEl.appendChild(bar);
 }
 
@@ -301,6 +332,7 @@ function showHighlightCommentPopover(opts: {
   const pos = clampOverlayPos(wrap, anchorX, anchorY, 340, 160);
   pop.style.left = `${pos.left}px`;
   pop.style.top = `${pos.top}px`;
+  pop.style.transformOrigin = pos.placedAbove ? "bottom center" : "top center";
   wrap.appendChild(pop);
 
   const ta = pop.querySelector("textarea");
@@ -378,10 +410,15 @@ function showHighlightCommentPopover(opts: {
 function attachScrollSync(origEl: HTMLElement, transEl: HTMLElement): void {
   const sync = (src: HTMLElement, dst: HTMLElement) => {
     if (scrollSyncLock || !getState().bilingualSyncScroll) return;
-    const srcMax = Math.max(1, src.scrollHeight - src.clientHeight);
-    const dstMax = Math.max(1, dst.scrollHeight - dst.clientHeight);
+    const srcMaxY = Math.max(1, src.scrollHeight - src.clientHeight);
+    const dstMaxY = Math.max(1, dst.scrollHeight - dst.clientHeight);
+    const srcMaxX = Math.max(0, src.scrollWidth - src.clientWidth);
+    const dstMaxX = Math.max(0, dst.scrollWidth - dst.clientWidth);
     scrollSyncLock = true;
-    dst.scrollTop = (src.scrollTop / srcMax) * dstMax;
+    dst.scrollTop = (src.scrollTop / srcMaxY) * dstMaxY;
+    if (srcMaxX > 0 && dstMaxX > 0) {
+      dst.scrollLeft = (src.scrollLeft / srcMaxX) * dstMaxX;
+    }
     requestAnimationFrame(() => {
       scrollSyncLock = false;
     });
@@ -390,31 +427,69 @@ function attachScrollSync(origEl: HTMLElement, transEl: HTMLElement): void {
   transEl.addEventListener("scroll", () => sync(transEl, origEl), { passive: true });
 }
 
+function buildBilingualPaneToggleHtml(activeMode: BilingualPaneMode): string {
+  return `
+    <div class="pane-mode-seg" role="group" aria-label="视图模式">
+      <button type="button" class="btn sm ghost ${activeMode === "split" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="split">双栏</button>
+      <button type="button" class="btn sm ghost ${activeMode === "translated" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="translated">仅译文</button>
+      <button type="button" class="btn sm ghost ${activeMode === "original" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="original">仅原文</button>
+    </div>
+  `;
+}
+
+function buildOrigPdfToolbarHtml(p: Paper): string {
+  const s = getState();
+  const activeSide = getPrimarySideForCurrentMode(p);
+  const zoomPct = Math.round((origHandle?.getScale() ?? pdfViewerState.scale) * 100);
+  const pageCur = activeSide === "Translated" ? pdfViewerState.transPageNum : pdfViewerState.pageNum;
+  const pageTotal = (activeSide === "Translated" ? pdfViewerState.transNumPages : pdfViewerState.numPages) || 1;
+  const showSideToggle = s.readMode !== "bilingual" && Boolean(p.translated_pdf_path);
+  const showOrigPaneToggle = s.readMode === "bilingual" && s.bilingualPaneMode === "original";
+
+  return `
+    <div class="pdf-toolbar" id="orig-pdf-toolbar">
+      <div class="pdf-toolbar-group">
+        ${
+          showOrigPaneToggle
+            ? buildBilingualPaneToggleHtml("original")
+            : showSideToggle
+              ? `<div class="pane-mode-seg" role="group" aria-label="显示版本">
+                   <button type="button" class="btn sm ghost ${activeSide === "Original" ? "toggled" : ""}" data-action="set-primary-side" data-side="Original">原文</button>
+                   <button type="button" class="btn sm ghost ${activeSide === "Translated" ? "toggled" : ""}" data-action="set-primary-side" data-side="Translated">译文</button>
+                 </div>`
+              : ""
+        }
+        <button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
+        <span id="rla-pdf-page-ind" class="pdf-num-ind">${pageCur} / ${pageTotal}</span>
+        <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
+        <button type="button" class="btn sm ghost pdf-zoom-ind" id="rla-pdf-zoom-reset" data-action="pdf-zoom-reset" title="重置为 125%">${zoomPct}%</button>
+        <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
+        <button type="button" class="btn sm ghost" data-action="pdf-fit-width" title="按当前栏宽自适应缩放">适宽</button>
+        <button type="button" class="btn sm ghost ${s.pdfPanMode ? "toggled" : ""}" data-action="toggle-pdf-pan" title="抓手拖拽平移（也可按住空格或鼠标中键拖动）">抓手</button>
+      </div>
+      <div class="pdf-toolbar-group shrink-right">
+        <span id="rla-pdf-status" style="font-size:11.5px; color:var(--ink-muted);"></span>
+        <button type="button" class="btn sm" data-action="attach-pdf" title="${p.pdf_path ? "更换本地 PDF" : "关联本地 PDF"}">${p.pdf_path ? "换 PDF" : "关联 PDF"}</button>
+      </div>
+    </div>
+  `;
+}
+
 function buildOrigPdfStageHtml(p: Paper): string {
-  const zoomPct = Math.round(pdfViewerState.scale * 100);
-  const pageTotal = pdfViewerState.numPages || 1;
+  const s = getState();
+  const activeSide = getPrimarySideForCurrentMode(p);
+  const hasFile = activeSide === "Translated" ? Boolean(p.translated_pdf_path) : Boolean(p.pdf_path);
+
   return `
     <div class="pdf-stage">
-      <div class="pdf-toolbar">
-        <div style="display:flex; align-items:center; gap:3px;">
-          <button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
-          <span id="rla-pdf-page-ind" style="font-size:12px; font-family:var(--font-mono); padding:0 4px;">${pdfViewerState.pageNum} / ${pageTotal}</span>
-          <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
-          <span class="topbar-divider" aria-hidden="true"></span>
-          <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
-          <button type="button" class="btn sm ghost" id="rla-pdf-zoom-reset" data-action="pdf-zoom-reset" title="重置缩放">${zoomPct}%</button>
-          <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <span id="rla-pdf-status" style="font-size:11.5px; color:var(--ink-muted);"></span>
-          <button type="button" class="btn sm" data-action="attach-pdf">${p.pdf_path ? "更换本地 PDF" : "关联本地 PDF"}</button>
-        </div>
-      </div>
+      ${buildOrigPdfToolbarHtml(p)}
 
       <div class="pdf-viewport-wrap" id="pdf-wrap-orig">
-        <div class="pdf-scroll" id="pdf-scroll-orig">
+        <div class="pdf-scroll${s.pdfPanMode ? " pan-mode" : ""}" id="pdf-scroll-orig">
           ${
-            p.pdf_path
+            hasFile
               ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载多页 PDF 文档……</div>`
               : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                    <span class="pill">尚未关联本地 PDF</span>
@@ -433,33 +508,57 @@ function buildOrigPdfStageHtml(p: Paper): string {
   `;
 }
 
+function buildBilingualToolbarHtml(p: Paper): string {
+  const s = getState();
+  const sidecarAvailable = Boolean(s.sidecarProbe?.available);
+  const translating = s.translatingPaperId === p.id;
+  const transTotal = pdfViewerState.transNumPages || 1;
+  const transZoomPct = Math.round((transHandle?.getScale() ?? pdfViewerState.scale) * 100);
+  const isTranslatedOnly = s.bilingualPaneMode === "translated";
+
+  return `
+    <div class="pdf-toolbar" id="bilingual-pdf-toolbar">
+      <div class="pdf-toolbar-group">
+        ${buildBilingualPaneToggleHtml(s.bilingualPaneMode)}
+        ${
+          isTranslatedOnly
+            ? `<button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
+               <span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>
+               <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
+               <span class="topbar-divider" aria-hidden="true"></span>
+               <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
+               <button type="button" class="btn sm ghost pdf-zoom-ind" id="rla-trans-zoom-ind" data-action="pdf-zoom-reset" title="重置为 125%">${transZoomPct}%</button>
+               <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
+               <button type="button" class="btn sm ghost" data-action="pdf-fit-width" title="按当前栏宽自适应缩放">适宽</button>
+               <button type="button" class="btn sm ghost ${s.pdfPanMode ? "toggled" : ""}" data-action="toggle-pdf-pan" title="抓手拖拽平移（也可按住空格或鼠标中键拖动）">抓手</button>`
+            : `${
+                p.translated_pdf_path
+                  ? `<span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>`
+                  : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
+              }
+              <button type="button" class="btn sm ghost ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步</button>`
+        }
+      </div>
+      <div class="pdf-toolbar-group shrink-right">
+        <button type="button" class="btn sm ghost" data-action="open-translator-settings" title="翻译引擎设置">设置</button>
+        <button type="button" class="btn sm ghost" data-action="attach-translated-pdf" title="关联已有本地译文 PDF">${p.translated_pdf_path ? "换译文" : "关联译文"}</button>
+        <button type="button" class="btn sm primary" id="reading-translate-btn" ${!p.pdf_path || translating ? "disabled" : ""} data-action="translate-paper" title="调用本地 Sidecar 保留版式翻译">${translating ? "翻译中…" : p.translated_pdf_path ? "重译" : "翻译"}</button>
+      </div>
+    </div>
+  `;
+}
+
 function buildBilingualSecondaryHtml(p: Paper): string {
   const s = getState();
   const tr = s.preferences.translator_config;
   const sidecarAvailable = Boolean(s.sidecarProbe?.available);
-  const translating = s.translatingPaperId === p.id;
-  const transTotal = pdfViewerState.transNumPages || 1;
+
   return `
     <div class="reading-pane-anim" style="display:flex; flex-direction:column; flex:1; min-height:0; width:100%; height:100%;">
       <div class="pdf-stage">
-        <div class="pdf-toolbar">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <span style="font-size:12px; font-weight:600;">双语对照</span>
-            ${
-              p.translated_pdf_path
-                ? `<span id="rla-trans-page-ind" style="font-size:11.5px; font-family:var(--font-mono); color:var(--ink-muted);">${pdfViewerState.transPageNum} / ${transTotal}</span>`
-                : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
-            }
-            <button type="button" class="btn sm ghost ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步滚动</button>
-          </div>
-          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-            <button type="button" class="btn sm ghost" data-action="open-translator-settings">引擎设置</button>
-            <button type="button" class="btn sm" data-action="attach-translated-pdf">关联已有译文</button>
-            <button type="button" class="btn sm primary" id="reading-translate-btn" ${!p.pdf_path || translating ? "disabled" : ""} data-action="translate-paper">${translating ? "翻译中……" : "立即翻译此文"}</button>
-          </div>
-        </div>
+        ${buildBilingualToolbarHtml(p)}
         <div class="pdf-viewport-wrap" id="pdf-wrap-mirror">
-          <div class="pdf-scroll" id="pdf-scroll-mirror">
+          <div class="pdf-scroll${s.pdfPanMode ? " pan-mode" : ""}" id="pdf-scroll-mirror">
             ${
               p.translated_pdf_path
                 ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载译文 PDF……</div>`
@@ -467,7 +566,7 @@ function buildBilingualSecondaryHtml(p: Paper): string {
                      <span class="pill ${sidecarAvailable ? "sage" : ""}">${escapeHtml(s.sidecarProbe?.message || "Sidecar 独立进程翻译")} · ${tr.output_layout === "dual" ? "双语混排" : "纯中文对照"}</span>
                      <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
                      <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
-                       点击上方「立即翻译此文」调用本地 Sidecar 保留版式翻译进程（或在「设置 · 翻译与集成」配置外部引擎路径），也可直接点击「关联已有译文」打开本机双语/中文 PDF 同步对比。
+                       点击右上角「翻译」调用本地 Sidecar 保留版式翻译（或在「设置」配置外部引擎路径），也可点击「关联译文」直接打开本地双语/中文 PDF 同步对比。
                      </div>
                      ${
                        p.abstract_text
@@ -585,18 +684,27 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
 
 async function mountSidePdfs(p: Paper, mountOriginal: boolean, mountTranslated: boolean): Promise<void> {
   const s = getState();
+  const primarySide = getPrimarySideForCurrentMode(p);
   const fitScale = computeDisplayScaleForMode(s.readMode);
-  if (mountOriginal && p.pdf_path) {
+  const primaryHasFile = primarySide === "Translated" ? Boolean(p.translated_pdf_path) : Boolean(p.pdf_path);
+  if (mountOriginal && primaryHasFile) {
     origHandle?.dispose();
     origHandle = null;
     const container = document.getElementById("pdf-scroll-orig");
     if (container) {
+      lastPrimaryMountedSide = primarySide;
       origHandle = await mountPdfDocument({
         container,
         paperId: p.id,
-        side: "Original",
+        side: primarySide,
+        isPrimaryStage: true,
         scale: fitScale,
-        initialPage: lastLoadedPaperId === p.id ? pdfViewerState.pageNum : 1,
+        initialPage:
+          lastLoadedPaperId === p.id
+            ? primarySide === "Translated"
+              ? pdfViewerState.transPageNum
+              : pdfViewerState.pageNum
+            : 1,
         getHighlights: () => getState().highlights.filter((h) => h.paper_id === p.id),
         getSelectedHighlightId: () => selectedHighlightId,
         onStatusUpdate: syncPdfStatusBadge,
@@ -614,6 +722,7 @@ async function mountSidePdfs(p: Paper, mountOriginal: boolean, mountTranslated: 
         container: mirror,
         paperId: p.id,
         side: "Translated",
+        isPrimaryStage: false,
         scale: fitScale,
         initialPage: pdfViewerState.pageNum,
         getHighlights: () => getState().highlights.filter((h) => h.paper_id === p.id),
@@ -628,6 +737,7 @@ async function mountSidePdfs(p: Paper, mountOriginal: boolean, mountTranslated: 
     }
   }
   lastLoadedPaperId = p.id;
+  syncPdfStatusBadge();
 }
 
 export function renderReadingView(): void {
@@ -639,6 +749,10 @@ export function renderReadingView(): void {
   if (!p) {
     el.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:12px;"><span class="pill">当前文献库为空</span><button type="button" class="btn sm primary" data-action="back-studio">返回工作台</button></div>`;
     return;
+  }
+
+  if (!p.translated_pdf_path && s.primaryPdfSide === "Translated") {
+    s.primaryPdfSide = "Original";
   }
 
   ensureReadingTimer();
@@ -678,8 +792,9 @@ export function renderReadingView(): void {
         </div>
       </header>
 
-      <div class="reading-workspace" id="reading-workspace" data-read-mode="${s.readMode}">
+      <div class="reading-workspace" id="reading-workspace" data-read-mode="${s.readMode}" data-bilingual-pane="${s.readMode === "bilingual" ? s.bilingualPaneMode : "split"}" style="--bilingual-split:${Math.round(s.bilingualSplitRatio * 1000) / 10}%;">
         ${buildOrigPdfStageHtml(p)}
+        <div class="reading-pane-resizer" id="reading-pane-resizer" role="separator" aria-orientation="vertical" title="拖动调整左右宽度，双击恢复均分"></div>
         <div class="reading-secondary-slot mode-${s.readMode}" id="reading-secondary-slot">
           ${
             s.readMode === "bilingual"
@@ -699,12 +814,171 @@ export function renderReadingView(): void {
   );
   syncReadingAiButtons();
 
-  void mountSidePdfs(p, Boolean(p.pdf_path), s.readMode === "bilingual" && Boolean(p.translated_pdf_path));
+  const shouldMountOrig = !(s.readMode === "bilingual" && s.bilingualPaneMode === "translated");
+  const shouldMountTrans =
+    s.readMode === "bilingual" &&
+    s.bilingualPaneMode !== "original" &&
+    Boolean(p.translated_pdf_path);
+  void mountSidePdfs(p, shouldMountOrig, shouldMountTrans);
+}
+
+async function applyExactPdfScale(nextScale: number): Promise<void> {
+  const s = getState();
+  const clamped = Math.min(2.4, Math.max(0.55, Number(nextScale.toFixed(2))));
+  pdfViewerState.scale = clamped;
+  syncPdfStatusBadge();
+  if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+    if (transHandle) await transHandle.setScale(clamped, true);
+  } else if (s.readMode === "bilingual" && s.bilingualPaneMode === "original") {
+    if (origHandle) await origHandle.setScale(clamped, true);
+  } else {
+    const ops: Array<Promise<void>> = [];
+    if (origHandle) ops.push(origHandle.setScale(clamped, true));
+    if (transHandle) ops.push(transHandle.setScale(clamped, false));
+    await Promise.all(ops);
+  }
+  syncPdfStatusBadge();
+}
+
+async function fitActivePdfWidth(): Promise<void> {
+  const s = getState();
+  if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+    if (transHandle) {
+      await transHandle.fitWidth(true);
+      syncPdfStatusBadge();
+    }
+    return;
+  }
+  if (origHandle) {
+    const fitted = await origHandle.fitWidth(true);
+    if (s.readMode === "bilingual" && s.bilingualPaneMode === "split" && transHandle) {
+      await transHandle.setScale(fitted, false);
+    }
+    syncPdfStatusBadge();
+  }
 }
 
 export function bindStaticReadingEvents(): void {
   const el = document.getElementById("view-reading");
-  if (!el) return;
+  if (!el || staticReadingBound) return;
+  staticReadingBound = true;
+
+  const isTypingTarget = (node: EventTarget | null): boolean => {
+    const t = node as HTMLElement | null;
+    if (!t) return false;
+    const tag = t.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
+  };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || getState().view !== "reading" || isTypingTarget(e.target)) return;
+    if (!spaceHeld) {
+      spaceHeld = true;
+      document.body.classList.add("pdf-space-pan");
+    }
+    e.preventDefault();
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code !== "Space" || !spaceHeld) return;
+    spaceHeld = false;
+    document.body.classList.remove("pdf-space-pan");
+  });
+
+  window.addEventListener("blur", () => {
+    if (spaceHeld) {
+      spaceHeld = false;
+      document.body.classList.remove("pdf-space-pan");
+    }
+  });
+
+  // Drag-to-pan (when Pan mode active, Spacebar held, or middle mouse button) + Resizable bilingual splitter
+  el.addEventListener("mousedown", (e) => {
+    const rawTarget = e.target as HTMLElement | null;
+    if (!rawTarget) return;
+
+    const resizer = rawTarget.closest<HTMLElement>("#reading-pane-resizer");
+    if (resizer && e.button === 0) {
+      e.preventDefault();
+      const ws = document.getElementById("reading-workspace");
+      if (!ws) return;
+      resizer.classList.add("dragging");
+      document.body.classList.add("resizing-bilingual");
+      const wsRect = ws.getBoundingClientRect();
+      const onMove = (ev: MouseEvent) => {
+        const nextRatio = Math.min(0.72, Math.max(0.28, (ev.clientX - wsRect.left) / Math.max(240, wsRect.width)));
+        getState().bilingualSplitRatio = nextRatio;
+        ws.style.setProperty("--bilingual-split", `${(nextRatio * 100).toFixed(1)}%`);
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        resizer.classList.remove("dragging");
+        document.body.classList.remove("resizing-bilingual");
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      return;
+    }
+
+    const scrollEl = rawTarget.closest<HTMLElement>(".pdf-scroll");
+    if (!scrollEl) return;
+    const s = getState();
+    const wantPan = e.button === 1 || (e.button === 0 && (s.pdfPanMode || spaceHeld));
+    if (!wantPan || rawTarget.closest(".float-overlay")) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const baseLeft = scrollEl.scrollLeft;
+    const baseTop = scrollEl.scrollTop;
+    scrollEl.classList.add("panning");
+    const onMove = (ev: MouseEvent) => {
+      scrollEl.scrollLeft = baseLeft - (ev.clientX - startX);
+      scrollEl.scrollTop = baseTop - (ev.clientY - startY);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      scrollEl.classList.remove("panning");
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  el.addEventListener("dblclick", (e) => {
+    const resizer = (e.target as HTMLElement | null)?.closest<HTMLElement>("#reading-pane-resizer");
+    if (!resizer) return;
+    getState().bilingualSplitRatio = 0.5;
+    document.getElementById("reading-workspace")?.style.setProperty("--bilingual-split", "50%");
+    resyncReadingPdfLayout();
+  });
+
+  // Ctrl/Cmd + Wheel zoom inside PDF viewports
+  el.addEventListener(
+    "wheel",
+    (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const wrap = (e.target as HTMLElement | null)?.closest<HTMLElement>(".pdf-viewport-wrap");
+      if (!wrap) return;
+      e.preventDefault();
+      pendingWheelZoomSteps += e.deltaY < 0 ? 1 : -1;
+      const preview = Math.min(2.4, Math.max(0.55, Number((pdfViewerState.scale + pendingWheelZoomSteps * 0.1).toFixed(2))));
+      const zb = document.getElementById("rla-pdf-zoom-reset");
+      if (zb) zb.textContent = `${Math.round(preview * 100)}%`;
+      const tzb = document.getElementById("rla-trans-zoom-ind");
+      if (tzb) tzb.textContent = `${Math.round(preview * 100)}%`;
+      if (wheelZoomTimer !== null) window.clearTimeout(wheelZoomTimer);
+      wheelZoomTimer = window.setTimeout(() => {
+        const steps = pendingWheelZoomSteps;
+        pendingWheelZoomSteps = 0;
+        wheelZoomTimer = null;
+        if (steps !== 0) {
+          void applyExactPdfScale(pdfViewerState.scale + steps * 0.1);
+        }
+      }, 90);
+    },
+    { passive: false },
+  );
 
   el.addEventListener("change", (e) => {
     const sel = (e.target as HTMLElement | null)?.closest<HTMLSelectElement>(
@@ -905,25 +1179,44 @@ export function bindStaticReadingEvents(): void {
           });
           syncSegmentedThumb(seg, true);
           ws.setAttribute("data-read-mode", mode);
+          ws.setAttribute("data-bilingual-pane", mode === "bilingual" ? s.bilingualPaneMode : "split");
           slot.className = `reading-secondary-slot mode-${mode}`;
+          const desiredPrimarySide = getPrimarySideForCurrentMode(p);
+          const needPrimaryRemount =
+            desiredPrimarySide !== lastPrimaryMountedSide ||
+            (mode === "bilingual" && s.bilingualPaneMode !== "translated" && !origHandle) ||
+            (mode !== "bilingual" && !origHandle);
+          const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+          if (origToolbarEl) {
+            origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+          }
           if (mode === "bilingual") {
             slot.innerHTML = buildBilingualSecondaryHtml(p);
-            void origHandle?.setScale(computeDisplayScaleForMode("bilingual"), false);
-            if (p.translated_pdf_path) {
-              void mountSidePdfs(p, false, true);
+            if (needPrimaryRemount && s.bilingualPaneMode !== "translated") {
+              void mountSidePdfs(p, true, s.bilingualPaneMode !== "original" && Boolean(p.translated_pdf_path));
+            } else {
+              if (s.bilingualPaneMode !== "translated") {
+                void origHandle?.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
+              }
+              if (p.translated_pdf_path && s.bilingualPaneMode !== "original") {
+                void mountSidePdfs(p, false, true);
+              }
             }
-          } else if (mode === "notes") {
-            transHandle?.dispose();
-            transHandle = null;
-            void origHandle?.setScale(pdfViewerState.scale, false);
-            slot.innerHTML = buildReadingSidebarHtml(p);
           } else {
             transHandle?.dispose();
             transHandle = null;
-            void origHandle?.setScale(pdfViewerState.scale, false);
-            window.setTimeout(() => {
-              if (getState().readMode === "focus") slot.innerHTML = "";
-            }, 320);
+            if (needPrimaryRemount) {
+              void mountSidePdfs(p, true, false);
+            } else {
+              void origHandle?.setScale(pdfViewerState.scale, false).then(() => syncPdfStatusBadge());
+            }
+            if (mode === "notes") {
+              slot.innerHTML = buildReadingSidebarHtml(p);
+            } else {
+              window.setTimeout(() => {
+                if (getState().readMode === "focus") slot.innerHTML = "";
+              }, 320);
+            }
           }
           toggleReadingAiViaHost(s.readingAiOpen);
         } else {
@@ -931,6 +1224,82 @@ export function bindStaticReadingEvents(): void {
         }
         break;
       }
+      case "set-bilingual-pane": {
+        const nextPane = (target.dataset.pane || "split") as BilingualPaneMode;
+        if (!p || s.bilingualPaneMode === nextPane) return;
+        clearFloatingOverlays();
+        s.bilingualPaneMode = nextPane;
+        const ws = document.getElementById("reading-workspace");
+        const slot = document.getElementById("reading-secondary-slot");
+        if (ws && slot) {
+          ws.setAttribute("data-bilingual-pane", nextPane);
+          const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+          if (origToolbarEl) origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+          const transToolbarEl = document.getElementById("bilingual-pdf-toolbar");
+          if (transToolbarEl) {
+            transToolbarEl.outerHTML = buildBilingualToolbarHtml(p);
+          } else {
+            slot.innerHTML = buildBilingualSecondaryHtml(p);
+          }
+
+          if (nextPane === "original") {
+            transHandle?.dispose();
+            transHandle = null;
+            if (!origHandle) {
+              void mountSidePdfs(p, true, false);
+            } else {
+              void origHandle.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
+            }
+          } else if (nextPane === "translated") {
+            origHandle?.dispose();
+            origHandle = null;
+            if (!transHandle && p.translated_pdf_path) {
+              void mountSidePdfs(p, false, true);
+            } else {
+              void transHandle?.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
+            }
+          } else {
+            const needOrig = !origHandle;
+            const needTrans = !transHandle && Boolean(p.translated_pdf_path);
+            if (needOrig || needTrans) {
+              void mountSidePdfs(p, needOrig, needTrans);
+            }
+            if (!needOrig) {
+              void origHandle?.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
+            }
+            if (!needTrans) {
+              void transHandle?.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
+            }
+          }
+        } else {
+          renderReadingView();
+        }
+        break;
+      }
+      case "set-primary-side": {
+        const sideChoice = target.dataset.side === "Translated" ? "Translated" : "Original";
+        if (!p || s.primaryPdfSide === sideChoice) return;
+        clearFloatingOverlays();
+        s.primaryPdfSide = sideChoice;
+        const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+        if (origToolbarEl) {
+          origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+          void mountSidePdfs(p, true, false);
+        } else {
+          renderReadingView();
+        }
+        break;
+      }
+      case "toggle-pdf-pan":
+        s.pdfPanMode = !s.pdfPanMode;
+        document.querySelectorAll<HTMLElement>('[data-action="toggle-pdf-pan"]').forEach((btn) =>
+          btn.classList.toggle("toggled", s.pdfPanMode),
+        );
+        document.querySelectorAll<HTMLElement>(".pdf-scroll").forEach((sc) =>
+          sc.classList.toggle("pan-mode", s.pdfPanMode),
+        );
+        showToast(s.pdfPanMode ? "已开启抓手拖拽（可用鼠标左键拖动画布）" : "已切回文本划选模式");
+        break;
       case "toggle-reading-ai":
         toggleReadingAiViaHost(!s.readingAiOpen);
         break;
@@ -1103,42 +1472,45 @@ export function bindStaticReadingEvents(): void {
         break;
       }
       case "pdf-prev":
-        if (origHandle && pdfViewerState.pageNum > 1) {
-          const next = pdfViewerState.pageNum - 1;
-          origHandle.scrollToPage(next);
-          if (s.bilingualSyncScroll) transHandle?.scrollToPage(next);
+        if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+          if (transHandle && pdfViewerState.transPageNum > 1) {
+            transHandle.scrollToPage(pdfViewerState.transPageNum - 1);
+          }
+        } else if (origHandle) {
+          const isPrimaryTrans = s.readMode !== "bilingual" && lastPrimaryMountedSide === "Translated";
+          const cur = isPrimaryTrans ? pdfViewerState.transPageNum : pdfViewerState.pageNum;
+          if (cur > 1) {
+            origHandle.scrollToPage(cur - 1);
+            if (s.readMode === "bilingual" && s.bilingualSyncScroll) transHandle?.scrollToPage(cur - 1);
+          }
         }
         break;
       case "pdf-next":
-        if (origHandle && pdfViewerState.pageNum < (pdfViewerState.numPages || 1)) {
-          const next = pdfViewerState.pageNum + 1;
-          origHandle.scrollToPage(next);
-          if (s.bilingualSyncScroll) transHandle?.scrollToPage(next);
+        if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+          if (transHandle && pdfViewerState.transPageNum < (pdfViewerState.transNumPages || 1)) {
+            transHandle.scrollToPage(pdfViewerState.transPageNum + 1);
+          }
+        } else if (origHandle) {
+          const isPrimaryTrans = s.readMode !== "bilingual" && lastPrimaryMountedSide === "Translated";
+          const cur = isPrimaryTrans ? pdfViewerState.transPageNum : pdfViewerState.pageNum;
+          const total = (isPrimaryTrans ? pdfViewerState.transNumPages : pdfViewerState.numPages) || 1;
+          if (cur < total) {
+            origHandle.scrollToPage(cur + 1);
+            if (s.readMode === "bilingual" && s.bilingualSyncScroll) transHandle?.scrollToPage(cur + 1);
+          }
         }
         break;
       case "pdf-zoom-in":
-        if (origHandle) {
-          pdfViewerState.scale = Math.min(2.4, Number((pdfViewerState.scale + 0.15).toFixed(2)));
-          syncPdfStatusBadge();
-          void origHandle.setScale(pdfViewerState.scale);
-          void transHandle?.setScale(pdfViewerState.scale);
-        }
+        void applyExactPdfScale(pdfViewerState.scale + 0.15);
         break;
       case "pdf-zoom-out":
-        if (origHandle) {
-          pdfViewerState.scale = Math.max(0.6, Number((pdfViewerState.scale - 0.15).toFixed(2)));
-          syncPdfStatusBadge();
-          void origHandle.setScale(pdfViewerState.scale);
-          void transHandle?.setScale(pdfViewerState.scale);
-        }
+        void applyExactPdfScale(pdfViewerState.scale - 0.15);
         break;
       case "pdf-zoom-reset":
-        if (origHandle) {
-          pdfViewerState.scale = 1.25;
-          syncPdfStatusBadge();
-          void origHandle.setScale(1.25);
-          void transHandle?.setScale(1.25);
-        }
+        void applyExactPdfScale(1.25);
+        break;
+      case "pdf-fit-width":
+        void fitActivePdfWidth();
         break;
       case "attach-pdf":
         if (p) {

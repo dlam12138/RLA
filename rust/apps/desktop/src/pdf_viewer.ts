@@ -88,6 +88,9 @@ export function paintHighlightsForContainer(
 export interface MountedPdfHandle {
   scrollToPage: (page: number) => void;
   setScale: (nextScale: number, syncGlobal?: boolean) => Promise<void>;
+  fitWidth: (syncGlobal?: boolean) => Promise<number>;
+  getScale: () => number;
+  getBasePageWidth: () => number;
   dispose: () => void;
   getContainer: () => HTMLElement;
 }
@@ -98,13 +101,16 @@ export async function mountPdfDocument(opts: {
   side: HighlightSide;
   scale: number;
   initialPage?: number;
+  isPrimaryStage?: boolean;
   getHighlights: () => PdfHighlight[];
   getSelectedHighlightId?: () => string | null;
   onStatusUpdate?: () => void;
   onPageChange?: (visiblePage: number, numPages: number) => void;
 }): Promise<MountedPdfHandle | null> {
   const { container, paperId, side, getHighlights, getSelectedHighlightId, onStatusUpdate, onPageChange } = opts;
+  const usePrimaryCanvasId = opts.isPrimaryStage ?? (side === "Original");
   let currentScale = opts.scale;
+  let basePageWidth = 612;
   let disposed = false;
   let observer: IntersectionObserver | null = null;
   const renderedPages = new Set<number>();
@@ -223,6 +229,7 @@ export async function mountPdfDocument(opts: {
 
     const firstPage = await doc.getPage(1);
     if (disposed) return;
+    basePageWidth = firstPage.getViewport({ scale: 1 }).width || 612;
     const defaultVp = firstPage.getViewport({ scale: currentScale });
     const defW = Math.floor(defaultVp.width);
     const defH = Math.floor(defaultVp.height);
@@ -243,7 +250,7 @@ export async function mountPdfDocument(opts: {
 
       const canvas = document.createElement("canvas");
       canvas.className = "pdf-page-canvas";
-      if (side === "Original" && p === 1) {
+      if (usePrimaryCanvasId && p === 1) {
         canvas.id = "rla-pdf-canvas";
       }
       canvas.width = defW;
@@ -301,6 +308,7 @@ export async function mountPdfDocument(opts: {
   };
 
   const handleScroll = () => {
+    if (disposed || container.clientHeight < 20 || container.clientWidth < 20) return;
     const sheets = container.querySelectorAll<HTMLElement>(`.pdf-page-sheet[data-side="${side}"]`);
     if (!sheets.length) return;
     const targetY = container.scrollTop + 60;
@@ -335,6 +343,29 @@ export async function mountPdfDocument(opts: {
     }
   }
 
+  const applyScale = async (nextScale: number, syncGlobal = true): Promise<number> => {
+    const clamped = Math.min(2.4, Math.max(0.55, Number(nextScale.toFixed(2))));
+    const prevMaxY = Math.max(1, container.scrollHeight - container.clientHeight);
+    const prevMaxX = Math.max(1, container.scrollWidth - container.clientWidth);
+    const ratioY = container.scrollTop > 4 ? container.scrollTop / prevMaxY : 0;
+    const ratioX = container.scrollLeft > 4 ? container.scrollLeft / prevMaxX : 0;
+    currentScale = clamped;
+    if (syncGlobal) pdfViewerState.scale = clamped;
+    await buildSheets();
+    if (disposed) return clamped;
+    const nextMaxY = Math.max(0, container.scrollHeight - container.clientHeight);
+    const nextMaxX = Math.max(0, container.scrollWidth - container.clientWidth);
+    container.scrollTop = ratioY * nextMaxY;
+    container.scrollLeft = ratioX * nextMaxX;
+    handleScroll();
+    const visPage = side === "Original" ? pdfViewerState.pageNum : pdfViewerState.transPageNum;
+    await renderSinglePage(visPage);
+    if (visPage === 1 && numPages >= 2) {
+      void renderSinglePage(2);
+    }
+    return clamped;
+  };
+
   return {
     getContainer: () => container,
     scrollToPage: (page: number) => {
@@ -351,10 +382,15 @@ export async function mountPdfDocument(opts: {
       onPageChange?.(target, numPages);
     },
     setScale: async (nextScale: number, syncGlobal = true) => {
-      currentScale = nextScale;
-      if (side === "Original" && syncGlobal) pdfViewerState.scale = nextScale;
-      await buildSheets();
+      await applyScale(nextScale, syncGlobal);
     },
+    fitWidth: async (syncGlobal = true) => {
+      const avail = Math.max(260, container.clientWidth - 44);
+      const next = Math.min(2.4, Math.max(0.55, Number((avail / Math.max(200, basePageWidth)).toFixed(2))));
+      return await applyScale(next, syncGlobal);
+    },
+    getScale: () => currentScale,
+    getBasePageWidth: () => basePageWidth,
     dispose: () => {
       disposed = true;
       observer?.disconnect();

@@ -40,6 +40,7 @@ export type FieldMode =
 
 export type SettingsTab = "appearance" | "ai" | "connectors" | "doctor" | "about";
 export type ReadMode = "notes" | "bilingual" | "focus";
+export type BilingualPaneMode = "split" | "translated" | "original";
 export type ExportUiFormat = ExportFormat | "Pdf";
 
 export interface AppearanceDraft {
@@ -98,6 +99,10 @@ export interface DesktopState {
 
   readingPaperId: string | null;
   readMode: ReadMode;
+  bilingualPaneMode: BilingualPaneMode;
+  primaryPdfSide: "Original" | "Translated";
+  pdfPanMode: boolean;
+  bilingualSplitRatio: number;
   returnToReading: { paperId: string; readMode: ReadMode } | null;
 
   agentExpanded: boolean;
