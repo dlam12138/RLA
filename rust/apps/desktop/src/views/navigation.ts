@@ -1,4 +1,5 @@
 import {
+  getDiagnosticsSummary,
   recordReadingActivity as recordReadingActivityIpc,
   savePreferences,
   type Category,
@@ -449,6 +450,17 @@ export function openSettingsDetail(tab: SettingsTab): void {
   if (tab === "appearance") syncDraftFromApplied();
   s.fieldMode = "settings";
   s.settingsTab = tab;
+  if (tab === "doctor") {
+    void getDiagnosticsSummary()
+      .then((sum) => {
+        getState().diagnosticsSummary = sum;
+        const cur = getState();
+        if (cur.view === "studio" && cur.fieldMode === "settings" && cur.settingsTab === "doctor") {
+          callbacks.renderFieldStageOnly?.();
+        }
+      })
+      .catch(() => {});
+  }
   if (s.view !== "studio") switchView("studio");
   else callbacks.renderStudioField?.();
 }

@@ -3,14 +3,16 @@
 //! Zero localhost HTTP server is started; all frontend-to-Rust calls flow through Tauri IPC.
 
 mod acp;
+mod diagnostics;
+mod models;
 mod proc_util;
 mod translator;
 mod zotero;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 
 use rla_app::{
     read_bounded_pdf_bytes, seed_demo_library, write_sample_demo_pdf, AppCommand, AppEvent,
@@ -27,9 +29,6 @@ use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tracing::{error, info};
-use tracing_subscriber::fmt::writer::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 
 fn current_utc_year() -> u16 {
     let Ok(dur) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
@@ -79,88 +78,6 @@ fn now_utc_iso_string() -> String {
 
 const DB_FILENAME: &str = "rla.sqlite3";
 const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
-
-static LOG_TARGET: OnceLock<Arc<Mutex<Option<File>>>> = OnceLock::new();
-
-#[derive(Clone)]
-struct SwappableJsonlWriter(Arc<Mutex<Option<File>>>);
-
-struct SwappableGuard(Arc<Mutex<Option<File>>>);
-
-impl io::Write for SwappableGuard {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut guard = self
-            .0
-            .lock()
-            .map_err(|_| io::Error::other("log mutex poisoned"))?;
-        if let Some(file) = guard.as_mut() {
-            file.write(buf)
-        } else {
-            Ok(buf.len())
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        let mut guard = self
-            .0
-            .lock()
-            .map_err(|_| io::Error::other("log mutex poisoned"))?;
-        if let Some(file) = guard.as_mut() {
-            file.flush()
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl<'a> MakeWriter<'a> for SwappableJsonlWriter {
-    type Writer = SwappableGuard;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        SwappableGuard(Arc::clone(&self.0))
-    }
-}
-
-fn configure_workspace_jsonl_tracing(workspace_dir: &Path) -> Result<(), RlaError> {
-    let logs_dir = workspace_dir.join("logs");
-    fs::create_dir_all(&logs_dir).map_err(|e| {
-        RlaError::new(
-            ErrorCode::IoError,
-            format!("unable to create logs directory {}: {e}", logs_dir.display()),
-            "Ensure the workspace directory is writable.",
-        )
-    })?;
-    let log_file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(logs_dir.join("rla.jsonl"))
-        .map_err(|e| {
-            RlaError::new(
-                ErrorCode::IoError,
-                format!("unable to open JSONL log file: {e}"),
-                "Check workspace directory permissions.",
-            )
-        })?;
-
-    let slot = LOG_TARGET.get_or_init(|| {
-        let shared = Arc::new(Mutex::new(None));
-        let json_layer = tracing_subscriber::fmt::layer()
-            .json()
-            .with_writer(SwappableJsonlWriter(Arc::clone(&shared)))
-            .with_current_span(true)
-            .with_span_list(false);
-        let _ = tracing_subscriber::registry()
-            .with(tracing_subscriber::EnvFilter::new("info"))
-            .with(json_layer)
-            .try_init();
-        shared
-    });
-
-    if let Ok(mut guard) = slot.lock() {
-        *guard = Some(log_file);
-    }
-    Ok(())
-}
 
 pub const DEFAULT_PROJECT_SUBFOLDER: &str = "RLA";
 const ACTIVE_WORKSPACE_FILE: &str = "active-workspace.json";
@@ -423,7 +340,12 @@ impl DesktopController {
             app
         };
 
-        configure_workspace_jsonl_tracing(&workspace_dir)?;
+        let diag_enabled = app
+            .storage
+            .get_preferences()
+            .map(|p| p.diagnostic_session_logging)
+            .unwrap_or(true);
+        diagnostics::init_workspace_session_diagnostics(&workspace_dir, diag_enabled)?;
         info!(workspace = %workspace_dir.display(), "desktop workbench initialized");
         Ok(Self {
             workspace_dir,
@@ -761,7 +683,11 @@ impl DesktopController {
             .into_iter()
             .next()
         {
-            Some(AppEvent::PreferencesLoaded(saved)) => Ok(*saved),
+            Some(AppEvent::PreferencesLoaded(saved)) => {
+                diagnostics::SessionDiagnostics::global()
+                    .set_enabled(saved.diagnostic_session_logging);
+                Ok(*saved)
+            }
             _ => Err(RlaError::new(
                 ErrorCode::StorageIntegrityError,
                 "unexpected response from save_preferences",
@@ -1212,6 +1138,12 @@ pub struct ManagedWorkbench(pub Mutex<DesktopController>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
+    diagnostics::SessionDiagnostics::global().record(
+        "app",
+        "error",
+        &err.message,
+        Some(&format!("code={:?}", err.code)),
+    );
     serde_json::to_string(&err).unwrap_or_else(|_| err.to_string())
 }
 
@@ -1537,21 +1469,57 @@ async fn detect_translator_sidecar(
     state: State<'_, ManagedWorkbench>,
     custom_cli_path: Option<String>,
 ) -> Result<translator::TranslatorSidecarProbeDto, String> {
-    let cli_path = match custom_cli_path {
-        Some(p) => p,
-        None => {
-            let ctrl = lock_ctrl(&state)?;
-            ctrl.app
+    let (cli_path, cfg_dir) = {
+        let ctrl = lock_ctrl(&state)?;
+        let cli = match custom_cli_path {
+            Some(p) => p,
+            None => ctrl
+                .app
                 .storage
                 .get_preferences()
                 .map_err(err_str)?
                 .translator_config
-                .custom_cli_path
-        }
+                .custom_cli_path,
+        };
+        (cli, ctrl.config_dir.clone())
     };
-    tauri::async_runtime::spawn_blocking(move || translator::detect_translator_sidecar(&cli_path))
-        .await
-        .map_err(|e| format!("Sidecar 探测线程异常：{e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        translator::detect_translator_sidecar(&cli_path, cfg_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Sidecar 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn install_translator_sidecar(
+    state: State<'_, ManagedWorkbench>,
+    method: String,
+) -> Result<translator::SidecarInstallResultDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        translator::install_translator_sidecar(&method, &cfg_dir)
+    })
+    .await
+    .map_err(|e| format!("Sidecar 安装线程异常：{e}"))?
+    .map_err(err_str)
+}
+
+#[tauri::command]
+async fn fetch_remote_models(
+    base_url: String,
+    api_key: Option<String>,
+    protocol: String,
+) -> Result<models::RemoteModelsResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        models::fetch_remote_models(&base_url, api_key.as_deref(), &protocol)
+    })
+    .await
+    .map_err(|e| format!("拉取模型列表线程异常：{e}"))
 }
 
 #[tauri::command]
@@ -1561,7 +1529,7 @@ async fn translate_paper_pdf(
     ephemeral_api_key: Option<String>,
 ) -> Result<TranslatePaperResultDto, String> {
     let pid = PaperId(paper_id.clone());
-    let (ws_dir, prefs, orig_pdf_str) = {
+    let (ws_dir, cfg_dir, prefs, orig_pdf_str) = {
         let ctrl = lock_ctrl(&state)?;
         let paper = ctrl.app.storage.get_paper(&pid).map_err(err_str)?;
         let orig = paper.pdf_path.ok_or_else(|| {
@@ -1572,7 +1540,7 @@ async fn translate_paper_pdf(
             ))
         })?;
         let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
-        (ctrl.workspace_dir.clone(), prefs, orig)
+        (ctrl.workspace_dir.clone(), ctrl.config_dir.clone(), prefs, orig)
     };
 
     let created = now_utc_iso_string();
@@ -1580,7 +1548,7 @@ async fn translate_paper_pdf(
     let cfg = prefs.translator_config.clone();
 
     let translation_out = tauri::async_runtime::spawn_blocking(move || {
-        let probe = translator::detect_translator_sidecar(&cfg.custom_cli_path);
+        let probe = translator::detect_translator_sidecar(&cfg.custom_cli_path, cfg_dir.as_deref());
         translator::run_sidecar_translation(
             &probe,
             &cfg,
@@ -1659,9 +1627,18 @@ async fn probe_zotero_local(
     port: Option<u16>,
 ) -> Result<zotero::ZoteroProbeDto, String> {
     let resolved_port = resolve_zotero_port_arg(&state, port)?;
-    tauri::async_runtime::spawn_blocking(move || zotero::probe_zotero_local(resolved_port))
-        .await
-        .map_err(|e| format!("Zotero 探测线程异常：{e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = zotero::probe_zotero_local(resolved_port);
+        diagnostics::SessionDiagnostics::global().record(
+            "zotero",
+            if res.running { "info" } else { "warn" },
+            &res.message,
+            Some(&format!("port={}", res.port)),
+        );
+        res
+    })
+    .await
+    .map_err(|e| format!("Zotero 探测线程异常：{e}"))
 }
 
 #[tauri::command]
@@ -1670,10 +1647,27 @@ async fn preview_zotero_library(
     port: Option<u16>,
 ) -> Result<zotero::ZoteroPreviewDto, String> {
     let resolved_port = resolve_zotero_port_arg(&state, port)?;
-    tauri::async_runtime::spawn_blocking(move || zotero::preview_zotero_library(resolved_port))
-        .await
-        .map_err(|e| format!("Zotero 预览线程异常：{e}"))?
-        .map_err(err_str)
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = zotero::preview_zotero_library(resolved_port);
+        match &res {
+            Ok(pv) => diagnostics::SessionDiagnostics::global().record(
+                "zotero",
+                "info",
+                format!("Zotero 预览加载完成：{} 集合 / {} 条目", pv.collections.len(), pv.items.len()),
+                Some(&format!("port={resolved_port}")),
+            ),
+            Err(e) => diagnostics::SessionDiagnostics::global().record(
+                "zotero",
+                "error",
+                format!("Zotero 预览失败：{}", e.message),
+                Some(&format!("port={resolved_port}")),
+            ),
+        }
+        res
+    })
+    .await
+    .map_err(|e| format!("Zotero 预览线程异常：{e}"))?
+    .map_err(err_str)
 }
 
 #[tauri::command]
@@ -1713,14 +1707,95 @@ async fn import_zotero_selection(
     let (op_id, imported_categories, imported_papers, copied_pdfs, warnings) =
         zotero::execute_zotero_batch_import(&mut ctrl.app, batch).map_err(err_str)?;
     let snapshot = ctrl.snapshot().map_err(err_str)?;
-    Ok(ZoteroImportReceiptDto {
+    let receipt = ZoteroImportReceiptDto {
         op_id,
         imported_categories,
         imported_papers,
         copied_pdfs,
         warnings,
         snapshot,
-    })
+    };
+    diagnostics::SessionDiagnostics::global().record(
+        "zotero",
+        "info",
+        format!(
+            "Zotero 选择导入完成：{} 篇 / {} 专题 / {} 份 PDF",
+            receipt.imported_papers, receipt.imported_categories, receipt.copied_pdfs
+        ),
+        Some(&receipt.op_id),
+    );
+    Ok(receipt)
+}
+
+#[tauri::command]
+fn get_diagnostics_summary() -> Result<diagnostics::DiagnosticSummaryDto, String> {
+    Ok(diagnostics::SessionDiagnostics::global().summary(40))
+}
+
+#[tauri::command]
+fn record_frontend_diagnostic(
+    module: String,
+    level: String,
+    message: String,
+    detail: Option<String>,
+) -> Result<(), String> {
+    let target_mod = if module.trim().is_empty() {
+        "frontend".to_string()
+    } else {
+        module
+    };
+    diagnostics::SessionDiagnostics::global().record(&target_mod, &level, &message, detail.as_deref());
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_session_diagnostics() -> Result<(), String> {
+    diagnostics::SessionDiagnostics::global().clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn export_diagnostic_log(
+    state: State<'_, ManagedWorkbench>,
+    modules: Vec<String>,
+    output_path: String,
+) -> Result<diagnostics::DiagnosticExportReceiptDto, String> {
+    let trimmed = output_path.trim();
+    if trimmed.is_empty() {
+        return Err(err_str(RlaError::new(
+            ErrorCode::InvalidInput,
+            "诊断日志导出路径不能为空",
+            "请选择新建的 JSON 导出路径。",
+        )));
+    }
+    let (ws_dir, cfg_dir, doctor, sidecar_cli, zotero_port) = {
+        let mut ctrl = lock_ctrl(&state)?;
+        let doctor = ctrl.run_doctor().map_err(err_str)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        (
+            ctrl.workspace_dir.clone(),
+            ctrl.config_dir.clone(),
+            doctor,
+            prefs.translator_config.custom_cli_path,
+            prefs.zotero_port.trim().parse::<u16>().unwrap_or(23119),
+        )
+    };
+    let sidecar_probe = translator::detect_translator_sidecar(&sidecar_cli, cfg_dir.as_deref());
+    let zotero_info = serde_json::json!({
+        "configured_port": zotero_port,
+        "notes": "导出快照仅包含会话状态与脱敏诊断条目，不含 handwritten_note 或原始 PDF",
+    });
+    let sidecar_val = serde_json::to_value(sidecar_probe).ok();
+    diagnostics::SessionDiagnostics::global()
+        .export_to_file(
+            &modules,
+            Path::new(trimmed),
+            &ws_dir,
+            &doctor,
+            sidecar_val,
+            Some(zotero_info),
+        )
+        .map_err(err_str)
 }
 
 #[tauri::command]
@@ -1866,12 +1941,18 @@ pub fn run() {
             run_doctor,
             load_demo_data,
             detect_translator_sidecar,
+            install_translator_sidecar,
+            fetch_remote_models,
             translate_paper_pdf,
             probe_zotero_local,
             preview_zotero_library,
             import_zotero_selection,
             acp_probe_and_list_models,
             acp_ask_grounded,
+            get_diagnostics_summary,
+            record_frontend_diagnostic,
+            clear_session_diagnostics,
+            export_diagnostic_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RLA desktop workbench");
@@ -1978,7 +2059,7 @@ mod tests {
         drop(ctrl);
         let reopened = DesktopController::open_or_init_dir(ws.clone()).unwrap();
         assert_eq!(reopened.app.storage.list_papers().unwrap().len(), 8);
-        assert!(ws.join("logs").join("rla.jsonl").exists());
+        assert!(ws.join("logs").join("session-current.jsonl").exists());
     }
 
     #[test]
@@ -2109,6 +2190,7 @@ mod tests {
         assert_eq!(prefs.agent_config.min_cluster, 3);
         assert_eq!(prefs.agent_config.max_categories, 2);
         assert!(!prefs.pdf_warm_paper_in_dark);
+        assert!(prefs.diagnostic_session_logging);
 
         prefs.agent_config.custom_protocol = "invalid".to_string();
         prefs.agent_config.min_cluster = 0;

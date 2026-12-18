@@ -43,23 +43,65 @@ pub fn split_command_line(input: &str) -> Vec<String> {
     args
 }
 
+#[cfg(target_os = "windows")]
+fn is_pe_executable(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 2];
+    f.read_exact(&mut magic).is_ok() && magic == *b"MZ"
+}
+
 fn check_candidate_path(path: &Path) -> Option<PathBuf> {
-    if path.is_file() {
-        return Some(path.to_path_buf());
-    }
     #[cfg(target_os = "windows")]
-    if path.extension().is_none() {
-        for ext in ["exe", "cmd", "bat"] {
-            let mut with_ext = path.as_os_str().to_os_string();
-            with_ext.push(".");
-            with_ext.push(ext);
-            let p = PathBuf::from(with_ext);
-            if p.is_file() {
-                return Some(p);
+    {
+        let ext_lower = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase());
+
+        if ext_lower.is_none() {
+            // Prefer native Windows executables and .cmd/.bat launchers over extensionless npm POSIX shims
+            for ext in ["exe", "com", "cmd", "bat"] {
+                let mut with_ext = path.as_os_str().to_os_string();
+                with_ext.push(".");
+                with_ext.push(ext);
+                let p = PathBuf::from(with_ext);
+                if p.is_file() {
+                    return Some(p);
+                }
             }
+            if path.is_file() && is_pe_executable(path) {
+                return Some(path.to_path_buf());
+            }
+            return None;
+        }
+
+        if matches!(ext_lower.as_deref(), Some("ps1" | "sh")) {
+            let stem_path = path.with_extension("");
+            for ext in ["exe", "com", "cmd", "bat"] {
+                let cand = stem_path.with_extension(ext);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+            return None;
+        }
+
+        if path.is_file() {
+            return Some(path.to_path_buf());
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if path.is_file() {
+            Some(path.to_path_buf())
+        } else {
+            None
         }
     }
-    None
 }
 
 pub fn resolve_executable(program: &str) -> Option<PathBuf> {
@@ -128,5 +170,21 @@ mod tests {
                 r"E:\Research Papers",
             ]
         );
+    }
+
+    #[test]
+    fn windows_resolution_prefers_cmd_over_extensionless_npm_shim() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let shim = dir.path().join("dsh");
+        let cmd = dir.path().join("dsh.cmd");
+        std::fs::write(&shim, "#!/bin/sh\necho shim\n").unwrap();
+        std::fs::write(&cmd, "@echo off\r\n").unwrap();
+
+        let resolved = check_candidate_path(&shim).unwrap();
+        if cfg!(target_os = "windows") {
+            assert_eq!(resolved, cmd);
+        } else {
+            assert_eq!(resolved, shim);
+        }
     }
 }

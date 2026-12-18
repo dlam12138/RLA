@@ -4,9 +4,11 @@ import "./styles/window-chrome.css";
 
 import {
   detectTranslatorSidecar,
+  getDiagnosticsSummary,
   getWorkspaceSnapshot,
   parseIpcError,
   probeZoteroLocal,
+  recordFrontendDiagnostic,
 } from "./ipc";
 import { fallbackInvoke } from "./ipc_browser_fallback";
 import { applyGlobalAppearanceVars, initThemeRuntimeListeners } from "./renderers/themeManager";
@@ -197,7 +199,26 @@ async function bootstrap(): Promise<void> {
   bindStaticOnboardingEvents();
   bindStaticZoteroModalEvents();
 
+  window.addEventListener("error", (ev) => {
+    void recordFrontendDiagnostic(
+      "frontend",
+      "error",
+      ev.message || "Unhandled window error",
+      ev.filename ? `${ev.filename}:${ev.lineno}` : undefined,
+    ).catch(() => {});
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const msg = ev.reason instanceof Error ? ev.reason.message : String(ev.reason ?? "Promise rejection");
+    void recordFrontendDiagnostic("frontend", "error", msg, "unhandledrejection").catch(() => {});
+  });
+
   renderAll();
+
+  void getDiagnosticsSummary()
+    .then((sum) => {
+      getState().diagnosticsSummary = sum;
+    })
+    .catch(() => {});
 
   const probePort = Number(getState().preferences.zotero_port.trim()) || 23119;
   void probeZoteroLocal(probePort)

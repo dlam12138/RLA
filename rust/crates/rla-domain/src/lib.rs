@@ -287,12 +287,16 @@ impl Default for TranslatorConfig {
             ollama_url: "http://127.0.0.1:11434".to_string(),
             ollama_model: "qwen2.5:14b".to_string(),
             deepseek_url: "https://api.deepseek.com/v1".to_string(),
-            deepseek_model: "deepseek-chat".to_string(),
+            deepseek_model: "deepseek-flash".to_string(),
             openai_url: "https://api.openai.com/v1".to_string(),
             openai_model: "gpt-4.1-mini".to_string(),
             deepl_tier: "free".to_string(),
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Non-secret user preferences persisted in SQLite (`preferences` table).
@@ -318,6 +322,8 @@ pub struct AppPreferences {
     pub auto_jasminum: bool,
     pub obsidian_vault: String,
     pub onboarding_done: bool,
+    #[serde(default = "default_true")]
+    pub diagnostic_session_logging: bool,
 }
 
 impl Default for AppPreferences {
@@ -341,6 +347,7 @@ impl Default for AppPreferences {
             auto_jasminum: true,
             obsidian_vault: "D:\\Vault\\RLA\\Generated".to_string(),
             onboarding_done: false,
+            diagnostic_session_logging: true,
         }
     }
 }
@@ -521,6 +528,8 @@ mod tests {
         assert_eq!(prefs.agent_config.min_cluster, 3);
         assert_eq!(prefs.agent_config.max_categories, 2);
         assert!(!prefs.pdf_warm_paper_in_dark);
+        assert!(prefs.diagnostic_session_logging);
+        assert_eq!(prefs.translator_config.deepseek_model, "deepseek-flash");
 
         prefs.agent_config.custom_protocol = "unknown".to_string();
         prefs.agent_config.thinking_effort = 9;

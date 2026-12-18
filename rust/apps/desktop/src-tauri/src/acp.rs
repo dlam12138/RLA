@@ -9,6 +9,7 @@ use rla_domain::{ErrorCode, Paper, RlaError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::diagnostics::SessionDiagnostics;
 use crate::proc_util::{build_background_command, resolve_executable, split_command_line};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,32 +51,76 @@ struct AcpSession {
 }
 
 impl AcpSession {
-    fn spawn(command_str: &str, workspace_dir: &Path) -> Result<(Self, String), RlaError> {
+    fn spawn(command_str: &str, workspace_dir: &Path) -> Result<(Self, String, bool), RlaError> {
+        let diag = SessionDiagnostics::global();
         let parts = split_command_line(command_str);
         if parts.is_empty() {
             return Err(RlaError::new(
                 ErrorCode::InvalidInput,
                 "ACP 启动命令不能为空",
-                "请在「设置 · Agent」填写可执行启动命令，例如 claude-code-acp。",
+                "请在「设置 · Agent」填写可执行启动命令，例如 dsh --profile acp。",
             ));
         }
-        let resolved = resolve_executable(&parts[0]).ok_or_else(|| {
-            RlaError::new(
-                ErrorCode::NotFound,
-                format!("在本机 PATH 或指定路径未找到 ACP 可执行文件 '{}'", parts[0]),
-                "请先安装对应 ACP Agent 并加入 PATH，或填写完整可执行文件路径。",
-            )
-        })?;
-        let mut cmd = build_background_command(&resolved, &parts[1..]);
+
+        let program_lower = parts[0].to_ascii_lowercase();
+        let mut is_npx_launch = program_lower == "npx" || program_lower.ends_with("\\npx") || program_lower.ends_with("/npx");
+        let (resolved, spawn_args): (std::path::PathBuf, Vec<String>) =
+            if let Some(found) = resolve_executable(&parts[0]) {
+                (found, parts[1..].to_vec())
+            } else if matches!(
+                program_lower.as_str(),
+                "claude-code-acp" | "claude-agent-acp" | "codex-acp"
+            ) {
+                let pkg = if program_lower == "codex-acp" {
+                    "@agentclientprotocol/codex-acp"
+                } else {
+                    "@agentclientprotocol/claude-agent-acp"
+                };
+                if let Some(npx_path) = resolve_executable("npx") {
+                    is_npx_launch = true;
+                    let mut a = vec!["-y".to_string(), pkg.to_string()];
+                    a.extend_from_slice(&parts[1..]);
+                    diag.record(
+                        "acp",
+                        "info",
+                        format!("未在 PATH 找到 '{}'，自动回退为 npx {pkg}", parts[0]),
+                        Some(&npx_path.display().to_string()),
+                    );
+                    (npx_path, a)
+                } else {
+                    let msg = format!(
+                        "未在 PATH 找到 '{}'，且系统未安装 Node.js / npx（官方包名：{pkg}）",
+                        parts[0]
+                    );
+                    diag.record("acp", "warn", &msg, None);
+                    return Err(RlaError::new(
+                        ErrorCode::NotFound,
+                        msg,
+                        "请先安装 Node.js（含 npx）或对应 ACP 可执行文件，或填写自定义启动命令。",
+                    ));
+                }
+            } else {
+                let msg = format!("在本机 PATH 或指定路径未找到 ACP 可执行文件 '{}'", parts[0]);
+                diag.record("acp", "warn", &msg, None);
+                return Err(RlaError::new(
+                    ErrorCode::NotFound,
+                    msg,
+                    "请先安装对应 ACP Agent 并加入 PATH，或填写完整可执行文件路径。",
+                ));
+            };
+
+        let mut cmd = build_background_command(&resolved, &spawn_args);
         cmd.current_dir(workspace_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|e| {
+            let msg = format!("启动 ACP 进程 '{}' 失败：{e}", resolved.display());
+            diag.record("acp", "error", &msg, Some(command_str));
             RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
-                format!("启动 ACP 进程 '{}' 失败：{e}", resolved.display()),
+                msg,
                 "检查命令参数与工作区权限。",
             )
         })?;
@@ -110,6 +155,13 @@ impl AcpSession {
             });
         }
 
+        diag.record(
+            "acp",
+            "info",
+            format!("已启动 ACP 子进程：{}", resolved.display()),
+            Some(&spawn_args.join(" ")),
+        );
+
         Ok((
             Self {
                 child,
@@ -119,6 +171,7 @@ impl AcpSession {
                 next_id: 1,
             },
             resolved.display().to_string(),
+            is_npx_launch,
         ))
     }
 
@@ -261,14 +314,82 @@ impl AcpSession {
 impl Drop for AcpSession {
     fn drop(&mut self) {
         self.stdin.take();
+        for _ in 0..4 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let pid = self.child.id().to_string();
+            let _ = std::process::Command::new("taskkill.exe")
+                .args(["/PID", &pid, "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-fn extract_models_from_session_result(result: &Value) -> (Vec<AcpModelDto>, Option<String>) {
+fn push_option_entries(
+    arr: &[Value],
+    group_prefix: &str,
+    out: &mut Vec<AcpModelDto>,
+) {
+    for entry in arr {
+        if let Some(nested) = entry.get("options").and_then(Value::as_array) {
+            let group_label = entry
+                .get("name")
+                .or_else(|| entry.get("group"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            push_option_entries(nested, group_label, out);
+            continue;
+        }
+        if let Some(val) = entry.get("value").and_then(Value::as_str) {
+            let id = val.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let raw_name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .trim();
+            let display_name = if group_prefix.is_empty() || raw_name == group_prefix {
+                raw_name.to_string()
+            } else {
+                format!("{group_prefix} · {raw_name}")
+            };
+            let desc = entry
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.push(AcpModelDto {
+                id: id.to_string(),
+                name: display_name,
+                description: desc,
+            });
+        }
+    }
+}
+
+fn extract_models_from_session_result(
+    result: &Value,
+) -> (Vec<AcpModelDto>, Option<String>, Option<String>) {
     let mut models = Vec::new();
     let mut current_id = None;
+    let mut model_config_id = None;
 
     if let Some(models_obj) = result.get("models") {
         current_id = models_obj
@@ -307,70 +428,60 @@ fn extract_models_from_session_result(result: &Value) -> (Vec<AcpModelDto>, Opti
         }
     }
 
-    if models.is_empty() {
-        if let Some(cfg_opts) = result.get("configOptions").and_then(Value::as_array) {
-            for opt in cfg_opts {
-                let is_model = opt.get("category").and_then(Value::as_str) == Some("model")
-                    || opt.get("id").and_then(Value::as_str) == Some("model");
-                if !is_model {
-                    continue;
-                }
-                if current_id.is_none() {
-                    current_id = opt
-                        .get("currentValue")
-                        .and_then(Value::as_str)
-                        .map(ToString::to_string);
-                }
+    if let Some(cfg_opts) = result.get("configOptions").and_then(Value::as_array) {
+        for opt in cfg_opts {
+            let opt_id = opt.get("id").and_then(Value::as_str);
+            let is_model = opt.get("category").and_then(Value::as_str) == Some("model")
+                || opt_id == Some("model");
+            if !is_model {
+                continue;
+            }
+            if model_config_id.is_none() {
+                model_config_id = opt_id.map(ToString::to_string);
+            }
+            if current_id.is_none() {
+                current_id = opt
+                    .get("currentValue")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+            }
+            if models.is_empty() {
                 if let Some(arr) = opt.get("options").and_then(Value::as_array) {
-                    for entry in arr {
-                        if let Some(val) = entry.get("value").and_then(Value::as_str) {
-                            let id = val.trim();
-                            if !id.is_empty() {
-                                models.push(AcpModelDto {
-                                    id: id.to_string(),
-                                    name: entry
-                                        .get("name")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or(id)
-                                        .trim()
-                                        .to_string(),
-                                    description: entry
-                                        .get("description")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .trim()
-                                        .to_string(),
-                                });
-                            }
-                        }
-                    }
+                    push_option_entries(arr, "", &mut models);
                 }
             }
         }
     }
 
-    (models, current_id)
+    (models, current_id, model_config_id)
 }
 
 pub fn probe_and_list_models(command_str: &str, workspace_dir: &Path) -> AcpProbeResultDto {
-    let (mut session, resolved_path) = match AcpSession::spawn(command_str, workspace_dir) {
-        Ok(pair) => pair,
-        Err(err) => {
-            return AcpProbeResultDto {
-                available: false,
-                command: command_str.to_string(),
-                resolved_path: None,
-                agent_name: String::new(),
-                agent_version: String::new(),
-                protocol_version: None,
-                models: Vec::new(),
-                current_model_id: None,
-                message: err.message,
-                stderr_excerpt: String::new(),
-            };
-        }
-    };
+    let diag = SessionDiagnostics::global();
+    let (mut session, resolved_path, is_npx_launch) =
+        match AcpSession::spawn(command_str, workspace_dir) {
+            Ok(tup) => tup,
+            Err(err) => {
+                return AcpProbeResultDto {
+                    available: false,
+                    command: command_str.to_string(),
+                    resolved_path: None,
+                    agent_name: String::new(),
+                    agent_version: String::new(),
+                    protocol_version: None,
+                    models: Vec::new(),
+                    current_model_id: None,
+                    message: err.message,
+                    stderr_excerpt: String::new(),
+                };
+            }
+        };
 
+    let init_timeout = if is_npx_launch {
+        Duration::from_secs(45)
+    } else {
+        Duration::from_secs(20)
+    };
     let init_res = session.call_method(
         "initialize",
         json!({
@@ -378,7 +489,7 @@ pub fn probe_and_list_models(command_str: &str, workspace_dir: &Path) -> AcpProb
             "clientCapabilities": {},
             "clientInfo": { "name": "rla-desktop", "version": "0.1.0-alpha.2" }
         }),
-        Duration::from_secs(12),
+        init_timeout,
         &mut |_| {},
     );
 
@@ -386,6 +497,12 @@ pub fn probe_and_list_models(command_str: &str, workspace_dir: &Path) -> AcpProb
         Ok(v) => v,
         Err(err) => {
             let stderr_excerpt = session.collect_stderr();
+            diag.record(
+                "acp",
+                "error",
+                format!("ACP initialize 失败：{}", err.message),
+                Some(&stderr_excerpt),
+            );
             return AcpProbeResultDto {
                 available: false,
                 command: command_str.to_string(),
@@ -424,18 +541,20 @@ pub fn probe_and_list_models(command_str: &str, workspace_dir: &Path) -> AcpProb
             "cwd": workspace_dir.display().to_string(),
             "mcpServers": []
         }),
-        Duration::from_secs(12),
+        Duration::from_secs(20),
         &mut |_| {},
     );
 
     match sess_res {
         Ok(sess_val) => {
-            let (models, current_model_id) = extract_models_from_session_result(&sess_val);
+            let (models, current_model_id, _) = extract_models_from_session_result(&sess_val);
             let msg = if models.is_empty() {
                 format!("ACP 握手成功（{agent_name}），当前会话未额外声明模型列表")
             } else {
                 format!("ACP 会话已连通（{agent_name}，提供 {} 个模型）", models.len())
             };
+            let stderr_excerpt = session.collect_stderr();
+            diag.record("acp", "info", &msg, Some(&stderr_excerpt));
             AcpProbeResultDto {
                 available: true,
                 command: command_str.to_string(),
@@ -446,21 +565,30 @@ pub fn probe_and_list_models(command_str: &str, workspace_dir: &Path) -> AcpProb
                 models,
                 current_model_id,
                 message: msg,
-                stderr_excerpt: session.collect_stderr(),
+                stderr_excerpt,
             }
         }
-        Err(err) => AcpProbeResultDto {
-            available: false,
-            command: command_str.to_string(),
-            resolved_path: Some(resolved_path),
-            agent_name,
-            agent_version,
-            protocol_version,
-            models: Vec::new(),
-            current_model_id: None,
-            message: err.message,
-            stderr_excerpt: session.collect_stderr(),
-        },
+        Err(err) => {
+            let stderr_excerpt = session.collect_stderr();
+            diag.record(
+                "acp",
+                "error",
+                format!("ACP session/new 失败：{}", err.message),
+                Some(&stderr_excerpt),
+            );
+            AcpProbeResultDto {
+                available: false,
+                command: command_str.to_string(),
+                resolved_path: Some(resolved_path),
+                agent_name,
+                agent_version,
+                protocol_version,
+                models: Vec::new(),
+                current_model_id: None,
+                message: err.message,
+                stderr_excerpt,
+            }
+        }
     }
 }
 
@@ -512,7 +640,13 @@ pub fn send_grounded_prompt(
     question: &str,
     safe_papers: &[Paper],
 ) -> Result<AcpAnswerDto, RlaError> {
-    let (mut session, _) = AcpSession::spawn(command_str, workspace_dir)?;
+    let diag = SessionDiagnostics::global();
+    let (mut session, _, is_npx_launch) = AcpSession::spawn(command_str, workspace_dir)?;
+    let init_timeout = if is_npx_launch {
+        Duration::from_secs(45)
+    } else {
+        Duration::from_secs(20)
+    };
     let init_val = session.call_method(
         "initialize",
         json!({
@@ -520,7 +654,7 @@ pub fn send_grounded_prompt(
             "clientCapabilities": {},
             "clientInfo": { "name": "rla-desktop", "version": "0.1.0-alpha.2" }
         }),
-        Duration::from_secs(12),
+        init_timeout,
         &mut |_| {},
     )?;
     let agent_name = init_val
@@ -536,7 +670,7 @@ pub fn send_grounded_prompt(
             "cwd": workspace_dir.display().to_string(),
             "mcpServers": []
         }),
-        Duration::from_secs(12),
+        Duration::from_secs(20),
         &mut |_| {},
     )?;
     let session_id = sess_val
@@ -551,14 +685,27 @@ pub fn send_grounded_prompt(
         })?
         .to_string();
 
+    let (parsed_models, _, model_config_id) = extract_models_from_session_result(&sess_val);
     let trimmed_model = model_id.trim();
     if !trimmed_model.is_empty() {
-        let _ = session.call_method(
-            "session/set_model",
-            json!({ "sessionId": session_id, "modelId": trimmed_model }),
-            Duration::from_secs(6),
-            &mut |_| {},
-        );
+        let matched = parsed_models.is_empty() || parsed_models.iter().any(|m| m.id == trimmed_model);
+        if matched {
+            if let Some(cfg_id) = model_config_id {
+                let _ = session.call_method(
+                    "session/set_config_option",
+                    json!({ "sessionId": session_id, "configId": cfg_id, "value": trimmed_model }),
+                    Duration::from_secs(8),
+                    &mut |_| {},
+                );
+            } else {
+                let _ = session.call_method(
+                    "session/set_model",
+                    json!({ "sessionId": session_id, "modelId": trimmed_model }),
+                    Duration::from_secs(8),
+                    &mut |_| {},
+                );
+            }
+        }
     }
 
     let (prompt_text, default_cited) =
@@ -604,6 +751,13 @@ pub fn send_grounded_prompt(
         .filter(|p| answer_chunks.contains(&p.id.0))
         .map(|p| p.id.0.clone())
         .collect();
+
+    diag.record(
+        "acp",
+        "info",
+        format!("ACP 问答完成（{} / 引用 {} 篇）", agent_name, cited_papers.len()),
+        Some(&session.collect_stderr()),
+    );
 
     Ok(AcpAnswerDto {
         answer: answer_chunks.trim().to_string(),
@@ -749,5 +903,58 @@ for raw in sys.stdin:
         .unwrap();
         assert_eq!(ans.answer, "Based on [p01], Ni-N4-OH reduces the barrier.");
         assert_eq!(ans.cited_papers, vec!["p01".to_string()]);
+    }
+
+    #[test]
+    fn extract_models_parses_grouped_dsh_config_options() {
+        let payload = serde_json::json!({
+            "sessionId": "3aa083ec",
+            "configOptions": [{
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": r#"["deepseek-official","deepseek-v4-flash"]"#,
+                "options": [
+                    {
+                        "group": "deepseek-account",
+                        "name": "DeepSeek Account",
+                        "options": [
+                            {
+                                "value": r#"["deepseek-account","deepseek-flash"]"#,
+                                "name": "DeepSeek-V4.1-Flash"
+                            },
+                            {
+                                "value": r#"["deepseek-account","deepseek-v4-pro"]"#,
+                                "name": "DeepSeek-V4-Pro",
+                                "description": "Reasoning model"
+                            }
+                        ]
+                    }
+                ]
+            }]
+        });
+        let (models, cur, cfg_id) = extract_models_from_session_result(&payload);
+        assert_eq!(cfg_id.as_deref(), Some("model"));
+        assert_eq!(cur.as_deref(), Some(r#"["deepseek-official","deepseek-v4-flash"]"#));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, r#"["deepseek-account","deepseek-flash"]"#);
+        assert_eq!(models[0].name, "DeepSeek Account · DeepSeek-V4.1-Flash");
+        assert_eq!(models[1].name, "DeepSeek Account · DeepSeek-V4-Pro");
+    }
+
+    #[test]
+    #[ignore = "requires live dsh CLI on host"]
+    fn live_host_dsh_acp_handshake_smoke() {
+        let dir = TempDir::new().unwrap();
+        let probe = probe_and_list_models("dsh --profile acp", dir.path());
+        assert!(probe.available, "live dsh ACP probe failed: {} ({})", probe.message, probe.stderr_excerpt);
+        assert!(!probe.models.is_empty(), "expected grouped models from dsh --profile acp");
+        println!(
+            "LIVE_DSH_ACP: resolved={:?} agent={} models={}",
+            probe.resolved_path,
+            probe.agent_name,
+            probe.models.len()
+        );
     }
 }

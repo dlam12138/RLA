@@ -1,4 +1,4 @@
-import { acpProbeAndListModels, isTauriRuntime } from "../ipc";
+import { acpProbeAndListModels, fetchRemoteModels, isTauriRuntime } from "../ipc";
 import { getState, showToast } from "../state/store";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
@@ -26,10 +26,10 @@ export const EFFORT_STOPS = [
 
 export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
   "acp:dsh": [
+    { id: "deepseek-flash", label: "deepseek-flash", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
     { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
-    { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
     { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
-    { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro", ctx: "1M", reasoning: true },
   ],
   "acp:claude": [
@@ -51,7 +51,8 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "gpt-4.1", label: "gpt-4.1", ctx: "1M", reasoning: false },
   ],
   "acp:custom": [
-    { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+    { id: "deepseek-flash", label: "deepseek-flash", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
     { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
     { id: "gpt-5.4", label: "gpt-5.4", ctx: "272K", reasoning: true },
     { id: "qwen3-235b-a22b", label: "qwen3-235b-a22b", ctx: "128K", reasoning: true },
@@ -89,8 +90,9 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "llama-3.3-70b-instruct", label: "llama-3.3-70b-instruct", ctx: "128K", reasoning: false },
   ],
   "custom:deepseek": [
-    { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
-    { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false },
+    { id: "deepseek-flash", label: "deepseek-flash (V4.1)", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-flash", label: "deepseek-v4-flash", ctx: "1M", reasoning: true },
   ],
   "custom:openai": [
     { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
@@ -112,8 +114,9 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "deepseek-r1:14b", label: "deepseek-r1:14b", ctx: "64K", reasoning: true },
   ],
   "translator:deepseek": [
-    { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false },
-    { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+    { id: "deepseek-flash", label: "deepseek-flash (V4.1)", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
+    { id: "deepseek-v4-flash", label: "deepseek-v4-flash", ctx: "1M", reasoning: true },
   ],
   "translator:openai": [
     { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
@@ -138,15 +141,18 @@ export function getBucketModels(bucket: string): ModelCatalogItem[] {
   const baseCatalog = OFFICIAL_MODEL_CATALOGS[bucket] ?? OFFICIAL_MODEL_CATALOGS["acp:dsh"];
   const customIds = s.fetchedModels[bucket];
   if (!customIds || customIds.length === 0) return baseCatalog;
+  const labelsMap = s.fetchedModelLabels[bucket] ?? {};
   const isLocal = bucket.startsWith("local:") || bucket === "translator:ollama";
   return customIds.map((id) => {
     const known = baseCatalog.find((m) => m.id === id);
-    if (known) return known;
+    if (known) {
+      return labelsMap[id] ? { ...known, label: labelsMap[id] } : known;
+    }
     return {
       id,
-      label: id,
+      label: labelsMap[id] || id,
       ctx: isLocal ? "本地" : "端点",
-      reasoning: /reason|r1|o1|o3|o4|gpt-5|sonnet-4|opus-4|qwen3|think/i.test(id),
+      reasoning: /reason|r1|o1|o3|o4|gpt-5|sonnet-4|opus-4|qwen3|think|flash|pro/i.test(id),
     };
   });
 }
@@ -219,6 +225,9 @@ export async function refreshBucketModels(
         s.acpLiveProbe = probe;
         if (probe.available && probe.models.length > 0) {
           loadedIds = probe.models.map((m) => m.id);
+          s.fetchedModelLabels[bucket] = Object.fromEntries(
+            probe.models.map((m) => [m.id, m.name || m.id]),
+          );
           sourceLabel = `${probe.agent_name || runnerNames[runnerKey]} 实时会话 (${loadedIds.length} 项 · ${nowClock()})`;
         } else {
           loadedIds = fallback.map((m) => m.id);
@@ -273,8 +282,40 @@ export async function refreshBucketModels(
       sourceLabel = `本地预设列表（未连本机服务 · ${nowClock()}）`;
     }
   } else {
-    loadedIds = fallback.map((m) => m.id);
-    sourceLabel = `官方目录快照（${loadedIds.length} 项 · ${nowClock()}）`;
+    const isTranslator = bucket.startsWith("translator:");
+    const baseUrl = isTranslator
+      ? bucket === "translator:deepseek"
+        ? s.preferences.translator_config.deepseek_url
+        : s.preferences.translator_config.openai_url
+      : s.preferences.agent_config.custom_base_url;
+    const apiKey = isTranslator ? s.sessionTranslatorKey : s.sessionCustomApiKey;
+    const proto =
+      bucket === "custom:anthropic"
+        ? "anthropic"
+        : bucket.includes("deepseek")
+          ? "deepseek"
+          : "openai";
+
+    if (isTauriRuntime() && apiKey.trim().length > 0) {
+      try {
+        const res = await fetchRemoteModels(baseUrl, apiKey.trim(), proto);
+        if (res.ok && res.models.length > 0) {
+          loadedIds = res.models;
+          sourceLabel = `接口实时拉取 (${loadedIds.length} 项 · ${nowClock()})`;
+        } else {
+          toastText = res.message;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (!loadedIds) {
+      loadedIds = fallback.map((m) => m.id);
+      sourceLabel = apiKey.trim()
+        ? `官方目录快照 (${loadedIds.length} 项 · ${nowClock()})`
+        : `官方目录快照 (${loadedIds.length} 项 · 填 Key 可实时拉取)`;
+    }
   }
 
   s.fetchedModels[bucket] = loadedIds;
@@ -298,10 +339,10 @@ export function buildModelPickerHtml(opts: {
   const isFetching = s.fetchingBucket === bucket;
   const isAcp = bucket.startsWith("acp:");
   const isLocal = bucket.startsWith("local:") || bucket === "translator:ollama";
-  const btnLbl = buttonText || (isAcp ? "同步 Agent 模型" : isLocal ? "拉取本地列表" : "同步官方快照");
+  const btnLbl = buttonText || (isAcp ? "同步 Agent 模型" : isLocal ? "拉取本地列表" : "同步模型");
   const metaText =
     s.modelFetchMeta[bucket] ||
-    (isAcp ? "由当前 ACP Agent 运行时提供（点击同步）" : "内置官方目录（离线安全）");
+    (isAcp ? "由当前 ACP Agent 运行时提供（点击同步）" : "内置官方目录（填 Key 可实时拉取）");
   const curMeta = getModelMeta(bucket, selectedId);
   const manualOpen = Boolean(s.customModelInputOpen[bucket]);
 
@@ -313,7 +354,7 @@ export function buildModelPickerHtml(opts: {
           ${models
             .map(
               (m) =>
-                `<option value="${escapeAttr(m.id)}" ${selectedId === m.id ? "selected" : ""}>${escapeHtml(m.id)}${m.ctx ? ` · ${escapeHtml(m.ctx)}` : ""}${m.reasoning ? " · 推理" : ""}</option>`,
+                `<option value="${escapeAttr(m.id)}" ${selectedId === m.id ? "selected" : ""}>${escapeHtml(m.label || m.id)}${m.ctx ? ` · ${escapeHtml(m.ctx)}` : ""}${m.reasoning ? " · 推理" : ""}</option>`,
             )
             .join("")}
         </select>

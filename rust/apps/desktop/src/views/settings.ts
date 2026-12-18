@@ -1,12 +1,17 @@
 import {
   acpProbeAndListModels,
+  clearSessionDiagnostics,
   detectTranslatorSidecar,
+  exportDiagnosticLog,
+  getDiagnosticsSummary,
   getWorkspaceSnapshot,
   importCustomMedia,
+  installTranslatorSidecar,
   isTauriRuntime,
   loadDemoData,
   parseIpcError,
   pickCustomMediaDialog,
+  pickSaveDiagnosticDialog,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
   probeZoteroLocal,
@@ -499,8 +504,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               ${(
                 [
                   ["dsh", "DSH", "dsh --profile acp"],
-                  ["claude", "Claude Code", "claude-code-acp"],
-                  ["codex", "Codex CLI", "codex-acp"],
+                  ["claude", "Claude Code", "npx -y @agentclientprotocol/claude-agent-acp"],
+                  ["codex", "Codex CLI", "npx -y @agentclientprotocol/codex-acp"],
                   ["custom", "自定义命令", "custom-agent --acp"],
                 ] as const
               )
@@ -614,7 +619,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 bucket: activeBucket,
                 selectedId: ag.custom_model,
                 targetField: "agent",
-                buttonText: "同步官方快照",
+                buttonText: "同步模型",
               })}
             </div>
           </div>
@@ -725,8 +730,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card">
         <div class="card-head">
           <div>
-            <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar 预留接口）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">规划接入独立布局与公式保留翻译进程；此处保存翻译模型与输出版式偏好。</div>
+            <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar）</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">独立保留版式与公式翻译进程（AGPL-3.0 隔离）；支持应用内下载安装、自定义路径及输出版式设置。</div>
           </div>
           <button type="button" class="switch ${tr.enabled ? "on" : ""}" data-action="tr-enabled"></button>
         </div>
@@ -779,7 +784,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                         bucket: "translator:deepseek",
                         selectedId: tr.deepseek_model,
                         targetField: "tr-deepseek",
-                        buttonText: "同步官方快照",
+                        buttonText: "同步模型",
                       })}
                     </div>
                   </div>
@@ -800,7 +805,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                           bucket: "translator:openai",
                           selectedId: tr.openai_model,
                           targetField: "tr-openai",
-                          buttonText: "同步官方快照",
+                          buttonText: "同步模型",
                         })}
                       </div>
                     </div>
@@ -851,11 +856,39 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div class="setting-label">内置 Sidecar 翻译进程状态</div>
             <div class="setting-desc">${escapeHtml(s.sidecarProbe?.message || "独立进程边界（不静态链接 AGPL 组件）")}</div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex-shrink:0;">
             <span class="pill ${s.sidecarProbe?.available ? "sage" : ""}">${s.sidecarProbe ? (s.sidecarProbe.available ? `已检测到 ${escapeHtml(s.sidecarProbe.engine_kind)}` : "未检测到 Sidecar") : "尚未检测"}</span>
             <button type="button" class="btn sm" data-action="detect-sidecar">检测 Sidecar</button>
+            <button type="button" class="btn sm ${s.showSidecarInstaller ? "primary" : ""}" id="toggle-sidecar-installer-btn" data-action="toggle-sidecar-installer">下载翻译引擎到应用</button>
           </div>
         </div>
+        ${
+          s.showSidecarInstaller
+            ? `<div class="dynamic-subpanel" id="sidecar-installer-panel">
+                <div style="font-size:12px; color:var(--ink-muted); line-height:1.55;">
+                  将 <span style="font-family:var(--font-mono);">PDFMathTranslate (pdf2zh v1.9.11 / pdf2zh-next)</span> 下载至应用托管配置目录，仅作为独立外部子进程调用，不静态链接进 RLA 核心。
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn sm primary" data-action="install-sidecar" data-method="github-with-assets" ${s.installingSidecarMethod ? "disabled" : ""}>
+                    ${s.installingSidecarMethod === "github-with-assets" ? "正在下载完整包……" : "下载完整便携包（含内置资源，推荐）"}
+                  </button>
+                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-lite" ${s.installingSidecarMethod ? "disabled" : ""}>
+                    ${s.installingSidecarMethod === "github-lite" ? "正在下载轻量包……" : "下载轻量便携包 (win64)"}
+                  </button>
+                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="pypi-venv" ${s.installingSidecarMethod ? "disabled" : ""}>
+                    ${s.installingSidecarMethod === "pypi-venv" ? "正在安装虚拟环境……" : "隔离 Python 环境安装 pdf2zh-next"}
+                  </button>
+                </div>
+                ${
+                  s.lastSidecarInstall
+                    ? `<div style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">
+                        ${escapeHtml(s.lastSidecarInstall.message)}${s.lastSidecarInstall.resolved_path ? ` · ${escapeHtml(s.lastSidecarInstall.resolved_path)}` : ""}
+                      </div>`
+                    : ""
+                }
+              </div>`
+            : ""
+        }
         <div style="padding-top:4px;">
           <button type="button" class="btn sm" data-action="tr-toggle-cli">${s.showAdvancedTranslatorCli ? "收起自定义外部引擎路径" : "高级：自定义外部引擎路径"}</button>
           ${
@@ -926,6 +959,19 @@ function buildSettingsTabBody(tab: SettingsTab): string {
 
   if (tab === "doctor") {
     const doc = s.doctor;
+    const diag = s.diagnosticsSummary;
+    const diagModules: Array<[string, string]> = [
+      ["app", "应用内核"],
+      ["storage", "SQLite 存储"],
+      ["gateway", "写入网关"],
+      ["pdf", "PDF 阅读"],
+      ["translator", "Sidecar 翻译"],
+      ["acp", "ACP Agent"],
+      ["zotero", "Zotero 连接"],
+      ["models", "模型目录"],
+      ["frontend", "前端界面"],
+    ];
+    const selectedSet = new Set(s.diagnosticExportModules);
     return `
       <div class="card">
         <div class="card-head">
@@ -971,6 +1017,64 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   <button type="button" class="btn sm" data-action="cancel-upgrade-v2">取消</button>
                 </div>
               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="card" id="doctor-diagnostics-card">
+        <div class="card-head">
+          <div>
+            <div style="font-size:14px; font-weight:600;">本次会话诊断日志（按模块分域）</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">默认开启；仅记录本次打开后的独立会话（关闭重开即重建新会话），自动脱敏 API Key，严禁写入手写笔记与原始 PDF。</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="pill ${s.preferences.diagnostic_session_logging ? "sage" : ""}">${s.preferences.diagnostic_session_logging ? "已开启" : "已关闭"}</span>
+            <button type="button" class="switch ${s.preferences.diagnostic_session_logging ? "on" : ""}" id="diag-logging-switch" data-action="diag-toggle-logging"></button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <span class="pill" style="font-family:var(--font-mono);">会话 ${escapeHtml(diag?.session_id || "初始化中")}</span>
+            <span class="pill sage">本会话记录 ${diag?.total_entries ?? 0} 条</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn sm" data-action="diag-refresh">刷新计数</button>
+            <button type="button" class="btn sm" data-action="diag-clear">清空本次缓冲</button>
+          </div>
+        </div>
+        <div>
+          <div class="form-label" style="margin-bottom:6px;">选择导出范围（不勾选子项时默认导出全部模块）</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="chip ${selectedSet.size === 0 ? "active" : ""}" data-action="diag-toggle-module" data-mod="">全部模块</button>
+            ${diagModules
+              .map(([k, lbl]) => {
+                const cnt = diag?.module_counts?.[k] ?? 0;
+                return `<button type="button" class="chip ${selectedSet.has(k) ? "active" : ""}" data-action="diag-toggle-module" data-mod="${k}">${lbl} (${cnt})</button>`;
+              })
+              .join("")}
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:4px;">
+          <button type="button" class="btn sm primary" id="diag-export-btn" data-action="diag-export">导出诊断日志 (.json)</button>
+          ${
+            s.lastDiagnosticExport
+              ? `<span class="pill sage" style="font-family:var(--font-mono);">已导出 ${s.lastDiagnosticExport.entry_count} 条 · SHA-256 ${escapeHtml(s.lastDiagnosticExport.sha256_hex.slice(0, 10))}…</span>`
+              : ""
+          }
+        </div>
+        ${
+          diag && diag.recent_entries.length > 0
+            ? `<details style="margin-top:6px;">
+                <summary style="cursor:pointer; font-size:12px; color:var(--ink-muted);">查看最近 ${Math.min(10, diag.recent_entries.length)} 条本次会话日志</summary>
+                <div style="margin-top:8px; display:flex; flex-direction:column; gap:4px; max-height:220px; overflow-y:auto;">
+                  ${diag.recent_entries
+                    .slice(0, 10)
+                    .map(
+                      (e) => `<div style="font-size:11px; font-family:var(--font-mono); padding:5px 8px; border-radius:6px; background:var(--bg-canvas); border:1px solid var(--border); word-break:break-all;">[${escapeHtml(e.level.toUpperCase())}] [${escapeHtml(e.module)}] ${escapeHtml(e.message)}${e.detail ? ` — ${escapeHtml(e.detail)}` : ""}</div>`,
+                    )
+                    .join("")}
+                </div>
+              </details>`
             : ""
         }
       </div>
@@ -1044,6 +1148,14 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             refreshAppearancePreviewOnly();
           } else {
             rerenderStage();
+          }
+          if (nextTab === "doctor") {
+            void getDiagnosticsSummary()
+              .then((sum) => {
+                getState().diagnosticsSummary = sum;
+                if (getState().settingsTab === "doctor") rerenderStage();
+              })
+              .catch(() => {});
           }
         }
         break;
@@ -1239,6 +1351,9 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             if (probe.available && probe.models.length > 0) {
               const ids = probe.models.map((m) => m.id);
               s.fetchedModels[bucket] = ids;
+              s.fetchedModelLabels[bucket] = Object.fromEntries(
+                probe.models.map((m) => [m.id, m.name || m.id]),
+              );
               s.modelFetchMeta[bucket] = `${probe.agent_name || "ACP Agent"} 实时会话 (${ids.length} 项)`;
               if (!ids.includes(s.preferences.agent_config.acp_model)) {
                 s.preferences.agent_config.acp_model = probe.current_model_id || ids[0];
@@ -1383,6 +1498,31 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
           }
         })();
         break;
+      case "toggle-sidecar-installer":
+        s.showSidecarInstaller = !s.showSidecarInstaller;
+        rerenderStage();
+        break;
+      case "install-sidecar": {
+        const method = target.dataset.method || "github-with-assets";
+        if (s.installingSidecarMethod) break;
+        s.installingSidecarMethod = method;
+        rerenderStage();
+        void (async () => {
+          try {
+            const res = await installTranslatorSidecar(method);
+            s.lastSidecarInstall = res;
+            s.sidecarProbe = res.probe;
+            s.installingSidecarMethod = null;
+            rerenderStage();
+            showToast(res.message);
+          } catch (err) {
+            s.installingSidecarMethod = null;
+            rerenderStage();
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      }
       case "zotero-toggle":
         s.preferences.zotero_enabled = !s.preferences.zotero_enabled;
         updateGlobalBadges();
@@ -1436,10 +1576,85 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         void (async () => {
           try {
             s.doctor = await runDoctor();
+            s.diagnosticsSummary = await getDiagnosticsSummary();
             rerenderStage();
             showToast(
               `存储体检通过：${s.doctor.backend} · Schema v${s.doctor.schema_version} · integrity_ok = ${s.doctor.integrity_ok}`,
             );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "diag-toggle-logging":
+        s.preferences.diagnostic_session_logging = !s.preferences.diagnostic_session_logging;
+        void (async () => {
+          try {
+            s.preferences = await savePreferences(s.preferences);
+            s.diagnosticsSummary = await getDiagnosticsSummary();
+            rerenderStage();
+            showToast(
+              s.preferences.diagnostic_session_logging
+                ? "已开启本次会话诊断日志"
+                : "已暂停记录本次会话诊断日志",
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "diag-refresh":
+        void (async () => {
+          try {
+            s.diagnosticsSummary = await getDiagnosticsSummary();
+            rerenderStage();
+            showToast(`已刷新本次会话日志（共 ${s.diagnosticsSummary.total_entries} 条）`);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "diag-clear":
+        void (async () => {
+          try {
+            await clearSessionDiagnostics();
+            s.diagnosticsSummary = await getDiagnosticsSummary();
+            s.lastDiagnosticExport = null;
+            rerenderStage();
+            showToast("已清空当前会话内存与当前会话日志文件");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "diag-toggle-module": {
+        const mod = target.dataset.mod || "";
+        if (!mod) {
+          s.diagnosticExportModules = [];
+        } else if (s.diagnosticExportModules.includes(mod)) {
+          s.diagnosticExportModules = s.diagnosticExportModules.filter((m) => m !== mod);
+        } else {
+          s.diagnosticExportModules = [...s.diagnosticExportModules, mod];
+        }
+        rerenderStage();
+        break;
+      }
+      case "diag-export":
+        void (async () => {
+          try {
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+            const mods = [...s.diagnosticExportModules];
+            const scopeTag = mods.length > 0 ? mods.join("-") : "all";
+            const fileName = `rla-diagnostics-${scopeTag}-${stamp}.json`;
+            const targetPath = isTauriRuntime()
+              ? await pickSaveDiagnosticDialog(fileName)
+              : `browser-preview://${fileName}`;
+            if (!targetPath) return;
+            const receipt = await exportDiagnosticLog(mods, targetPath);
+            s.lastDiagnosticExport = receipt;
+            s.diagnosticsSummary = await getDiagnosticsSummary();
+            rerenderStage();
+            showToast(`诊断日志已导出（${receipt.entry_count} 条，SHA-256 ${receipt.sha256_hex.slice(0, 10)}…）`);
           } catch (err) {
             showToast(parseIpcError(err).message);
           }

@@ -5,6 +5,9 @@ import type {
   AppPreferences,
   Category,
   CustomMediaMeta,
+  DiagnosticEntryDto,
+  DiagnosticExportReceiptDto,
+  DiagnosticSummaryDto,
   DoctorStorageStatus,
   ExecutionReceipt,
   ExportFormat,
@@ -17,6 +20,8 @@ import type {
   Proposal,
   ReadingActivityEntry,
   ReadingStatus,
+  RemoteModelsResultDto,
+  SidecarInstallResultDto,
   TranslatePaperResultDto,
   TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
@@ -82,7 +87,7 @@ const DEFAULT_PREFS: AppPreferences = {
     ollama_url: "http://127.0.0.1:11434",
     ollama_model: "qwen2.5:14b",
     deepseek_url: "https://api.deepseek.com/v1",
-    deepseek_model: "deepseek-chat",
+    deepseek_model: "deepseek-flash",
     openai_url: "https://api.openai.com/v1",
     openai_model: "gpt-4.1-mini",
     deepl_tier: "free",
@@ -92,6 +97,39 @@ const DEFAULT_PREFS: AppPreferences = {
   auto_jasminum: true,
   obsidian_vault: "D:\\Vault\\RLA\\Generated",
   onboarding_done: false,
+  diagnostic_session_logging: true,
+};
+
+const mockSessionDiag = {
+  session_id: "sess-browser-preview",
+  started_at_utc: new Date().toISOString(),
+  seq: 4,
+  entries: [
+    {
+      seq: 1,
+      timestamp_utc: new Date().toISOString(),
+      level: "info",
+      module: "app",
+      message: "工作台会话初始化完成（浏览器预览）",
+      detail: "",
+    },
+    {
+      seq: 2,
+      timestamp_utc: new Date().toISOString(),
+      level: "info",
+      module: "storage",
+      message: "SQLite Schema v2 就绪",
+      detail: "",
+    },
+    {
+      seq: 3,
+      timestamp_utc: new Date().toISOString(),
+      level: "info",
+      module: "translator",
+      message: "Sidecar 状态探测就绪",
+      detail: "",
+    },
+  ] as DiagnosticEntryDto[],
 };
 
 function createDemoPdfBytes(variant: "original" | "translated" = "original"): ArrayBuffer {
@@ -868,6 +906,100 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     case "import_custom_media": {
       const meta: CustomMediaMeta = { media_hash: "0".repeat(64), media_name: "local-preview", media_type: "image", mime_type: "image/png", byte_len: 0 };
       return meta as T;
+    }
+    case "install_translator_sidecar": {
+      const method = String(args.method ?? "github-with-assets");
+      const probe: TranslatorSidecarProbeDto = {
+        available: true,
+        resolved_path: `browser-preview://sidecars/${method}/pdf2zh.exe`,
+        engine_kind: "pdf2zh",
+        message: "浏览器预览模式：已模拟下载并启用独立翻译引擎",
+      };
+      const res: SidecarInstallResultDto = {
+        ok: true,
+        method,
+        version: "v1.9.11",
+        resolved_path: probe.resolved_path,
+        sha256_hex: "f".repeat(64),
+        size_bytes: 0,
+        probe,
+        message: probe.message,
+      };
+      return res as T;
+    }
+    case "fetch_remote_models": {
+      const proto = String(args.protocol ?? "deepseek");
+      const models =
+        proto === "deepseek"
+          ? ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"]
+          : ["gpt-4.1-mini", "gpt-5.4"];
+      const res: RemoteModelsResultDto = {
+        ok: true,
+        source: String(args.baseUrl ?? ""),
+        models,
+        message: `浏览器预览：返回 ${models.length} 个模型目录`,
+      };
+      return res as T;
+    }
+    case "get_diagnostics_summary": {
+      const counts: Record<string, number> = {
+        app: 0,
+        storage: 0,
+        gateway: 0,
+        pdf: 0,
+        translator: 0,
+        acp: 0,
+        zotero: 0,
+        models: 0,
+        frontend: 0,
+      };
+      for (const e of mockSessionDiag.entries) {
+        counts[e.module] = (counts[e.module] ?? 0) + 1;
+      }
+      const res: DiagnosticSummaryDto = {
+        session_id: mockSessionDiag.session_id,
+        started_at_utc: mockSessionDiag.started_at_utc,
+        enabled: memStore.preferences.diagnostic_session_logging,
+        total_entries: mockSessionDiag.entries.length,
+        module_counts: counts,
+        recent_entries: [...mockSessionDiag.entries].reverse().slice(0, 20),
+      };
+      return res as T;
+    }
+    case "record_frontend_diagnostic": {
+      if (memStore.preferences.diagnostic_session_logging) {
+        mockSessionDiag.entries.push({
+          seq: mockSessionDiag.seq++,
+          timestamp_utc: new Date().toISOString(),
+          level: String(args.level ?? "info"),
+          module: String(args.module ?? "frontend"),
+          message: String(args.message ?? ""),
+          detail: String(args.detail ?? ""),
+        });
+      }
+      return undefined as T;
+    }
+    case "clear_session_diagnostics": {
+      mockSessionDiag.entries = [];
+      return undefined as T;
+    }
+    case "export_diagnostic_log": {
+      const mods = (args.modules as string[]) ?? [];
+      const filtered =
+        mods.length === 0
+          ? mockSessionDiag.entries
+          : mockSessionDiag.entries.filter((e) => mods.includes(e.module));
+      const res: DiagnosticExportReceiptDto = {
+        output_path: String(args.outputPath ?? "rla-diagnostics-session.json"),
+        sha256_hex: "e".repeat(64),
+        byte_len: JSON.stringify(filtered).length,
+        entry_count: filtered.length,
+        session_id: mockSessionDiag.session_id,
+        selected_modules: mods.length
+          ? mods
+          : ["app", "storage", "gateway", "pdf", "translator", "acp", "zotero", "models", "frontend"],
+      };
+      return res as T;
     }
     default:
       return snapshot() as T;

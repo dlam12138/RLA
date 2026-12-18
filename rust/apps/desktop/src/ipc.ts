@@ -132,6 +132,7 @@ export interface AppPreferences {
   auto_jasminum: boolean;
   obsidian_vault: string;
   onboarding_done: boolean;
+  diagnostic_session_logging: boolean;
 }
 
 export interface Paper {
@@ -344,6 +345,51 @@ export interface TranslatePaperResultDto {
   paper: Paper;
 }
 
+export interface SidecarInstallResultDto {
+  ok: boolean;
+  method: string;
+  version: string;
+  resolved_path: string | null;
+  sha256_hex: string | null;
+  size_bytes: number;
+  probe: TranslatorSidecarProbeDto;
+  message: string;
+}
+
+export interface RemoteModelsResultDto {
+  ok: boolean;
+  source: string;
+  models: string[];
+  message: string;
+}
+
+export interface DiagnosticEntryDto {
+  seq: number;
+  timestamp_utc: string;
+  level: string;
+  module: string;
+  message: string;
+  detail: string;
+}
+
+export interface DiagnosticSummaryDto {
+  session_id: string;
+  started_at_utc: string;
+  enabled: boolean;
+  total_entries: number;
+  module_counts: Record<string, number>;
+  recent_entries: DiagnosticEntryDto[];
+}
+
+export interface DiagnosticExportReceiptDto {
+  output_path: string;
+  sha256_hex: string;
+  byte_len: number;
+  entry_count: number;
+  session_id: string;
+  selected_modules: string[];
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -536,6 +582,24 @@ export async function detectTranslatorSidecar(
   return callCmd("detect_translator_sidecar", { customCliPath });
 }
 
+export async function installTranslatorSidecar(
+  method: string,
+): Promise<SidecarInstallResultDto> {
+  return callCmd("install_translator_sidecar", { method });
+}
+
+export async function fetchRemoteModels(
+  baseUrl: string,
+  apiKey: string | null | undefined,
+  protocol: string,
+): Promise<RemoteModelsResultDto> {
+  return callCmd("fetch_remote_models", {
+    baseUrl,
+    apiKey: apiKey ?? null,
+    protocol,
+  });
+}
+
 export async function translatePaperPdf(
   paperId: string,
   ephemeralApiKey?: string | null,
@@ -563,6 +627,35 @@ export async function acpProbeAndListModels(command?: string): Promise<AcpProbeR
 
 export async function acpAskGrounded(question: string, paperIds: string[]): Promise<AcpAnswerDto> {
   return callCmd("acp_ask_grounded", { question, paperIds });
+}
+
+export async function getDiagnosticsSummary(): Promise<DiagnosticSummaryDto> {
+  return callCmd("get_diagnostics_summary");
+}
+
+export async function recordFrontendDiagnostic(
+  module: string,
+  level: string,
+  message: string,
+  detail?: string | null,
+): Promise<void> {
+  return callCmd("record_frontend_diagnostic", {
+    module,
+    level,
+    message,
+    detail: detail ?? null,
+  });
+}
+
+export async function clearSessionDiagnostics(): Promise<void> {
+  return callCmd("clear_session_diagnostics");
+}
+
+export async function exportDiagnosticLog(
+  modules: string[],
+  outputPath: string,
+): Promise<DiagnosticExportReceiptDto> {
+  return callCmd("export_diagnostic_log", { modules, outputPath });
 }
 
 export async function pickLocalPdfDialog(): Promise<string | null> {
@@ -604,6 +697,16 @@ export async function pickSaveExportDialog(
     title: "导出笔记至新文件（不覆盖已有文件）",
     defaultPath: defaultFileName,
     filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSaveDiagnosticDialog(defaultFileName: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "导出本次会话诊断日志（新建排他 JSON 文件）",
+    defaultPath: defaultFileName,
+    filters: [{ name: "JSON", extensions: ["json"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

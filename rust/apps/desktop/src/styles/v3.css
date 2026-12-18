@@ -1875,11 +1875,16 @@ body.hero-returning .hero-whisper {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
 }
 
 .model-picker-row .field-select {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .model-meta-row {
@@ -2032,6 +2037,11 @@ body.hero-returning .hero-whisper {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+
+.form-field > div {
+  min-width: 0;
 }
 
 .form-label {
@@ -2044,6 +2054,13 @@ body.hero-returning .hero-whisper {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.secret-wrap .field-input {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* Edge-peek tall preview cards (Incipit-style) */

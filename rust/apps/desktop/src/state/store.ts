@@ -98,6 +98,7 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     showPdf2zhKey: false,
     showCustomApiKey: false,
     fetchedModels: {},
+    fetchedModelLabels: {},
     modelFetchMeta: {},
     fetchingBucket: null,
     customModelInputOpen: {},
@@ -118,6 +119,12 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     translatingPaperId: null,
     bilingualSyncScroll: true,
     acpLiveProbe: null,
+    showSidecarInstaller: false,
+    installingSidecarMethod: null,
+    lastSidecarInstall: null,
+    diagnosticsSummary: null,
+    diagnosticExportModules: [],
+    lastDiagnosticExport: null,
     loadedSnapshot: snap,
   };
 }

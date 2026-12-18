@@ -6,6 +6,12 @@
 
 ### 新增
 
+- 完成独立 Rust 桌面端（`rust/apps/desktop`）4 项运行能力与诊断补齐：
+  - 应用内 Sidecar 翻译引擎下载与校验（`translator.rs`）：支持将 PDFMathTranslate `v1.9.11` ZIP（`github-with-assets` / `github-lite`）或隔离 PyPI 虚拟环境（`pypi-venv`）安装至 `<app_config_dir>/sidecars` 并核验 SHA-256；当前以本地离线 ZIP 单测验证，公网下载留待联网实机核验。
+  - 修正 DeepSeek 模型目录并补齐远程 `/models` 同步与防裁剪排版（`rla-domain`、`models.rs`、`v3.css`）：默认与预设目录更新为 `deepseek-flash`、`deepseek-v4-pro`、`deepseek-v4-flash`，API Key 仅经 `curl -K -` 标准输入传输且限定 HTTPS 或回环地址；修复设置面板 `.model-picker-row` 同步按钮裁剪溢出。
+  - 修复 3 套 ACP 预设运行链路（`proc_util.rs`、`acp.rs`）：Windows 下优先解析 `.exe`/`.com`/`.cmd`/`.bat` 并校验 PE `MZ` 头，解决 `dsh` 无后缀 POSIX shim 触发 `os error 193` 的问题；Claude 与 Codex 预设切换并支持 `npx -y @agentclientprotocol/claude-agent-acp` 与 `@agentclientprotocol/codex-acp` 自动回退；补全递归分组 `configOptions` 解析、`session/set_config_option` 与进程树清理；已通过本机 `dsh --profile acp` 真实握手联调（返回 9 个模型）。
+  - 新增解耦逐会话诊断日志与排他导出（`diagnostics.rs`、`settings.ts`）：默认开启（`diagnostic_session_logging: true`），每次启动截断写入 `<workspace>/logs/session-current.jsonl`，覆盖 9 个模块并在导出前自动脱敏；IPC 命令增至 42 个，核心工作区单测 `21/21`、`src-tauri` 单测 `18/18` 另 `1` 项真机 `dsh` 冒烟通过、严格 Clippy `0` 警告、前端构建 `46` 模块 / `220` 个 `.woff2` / `12.86 MB` / `ExternalCDNMatches=0`，以及 Playwright 扩展验收 `ALL_PLAYWRIGHT_CHECKS_PASSED`。
+
 - 将独立 Rust 桌面端（`rust/`）由演示骨架升级为可日常真实使用的本地工作台：
   - **默认空白真实工作区与可逆示例开关**（`rla-domain`、`rla-storage`、`rla-gateway`、`rla-app`、`rust/apps/desktop`）：新建工作区默认保持 `0` 篇文献，仅初始化基础`待整理`（`inbox`）专题；首次使用引导第 2 步、空文献库空态卡片与「设置 · 工作区体检」均提供显式的`载入 8 篇示例文献（可撤销）`按钮（调用 `load_demo_data` 写入 2 页样例 PDF 并写入写前快照与 `op_log`），`BatchImport` 网关在重导合并元数据与专题时严格保留已有 `handwritten_note`。
   - **多页连续 PDF.js 阅读、划词高亮与真实 Sidecar 双语对照**（`src/pdf_viewer.ts`、`src/views/reading.ts`、`src-tauri/src/translator.rs`）：升级为全页连续滚动渲染（`IntersectionObserver` 懒加载并预热前 2 页 + `pdfjsLib.TextLayer` 透明可选文本层），支持鼠标划词后在选区浮层与 4 色持久化高亮层（归一化 `[0..1]` 矩形坐标与注释 Popover）写入 SQLite `highlights` 表；新增 `detect_translator_sidecar`、`translate_paper_pdf`、`attach_translated_pdf` 与 `read_translated_pdf_bytes`，按独立子进程边界探测与调用 `pdf2zh_next` / `pdf2zh` / `babeldoc` 或自定义外部命令（会话 API Key 仅注入子进程环境变量，不落盘写入 SQLite），支持双栏自适应缩放、`同页同步滚动/翻页`与原文高亮位置自适应保持。

@@ -3,6 +3,8 @@ import type {
   AppPreferences,
   Category,
   CustomThemeConfig,
+  DiagnosticExportReceiptDto,
+  DiagnosticSummaryDto,
   DoctorStorageStatus,
   ExportFormat,
   ExportOwnership,
@@ -11,6 +13,7 @@ import type {
   PdfHighlight,
   Proposal,
   ReadingActivityEntry,
+  SidecarInstallResultDto,
   TranslationJob,
   TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
@@ -123,6 +126,7 @@ export interface DesktopState {
   showCustomApiKey: boolean;
 
   fetchedModels: Record<string, string[]>;
+  fetchedModelLabels: Record<string, Record<string, string>>;
   modelFetchMeta: Record<string, string>;
   fetchingBucket: string | null;
   customModelInputOpen: Record<string, boolean>;
@@ -144,6 +148,12 @@ export interface DesktopState {
   translatingPaperId: string | null;
   bilingualSyncScroll: boolean;
   acpLiveProbe: AcpProbeResultDto | null;
+  showSidecarInstaller: boolean;
+  installingSidecarMethod: string | null;
+  lastSidecarInstall: SidecarInstallResultDto | null;
+  diagnosticsSummary: DiagnosticSummaryDto | null;
+  diagnosticExportModules: string[];
+  lastDiagnosticExport: DiagnosticExportReceiptDto | null;
 
   loadedSnapshot?: WorkspaceSnapshot;
 }
