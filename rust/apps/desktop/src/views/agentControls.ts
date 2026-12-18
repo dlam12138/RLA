@@ -1,4 +1,11 @@
-import { acpProbeAndListModels, fetchRemoteModels, isTauriRuntime } from "../ipc";
+import {
+  acpProbeAndListModels,
+  acpSetConfigOption,
+  fetchRemoteModels,
+  isTauriRuntime,
+  type AcpConfigOptionDto,
+  type AcpProbeResultDto,
+} from "../ipc";
 import { getState, showToast } from "../state/store";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
@@ -169,6 +176,113 @@ export function getModelMeta(bucket: string, modelId: string): ModelCatalogItem 
   );
 }
 
+function syncSessionStatusFromProbe(probe: AcpProbeResultDto): void {
+  const s = getState();
+  if (!probe.available) return;
+  s.acpSessionStatus = {
+    active: true,
+    command: probe.command,
+    resolved_path: probe.resolved_path,
+    workspace_dir: s.workspaceDir,
+    session_id: probe.session_id,
+    agent_name: probe.agent_name,
+    agent_version: probe.agent_version,
+    protocol_version: probe.protocol_version,
+    turn_count: probe.turn_count,
+    supports_close: probe.supports_close,
+    models: probe.models,
+    current_model_id: probe.current_model_id,
+    config_options: probe.config_options,
+  };
+}
+
+export function findNegotiatedThoughtOption(opts: AcpConfigOptionDto[]): AcpConfigOptionDto | undefined {
+  return opts.find(
+    (o) =>
+      o.category === "thought_level" ||
+      ["reasoning_effort", "thought_level", "effort", "thinking"].includes(o.id.toLowerCase()),
+  );
+}
+
+function findNegotiatedModeOption(opts: AcpConfigOptionDto[]): AcpConfigOptionDto | undefined {
+  return opts.find(
+    (o) =>
+      o.category === "mode" ||
+      ["mode", "permission_mode", "approval_mode"].includes(o.id.toLowerCase()),
+  );
+}
+
+function mapEffortToNegotiatedValue(effort: number, opt: AcpConfigOptionDto): string | null {
+  const prefTable: Record<number, string[]> = {
+    0: ["off", "none", "disabled", "0", "minimal"],
+    1: ["low", "minimal", "fast"],
+    2: ["medium", "balanced", "default", "normal", "high", "low"],
+    3: ["high", "deep", "xhigh", "medium"],
+    4: ["max", "xhigh", "highest", "high"],
+  };
+  const candidates = prefTable[Math.max(0, Math.min(4, Math.round(effort)))] ?? prefTable[2];
+  for (const cand of candidates) {
+    const hit = opt.options.find((v) => v.value.trim().toLowerCase() === cand);
+    if (hit) return hit.value;
+  }
+  return null;
+}
+
+function mapApprovalToNegotiatedValue(approvalMode: string, opt: AcpConfigOptionDto): string | null {
+  const forbidden = ["bypass", "yolo", "danger", "full-auto", "never"];
+  const safe = opt.options.filter(
+    (v) => !forbidden.some((bad) => v.value.toLowerCase().includes(bad)),
+  );
+  const candidates =
+    approvalMode === "readonly"
+      ? ["plan", "read-only", "readonly", "ask", "default"]
+      : ["plan", "default", "ask", "suggest"];
+  for (const cand of candidates) {
+    const hit = safe.find((v) => v.value.trim().toLowerCase() === cand);
+    if (hit) return hit.value;
+  }
+  return null;
+}
+
+export function pushActiveAcpConfigOption(
+  kind: "model" | "effort" | "mode",
+  rawVal: string | number,
+): void {
+  const s = getState();
+  if (s.preferences.agent_config.mode !== "acp" || !s.acpSessionStatus?.active) return;
+  const opts = s.acpSessionStatus.config_options;
+  if (!opts.length) return;
+
+  let cfgId: string | null = null;
+  let valueToSend: string | null = null;
+  if (kind === "model") {
+    const mOpt = opts.find((o) => o.category === "model" || o.id === "model");
+    if (mOpt) {
+      cfgId = mOpt.id;
+      valueToSend = String(rawVal);
+    }
+  } else if (kind === "effort") {
+    const tOpt = findNegotiatedThoughtOption(opts);
+    if (tOpt) {
+      cfgId = tOpt.id;
+      valueToSend = mapEffortToNegotiatedValue(Number(rawVal), tOpt);
+    }
+  } else {
+    const pOpt = findNegotiatedModeOption(opts);
+    if (pOpt) {
+      cfgId = pOpt.id;
+      valueToSend = mapApprovalToNegotiatedValue(String(rawVal), pOpt);
+    }
+  }
+
+  if (!cfgId || !valueToSend) return;
+  void acpSetConfigOption(cfgId, valueToSend)
+    .then((nextStatus) => {
+      getState().acpSessionStatus = nextStatus;
+    })
+    .catch(() => {});
+}
+
 export function alignModelToBucket(currentModel: string, bucket: string): string {
   const list = getBucketModels(bucket);
   if (list.some((m) => m.id === currentModel)) return currentModel;
@@ -217,30 +331,27 @@ export async function refreshBucketModels(
       custom: "自定义 ACP",
     };
     const runnerKey = bucket.split(":")[1] || "dsh";
-    if (isTauriRuntime()) {
-      try {
-        const probe = await acpProbeAndListModels(
-          s.preferences.agent_config.acp_command.trim() || undefined,
+    try {
+      const probe = await acpProbeAndListModels(
+        s.preferences.agent_config.acp_command.trim() || undefined,
+        false,
+      );
+      s.acpLiveProbe = probe;
+      syncSessionStatusFromProbe(probe);
+      if (probe.available && probe.models.length > 0) {
+        loadedIds = probe.models.map((m) => m.id);
+        s.fetchedModelLabels[bucket] = Object.fromEntries(
+          probe.models.map((m) => [m.id, m.name || m.id]),
         );
-        s.acpLiveProbe = probe;
-        if (probe.available && probe.models.length > 0) {
-          loadedIds = probe.models.map((m) => m.id);
-          s.fetchedModelLabels[bucket] = Object.fromEntries(
-            probe.models.map((m) => [m.id, m.name || m.id]),
-          );
-          sourceLabel = `${probe.agent_name || runnerNames[runnerKey]} 实时会话 (${loadedIds.length} 项 · ${nowClock()})`;
-        } else {
-          loadedIds = fallback.map((m) => m.id);
-          sourceLabel = `ACP 未连接 · 参考目录 (${loadedIds.length} 项 · ${nowClock()})`;
-          toastText = probe.message;
-        }
-      } catch {
+        sourceLabel = `${probe.agent_name || runnerNames[runnerKey]} 常驻会话 (${loadedIds.length} 项 · ${nowClock()})`;
+      } else {
         loadedIds = fallback.map((m) => m.id);
         sourceLabel = `ACP 未连接 · 参考目录 (${loadedIds.length} 项 · ${nowClock()})`;
+        toastText = probe.message;
       }
-    } else {
+    } catch {
       loadedIds = fallback.map((m) => m.id);
-      sourceLabel = `${runnerNames[runnerKey] ?? "ACP Agent"} 目录快照 (${loadedIds.length} 项 · ${nowClock()})`;
+      sourceLabel = `ACP 未连接 · 参考目录 (${loadedIds.length} 项 · ${nowClock()})`;
     }
   } else if (isOllama || isLocalOpenAi) {
     const base = (
@@ -385,6 +496,11 @@ export function buildEffortSliderHtml(idPrefix: "popover" | "settings"): string 
   const bucket = getActiveAgentBucket();
   const modelId = getActiveAgentModelId();
   const curMeta = getModelMeta(bucket, modelId);
+  const negotiatedOpts = s.acpSessionStatus?.active
+    ? s.acpSessionStatus.config_options
+    : (s.acpLiveProbe?.config_options ?? []);
+  const acpManaged =
+    s.preferences.agent_config.mode === "acp" && Boolean(findNegotiatedThoughtOption(negotiatedOpts));
 
   return `
     <div class="effort-slider-wrap">
@@ -392,6 +508,7 @@ export function buildEffortSliderHtml(idPrefix: "popover" | "settings"): string 
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           <span class="form-label" style="margin:0; font-weight:600; color:var(--ink);">思考强度</span>
           <span class="pill ${curMeta.reasoning ? "sage" : ""}">${curMeta.reasoning ? "支持推理" : "透传提示"}</span>
+          ${acpManaged ? '<span class="pill sage">ACP 已接管</span>' : ""}
         </div>
         <span class="effort-readout" id="${idPrefix}-effort-val">${stop.label} · reasoning_effort=${stop.param}</span>
       </div>
@@ -517,6 +634,7 @@ export function bindModelAndEffortEvents(
       const range = wrap?.querySelector<HTMLInputElement>("[data-effort-range]");
       const fromVal = range ? Number(range.value) : getState().preferences.agent_config.thinking_effort;
       animateEffortToStop(fromVal, targetIdx);
+      pushActiveAcpConfigOption("effort", targetIdx);
       void persistPreferencesSafe();
     }
   });
@@ -527,6 +645,9 @@ export function bindModelAndEffortEvents(
 
     if (target.dataset.modelSelect) {
       setModelForTargetField(target.dataset.modelSelect, target.value);
+      if (target.dataset.modelSelect === "agent") {
+        pushActiveAcpConfigOption("model", target.value);
+      }
       updateGlobalBadges();
       onStructureRender();
       void persistPreferencesSafe();
@@ -535,7 +656,9 @@ export function bindModelAndEffortEvents(
 
     if (target.dataset.effortRange) {
       const raw = Number(target.value);
-      animateEffortToStop(raw, Math.round(raw));
+      const rounded = Math.round(raw);
+      animateEffortToStop(raw, rounded);
+      pushActiveAcpConfigOption("effort", rounded);
       void persistPreferencesSafe();
     }
   });
@@ -567,7 +690,9 @@ export function bindModelAndEffortEvents(
     );
     if (!target) return;
     const raw = Number(target.value);
-    animateEffortToStop(raw, Math.round(raw));
+    const rounded = Math.round(raw);
+    animateEffortToStop(raw, rounded);
+    pushActiveAcpConfigOption("effort", rounded);
     void persistPreferencesSafe();
   });
 }

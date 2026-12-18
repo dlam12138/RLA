@@ -1,5 +1,7 @@
 import type {
+  AcpAdapterStatusDto,
   AcpProbeResultDto,
+  AcpSessionStatusDto,
   AppPreferences,
   Category,
   CustomThemeConfig,
@@ -61,6 +63,10 @@ export interface AgentChatMessage {
   appliedOpId?: string;
   thoughtSummary?: string;
   fallbackQuestion?: string;
+  turnId?: string;
+  streaming?: boolean;
+  statusText?: string;
+  cancelled?: boolean;
 }
 
 export interface DesktopState {
@@ -148,6 +154,10 @@ export interface DesktopState {
   translatingPaperId: string | null;
   bilingualSyncScroll: boolean;
   acpLiveProbe: AcpProbeResultDto | null;
+  acpSessionStatus: AcpSessionStatusDto | null;
+  acpStreamingTurnId: string | null;
+  acpAdapters: AcpAdapterStatusDto[];
+  installingAcpAdapterId: string | null;
   showSidecarInstaller: boolean;
   installingSidecarMethod: string | null;
   lastSidecarInstall: SidecarInstallResultDto | null;

@@ -12,7 +12,7 @@ mod zotero;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rla_app::{
     read_bounded_pdf_bytes, seed_demo_library, write_sample_demo_pdf, AppCommand, AppEvent,
@@ -27,7 +27,7 @@ use rla_domain::{
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Emitter, Manager, State};
 use tracing::{error, info};
 
 fn current_utc_year() -> u16 {
@@ -1135,6 +1135,7 @@ impl DesktopController {
 }
 
 pub struct ManagedWorkbench(pub Mutex<DesktopController>);
+pub struct ManagedAcp(pub Arc<acp::AcpSessionManager>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
@@ -1186,6 +1187,7 @@ fn preview_workspace_target(
 #[tauri::command]
 fn switch_workspace(
     state: State<'_, ManagedWorkbench>,
+    acp_state: State<'_, ManagedAcp>,
     workspace_dir: String,
     create_subfolder: Option<bool>,
     subfolder_name: Option<String>,
@@ -1194,6 +1196,7 @@ fn switch_workspace(
     if trimmed.is_empty() {
         return Err("工作区路径不能为空。".to_string());
     }
+    acp_state.0.reset_session();
     let mut ctrl = lock_ctrl(&state)?;
     let resolved = resolve_switch_workspace_dir(
         std::path::Path::new(trimmed),
@@ -1801,28 +1804,103 @@ fn export_diagnostic_log(
 #[tauri::command]
 async fn acp_probe_and_list_models(
     state: State<'_, ManagedWorkbench>,
+    acp_state: State<'_, ManagedAcp>,
     command: Option<String>,
+    force_new: Option<bool>,
 ) -> Result<acp::AcpProbeResultDto, String> {
-    let (cmd, ws_dir) = {
+    let (cmd, ws_dir, cfg_dir) = {
         let ctrl = lock_ctrl(&state)?;
         let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
         (
             command.unwrap_or(prefs.agent_config.acp_command),
             ctrl.workspace_dir.clone(),
+            ctrl.config_dir.clone(),
         )
     };
-    tauri::async_runtime::spawn_blocking(move || acp::probe_and_list_models(&cmd, &ws_dir))
+    let acp_mgr = acp_state.0.clone();
+    let force = force_new.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        acp_mgr.probe_or_reuse(&cmd, &ws_dir, cfg_dir.as_deref(), force)
+    })
+    .await
+    .map_err(|e| format!("ACP 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+fn acp_get_session_status(acp_state: State<'_, ManagedAcp>) -> Result<acp::AcpSessionStatusDto, String> {
+    Ok(acp_state.0.status())
+}
+
+#[tauri::command]
+async fn acp_reset_session(acp_state: State<'_, ManagedAcp>) -> Result<(), String> {
+    let acp_mgr = acp_state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || acp_mgr.reset_session())
         .await
-        .map_err(|e| format!("ACP 探测线程异常：{e}"))
+        .map_err(|e| format!("重置 ACP 会话线程异常：{e}"))
+}
+
+#[tauri::command]
+fn acp_cancel_turn(acp_state: State<'_, ManagedAcp>) -> Result<bool, String> {
+    Ok(acp_state.0.cancel_active_turn())
+}
+
+#[tauri::command]
+async fn acp_set_config_option(
+    acp_state: State<'_, ManagedAcp>,
+    config_id: String,
+    value: String,
+) -> Result<acp::AcpSessionStatusDto, String> {
+    let acp_mgr = acp_state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || acp_mgr.set_config_option(&config_id, &value))
+        .await
+        .map_err(|e| format!("更新 ACP 会话参数线程异常：{e}"))?
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn detect_acp_adapters(
+    state: State<'_, ManagedWorkbench>,
+) -> Result<Vec<acp::AcpAdapterStatusDto>, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        Some(
+            ctrl.config_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None)),
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || acp::detect_acp_adapters(cfg_dir.as_deref()))
+        .await
+        .map_err(|e| format!("探测 ACP 适配器线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn install_acp_adapter(
+    state: State<'_, ManagedWorkbench>,
+    adapter_id: String,
+) -> Result<acp::AcpAdapterInstallResultDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    tauri::async_runtime::spawn_blocking(move || acp::install_acp_adapter(&adapter_id, &cfg_dir))
+        .await
+        .map_err(|e| format!("安装 ACP 适配器线程异常：{e}"))?
+        .map_err(err_str)
 }
 
 #[tauri::command]
 async fn acp_ask_grounded(
+    app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
+    acp_state: State<'_, ManagedAcp>,
     question: String,
     paper_ids: Vec<String>,
+    turn_id: Option<String>,
 ) -> Result<acp::AcpAnswerDto, String> {
-    let (ws_dir, cmd, model_id, effort, approval_mode, safe_papers) = {
+    let (ws_dir, cfg_dir, cmd, model_id, effort, approval_mode, safe_papers) = {
         let ctrl = lock_ctrl(&state)?;
         let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
         let raw_papers = if paper_ids.is_empty() {
@@ -1848,6 +1926,7 @@ async fn acp_ask_grounded(
             .collect();
         (
             ctrl.workspace_dir.clone(),
+            ctrl.config_dir.clone(),
             prefs.agent_config.acp_command,
             prefs.agent_config.acp_model,
             prefs.agent_config.thinking_effort,
@@ -1856,15 +1935,22 @@ async fn acp_ask_grounded(
         )
     };
 
+    let acp_mgr = acp_state.0.clone();
+    let tid = turn_id.unwrap_or_else(|| format!("turn-{}", now_epoch_millis()));
     tauri::async_runtime::spawn_blocking(move || {
-        acp::send_grounded_prompt(
+        acp_mgr.send_grounded_prompt(
             &cmd,
             &ws_dir,
+            cfg_dir.as_deref(),
             &model_id,
             effort,
             &approval_mode,
             &question,
             &safe_papers,
+            &tid,
+            &mut |ev| {
+                let _ = app.emit("acp://stream", ev);
+            },
         )
     })
     .await
@@ -1874,10 +1960,9 @@ async fn acp_ask_grounded(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            use tauri::Manager;
             let doc_dir = app.path().document_dir().ok();
             let app_data_dir = app.path().app_local_data_dir().ok();
             let default_ws = default_documents_workspace_dir(doc_dir);
@@ -1908,6 +1993,7 @@ pub fn run() {
                 Err(err) => return Err(std::io::Error::other(err_str(err)).into()),
             };
             app.manage(ManagedWorkbench(Mutex::new(controller)));
+            app.manage(ManagedAcp(Arc::new(acp::AcpSessionManager::new())));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1948,14 +2034,28 @@ pub fn run() {
             preview_zotero_library,
             import_zotero_selection,
             acp_probe_and_list_models,
+            acp_get_session_status,
+            acp_reset_session,
+            acp_cancel_turn,
+            acp_set_config_option,
+            detect_acp_adapters,
+            install_acp_adapter,
             acp_ask_grounded,
             get_diagnostics_summary,
             record_frontend_diagnostic,
             clear_session_diagnostics,
             export_diagnostic_log,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running RLA desktop workbench");
+        .build(tauri::generate_context!())
+        .expect("error while building RLA desktop workbench");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(acp_state) = app_handle.try_state::<ManagedAcp>() {
+                acp_state.0.reset_session();
+            }
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1,6 +1,11 @@
 import type {
+  AcpAdapterInstallResultDto,
+  AcpAdapterStatusDto,
   AcpAnswerDto,
+  AcpConfigOptionDto,
   AcpProbeResultDto,
+  AcpSessionStatusDto,
+  AcpStreamEventDto,
   AiAnswer,
   AppPreferences,
   Category,
@@ -99,6 +104,114 @@ const DEFAULT_PREFS: AppPreferences = {
   onboarding_done: false,
   diagnostic_session_logging: true,
 };
+
+const mockAcpState: {
+  active: boolean;
+  reusedOnce: boolean;
+  command: string;
+  session_id: string;
+  turn_count: number;
+  cancel_requested: boolean;
+  installedManaged: Record<string, boolean>;
+  config_options: AcpConfigOptionDto[];
+} = {
+  active: false,
+  reusedOnce: false,
+  command: "dsh --profile acp",
+  session_id: "preview-sess-1",
+  turn_count: 0,
+  cancel_requested: false,
+  installedManaged: { dsh: true, claude: false, codex: false },
+  config_options: [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      current_value: "deepseek-flash",
+      options: [
+        { value: "deepseek-flash", name: "DeepSeek-V4.1-Flash", description: "1M" },
+        { value: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", description: "Reasoning" },
+        { value: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", description: "200K" },
+      ],
+    },
+    {
+      id: "reasoning_effort",
+      name: "Reasoning effort",
+      category: "thought_level",
+      current_value: "high",
+      options: [
+        { value: "off", name: "Off", description: "" },
+        { value: "low", name: "Low", description: "" },
+        { value: "high", name: "High", description: "" },
+        { value: "max", name: "Max", description: "" },
+      ],
+    },
+    {
+      id: "mode",
+      name: "Mode",
+      category: "mode",
+      current_value: "plan",
+      options: [
+        { value: "plan", name: "Plan Mode", description: "" },
+        { value: "default", name: "Ask Before Edits", description: "" },
+      ],
+    },
+  ],
+};
+
+function emitPreviewAcpStream(ev: AcpStreamEventDto): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<AcpStreamEventDto>("rla-acp-stream", { detail: ev }));
+}
+
+function buildPreviewAdapterStatuses(): AcpAdapterStatusDto[] {
+  const specs = [
+    { id: "dsh", label: "DSH", pkg: "@deepseek-ai/dsh", cmd: "dsh --profile acp", sys: "dsh.cmd" },
+    { id: "claude", label: "Claude Code", pkg: "@agentclientprotocol/claude-agent-acp", cmd: "npx -y @agentclientprotocol/claude-agent-acp", sys: null },
+    { id: "codex", label: "Codex CLI", pkg: "@agentclientprotocol/codex-acp", cmd: "npx -y @agentclientprotocol/codex-acp", sys: null },
+  ];
+  return specs.map((sp) => {
+    const managed = Boolean(mockAcpState.installedManaged[sp.id]);
+    return {
+      id: sp.id,
+      label: sp.label,
+      package_name: sp.pkg,
+      preset_command: sp.cmd,
+      installed_managed: managed,
+      installed_version: managed ? "preview-1.0" : null,
+      managed_path: managed ? `browser-preview://acp-adapters/${sp.id}/${sp.id}` : null,
+      system_path: sp.sys,
+      host_cli_available: true,
+      npm_available: true,
+      status_text: managed
+        ? "已托管到应用（预览模式，直连本地入口）"
+        : "未安装托管包（可一键安装到应用，告别 npx 拉包）",
+    };
+  });
+}
+
+function buildPreviewAcpSessionStatus(): AcpSessionStatusDto {
+  const modelOpt = mockAcpState.config_options.find((c) => c.id === "model");
+  return {
+    active: mockAcpState.active,
+    command: mockAcpState.command,
+    resolved_path: mockAcpState.active ? "browser-preview://acp" : null,
+    workspace_dir: memStore.workspaceDir,
+    session_id: mockAcpState.active ? mockAcpState.session_id : null,
+    agent_name: mockAcpState.active ? "preview-acp" : "",
+    agent_version: mockAcpState.active ? "0.1.0" : "",
+    protocol_version: mockAcpState.active ? 1 : null,
+    turn_count: mockAcpState.turn_count,
+    supports_close: true,
+    models: (modelOpt?.options ?? []).map((o) => ({
+      id: o.value,
+      name: o.name,
+      description: o.description,
+    })),
+    current_model_id: modelOpt?.current_value ?? null,
+    config_options: structuredClone(mockAcpState.config_options),
+  };
+}
 
 const mockSessionDiag = {
   session_id: "sess-browser-preview",
@@ -500,6 +613,8 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         String(args.subfolderName ?? "RLA"),
       ) as T;
     case "switch_workspace": {
+      mockAcpState.active = false;
+      mockAcpState.turn_count = 0;
       const target = String(args.workspaceDir ?? "").trim();
       if (target) {
         memStore.workspaceDir = resolveFallbackWorkspaceTarget(
@@ -858,28 +973,136 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     }
     case "acp_probe_and_list_models": {
       const cmd = String(args.command ?? "dsh --profile acp");
+      const forceNew = Boolean(args.forceNew);
+      const wasSame = mockAcpState.active && mockAcpState.command === cmd && !forceNew;
+      mockAcpState.active = true;
+      mockAcpState.command = cmd;
+      if (!wasSame) {
+        mockAcpState.turn_count = 0;
+      }
+      const modelOpt = mockAcpState.config_options.find((c) => c.id === "model");
+      const models = (modelOpt?.options ?? []).map((o) => ({
+        id: o.value,
+        name: o.name,
+        description: o.description,
+      }));
       const res: AcpProbeResultDto = {
-        available: false,
+        available: true,
         command: cmd,
-        resolved_path: null,
-        agent_name: "browser-preview",
-        agent_version: "",
-        protocol_version: null,
-        models: [],
-        current_model_id: null,
-        message: "浏览器预览模式无法启动本地 ACP 子进程；请在桌面原生窗口测试真实 ACP",
+        resolved_path: "browser-preview://acp-managed",
+        agent_name: "preview-acp",
+        agent_version: "0.1.0",
+        protocol_version: 1,
+        models,
+        current_model_id: modelOpt?.current_value ?? null,
+        session_id: mockAcpState.session_id,
+        reused_session: wasSame,
+        turn_count: mockAcpState.turn_count,
+        supports_close: true,
+        config_options: structuredClone(mockAcpState.config_options),
+        message: wasSame
+          ? `ACP 常驻会话就绪（preview-acp，提供 ${models.length} 个模型）`
+          : `ACP 会话已连通（preview-acp，提供 ${models.length} 个模型）`,
         stderr_excerpt: "",
+      };
+      return res as T;
+    }
+    case "acp_get_session_status":
+      return buildPreviewAcpSessionStatus() as T;
+    case "acp_reset_session":
+      mockAcpState.active = false;
+      mockAcpState.turn_count = 0;
+      mockAcpState.cancel_requested = false;
+      return undefined as T;
+    case "acp_cancel_turn":
+      mockAcpState.cancel_requested = true;
+      return true as T;
+    case "acp_set_config_option": {
+      const cid = String(args.configId ?? "");
+      const val = String(args.value ?? "");
+      const target = mockAcpState.config_options.find((c) => c.id === cid);
+      if (target) target.current_value = val;
+      return buildPreviewAcpSessionStatus() as T;
+    }
+    case "detect_acp_adapters":
+      return buildPreviewAdapterStatuses() as T;
+    case "install_acp_adapter": {
+      const adapterId = String(args.adapterId ?? "claude");
+      mockAcpState.installedManaged[adapterId] = true;
+      const adapters = buildPreviewAdapterStatuses();
+      const matched = adapters.find((a) => a.id === adapterId);
+      const res: AcpAdapterInstallResultDto = {
+        ok: true,
+        adapter_id: adapterId,
+        package_name: matched?.package_name ?? "",
+        installed_version: "preview-1.0",
+        resolved_path: matched?.managed_path ?? null,
+        adapters,
+        message: `浏览器预览：已模拟将 ${matched?.label ?? adapterId} 安装到应用目录`,
       };
       return res as T;
     }
     case "acp_ask_grounded": {
       const q = String(args.question ?? "");
+      const turnId = String(args.turnId ?? `turn-${Date.now()}`);
+      const delayMs = q.includes("中断") ? 350 : 45;
+      mockAcpState.active = true;
+      mockAcpState.cancel_requested = false;
+      const nextTurn = mockAcpState.turn_count + 1;
+      emitPreviewAcpStream({
+        turn_id: turnId,
+        session_id: mockAcpState.session_id,
+        kind: "status",
+        text: `已连接常驻 ACP 会话（第 ${nextTurn} 轮）`,
+        stop_reason: null,
+      });
+      await new Promise((r) => setTimeout(r, delayMs));
+      if (!mockAcpState.cancel_requested) {
+        emitPreviewAcpStream({
+          turn_id: turnId,
+          session_id: mockAcpState.session_id,
+          kind: "thought_delta",
+          text: `检索本地只读上下文（${memStore.papers.length} 篇，已隔离手写笔记）…`,
+          stop_reason: null,
+        });
+      }
+      const chunks = [
+        `已完成常驻 ACP 流式分析「${q}」，`,
+        `共索引 ${memStore.papers.length} 篇文献。`,
+      ];
+      let acc = "";
+      for (const ch of chunks) {
+        if (mockAcpState.cancel_requested) break;
+        await new Promise((r) => setTimeout(r, delayMs));
+        if (mockAcpState.cancel_requested) break;
+        acc += ch;
+        emitPreviewAcpStream({
+          turn_id: turnId,
+          session_id: mockAcpState.session_id,
+          kind: "text_delta",
+          text: ch,
+          stop_reason: null,
+        });
+      }
+      mockAcpState.turn_count = nextTurn;
+      const cancelled = mockAcpState.cancel_requested;
+      emitPreviewAcpStream({
+        turn_id: turnId,
+        session_id: mockAcpState.session_id,
+        kind: cancelled ? "cancelled" : "done",
+        text: "",
+        stop_reason: cancelled ? "cancelled" : "end_turn",
+      });
       const res: AcpAnswerDto = {
-        answer: `浏览器预览模式无法调用本地 ACP 子进程；已改用本地检索参考回应「${q}」。`,
-        thought_summary: "",
-        agent_name: "browser-preview",
+        answer: acc || (cancelled ? "已手动停止本次 ACP 生成。" : ""),
+        thought_summary: `检索本地只读上下文（${memStore.papers.length} 篇）`,
+        agent_name: "preview-acp",
         model_id: memStore.preferences.agent_config.acp_model,
         cited_papers: memStore.papers.slice(0, 2).map((p) => p.id),
+        cancelled,
+        session_id: mockAcpState.session_id,
+        turn_count: mockAcpState.turn_count,
+        config_options: structuredClone(mockAcpState.config_options),
       };
       return res as T;
     }

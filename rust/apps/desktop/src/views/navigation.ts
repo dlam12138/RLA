@@ -1,4 +1,6 @@
 import {
+  acpGetSessionStatus,
+  detectAcpAdapters,
   getDiagnosticsSummary,
   recordReadingActivity as recordReadingActivityIpc,
   savePreferences,
@@ -456,6 +458,17 @@ export function openSettingsDetail(tab: SettingsTab): void {
         getState().diagnosticsSummary = sum;
         const cur = getState();
         if (cur.view === "studio" && cur.fieldMode === "settings" && cur.settingsTab === "doctor") {
+          callbacks.renderFieldStageOnly?.();
+        }
+      })
+      .catch(() => {});
+  } else if (tab === "ai") {
+    void Promise.all([detectAcpAdapters(), acpGetSessionStatus()])
+      .then(([adapters, sess]) => {
+        const cur = getState();
+        cur.acpAdapters = adapters;
+        cur.acpSessionStatus = sess;
+        if (cur.view === "studio" && cur.fieldMode === "settings" && cur.settingsTab === "ai") {
           callbacks.renderFieldStageOnly?.();
         }
       })

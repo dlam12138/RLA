@@ -6,6 +6,13 @@
 
 ### 新增
 
+- 参考 Lody ACP 实践完成桌面端（`rust/apps/desktop`）4 项 ACP 交互与托管架构升级：
+  - **常驻 ACP 会话管理器**（`acp.rs`、`lib.rs`）：新增 `AcpSessionManager`，按工作区与命令复用活跃子进程及 `sessionId`（30 分钟空闲 TTL、存活检测、`supports_close` 优雅 `session/close`，以及切换工作区与 `RunEvent::Exit` 自动清理）；同文献集追问仅传精简引用上下文以降低冗余。
+  - **真流式输出与无锁中断停止**（`acp.rs`、`lib.rs`、`agentDock.ts`、`index.html`）：通过 Tauri `acp://stream` 事件流式推送状态、思考与正文增量与工具调用状态；底栏新增「停止」按钮调用 `acp_cancel_turn` 向独立 `cancel_slot` + `stdin` 写入 `session/cancel`（不阻塞会话互斥锁），「新建对话」重置常驻会话。
+  - **完整 `configOptions` 解析与实时参数接管**（`acp.rs`、`agentControls.ts`）：解析全部 `configOptions`（`model` / `thought_level` / `mode`），思考滑块与安全模式（显式屏蔽 `bypass`/`yolo`/`danger`/`full-auto`/`never`）实时下发 `session/set_config_option`，并在界面标注 `ACP 已接管`。
+  - **应用内托管 ACP 适配器**（`acp.rs`、`settings.ts`）：新增 `detect_acp_adapters` 与 `install_acp_adapter`（目标 `<app_config_dir>/acp-adapters/<id>`），解析命令时优先命中托管本地 `.bin` 入口再回退系统 `PATH` 与 `npx -y`。
+  - **验证快照**：新增 6 个命令（总计 48 个 `#[tauri::command]`），`cargo test --workspace --locked` `21/21`、`src-tauri` `cargo test` `22/22` 另真机 `dsh --profile acp` 冒烟通过（`models=9 reused_session=true config_options=2`）、严格 Clippy `0` 警告、前端 `46` 模块 / `220` `.woff2` / `12.88 MB` / `ExternalCDNMatches=0`，以及 Playwright 扩展验收 `ALL_PLAYWRIGHT_CHECKS_PASSED`。
+
 - 完成独立 Rust 桌面端（`rust/apps/desktop`）4 项运行能力与诊断补齐：
   - 应用内 Sidecar 翻译引擎下载与校验（`translator.rs`）：支持将 PDFMathTranslate `v1.9.11` ZIP（`github-with-assets` / `github-lite`）或隔离 PyPI 虚拟环境（`pypi-venv`）安装至 `<app_config_dir>/sidecars` 并核验 SHA-256；当前以本地离线 ZIP 单测验证，公网下载留待联网实机核验。
   - 修正 DeepSeek 模型目录并补齐远程 `/models` 同步与防裁剪排版（`rla-domain`、`models.rs`、`v3.css`）：默认与预设目录更新为 `deepseek-flash`、`deepseek-v4-pro`、`deepseek-v4-flash`，API Key 仅经 `curl -K -` 标准输入传输且限定 HTTPS 或回环地址；修复设置面板 `.model-picker-row` 同步按钮裁剪溢出。

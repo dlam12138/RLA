@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fallbackInvoke, isBrowserFallbackMode } from "./ipc_browser_fallback";
 
@@ -312,6 +313,20 @@ export interface AcpModelDto {
   description: string;
 }
 
+export interface AcpConfigValueOptionDto {
+  value: string;
+  name: string;
+  description: string;
+}
+
+export interface AcpConfigOptionDto {
+  id: string;
+  name: string;
+  category: string;
+  current_value: string | null;
+  options: AcpConfigValueOptionDto[];
+}
+
 export interface AcpProbeResultDto {
   available: boolean;
   command: string;
@@ -321,8 +336,29 @@ export interface AcpProbeResultDto {
   protocol_version: number | null;
   models: AcpModelDto[];
   current_model_id: string | null;
+  session_id: string | null;
+  reused_session: boolean;
+  turn_count: number;
+  supports_close: boolean;
+  config_options: AcpConfigOptionDto[];
   message: string;
   stderr_excerpt: string;
+}
+
+export interface AcpSessionStatusDto {
+  active: boolean;
+  command: string;
+  resolved_path: string | null;
+  workspace_dir: string | null;
+  session_id: string | null;
+  agent_name: string;
+  agent_version: string;
+  protocol_version: number | null;
+  turn_count: number;
+  supports_close: boolean;
+  models: AcpModelDto[];
+  current_model_id: string | null;
+  config_options: AcpConfigOptionDto[];
 }
 
 export interface AcpAnswerDto {
@@ -331,6 +367,42 @@ export interface AcpAnswerDto {
   agent_name: string;
   model_id: string;
   cited_papers: string[];
+  cancelled: boolean;
+  session_id: string;
+  turn_count: number;
+  config_options: AcpConfigOptionDto[];
+}
+
+export interface AcpStreamEventDto {
+  turn_id: string;
+  session_id: string;
+  kind: string;
+  text: string;
+  stop_reason: string | null;
+}
+
+export interface AcpAdapterStatusDto {
+  id: string;
+  label: string;
+  package_name: string;
+  preset_command: string;
+  installed_managed: boolean;
+  installed_version: string | null;
+  managed_path: string | null;
+  system_path: string | null;
+  host_cli_available: boolean;
+  npm_available: boolean;
+  status_text: string;
+}
+
+export interface AcpAdapterInstallResultDto {
+  ok: boolean;
+  adapter_id: string;
+  package_name: string;
+  installed_version: string | null;
+  resolved_path: string | null;
+  adapters: AcpAdapterStatusDto[];
+  message: string;
 }
 
 export interface TranslatorSidecarProbeDto {
@@ -621,12 +693,64 @@ export async function importZoteroSelection(
   return callCmd("import_zotero_selection", { request });
 }
 
-export async function acpProbeAndListModels(command?: string): Promise<AcpProbeResultDto> {
-  return callCmd("acp_probe_and_list_models", { command });
+export async function acpProbeAndListModels(
+  command?: string,
+  forceNew = false,
+): Promise<AcpProbeResultDto> {
+  return callCmd("acp_probe_and_list_models", { command, forceNew });
 }
 
-export async function acpAskGrounded(question: string, paperIds: string[]): Promise<AcpAnswerDto> {
-  return callCmd("acp_ask_grounded", { question, paperIds });
+export async function acpGetSessionStatus(): Promise<AcpSessionStatusDto> {
+  return callCmd("acp_get_session_status");
+}
+
+export async function acpResetSession(): Promise<void> {
+  return callCmd("acp_reset_session");
+}
+
+export async function acpCancelTurn(): Promise<boolean> {
+  return callCmd("acp_cancel_turn");
+}
+
+export async function acpSetConfigOption(
+  configId: string,
+  value: string,
+): Promise<AcpSessionStatusDto> {
+  return callCmd("acp_set_config_option", { configId, value });
+}
+
+export async function detectAcpAdapters(): Promise<AcpAdapterStatusDto[]> {
+  return callCmd("detect_acp_adapters");
+}
+
+export async function installAcpAdapter(adapterId: string): Promise<AcpAdapterInstallResultDto> {
+  return callCmd("install_acp_adapter", { adapterId });
+}
+
+export async function acpAskGrounded(
+  question: string,
+  paperIds: string[],
+  turnId?: string,
+): Promise<AcpAnswerDto> {
+  return callCmd("acp_ask_grounded", { question, paperIds, turnId });
+}
+
+export async function subscribeAcpStream(
+  handler: (ev: AcpStreamEventDto) => void,
+): Promise<() => void> {
+  if (!isBrowserFallbackMode() && isTauriRuntime()) {
+    return listen<AcpStreamEventDto>("acp://stream", (event) => {
+      handler(event.payload);
+    });
+  }
+  const onDom = (ev: Event) => {
+    const custom = ev as CustomEvent<AcpStreamEventDto>;
+    if (custom.detail) handler(custom.detail);
+  };
+  window.addEventListener("rla-acp-stream", onDom);
+  return () => {
+    window.removeEventListener("rla-acp-stream", onDom);
+  };
 }
 
 export async function getDiagnosticsSummary(): Promise<DiagnosticSummaryDto> {

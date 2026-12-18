@@ -1,11 +1,15 @@
 import {
+  acpGetSessionStatus,
   acpProbeAndListModels,
+  acpResetSession,
   clearSessionDiagnostics,
+  detectAcpAdapters,
   detectTranslatorSidecar,
   exportDiagnosticLog,
   getDiagnosticsSummary,
   getWorkspaceSnapshot,
   importCustomMedia,
+  installAcpAdapter,
   installTranslatorSidecar,
   isTauriRuntime,
   loadDemoData,
@@ -47,6 +51,7 @@ import {
   bindModelAndEffortEvents,
   buildEffortSliderHtml,
   buildModelPickerHtml,
+  pushActiveAcpConfigOption,
 } from "./agentControls";
 import {
   backToSettingsOverview,
@@ -545,9 +550,62 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <span class="pill ${ag.mcp_server_enabled ? "sage" : ""}">propose_categories</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="pill ${s.acpSessionStatus?.active ? "sage" : ""}">
+                ${
+                  s.acpSessionStatus?.active
+                    ? `常驻会话 · ${escapeHtml(s.acpSessionStatus.agent_name || "ACP")} · ${s.acpSessionStatus.turn_count} 轮`
+                    : "尚未握手"
+                }
+              </span>
               ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") || s.testStatusAgent.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
+              <button type="button" class="btn sm" id="acp-reset-session-btn" data-action="reset-acp-session" ${s.acpSessionStatus?.active ? "" : 'disabled style="opacity:0.45;"'}>重置常驻会话</button>
               <button type="button" class="btn sm" data-action="test-acp-handshake">测试 ACP 握手与模型列表</button>
             </div>
+          </div>
+          ${
+            (s.acpSessionStatus?.config_options?.length ?? 0) > 0
+              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+                  ${(s.acpSessionStatus?.config_options ?? [])
+                    .map(
+                      (opt) =>
+                        `<span class="pill sage">${escapeHtml(opt.name || opt.id)}=${escapeHtml(opt.current_value || "默认")}</span>`,
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+          <div id="acp-adapters-panel" style="margin-top:10px; padding-top:10px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span class="form-label" style="margin:0;">应用托管 ACP 适配器（安装后直连本地入口，免每次 npx 联网拉包）</span>
+              <button type="button" class="btn sm" data-action="refresh-acp-adapters">刷新适配器状态</button>
+            </div>
+            ${(s.acpAdapters.length
+              ? s.acpAdapters
+              : [
+                  { id: "dsh", label: "DSH", package_name: "@deepseek-ai/dsh", preset_command: "dsh --profile acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
+                  { id: "claude", label: "Claude Code", package_name: "@agentclientprotocol/claude-agent-acp", preset_command: "npx -y @agentclientprotocol/claude-agent-acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
+                  { id: "codex", label: "Codex CLI", package_name: "@agentclientprotocol/codex-acp", preset_command: "npx -y @agentclientprotocol/codex-acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
+                ]
+            )
+              .map((ad) => {
+                const isBusy = Boolean(s.installingAcpAdapterId);
+                const isThisBusy = s.installingAcpAdapterId === ad.id;
+                return `
+                  <div class="acp-adapter-row" data-adapter-row="${escapeAttr(ad.id)}">
+                    <div class="acp-adapter-meta">
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span style="font-size:12.5px; font-weight:600;">${escapeHtml(ad.label)}</span>
+                        <code style="font-size:11px; color:var(--ink-muted);">${escapeHtml(ad.package_name)}</code>
+                        ${ad.installed_managed ? `<span class="pill sage">已托管${ad.installed_version ? ` v${escapeHtml(ad.installed_version)}` : ""}</span>` : ad.system_path ? `<span class="pill sage">系统 PATH</span>` : `<span class="pill">未托管</span>`}
+                      </div>
+                      <div style="font-size:11.5px; color:var(--ink-muted);">${escapeHtml(ad.status_text)}</div>
+                    </div>
+                    <button type="button" class="btn sm ${ad.installed_managed ? "" : "primary"}" ${isBusy ? "disabled" : ""} data-action="install-acp-adapter" data-adapter-id="${escapeAttr(ad.id)}">
+                      ${isThisBusy ? "安装中…" : ad.installed_managed ? "重新安装" : "安装到应用"}
+                    </button>
+                  </div>`;
+              })
+              .join("")}
           </div>
           ${
             s.acpLiveProbe && !s.acpLiveProbe.available && s.acpLiveProbe.stderr_excerpt
@@ -1156,6 +1214,15 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
                 if (getState().settingsTab === "doctor") rerenderStage();
               })
               .catch(() => {});
+          } else if (nextTab === "ai") {
+            void Promise.all([detectAcpAdapters(), acpGetSessionStatus()])
+              .then(([adapters, sess]) => {
+                const cur = getState();
+                cur.acpAdapters = adapters;
+                cur.acpSessionStatus = sess;
+                if (cur.settingsTab === "ai") rerenderStage();
+              })
+              .catch(() => {});
           }
         }
         break;
@@ -1267,8 +1334,13 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       }
       case "ai-acp-agent": {
         const ag = s.preferences.agent_config;
+        const nextCmd = target.dataset.cmd || "dsh --profile acp";
+        if (ag.acp_command !== nextCmd) {
+          s.acpSessionStatus = null;
+          void acpResetSession().catch(() => {});
+        }
         ag.acp_agent = target.dataset.val || "dsh";
-        ag.acp_command = target.dataset.cmd || "dsh --profile acp";
+        ag.acp_command = nextCmd;
         ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
         s.testStatusAgent = "";
         updateGlobalBadges();
@@ -1313,6 +1385,7 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.preferences.agent_config.approval_mode = target.dataset.val || "propose";
         s.preferences.agent_config.mcp_server_enabled =
           s.preferences.agent_config.approval_mode === "propose_mcp";
+        pushActiveAcpConfigOption("mode", s.preferences.agent_config.approval_mode);
         updateGlobalBadges();
         rerenderStage();
         refreshAgentConfigPopoverUi();
@@ -1345,8 +1418,25 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         void (async () => {
           try {
-            const probe = await acpProbeAndListModels(cmd);
+            const probe = await acpProbeAndListModels(cmd, false);
             s.acpLiveProbe = probe;
+            if (probe.available) {
+              s.acpSessionStatus = {
+                active: true,
+                command: probe.command,
+                resolved_path: probe.resolved_path,
+                workspace_dir: s.workspaceDir,
+                session_id: probe.session_id,
+                agent_name: probe.agent_name,
+                agent_version: probe.agent_version,
+                protocol_version: probe.protocol_version,
+                turn_count: probe.turn_count,
+                supports_close: probe.supports_close,
+                models: probe.models,
+                current_model_id: probe.current_model_id,
+                config_options: probe.config_options,
+              };
+            }
             const bucket = `acp:${s.preferences.agent_config.acp_agent}`;
             if (probe.available && probe.models.length > 0) {
               const ids = probe.models.map((m) => m.id);
@@ -1354,14 +1444,14 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
               s.fetchedModelLabels[bucket] = Object.fromEntries(
                 probe.models.map((m) => [m.id, m.name || m.id]),
               );
-              s.modelFetchMeta[bucket] = `${probe.agent_name || "ACP Agent"} 实时会话 (${ids.length} 项)`;
+              s.modelFetchMeta[bucket] = `${probe.agent_name || "ACP Agent"} 常驻会话 (${ids.length} 项)`;
               if (!ids.includes(s.preferences.agent_config.acp_model)) {
                 s.preferences.agent_config.acp_model = probe.current_model_id || ids[0];
                 void persistPreferencesSafe();
               }
             }
             s.testStatusAgent = probe.available
-              ? `已连通 · ${probe.agent_name} (${probe.models.length} 模型)`
+              ? `${probe.reused_session ? "已连通（复用）" : "已连通"} · ${probe.agent_name} (${probe.models.length} 模型)`
               : probe.message;
             updateGlobalBadges();
             rerenderStage();
@@ -1372,6 +1462,52 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             s.testStatusAgent = msg;
             rerenderStage();
             showToast(msg);
+          }
+        })();
+        break;
+      }
+      case "reset-acp-session":
+        void (async () => {
+          try {
+            await acpResetSession();
+            s.acpSessionStatus = null;
+            s.testStatusAgent = "已重置常驻 ACP 会话";
+            rerenderStage();
+            refreshAgentConfigPopoverUi();
+            showToast(s.testStatusAgent);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "refresh-acp-adapters":
+        void (async () => {
+          try {
+            s.acpAdapters = await detectAcpAdapters();
+            rerenderStage();
+            showToast("已刷新 ACP 适配器本地状态");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "install-acp-adapter": {
+        const adapterId = target.dataset.adapterId || "";
+        if (!adapterId || s.installingAcpAdapterId) break;
+        s.installingAcpAdapterId = adapterId;
+        rerenderStage();
+        void (async () => {
+          try {
+            const res = await installAcpAdapter(adapterId);
+            s.acpAdapters = res.adapters;
+            s.installingAcpAdapterId = null;
+            s.testStatusAgent = res.message;
+            rerenderStage();
+            showToast(res.message);
+          } catch (err) {
+            s.installingAcpAdapterId = null;
+            rerenderStage();
+            showToast(parseIpcError(err).message);
           }
         })();
         break;
