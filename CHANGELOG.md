@@ -6,6 +6,13 @@
 
 ### 新增
 
+- 完成桌面端（`rust/apps/desktop`）4 项本地凭据持久化、下载提速与零配置连接升级（IPC 命令增至 52 个，`Research-Library-Automation-Integrated/` 与 `rust/apps/gpui-future/` 保持未改动）：
+  - **本机 OS 加密 API Key 持久化**（`secrets.rs`、`lib.rs`、`settings.ts`）：新增 `get_saved_secrets`、`save_secret_key`、`clear_secret_key`（白名单槽位 `translator:deepseek` / `translator:openai` / `translator:deepl` / `agent:custom`）；Windows 经 Win32 DPAPI（`CryptProtectData`/`CryptUnprotectData`）加密存至 `<app_config_dir>/secrets.vault.json`（Unix 回退 `0600` 权限凭据文件，绝不写入 workspace SQLite），启动时自动回填并在翻译与拉取 `/models` 时注入。
+  - **Sidecar 代理/加速镜像下载、实时进度与可取消安装包导入**（`proc_util.rs`、`models.rs`、`acp.rs`、`translator.rs`、`settings.ts`）：自动检测 Windows HKCU `Internet Settings` 系统代理与环境变量代理，新增下载源切换（`自动优选（代理/镜像）` / `国内加速镜像`（`gh-proxy.com`、`ghfast.top` 与清华 PyPI）/ `GitHub 直连`），经 `sidecar://install-progress` 事件每 250ms 推送百分比/速率/ETA，支持 `cancel_sidecar_install` 中止下载（及进程退出清理）与 `导入本地 ZIP` 离线安装。
+  - **Zotero 零配置端口发现与状态指引**（`zotero.rs`、`settings.ts`）：打开设置或开启 Zotero 只读开关时自动探测运行中的 Zotero 监听回环端口与默认 `23119`，结合 `/connector/ping` 区分 `not_running` 与 `local_api_disabled`（HTTP `403`）并给出操作指引 `#zotero-setup-hint-box`，将手动端口折叠至`高级：手动指定端口（默认自动检测）`。
+  - **底栏 ACP 模型名称清洗**（`navigation.ts`）：`formatDockModelLabel` 将 `["deepseek-account","deepseek-flash"]` 类 JSON 数组格式收敛为末位短模型名渲染于 `#dock-privacy-badge`，不改变底层会话值。
+  - **验证快照**：`npm run typecheck`（0 错误）、`npm run build`（`46` 模块、`220` 枚 `.woff2`、`12.89 MB`、`ExternalCDNMatches=0`）、`cargo test --workspace --locked`（`21/21`）、`src-tauri` `cargo test`（`27` 通过、`0` 失败、`1` 跳过真机 `live_host_dsh_acp_handshake_smoke`）、两套严格 Clippy `0` 警告及 Playwright 扩展验证 `ALL_PLAYWRIGHT_CHECKS_PASSED`。
+
 - 参考 Lody ACP 实践完成桌面端（`rust/apps/desktop`）4 项 ACP 交互与托管架构升级：
   - **常驻 ACP 会话管理器**（`acp.rs`、`lib.rs`）：新增 `AcpSessionManager`，按工作区与命令复用活跃子进程及 `sessionId`（30 分钟空闲 TTL、存活检测、`supports_close` 优雅 `session/close`，以及切换工作区与 `RunEvent::Exit` 自动清理）；同文献集追问仅传精简引用上下文以降低冗余。
   - **真流式输出与无锁中断停止**（`acp.rs`、`lib.rs`、`agentDock.ts`、`index.html`）：通过 Tauri `acp://stream` 事件流式推送状态、思考与正文增量与工具调用状态；底栏新增「停止」按钮调用 `acp_cancel_turn` 向独立 `cancel_slot` + `stdin` 写入 `session/cancel`（不阻塞会话互斥锁），「新建对话」重置常驻会话。

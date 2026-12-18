@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::diagnostics::SessionDiagnostics;
-use crate::proc_util::{build_background_command, resolve_executable, split_command_line};
+use crate::proc_util::{
+    build_background_command, detect_system_proxy, resolve_executable, split_command_line,
+};
 
 const SESSION_IDLE_TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -472,7 +474,7 @@ pub fn install_acp_adapter(
         Some(&prefix_dir.display().to_string()),
     );
 
-    let out = build_background_command(
+    let mut npm_cmd = build_background_command(
         &npm,
         &[
             "install".to_string(),
@@ -482,12 +484,21 @@ pub fn install_acp_adapter(
             "--no-fund".to_string(),
             package_spec,
         ],
-    )
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .output()
-    .map_err(|e| {
+    );
+    npm_cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if std::env::var_os("HTTPS_PROXY").is_none() && std::env::var_os("https_proxy").is_none() {
+        if let Some(proxy) = detect_system_proxy() {
+            npm_cmd
+                .env("HTTPS_PROXY", &proxy)
+                .env("HTTP_PROXY", &proxy)
+                .env("NO_PROXY", "127.0.0.1,localhost,::1");
+        }
+    }
+
+    let out = npm_cmd.output().map_err(|e| {
         RlaError::new(
             ErrorCode::ExternalConnectorOffline,
             format!("启动 npm 安装 ACP 适配器失败：{e}"),

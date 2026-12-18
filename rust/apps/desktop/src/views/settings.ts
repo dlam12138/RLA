@@ -2,6 +2,8 @@ import {
   acpGetSessionStatus,
   acpProbeAndListModels,
   acpResetSession,
+  cancelSidecarInstall,
+  clearSecretKey,
   clearSessionDiagnostics,
   detectAcpAdapters,
   detectTranslatorSidecar,
@@ -15,6 +17,7 @@ import {
   loadDemoData,
   parseIpcError,
   pickCustomMediaDialog,
+  pickLocalZipDialog,
   pickSaveDiagnosticDialog,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
@@ -22,6 +25,8 @@ import {
   readCustomMediaBytes,
   runDoctor,
   savePreferences,
+  saveSecretKey,
+  subscribeSidecarProgress,
   switchWorkspace,
   undoOperation,
   upgradeWorkspaceV1ToV2,
@@ -67,6 +72,63 @@ import {
 } from "./navigation";
 
 const SETTINGS_TAB_ORDER: SettingsTab[] = ["appearance", "ai", "connectors", "doctor", "about"];
+
+let sidecarProgressSubscribed = false;
+
+function getTranslatorSecretSlot(service: string): string | null {
+  if (service === "deepseek") return "translator:deepseek";
+  if (service === "openai") return "translator:openai";
+  if (service === "deepl") return "translator:deepl";
+  return null;
+}
+
+function renderSecretStatusPill(slot: string, idAttr: string): string {
+  const s = getState();
+  const hasSaved = Boolean((s.savedSecrets[slot] ?? "").trim());
+  return `<span class="pill ${hasSaved ? "sage" : ""}" id="${idAttr}">${hasSaved ? "已本机加密保存" : "尚未保存"}</span>`;
+}
+
+async function persistEncryptedSecretSlot(
+  slot: string,
+  rawVal: string,
+  rerenderStage: () => void,
+  silent = false,
+): Promise<void> {
+  const trimmed = rawVal.trim();
+  if (!trimmed) {
+    if (!silent) showToast("请先输入 API Key 再保存");
+    return;
+  }
+  try {
+    const res = await saveSecretKey(slot, trimmed);
+    const s = getState();
+    s.savedSecrets[slot] = trimmed;
+    s.secretCipherLabel = res.cipher_label;
+    rerenderStage();
+    if (!silent) showToast(res.message);
+  } catch (err) {
+    if (!silent) showToast(parseIpcError(err).message);
+  }
+}
+
+async function clearEncryptedSecretSlot(
+  slot: string,
+  isAgent: boolean,
+  rerenderStage: () => void,
+): Promise<void> {
+  try {
+    const res = await clearSecretKey(slot);
+    const s = getState();
+    delete s.savedSecrets[slot];
+    s.secretCipherLabel = res.cipher_label;
+    if (isAgent) s.sessionCustomApiKey = "";
+    else s.sessionTranslatorKey = "";
+    rerenderStage();
+    showToast(res.message);
+  } catch (err) {
+    showToast(parseIpcError(err).message);
+  }
+}
 
 const TAB_LABELS: Record<SettingsTab, string> = {
   appearance: "外观与排版",
@@ -682,12 +744,18 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
           </div>
           <div class="form-field">
-            <label class="form-label">API Key（仅当前会话内存使用，不写入 workspace SQLite）</label>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <label class="form-label" style="margin:0;">API Key（本机加密保存，下次打开自动复用）</label>
+              ${renderSecretStatusPill("agent:custom", "agent-secret-status-pill")}
+            </div>
             <div class="secret-wrap">
               <input type="${s.showCustomApiKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionCustomApiKey)}" data-action="ai-custom-key" />
               <button type="button" class="btn sm" data-action="ai-toggle-custom-key">${s.showCustomApiKey ? "隐藏" : "显示"}</button>
+              <button type="button" class="btn sm" id="save-custom-key-btn" data-action="save-custom-key">加密保存</button>
+              ${s.savedSecrets["agent:custom"] ? `<button type="button" class="btn sm" id="clear-custom-key-btn" data-action="clear-custom-key">清除</button>` : ""}
               <button type="button" class="btn sm primary" data-action="test-custom-agent">验证配置</button>
             </div>
+            <div style="font-size:11.5px; color:var(--ink-muted); margin-top:4px;">采用 ${escapeHtml(s.secretCipherLabel)} 存于本机应用配置目录，不写入 workspace SQLite。</div>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:6px;">
             ${s.testStatusAgent ? `<span class="pill ${s.testStatusAgent.includes("就绪") ? "sage" : "accent"}">${escapeHtml(s.testStatusAgent)}</span>` : ""}
@@ -847,10 +915,15 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                     </div>
                   </div>
                   <div class="form-field">
-                    <label class="form-label">DeepSeek API Key（仅当前会话内存使用）</label>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                      <label class="form-label" style="margin:0;">DeepSeek API Key（本机加密保存，下次打开自动复用）</label>
+                      ${renderSecretStatusPill("translator:deepseek", "tr-secret-status-pill")}
+                    </div>
                     <div class="secret-wrap">
                       <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
                       <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                      <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                      ${s.savedSecrets["translator:deepseek"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                       <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                     </div>
                   </div>`
@@ -868,10 +941,15 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>
                     </div>
                     <div class="form-field">
-                      <label class="form-label">API Key（仅当前会话内存使用）</label>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                        <label class="form-label" style="margin:0;">API Key（本机加密保存，下次打开自动复用）</label>
+                        ${renderSecretStatusPill("translator:openai", "tr-secret-status-pill")}
+                      </div>
                       <div class="secret-wrap">
                         <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
                         <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                        ${s.savedSecrets["translator:openai"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                         <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                       </div>
                     </div>`
@@ -883,17 +961,22 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>
                     </div>
                     <div class="form-field">
-                      <label class="form-label">DeepL Auth Key（仅当前会话内存使用）</label>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                        <label class="form-label" style="margin:0;">DeepL Auth Key（本机加密保存，下次打开自动复用）</label>
+                        ${renderSecretStatusPill("translator:deepl", "tr-secret-status-pill")}
+                      </div>
                       <div class="secret-wrap">
                         <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
                         <button type="button" class="btn sm" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                        <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                        ${s.savedSecrets["translator:deepl"] ? `<button type="button" class="btn sm" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
                         <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
                       </div>
                     </div>`
           }
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-            <span style="font-size:11.5px; color:var(--ink-muted);">API Key 不写入 workspace SQLite，仅在启动翻译进程时由环境变量注入。</span>
-            ${tr.service !== "ollama" && s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+            <span style="font-size:11.5px; color:var(--ink-muted);">采用 ${escapeHtml(s.secretCipherLabel)} 存于应用配置目录（不写入 workspace SQLite），启动翻译或同步模型时自动注入。</span>
+            ${tr.service !== "ollama" && s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") || s.testStatusTranslator.includes("保存") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
           </div>
         </div>
         <div class="setting-row">
@@ -924,19 +1007,54 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           s.showSidecarInstaller
             ? `<div class="dynamic-subpanel" id="sidecar-installer-panel">
                 <div style="font-size:12px; color:var(--ink-muted); line-height:1.55;">
-                  将 <span style="font-family:var(--font-mono);">PDFMathTranslate (pdf2zh v1.9.11 / pdf2zh-next)</span> 下载至应用托管配置目录，仅作为独立外部子进程调用，不静态链接进 RLA 核心。
+                  将 <span style="font-family:var(--font-mono);">PDFMathTranslate (pdf2zh v1.9.11 / pdf2zh-next)</span> 下载或导入至应用托管配置目录，仅作为独立外部子进程调用，不静态链接进 RLA 核心。
+                </div>
+                <div class="setting-row" style="padding:6px 0; border-top:none;">
+                  <span style="font-size:12px; color:var(--ink-muted);">下载源</span>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    ${(
+                      [
+                        ["auto", "自动优选（代理/镜像）"],
+                        ["mirror", "国内加速镜像"],
+                        ["direct", "GitHub 直连"],
+                      ] as const
+                    )
+                      .map(
+                        ([mk, ml]) =>
+                          `<button type="button" class="btn sm ${s.sidecarSourceMode === mk ? "primary" : ""}" data-action="set-sidecar-source" data-val="${mk}">${ml}</button>`,
+                      )
+                      .join("")}
+                  </div>
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button type="button" class="btn sm primary" data-action="install-sidecar" data-method="github-with-assets" ${s.installingSidecarMethod ? "disabled" : ""}>
-                    ${s.installingSidecarMethod === "github-with-assets" ? "正在下载完整包……" : "下载完整便携包（含内置资源，推荐）"}
+                  <button type="button" class="btn sm primary" data-action="install-sidecar" data-method="pypi-venv" ${s.installingSidecarMethod ? "disabled" : ""}>
+                    ${s.installingSidecarMethod === "pypi-venv" ? "正在安装虚拟环境……" : "隔离 Python 安装 pdf2zh-next（推荐）"}
                   </button>
                   <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-lite" ${s.installingSidecarMethod ? "disabled" : ""}>
                     ${s.installingSidecarMethod === "github-lite" ? "正在下载轻量包……" : "下载轻量便携包 (win64)"}
                   </button>
-                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="pypi-venv" ${s.installingSidecarMethod ? "disabled" : ""}>
-                    ${s.installingSidecarMethod === "pypi-venv" ? "正在安装虚拟环境……" : "隔离 Python 环境安装 pdf2zh-next"}
+                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-with-assets" ${s.installingSidecarMethod ? "disabled" : ""}>
+                    ${s.installingSidecarMethod === "github-with-assets" ? "正在下载完整包……" : "下载完整便携包（约 500 MB）"}
                   </button>
+                  <button type="button" class="btn sm" id="import-sidecar-zip-btn" data-action="import-sidecar-zip" ${s.installingSidecarMethod ? "disabled" : ""}>导入本地 ZIP</button>
                 </div>
+                ${
+                  s.installingSidecarMethod || s.sidecarProgress
+                    ? `<div class="sidecar-progress-box" id="sidecar-progress-box">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                          <span id="sidecar-progress-msg" style="font-size:12px; color:var(--ink); font-family:var(--font-mono);">${escapeHtml(s.sidecarProgress?.message || "准备安装…")}</span>
+                          ${
+                            s.installingSidecarMethod
+                              ? `<button type="button" class="btn sm danger" id="cancel-sidecar-install-btn" data-action="cancel-sidecar-install">取消下载</button>`
+                              : ""
+                          }
+                        </div>
+                        <div class="sidecar-progress-track">
+                          <div class="sidecar-progress-fill" id="sidecar-progress-fill" style="width:${s.sidecarProgress?.percent ?? (s.installingSidecarMethod ? 8 : 100)}%;"></div>
+                        </div>
+                      </div>`
+                    : ""
+                }
                 ${
                   s.lastSidecarInstall
                     ? `<div style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">
@@ -965,12 +1083,12 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card">
         <div class="card-head">
           <div>
-            <div style="font-size:14px; font-weight:600;">Zotero 10 只读连接（可选）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">未安装 Zotero 也可独立使用；默认关闭，按需通过本机回环接口只读核对。</div>
+            <div style="font-size:14px; font-weight:600;">Zotero 只读连接（可选）</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">自动发现本机运行中的 Zotero，无需手动记端口号，不读写 Zotero SQLite 文件。</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             ${s.zoteroProbe?.running ? `<button type="button" class="btn sm primary" data-action="open-zotero-import">预览并勾选导入...</button>` : ""}
-            <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连通")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? `已连通 (127.0.0.1:${s.zoteroProbe.port})` : p.zotero_enabled ? s.testStatusZotero || "已启用" : "独立运行（未启用）"}</span>
+            <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连接")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? escapeHtml(s.zoteroProbe.message) : p.zotero_enabled ? s.testStatusZotero || "已启用（等待检测）" : "独立运行（未启用）"}</span>
             <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
           </div>
         </div>
@@ -978,16 +1096,37 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           p.zotero_enabled
             ? `<div class="dynamic-subpanel">
                 <div class="setting-row" style="border-top:none; padding-top:0;">
-                  <div><div class="setting-label">Zotero Local API 回环端口</div><div class="setting-desc">仅访问 127.0.0.1，不读写 Zotero SQLite 文件</div></div>
+                  <div>
+                    <div class="setting-label">自动发现本机 Zotero 连接</div>
+                    <div class="setting-desc">${escapeHtml(s.zoteroProbe?.message || "无需填写端口，自动识别本机 Zotero 桌面端（仅读 127.0.0.1 回环接口）")}</div>
+                  </div>
                   <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                    <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
-                    <button type="button" class="btn sm" data-action="test-zotero-conn">探测端口</button>
+                    <button type="button" class="btn sm" id="zotero-auto-detect-btn" data-action="test-zotero-conn">自动检测 Zotero</button>
                     <button type="button" class="btn sm primary" data-action="open-zotero-import">预览并勾选导入...</button>
                   </div>
                 </div>
+                ${
+                  s.zoteroProbe && !s.zoteroProbe.running && s.zoteroProbe.setup_hint
+                    ? `<div class="zotero-setup-hint-box" id="zotero-setup-hint-box">${escapeHtml(s.zoteroProbe.setup_hint)}</div>`
+                    : ""
+                }
                 <div class="setting-row">
                   <div><div class="setting-label">支持多级专题与 Jasminum 元数据对齐</div></div>
                   <button type="button" class="switch ${p.auto_jasminum ? "on" : ""}" data-action="zotero-jasminum"></button>
+                </div>
+                <div style="padding-top:4px;">
+                  <button type="button" class="btn sm" id="toggle-zotero-advanced-port" data-action="toggle-zotero-advanced-port">${s.showAdvancedZoteroPort ? "收起手动端口" : "高级：手动指定端口（默认自动检测）"}</button>
+                  ${
+                    s.showAdvancedZoteroPort
+                      ? `<div class="setting-row" style="margin-top:8px; padding-bottom:0;">
+                          <div><div class="setting-label">自定义回环端口</div><div class="setting-desc">仅在自动发现无法定位时覆盖默认端口</div></div>
+                          <div style="display:flex; gap:6px; align-items:center;">
+                            <input type="text" class="field-input" spellcheck="false" style="width:92px; text-align:center;" value="${escapeAttr(p.zotero_port)}" data-action="zotero-port" />
+                            <button type="button" class="btn sm" data-action="test-zotero-explicit-port">按指定端口探测</button>
+                          </div>
+                        </div>`
+                      : ""
+                  }
                 </div>
               </div>`
             : ""
@@ -1160,6 +1299,23 @@ function buildSettingsTabBody(tab: SettingsTab): string {
 }
 
 export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void): void {
+  if (!sidecarProgressSubscribed) {
+    sidecarProgressSubscribed = true;
+    void subscribeSidecarProgress((ev) => {
+      const st = getState();
+      st.sidecarProgress = ev;
+      const msgEl = document.getElementById("sidecar-progress-msg");
+      const fillEl = document.getElementById("sidecar-progress-fill");
+      if (msgEl && fillEl) {
+        msgEl.textContent = ev.message;
+        const pct = ev.percent ?? (st.installingSidecarMethod ? 15 : 100);
+        fillEl.style.width = `${pct}%`;
+      } else if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "connectors") {
+        rerenderStage();
+      }
+    });
+  }
+
   root.addEventListener("click", (e) => {
     const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
     if (!target) return;
@@ -1542,15 +1698,24 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
           showToast(s.testStatusAgent);
         })();
         break;
+      case "save-custom-key":
+        void persistEncryptedSecretSlot("agent:custom", s.sessionCustomApiKey, rerenderStage, false);
+        break;
+      case "clear-custom-key":
+        void clearEncryptedSecretSlot("agent:custom", true, rerenderStage);
+        break;
       case "test-custom-agent": {
         const ag = s.preferences.agent_config;
         const okUrl = /^https?:\/\/.+/.test(ag.custom_base_url.trim());
         const okKey = s.sessionCustomApiKey.trim().length > 0;
+        if (okKey) {
+          void persistEncryptedSecretSlot("agent:custom", s.sessionCustomApiKey, rerenderStage, true);
+        }
         s.testStatusAgent = !okUrl
           ? "请填写有效 Base URL"
           : !okKey
-            ? "未填写本会话 API Key"
-            : "端点与协议参数就绪";
+            ? "未填写 API Key"
+            : "端点就绪（Key 已加密保存）";
         rerenderStage();
         showToast(s.testStatusAgent);
         break;
@@ -1560,16 +1725,34 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         void persistPreferencesSafe();
         break;
-      case "tr-service":
-        s.preferences.translator_config.service = target.dataset.val || "ollama";
+      case "tr-service": {
+        const nextSvc = target.dataset.val || "ollama";
+        s.preferences.translator_config.service = nextSvc;
+        const slot = getTranslatorSecretSlot(nextSvc);
+        s.sessionTranslatorKey = slot ? (s.savedSecrets[slot] ?? "") : "";
         s.testStatusTranslator = "";
         rerenderStage();
         void persistPreferencesSafe();
         break;
+      }
       case "tr-toggle-key":
         s.showPdf2zhKey = !s.showPdf2zhKey;
         rerenderStage();
         break;
+      case "save-tr-key": {
+        const slot = getTranslatorSecretSlot(s.preferences.translator_config.service);
+        if (slot) {
+          void persistEncryptedSecretSlot(slot, s.sessionTranslatorKey, rerenderStage, false);
+        }
+        break;
+      }
+      case "clear-tr-key": {
+        const slot = getTranslatorSecretSlot(s.preferences.translator_config.service);
+        if (slot) {
+          void clearEncryptedSecretSlot(slot, false, rerenderStage);
+        }
+        break;
+      }
       case "test-translator-service":
         void (async () => {
           const tr = s.preferences.translator_config;
@@ -1593,9 +1776,14 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             }
             s.testStatusTranslator = ok ? "Ollama 本地已连通" : "本机 Ollama 未启动";
           } else {
-            s.testStatusTranslator = s.sessionTranslatorKey.trim()
-              ? "配置就绪（密钥仅存当前会话内存）"
-              : "未填写本会话 API Key";
+            const hasKey = s.sessionTranslatorKey.trim().length > 0;
+            const slot = getTranslatorSecretSlot(tr.service);
+            if (hasKey && slot) {
+              await persistEncryptedSecretSlot(slot, s.sessionTranslatorKey, rerenderStage, true);
+            }
+            s.testStatusTranslator = hasKey
+              ? "配置就绪（Key 已本机加密保存）"
+              : "未填写 API Key";
           }
           rerenderStage();
           showToast(s.testStatusTranslator);
@@ -1638,14 +1826,33 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.showSidecarInstaller = !s.showSidecarInstaller;
         rerenderStage();
         break;
+      case "set-sidecar-source": {
+        const val = target.dataset.val;
+        if (val === "auto" || val === "mirror" || val === "direct") {
+          s.sidecarSourceMode = val;
+          rerenderStage();
+        }
+        break;
+      }
       case "install-sidecar": {
-        const method = target.dataset.method || "github-with-assets";
+        const method = target.dataset.method || "pypi-venv";
         if (s.installingSidecarMethod) break;
         s.installingSidecarMethod = method;
+        s.sidecarProgress = {
+          stage: "connecting",
+          method,
+          source_label: s.sidecarSourceMode,
+          downloaded_bytes: 0,
+          total_bytes: null,
+          percent: 5,
+          speed_bps: 0,
+          eta_secs: null,
+          message: "准备连接下载源…",
+        };
         rerenderStage();
         void (async () => {
           try {
-            const res = await installTranslatorSidecar(method);
+            const res = await installTranslatorSidecar(method, s.sidecarSourceMode, null);
             s.lastSidecarInstall = res;
             s.sidecarProbe = res.probe;
             s.installingSidecarMethod = null;
@@ -1659,25 +1866,105 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         })();
         break;
       }
+      case "import-sidecar-zip":
+        if (s.installingSidecarMethod) break;
+        void (async () => {
+          const zipPath = await pickLocalZipDialog();
+          if (!zipPath) return;
+          s.installingSidecarMethod = "local-zip";
+          s.sidecarProgress = {
+            stage: "verifying",
+            method: "local-zip",
+            source_label: "本地 ZIP 文件",
+            downloaded_bytes: 0,
+            total_bytes: null,
+            percent: 60,
+            speed_bps: 0,
+            eta_secs: null,
+            message: "正在校验并解压本地 ZIP 翻译引擎…",
+          };
+          rerenderStage();
+          try {
+            const res = await installTranslatorSidecar("local-zip", "direct", zipPath);
+            s.lastSidecarInstall = res;
+            s.sidecarProbe = res.probe;
+            s.installingSidecarMethod = null;
+            rerenderStage();
+            showToast(res.message);
+          } catch (err) {
+            s.installingSidecarMethod = null;
+            rerenderStage();
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "cancel-sidecar-install":
+        void (async () => {
+          try {
+            await cancelSidecarInstall();
+            showToast("正在取消翻译引擎下载…");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
       case "zotero-toggle":
         s.preferences.zotero_enabled = !s.preferences.zotero_enabled;
         updateGlobalBadges();
         rerenderStage();
         void persistPreferencesSafe();
+        if (s.preferences.zotero_enabled) {
+          void probeZoteroLocal()
+            .then((probe) => {
+              const cur = getState();
+              cur.zoteroProbe = probe;
+              cur.testStatusZotero = probe.message;
+              if (probe.running) {
+                cur.preferences.zotero_port = String(probe.port);
+              }
+              rerenderStage();
+            })
+            .catch(() => {});
+        }
+        break;
+      case "toggle-zotero-advanced-port":
+        s.showAdvancedZoteroPort = !s.showAdvancedZoteroPort;
+        rerenderStage();
         break;
       case "test-zotero-conn":
+        s.testStatusZotero = "正在自动检测 Zotero…";
+        rerenderStage();
+        void (async () => {
+          try {
+            const probe = await probeZoteroLocal();
+            s.zoteroProbe = probe;
+            s.testStatusZotero = probe.message;
+            if (probe.running) {
+              s.preferences.zotero_port = String(probe.port);
+            }
+            rerenderStage();
+            showToast(probe.message);
+          } catch (err) {
+            const msg = parseIpcError(err).message;
+            s.testStatusZotero = msg;
+            rerenderStage();
+            showToast(msg);
+          }
+        })();
+        break;
+      case "test-zotero-explicit-port":
         void (async () => {
           const port = Number(s.preferences.zotero_port.trim());
           if (!Number.isInteger(port) || port < 1 || port > 65535) {
-            s.testStatusZotero = "端口号无效";
+            s.testStatusZotero = "端口号须在 1 到 65535 之间";
             rerenderStage();
-            showToast("Zotero Local API 端口号须在 1 到 65535 之间");
+            showToast(s.testStatusZotero);
             return;
           }
           try {
             const probe = await probeZoteroLocal(port);
             s.zoteroProbe = probe;
-            s.testStatusZotero = probe.running ? `已连通 (127.0.0.1:${probe.port})` : probe.message;
+            s.testStatusZotero = probe.message;
             rerenderStage();
             showToast(probe.message);
           } catch (err) {
@@ -2018,6 +2305,13 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       rerenderStage();
       refreshAgentConfigPopoverUi();
       void persistPreferencesSafe();
+    } else if (action === "ai-custom-key") {
+      void persistEncryptedSecretSlot("agent:custom", target.value, rerenderStage, true);
+    } else if (action === "tr-session-key") {
+      const slot = getTranslatorSecretSlot(s.preferences.translator_config.service);
+      if (slot) {
+        void persistEncryptedSecretSlot(slot, target.value, rerenderStage, true);
+      }
     }
   });
 }

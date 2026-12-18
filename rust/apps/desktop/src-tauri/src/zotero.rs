@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use rla_app::{read_bounded_pdf_bytes, AppCommand, AppEvent, WorkbenchApp};
@@ -13,6 +14,8 @@ use rla_storage::SqliteStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::proc_util::{build_background_command, resolve_executable};
+
 const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 
@@ -20,10 +23,13 @@ const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 pub struct ZoteroProbeDto {
     pub running: bool,
     pub port: u16,
+    pub status_kind: String,
+    pub detected_automatically: bool,
     pub api_version: Option<String>,
     pub server_id: Option<String>,
     pub item_count_hint: Option<usize>,
     pub message: String,
+    pub setup_hint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,24 +131,25 @@ fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, RlaError> {
     Ok(out)
 }
 
-fn loopback_get(
+fn loopback_get_with_timeout(
     port: u16,
     path: &str,
     read_body: bool,
+    connect_timeout: Duration,
 ) -> Result<LoopbackHttpResponse, RlaError> {
     if port == 0 {
         return Err(RlaError::new(
             ErrorCode::InvalidInput,
             "Zotero Local API 端口号无效",
-            "请填入 1 到 65535 之间的端口（Zotero 10 默认为 23119）。",
+            "Zotero 通常自动监听 23119 等本机回环端口。",
         ));
     }
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| {
+    let mut stream = TcpStream::connect_timeout(&addr, connect_timeout).map_err(|_| {
         RlaError::new(
             ErrorCode::ExternalConnectorOffline,
-            format!("本机 Zotero 10 未启动或端口 {port} 不可达 ({e})"),
-            "请先打开 Zotero 10，并在设置 -> 高级中勾选「允许此计算机上的其他应用与 Zotero 通信」。",
+            format!("未在端口 {port} 连接到 Zotero Local API"),
+            "请先打开 Zotero 桌面端并在「设置 → 高级」勾选允许其他应用通信。",
         )
     })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
@@ -295,6 +302,10 @@ fn loopback_get(
     })
 }
 
+fn loopback_get(port: u16, path: &str, read_body: bool) -> Result<LoopbackHttpResponse, RlaError> {
+    loopback_get_with_timeout(port, path, read_body, Duration::from_secs(2))
+}
+
 fn check_zotero_headers(
     headers: &BTreeMap<String, String>,
     expected_server_id: Option<&str>,
@@ -334,30 +345,166 @@ fn check_zotero_headers(
     Ok(server_id.to_string())
 }
 
-pub fn probe_zotero_local(port: u16) -> ZoteroProbeDto {
-    let res = match loopback_get(port, "/api/", false) {
+pub fn parse_windows_zotero_listening_ports(
+    tasklist_csv: &str,
+    netstat_out: &str,
+) -> (bool, Vec<u16>) {
+    let mut pids = HashSet::new();
+    for line in tasklist_csv.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('"') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split("\",\"").collect();
+        if cols.len() >= 2 {
+            let exe = cols[0].trim_matches('"').to_ascii_lowercase();
+            if exe == "zotero.exe" {
+                if let Ok(pid) = cols[1].trim_matches('"').parse::<u32>() {
+                    pids.insert(pid);
+                }
+            }
+        }
+    }
+    let process_running = !pids.is_empty();
+    let mut ports = BTreeSet::new();
+    for line in netstat_out.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 4 {
+            continue;
+        }
+        if !tokens.iter().any(|t| t.eq_ignore_ascii_case("LISTENING")) {
+            continue;
+        }
+        let Some(pid) = tokens.last().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if !pids.contains(&pid) {
+            continue;
+        }
+        let local_addr = tokens[1];
+        if let Some(port_str) = local_addr
+            .strip_prefix("127.0.0.1:")
+            .or_else(|| local_addr.strip_prefix("[::1]:"))
+        {
+            if let Ok(port) = port_str.parse::<u16>() {
+                if port > 0 {
+                    ports.insert(port);
+                }
+            }
+        }
+    }
+    (process_running, ports.into_iter().collect())
+}
+
+fn discover_running_zotero_ports() -> (bool, Vec<u16>) {
+    #[cfg(target_os = "windows")]
+    {
+        let Some(tasklist) = resolve_executable("tasklist") else {
+            return (false, Vec::new());
+        };
+        let Ok(tl_out) = build_background_command(
+            &tasklist,
+            &[
+                "/FI".to_string(),
+                "IMAGENAME eq zotero.exe".to_string(),
+                "/FO".to_string(),
+                "CSV".to_string(),
+                "/NH".to_string(),
+            ],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output() else {
+            return (false, Vec::new());
+        };
+        let tl_txt = String::from_utf8_lossy(&tl_out.stdout);
+        let (has_pid, _) = parse_windows_zotero_listening_ports(&tl_txt, "");
+        if !has_pid {
+            return (false, Vec::new());
+        }
+        let Some(netstat) = resolve_executable("netstat") else {
+            return (true, Vec::new());
+        };
+        let Ok(ns_out) = build_background_command(
+            &netstat,
+            &["-ano".to_string(), "-p".to_string(), "TCP".to_string()],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output() else {
+            return (true, Vec::new());
+        };
+        let ns_txt = String::from_utf8_lossy(&ns_out.stdout);
+        parse_windows_zotero_listening_ports(&tl_txt, &ns_txt)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let running = resolve_executable("pgrep")
+            .and_then(|pg| {
+                build_background_command(&pg, &["-ix".to_string(), "zotero".to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .ok()
+            })
+            .is_some_and(|st| st.success());
+        (running, Vec::new())
+    }
+}
+
+pub fn probe_zotero_port(
+    port: u16,
+    detected_automatically: bool,
+    process_running: Option<bool>,
+) -> ZoteroProbeDto {
+    let connect_res = loopback_get_with_timeout(port, "/api/", false, Duration::from_millis(700));
+    let res = match connect_res {
         Ok(r) => r,
-        Err(err) => {
+        Err(_) => {
+            let (msg, hint) = if process_running == Some(true) {
+                (
+                    "检测到 Zotero 正在运行，但尚未开放本机只读接口".to_string(),
+                    "请在 Zotero 中打开「编辑 → 设置 → 高级」，勾选「允许此计算机上的其他应用与 Zotero 通信」，然后点击「自动检测 Zotero」。".to_string(),
+                )
+            } else {
+                (
+                    "未检测到运行中的 Zotero，请先打开 Zotero 桌面端".to_string(),
+                    "开启方式：1）启动 Zotero 7/10 桌面端；2）进入「编辑 → 设置 → 高级」勾选「允许此计算机上的其他应用与 Zotero 通信」；3）回到 RLA 点击「自动检测 Zotero」。".to_string(),
+                )
+            };
             return ZoteroProbeDto {
                 running: false,
                 port,
+                status_kind: "not_running".to_string(),
+                detected_automatically,
                 api_version: None,
                 server_id: None,
                 item_count_hint: None,
-                message: err.message,
+                message: msg,
+                setup_hint: hint,
             };
         }
     };
 
-    if res.status == 403 {
+    let ping_ok = res.status != 200
+        && (400..500).contains(&res.status)
+        && loopback_get_with_timeout(port, "/connector/ping", false, Duration::from_millis(450))
+            .is_ok_and(|r| (200..300).contains(&r.status));
+
+    if res.status == 403 || ping_ok {
         return ZoteroProbeDto {
             running: false,
             port,
+            status_kind: "local_api_disabled".to_string(),
+            detected_automatically,
             api_version: None,
             server_id: None,
             item_count_hint: None,
-            message: "Zotero 10 已运行，但未在「设置 -> 高级」开启允许其他应用通信（HTTP 403）"
-                .to_string(),
+            message: format!("已发现运行中的 Zotero（端口 {port}），但本机通信开关未开启"),
+            setup_hint: "请在 Zotero 中打开「编辑 → 设置 → 高级」，勾选「允许此计算机上的其他应用与 Zotero 通信」，然后点击「自动检测 Zotero」。".to_string(),
         };
     }
 
@@ -365,10 +512,13 @@ pub fn probe_zotero_local(port: u16) -> ZoteroProbeDto {
         return ZoteroProbeDto {
             running: false,
             port,
+            status_kind: "error".to_string(),
+            detected_automatically,
             api_version: res.headers.get("zotero-api-version").cloned(),
             server_id: res.headers.get("zotero-server-id").cloned(),
             item_count_hint: None,
-            message: format!("Zotero Local API 返回状态码 HTTP {}", res.status),
+            message: format!("端口 {port} 返回状态 HTTP {}，请确认是否为 Zotero 服务", res.status),
+            setup_hint: "若本机有其他软件占用该端口，可在「高级」展开后指定 Zotero 端口。".to_string(),
         };
     }
 
@@ -378,36 +528,89 @@ pub fn probe_zotero_local(port: u16) -> ZoteroProbeDto {
             return ZoteroProbeDto {
                 running: false,
                 port,
+                status_kind: "error".to_string(),
+                detected_automatically,
                 api_version: res.headers.get("zotero-api-version").cloned(),
                 server_id: None,
                 item_count_hint: None,
                 message: e.message,
+                setup_hint: "请升级至 Zotero 7/10（支持 Local API v3）并在设置中启用本机通信。".to_string(),
             };
         }
     };
 
-    let item_count_hint = loopback_get(port, "/api/users/0/items?limit=1", false)
-        .ok()
-        .filter(|r| (200..300).contains(&r.status))
-        .and_then(|r| {
-            r.headers
-                .get("total-results")
-                .and_then(|v| v.parse::<usize>().ok())
-        });
+    let item_count_hint =
+        loopback_get_with_timeout(port, "/api/users/0/items?limit=1", false, Duration::from_millis(700))
+            .ok()
+            .filter(|r| (200..300).contains(&r.status))
+            .and_then(|r| {
+                r.headers
+                    .get("total-results")
+                    .and_then(|v| v.parse::<usize>().ok())
+            });
 
     let hint_msg = match item_count_hint {
-        Some(n) => format!("已连通 Zotero 10（端口 {port}，约 {n} 条记录）"),
-        None => format!("已连通 Zotero 10（端口 {port}）"),
+        Some(n) => format!(
+            "已{}连接 Zotero（约 {n} 条记录）",
+            if detected_automatically { "自动" } else { "" }
+        ),
+        None => format!(
+            "已{}连接 Zotero（端口 {port}）",
+            if detected_automatically { "自动" } else { "" }
+        ),
     };
 
     ZoteroProbeDto {
         running: true,
         port,
+        status_kind: "connected".to_string(),
+        detected_automatically,
         api_version: Some("3".to_string()),
         server_id: Some(server_id),
         item_count_hint,
         message: hint_msg,
+        setup_hint: String::new(),
     }
+}
+
+pub fn probe_zotero_local(port: u16) -> ZoteroProbeDto {
+    probe_zotero_port(port, false, None)
+}
+
+pub fn auto_detect_zotero(preferred_port: Option<u16>) -> ZoteroProbeDto {
+    let (process_running, live_ports) = discover_running_zotero_ports();
+    let mut candidates = Vec::new();
+    for p in live_ports {
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+    }
+    if !candidates.contains(&23119) {
+        candidates.push(23119);
+    }
+    if let Some(pref) = preferred_port.filter(|p| *p > 0) {
+        if !candidates.contains(&pref) {
+            candidates.push(pref);
+        }
+    }
+
+    let mut disabled_hit: Option<ZoteroProbeDto> = None;
+    for cand in &candidates {
+        let probe = probe_zotero_port(*cand, true, Some(process_running));
+        if probe.running {
+            return probe;
+        }
+        if probe.status_kind == "local_api_disabled" && disabled_hit.is_none() {
+            disabled_hit = Some(probe);
+        }
+    }
+
+    if let Some(disabled) = disabled_hit {
+        return disabled;
+    }
+
+    let fallback_port = preferred_port.filter(|p| *p > 0).unwrap_or(23119);
+    probe_zotero_port(fallback_port, true, Some(process_running))
 }
 
 fn fetch_json_list(
@@ -1267,5 +1470,53 @@ mod tests {
         };
         assert!(after_undo.is_empty());
         drop(handle);
+    }
+
+    #[test]
+    fn parse_windows_zotero_listening_ports_extracts_exact_pid_port() {
+        let tasklist_csv = r#""zotero.exe","4812","Console","1","312,000 K""#;
+        let netstat_out = "\
+  TCP    127.0.0.1:23119        0.0.0.0:0              LISTENING       4812\n\
+  TCP    127.0.0.1:29016        0.0.0.0:0              LISTENING       9416\n\
+  TCP    127.0.0.1:24501        0.0.0.0:0              LISTENING       4812\n";
+        let (running, ports) = parse_windows_zotero_listening_ports(tasklist_csv, netstat_out);
+        assert!(running);
+        assert_eq!(ports, vec![23119, 24501]);
+
+        let (not_running, empty_ports) = parse_windows_zotero_listening_ports("INFO: No tasks", netstat_out);
+        assert!(!not_running);
+        assert!(empty_ports.is_empty());
+    }
+
+    #[test]
+    fn probe_detects_local_api_disabled_via_connector_ping() {
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("");
+                let resp = if target == "/connector/ping" {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+
+        let probe = probe_zotero_port(port, true, Some(true));
+        assert!(!probe.running);
+        assert_eq!(probe.status_kind, "local_api_disabled");
+        assert!(probe.setup_hint.contains("允许此计算机上的其他应用与 Zotero 通信"));
+        let _ = handle.join();
     }
 }

@@ -3,6 +3,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,12 +13,180 @@ use rla_domain::{compute_sha256_hex, ErrorCode, RlaError, TranslatorConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::SessionDiagnostics;
-use crate::proc_util::{build_background_command, resolve_executable, split_command_line};
+use crate::proc_util::{
+    build_background_command, detect_system_proxy, resolve_executable, split_command_line,
+};
 
 const PDF2ZH_V1_9_11_WITH_ASSETS_URL: &str =
     "https://github.com/PDFMathTranslate/PDFMathTranslate/releases/download/v1.9.11/pdf2zh-v1.9.11-with-assets-win64.zip";
 const PDF2ZH_V1_9_11_LITE_URL: &str =
     "https://github.com/PDFMathTranslate/PDFMathTranslate/releases/download/v1.9.11/pdf2zh-v1.9.11-win64.zip";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidecarInstallProgressDto {
+    pub stage: String,
+    pub method: String,
+    pub source_label: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub speed_bps: u64,
+    pub eta_secs: Option<u64>,
+    pub message: String,
+}
+
+#[derive(Default)]
+pub struct SidecarInstallManager {
+    cancel_flag: Arc<AtomicBool>,
+    active_pid: Arc<Mutex<Option<u32>>>,
+}
+
+impl SidecarInstallManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset_before_start(&self) {
+        self.cancel_flag.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = self.active_pid.lock() {
+            *g = None;
+        }
+    }
+
+    fn set_pid(&self, pid: Option<u32>) {
+        if let Ok(mut g) = self.active_pid.lock() {
+            *g = pid;
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) -> bool {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+        let pid_opt = self.active_pid.lock().ok().and_then(|mut g| g.take());
+        if let Some(pid) = pid_opt {
+            kill_process_tree(pid);
+            SessionDiagnostics::global().record(
+                "translator",
+                "info",
+                format!("用户取消翻译引擎安装，已终止子进程 PID {pid}"),
+                None,
+            );
+            return true;
+        }
+        false
+    }
+}
+
+fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let pid_str = pid.to_string();
+        let _ = std::process::Command::new("taskkill.exe")
+            .args(["/PID", &pid_str, "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
+    }
+}
+
+pub fn parse_last_content_length(headers_text: &str) -> Option<u64> {
+    let mut found = None;
+    for line in headers_text.lines() {
+        let trimmed = line.trim();
+        let Some((k, v)) = trimmed.split_once(':') else {
+            continue;
+        };
+        if k.trim().eq_ignore_ascii_case("content-length") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                if n > 0 {
+                    found = Some(n);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn format_speed_human(bps: u64) -> String {
+    if bps >= 1024 * 1024 {
+        format!("{:.1} MB/s", bps as f64 / (1024.0 * 1024.0))
+    } else if bps >= 1024 {
+        format!("{:.0} KB/s", bps as f64 / 1024.0)
+    } else {
+        format!("{bps} B/s")
+    }
+}
+
+fn build_zip_download_candidates(
+    base_url: &str,
+    source_mode: &str,
+    has_proxy: bool,
+) -> Vec<(String, String, bool)> {
+    if let Ok(override_url) = std::env::var("RLA_SIDECAR_ZIP_URL") {
+        let trimmed = override_url.trim();
+        if !trimmed.is_empty() {
+            return vec![("自定义下载地址".to_string(), trimmed.to_string(), has_proxy)];
+        }
+    }
+    let gh_proxy = format!("https://gh-proxy.com/{base_url}");
+    let gh_fast = format!("https://ghfast.top/{base_url}");
+    match source_mode.trim().to_ascii_lowercase().as_str() {
+        "direct" => vec![("GitHub 直连".to_string(), base_url.to_string(), has_proxy)],
+        "mirror" => vec![
+            ("国内镜像 gh-proxy".to_string(), gh_proxy, false),
+            ("国内镜像 ghfast".to_string(), gh_fast, false),
+            ("GitHub 直连".to_string(), base_url.to_string(), has_proxy),
+        ],
+        _ => {
+            if has_proxy {
+                vec![
+                    ("GitHub（系统代理）".to_string(), base_url.to_string(), true),
+                    ("国内镜像 gh-proxy".to_string(), gh_proxy, false),
+                    ("国内镜像 ghfast".to_string(), gh_fast, false),
+                ]
+            } else {
+                vec![
+                    ("国内镜像 gh-proxy".to_string(), gh_proxy, false),
+                    ("国内镜像 ghfast".to_string(), gh_fast, false),
+                    ("GitHub 直连".to_string(), base_url.to_string(), false),
+                ]
+            }
+        }
+    }
+}
+
+struct PidGuard<'a> {
+    mgr: Option<&'a SidecarInstallManager>,
+}
+
+impl Drop for PidGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(m) = self.mgr {
+            m.set_pid(None);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidecarInstallResultDto {
@@ -225,13 +395,224 @@ fn replace_dir_clean(src: &Path, dst: &Path) -> Result<(), RlaError> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn install_sidecar_from_zip_source(
     method: &str,
     version_tag: &str,
     source_url_or_path: &str,
     app_config_dir: &Path,
 ) -> Result<SidecarInstallResultDto, RlaError> {
+    let proxy_present = detect_system_proxy().is_some();
+    let candidates = vec![(
+        "指定来源".to_string(),
+        source_url_or_path.trim().to_string(),
+        proxy_present,
+    )];
+    install_sidecar_from_zip_candidates(
+        method,
+        version_tag,
+        &candidates,
+        app_config_dir,
+        None,
+        &mut |_| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_zip_with_progress(
+    curl: &Path,
+    method: &str,
+    source_label: &str,
+    url: &str,
+    proxy_opt: Option<&str>,
+    zip_path: &Path,
+    headers_path: &Path,
+    cancel_mgr: Option<&SidecarInstallManager>,
+    on_progress: &mut dyn FnMut(SidecarInstallProgressDto),
+) -> Result<(), RlaError> {
+    let _ = fs::remove_file(zip_path);
+    let _ = fs::remove_file(headers_path);
+
+    let mut args = vec![
+        "-fL".to_string(),
+        "--retry".to_string(),
+        "2".to_string(),
+        "--connect-timeout".to_string(),
+        "15".to_string(),
+        "--max-time".to_string(),
+        "600".to_string(),
+        "-D".to_string(),
+        headers_path.display().to_string(),
+        "-o".to_string(),
+        zip_path.display().to_string(),
+    ];
+    if let Some(proxy) = proxy_opt {
+        args.push("--proxy".to_string());
+        args.push(proxy.to_string());
+        args.push("--noproxy".to_string());
+        args.push("127.0.0.1,localhost,::1".to_string());
+    }
+    args.push(url.to_string());
+
+    on_progress(SidecarInstallProgressDto {
+        stage: "connecting".to_string(),
+        method: method.to_string(),
+        source_label: source_label.to_string(),
+        downloaded_bytes: 0,
+        total_bytes: None,
+        percent: None,
+        speed_bps: 0,
+        eta_secs: None,
+        message: format!("正在连接 {source_label}…"),
+    });
+
+    let mut child = build_background_command(curl, &args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("启动 curl 下载 Sidecar 失败：{e}"),
+                "检查网络连接。",
+            )
+        })?;
+
+    let child_pid = child.id();
+    if let Some(mgr) = cancel_mgr {
+        mgr.set_pid(Some(child_pid));
+    }
+    let _pid_guard = PidGuard { mgr: cancel_mgr };
+
+    let started = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut prev_bytes = 0u64;
+    let mut prev_sample = Instant::now();
+
+    let status = loop {
+        if cancel_mgr.is_some_and(SidecarInstallManager::is_cancelled) {
+            kill_process_tree(child_pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            on_progress(SidecarInstallProgressDto {
+                stage: "cancelled".to_string(),
+                method: method.to_string(),
+                source_label: source_label.to_string(),
+                downloaded_bytes: prev_bytes,
+                total_bytes: None,
+                percent: None,
+                speed_bps: 0,
+                eta_secs: None,
+                message: "已取消下载翻译引擎".to_string(),
+            });
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "已取消下载翻译引擎",
+                "可切换下载源或改用「隔离 Python 环境安装」。",
+            ));
+        }
+
+        if let Some(st) = child.try_wait().map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("监控 curl 下载进程失败：{e}"),
+                "请重试下载。",
+            )
+        })? {
+            break st;
+        }
+
+        if last_emit.elapsed() >= Duration::from_millis(260) {
+            let downloaded = fs::metadata(zip_path).map(|m| m.len()).unwrap_or(0);
+            let total = fs::read_to_string(headers_path)
+                .ok()
+                .and_then(|txt| parse_last_content_length(&txt));
+            let dt = prev_sample.elapsed().as_secs_f64();
+            let inst_bps = if dt > 0.05 && downloaded >= prev_bytes {
+                ((downloaded - prev_bytes) as f64 / dt) as u64
+            } else {
+                let total_dt = started.elapsed().as_secs_f64().max(0.25);
+                (downloaded as f64 / total_dt) as u64
+            };
+            prev_bytes = downloaded;
+            prev_sample = Instant::now();
+            last_emit = Instant::now();
+
+            let percent = total
+                .and_then(|t| downloaded.saturating_mul(100).checked_div(t))
+                .map(|pct| pct.min(99) as u8);
+            let eta_secs = match (total, inst_bps) {
+                (Some(t), bps) if bps > 0 && t > downloaded => Some((t - downloaded) / bps),
+                _ => None,
+            };
+            let msg = match (total, percent) {
+                (Some(t), Some(pct)) => format!(
+                    "{source_label} · {pct}% · {} / {} · {}",
+                    format_bytes_human(downloaded),
+                    format_bytes_human(t),
+                    format_speed_human(inst_bps)
+                ),
+                _ => format!(
+                    "{source_label} · 已下载 {} · {}",
+                    format_bytes_human(downloaded),
+                    format_speed_human(inst_bps)
+                ),
+            };
+            on_progress(SidecarInstallProgressDto {
+                stage: "downloading".to_string(),
+                method: method.to_string(),
+                source_label: source_label.to_string(),
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+                percent,
+                speed_bps: inst_bps,
+                eta_secs,
+                message: msg,
+            });
+        }
+
+        thread::sleep(Duration::from_millis(200));
+    };
+
+    if cancel_mgr.is_some_and(SidecarInstallManager::is_cancelled) {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "已取消下载翻译引擎",
+            "可切换下载源或改用「隔离 Python 环境安装」。",
+        ));
+    }
+
+    if !status.success() {
+        let mut stderr_snip = String::new();
+        if let Some(mut err_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = err_pipe.read_to_string(&mut stderr_snip);
+        }
+        let clipped: String = stderr_snip.trim().chars().take(220).collect();
+        return Err(RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            format!("{source_label} 下载失败：{clipped}"),
+            "自动尝试下一可用源，或切换国内镜像/代理。",
+        ));
+    }
+
+    Ok(())
+}
+
+pub fn install_sidecar_from_zip_candidates(
+    method: &str,
+    version_tag: &str,
+    candidates: &[(String, String, bool)],
+    app_config_dir: &Path,
+    cancel_mgr: Option<&SidecarInstallManager>,
+    on_progress: &mut dyn FnMut(SidecarInstallProgressDto),
+) -> Result<SidecarInstallResultDto, RlaError> {
     let diag = SessionDiagnostics::global();
+    if let Some(mgr) = cancel_mgr {
+        mgr.reset_before_start();
+    }
+
     let sidecars_root = managed_sidecar_root(app_config_dir);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -249,66 +630,104 @@ pub fn install_sidecar_from_zip_source(
 
     let result = (|| -> Result<SidecarInstallResultDto, RlaError> {
         let zip_path = staging.join("sidecar.zip");
-        let lower_src = source_url_or_path.trim().to_ascii_lowercase();
-        if lower_src.starts_with("http://") || lower_src.starts_with("https://") {
-            let curl = resolve_executable("curl").ok_or_else(|| {
-                RlaError::new(
-                    ErrorCode::NotFound,
-                    "未在系统 PATH 找到 curl，无法下载 Sidecar 压缩包",
-                    "请确认 Windows curl 可用，或使用 PyPI 独立环境安装。",
-                )
-            })?;
-            diag.record(
-                "translator",
-                "info",
-                format!("开始下载独立翻译引擎 ({method})：{source_url_or_path}"),
-                None,
-            );
-            let out = build_background_command(
-                &curl,
-                &[
-                    "-fL".to_string(),
-                    "--retry".to_string(),
-                    "2".to_string(),
-                    "--connect-timeout".to_string(),
-                    "20".to_string(),
-                    "--max-time".to_string(),
-                    "600".to_string(),
-                    "-o".to_string(),
-                    zip_path.display().to_string(),
-                    source_url_or_path.trim().to_string(),
-                ],
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| {
-                RlaError::new(
-                    ErrorCode::ExternalConnectorOffline,
-                    format!("启动 curl 下载 Sidecar 失败：{e}"),
-                    "检查网络连接。",
-                )
-            })?;
-            if !out.status.success() {
-                let err_txt: String = String::from_utf8_lossy(&out.stderr).chars().take(240).collect();
-                diag.record("translator", "error", "Sidecar 下载失败", Some(&err_txt));
-                return Err(RlaError::new(
-                    ErrorCode::ExternalConnectorOffline,
-                    format!("下载翻译引擎压缩包失败：{err_txt}"),
-                    "若当前网络受限，可在设置填写本机已有引擎路径，或切换 PyPI 独立环境安装。",
-                ));
+        let headers_path = staging.join("headers.txt");
+        let sys_proxy = detect_system_proxy();
+
+        let mut last_err: Option<RlaError> = None;
+        let mut downloaded_from = String::from("本地文件");
+
+        for (source_label, src, use_proxy) in candidates {
+            let trimmed = src.trim();
+            let lower_src = trimmed.to_ascii_lowercase();
+            if lower_src.starts_with("http://") || lower_src.starts_with("https://") {
+                let curl = resolve_executable("curl").ok_or_else(|| {
+                    RlaError::new(
+                        ErrorCode::NotFound,
+                        "未在系统 PATH 找到 curl，无法下载 Sidecar 压缩包",
+                        "请确认 Windows curl 可用，或使用 PyPI 独立环境安装。",
+                    )
+                })?;
+                diag.record(
+                    "translator",
+                    "info",
+                    format!("尝试下载翻译引擎 ({method} / {source_label})：{trimmed}"),
+                    None,
+                );
+                let proxy_arg = if *use_proxy {
+                    sys_proxy.as_deref()
+                } else {
+                    None
+                };
+                match download_zip_with_progress(
+                    &curl,
+                    method,
+                    source_label,
+                    trimmed,
+                    proxy_arg,
+                    &zip_path,
+                    &headers_path,
+                    cancel_mgr,
+                    on_progress,
+                ) {
+                    Ok(()) => {
+                        downloaded_from = source_label.clone();
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) => {
+                        let cancelled = cancel_mgr.is_some_and(SidecarInstallManager::is_cancelled);
+                        diag.record("translator", "warn", &e.message, None);
+                        last_err = Some(e);
+                        if cancelled {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                let local_src = Path::new(trimmed);
+                fs::copy(local_src, &zip_path).map_err(|e| {
+                    RlaError::new(
+                        ErrorCode::IoError,
+                        format!("复制本地 Sidecar 压缩包失败：{e}"),
+                        "确认源文件可读。",
+                    )
+                })?;
+                downloaded_from = "本地 ZIP 文件".to_string();
+                last_err = None;
+                break;
             }
-        } else {
-            let local_src = Path::new(source_url_or_path.trim());
-            fs::copy(local_src, &zip_path).map_err(|e| {
-                RlaError::new(
-                    ErrorCode::IoError,
-                    format!("复制本地 Sidecar 压缩包失败：{e}"),
-                    "确认源文件可读。",
-                )
-            })?;
         }
+
+        if let Some(err) = last_err {
+            on_progress(SidecarInstallProgressDto {
+                stage: if cancel_mgr.is_some_and(SidecarInstallManager::is_cancelled) {
+                    "cancelled".to_string()
+                } else {
+                    "error".to_string()
+                },
+                method: method.to_string(),
+                source_label: downloaded_from,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: None,
+                speed_bps: 0,
+                eta_secs: None,
+                message: err.message.clone(),
+            });
+            return Err(err);
+        }
+
+        on_progress(SidecarInstallProgressDto {
+            stage: "verifying".to_string(),
+            method: method.to_string(),
+            source_label: downloaded_from.clone(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            percent: Some(95),
+            speed_bps: 0,
+            eta_secs: None,
+            message: "正在校验压缩包 SHA-256 摘要…".to_string(),
+        });
 
         let zip_bytes = fs::read(&zip_path).map_err(|e| {
             RlaError::new(
@@ -319,6 +738,18 @@ pub fn install_sidecar_from_zip_source(
         })?;
         let sha = compute_sha256_hex(&zip_bytes);
         let size_bytes = zip_bytes.len() as u64;
+
+        on_progress(SidecarInstallProgressDto {
+            stage: "extracting".to_string(),
+            method: method.to_string(),
+            source_label: downloaded_from.clone(),
+            downloaded_bytes: size_bytes,
+            total_bytes: Some(size_bytes),
+            percent: Some(98),
+            speed_bps: 0,
+            eta_secs: None,
+            message: "正在解压并部署翻译引擎…".to_string(),
+        });
 
         let tar = resolve_executable("tar").ok_or_else(|| {
             RlaError::new(
@@ -370,11 +801,26 @@ pub fn install_sidecar_from_zip_source(
 
         let probe = detect_translator_sidecar("", Some(app_config_dir));
         let msg = if probe.available {
-            format!("已下载并启用独立翻译引擎 {version_tag}（SHA-256 {}…）", &sha[..12])
+            format!(
+                "已启用独立翻译引擎 {version_tag}（来源：{downloaded_from} · SHA-256 {}…）",
+                &sha[..12]
+            )
         } else {
             "下载解压完成，但未能自动探测到入口二进制，请在高级设置核对路径".to_string()
         };
         diag.record("translator", "info", &msg, probe.resolved_path.as_deref());
+
+        on_progress(SidecarInstallProgressDto {
+            stage: "done".to_string(),
+            method: method.to_string(),
+            source_label: downloaded_from,
+            downloaded_bytes: size_bytes,
+            total_bytes: Some(size_bytes),
+            percent: Some(100),
+            speed_bps: 0,
+            eta_secs: Some(0),
+            message: msg.clone(),
+        });
 
         Ok(SidecarInstallResultDto {
             ok: probe.available,
@@ -392,8 +838,108 @@ pub fn install_sidecar_from_zip_source(
     result
 }
 
-fn install_sidecar_via_pypi_venv(app_config_dir: &Path) -> Result<SidecarInstallResultDto, RlaError> {
+fn run_watched_install_command(
+    mut cmd: std::process::Command,
+    method: &str,
+    source_label: &str,
+    step_label: &str,
+    cancel_mgr: Option<&SidecarInstallManager>,
+    on_progress: &mut dyn FnMut(SidecarInstallProgressDto),
+) -> Result<std::process::Output, RlaError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| {
+        RlaError::new(
+            ErrorCode::ExternalConnectorOffline,
+            format!("启动 {step_label} 失败：{e}"),
+            "检查 Python / uv 环境与网络。",
+        )
+    })?;
+    let child_pid = child.id();
+    if let Some(mgr) = cancel_mgr {
+        mgr.set_pid(Some(child_pid));
+    }
+    let _pid_guard = PidGuard { mgr: cancel_mgr };
+
+    let mut last_tick = Instant::now() - Duration::from_secs(1);
+    loop {
+        if cancel_mgr.is_some_and(SidecarInstallManager::is_cancelled) {
+            kill_process_tree(child_pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            on_progress(SidecarInstallProgressDto {
+                stage: "cancelled".to_string(),
+                method: method.to_string(),
+                source_label: source_label.to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: None,
+                speed_bps: 0,
+                eta_secs: None,
+                message: "已取消安装 pdf2zh-next".to_string(),
+            });
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "已取消安装 pdf2zh-next",
+                "可随时重试。",
+            ));
+        }
+        if child.try_wait().map_err(|e| {
+            RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                format!("监控 {step_label} 失败：{e}"),
+                "重试安装。",
+            )
+        })?
+        .is_some()
+        {
+            return child.wait_with_output().map_err(|e| {
+                RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    format!("读取 {step_label} 输出失败：{e}"),
+                    "重试安装。",
+                )
+            });
+        }
+        if last_tick.elapsed() >= Duration::from_millis(700) {
+            last_tick = Instant::now();
+            on_progress(SidecarInstallProgressDto {
+                stage: "installing".to_string(),
+                method: method.to_string(),
+                source_label: source_label.to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: None,
+                speed_bps: 0,
+                eta_secs: None,
+                message: format!("{source_label} · {step_label}…"),
+            });
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn apply_proxy_env_if_present(cmd: &mut std::process::Command, proxy: Option<&str>) {
+    if std::env::var_os("HTTPS_PROXY").is_none() && std::env::var_os("https_proxy").is_none() {
+        if let Some(p) = proxy {
+            cmd.env("HTTPS_PROXY", p)
+                .env("HTTP_PROXY", p)
+                .env("NO_PROXY", "127.0.0.1,localhost,::1");
+        }
+    }
+}
+
+fn install_sidecar_via_pypi_venv(
+    app_config_dir: &Path,
+    source_mode: &str,
+    cancel_mgr: Option<&SidecarInstallManager>,
+    on_progress: &mut dyn FnMut(SidecarInstallProgressDto),
+) -> Result<SidecarInstallResultDto, RlaError> {
     let diag = SessionDiagnostics::global();
+    if let Some(mgr) = cancel_mgr {
+        mgr.reset_before_start();
+    }
     let sidecars_root = managed_sidecar_root(app_config_dir);
     fs::create_dir_all(&sidecars_root).map_err(|e| {
         RlaError::new(
@@ -403,19 +949,37 @@ fn install_sidecar_via_pypi_venv(app_config_dir: &Path) -> Result<SidecarInstall
         )
     })?;
     let venv_dir = sidecars_root.join("venv");
+    let sys_proxy = detect_system_proxy();
+    let mode_low = source_mode.trim().to_ascii_lowercase();
+    let prefer_tuna = mode_low == "mirror" || (mode_low != "direct" && sys_proxy.is_none());
+    let source_label = if prefer_tuna {
+        "清华 PyPI 镜像"
+    } else if sys_proxy.is_some() {
+        "PyPI 官方（系统代理）"
+    } else {
+        "PyPI 官方源"
+    };
 
     if let Some(uv) = resolve_executable("uv") {
         diag.record("translator", "info", "使用 uv 在隔离 venv 安装 pdf2zh-next", None);
         if !venv_dir.exists() {
-            let out = build_background_command(&uv, &["venv".to_string(), venv_dir.display().to_string()])
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| {
-                    RlaError::new(ErrorCode::ExternalConnectorOffline, format!("uv venv 失败：{e}"), "检查 Python 环境。")
-                })?;
+            let mut vcmd = build_background_command(&uv, &["venv".to_string(), venv_dir.display().to_string()]);
+            apply_proxy_env_if_present(&mut vcmd, sys_proxy.as_deref());
+            let out = run_watched_install_command(
+                vcmd,
+                "pypi-venv",
+                source_label,
+                "正在创建隔离虚拟环境",
+                cancel_mgr,
+                on_progress,
+            )?;
             if !out.status.success() {
                 let err_txt: String = String::from_utf8_lossy(&out.stderr).chars().take(240).collect();
-                return Err(RlaError::new(ErrorCode::ExternalConnectorOffline, format!("创建隔离 venv 失败：{err_txt}"), "改用 GitHub 独立包下载。"));
+                return Err(RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    format!("创建隔离 venv 失败：{err_txt}"),
+                    "可改用 GitHub 独立包或本地导入 ZIP。",
+                ));
             }
         }
         let venv_python = if cfg!(target_os = "windows") {
@@ -423,45 +987,59 @@ fn install_sidecar_via_pypi_venv(app_config_dir: &Path) -> Result<SidecarInstall
         } else {
             venv_dir.join("bin").join("python")
         };
-        let inst = build_background_command(
-            &uv,
-            &[
-                "pip".to_string(),
-                "install".to_string(),
-                "--python".to_string(),
-                venv_python.display().to_string(),
-                "pdf2zh-next".to_string(),
-            ],
-        )
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            RlaError::new(ErrorCode::ExternalConnectorOffline, format!("uv pip install 失败：{e}"), "检查网络连接。")
-        })?;
+        let mut args = vec![
+            "pip".to_string(),
+            "install".to_string(),
+            "--python".to_string(),
+            venv_python.display().to_string(),
+        ];
+        if prefer_tuna {
+            args.push("-i".to_string());
+            args.push("https://pypi.tuna.tsinghua.edu.cn/simple".to_string());
+        }
+        args.push("pdf2zh-next".to_string());
+        let mut icmd = build_background_command(&uv, &args);
+        apply_proxy_env_if_present(&mut icmd, sys_proxy.as_deref());
+        let inst = run_watched_install_command(
+            icmd,
+            "pypi-venv",
+            source_label,
+            "正在安装 pdf2zh-next",
+            cancel_mgr,
+            on_progress,
+        )?;
         if !inst.status.success() {
             let err_txt: String = String::from_utf8_lossy(&inst.stderr).chars().take(240).collect();
             diag.record("translator", "error", "uv 安装 pdf2zh-next 失败", Some(&err_txt));
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
                 format!("安装 pdf2zh-next 失败：{err_txt}"),
-                "检查网络连接，或使用 GitHub Windows 独立包。",
+                "可切换下载源或下载便携包 / 本地导入 ZIP。",
             ));
         }
     } else if let Some(py) = resolve_executable("python") {
         diag.record("translator", "info", "使用 python -m venv 在隔离目录安装 pdf2zh-next", None);
         if !venv_dir.exists() {
-            let out = build_background_command(
+            let mut vcmd = build_background_command(
                 &py,
                 &["-m".to_string(), "venv".to_string(), venv_dir.display().to_string()],
-            )
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| {
-                RlaError::new(ErrorCode::ExternalConnectorOffline, format!("python venv 失败：{e}"), "检查 Python 环境。")
-            })?;
+            );
+            apply_proxy_env_if_present(&mut vcmd, sys_proxy.as_deref());
+            let out = run_watched_install_command(
+                vcmd,
+                "pypi-venv",
+                source_label,
+                "正在创建隔离虚拟环境",
+                cancel_mgr,
+                on_progress,
+            )?;
             if !out.status.success() {
                 let err_txt: String = String::from_utf8_lossy(&out.stderr).chars().take(240).collect();
-                return Err(RlaError::new(ErrorCode::ExternalConnectorOffline, format!("创建隔离 venv 失败：{err_txt}"), "改用 GitHub 独立包下载。"));
+                return Err(RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    format!("创建隔离 venv 失败：{err_txt}"),
+                    "改用 GitHub 独立包或本地导入 ZIP。",
+                ));
             }
         }
         let venv_python = if cfg!(target_os = "windows") {
@@ -469,39 +1047,61 @@ fn install_sidecar_via_pypi_venv(app_config_dir: &Path) -> Result<SidecarInstall
         } else {
             venv_dir.join("bin").join("python")
         };
-        let inst = build_background_command(
-            &venv_python,
-            &["-m".to_string(), "pip".to_string(), "install".to_string(), "pdf2zh-next".to_string()],
-        )
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            RlaError::new(ErrorCode::ExternalConnectorOffline, format!("pip install 失败：{e}"), "检查网络连接。")
-        })?;
+        let mut args = vec![
+            "-m".to_string(),
+            "pip".to_string(),
+            "install".to_string(),
+        ];
+        if prefer_tuna {
+            args.push("-i".to_string());
+            args.push("https://pypi.tuna.tsinghua.edu.cn/simple".to_string());
+        }
+        args.push("pdf2zh-next".to_string());
+        let mut icmd = build_background_command(&venv_python, &args);
+        apply_proxy_env_if_present(&mut icmd, sys_proxy.as_deref());
+        let inst = run_watched_install_command(
+            icmd,
+            "pypi-venv",
+            source_label,
+            "正在安装 pdf2zh-next",
+            cancel_mgr,
+            on_progress,
+        )?;
         if !inst.status.success() {
             let err_txt: String = String::from_utf8_lossy(&inst.stderr).chars().take(240).collect();
             diag.record("translator", "error", "pip 安装 pdf2zh-next 失败", Some(&err_txt));
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
                 format!("pip 安装 pdf2zh-next 失败：{err_txt}"),
-                "检查网络连接，或使用 GitHub Windows 独立包。",
+                "可切换下载源或下载便携包 / 本地导入 ZIP。",
             ));
         }
     } else {
         return Err(RlaError::new(
             ErrorCode::NotFound,
             "系统未检测到 uv 或 Python，无法安装独立 PyPI 环境",
-            "Windows 推荐选择上方「独立便携包（含内置资源）」直接下载。",
+            "Windows 可使用轻量便携包或直接导入本地下载的 ZIP。",
         ));
     }
 
     let probe = detect_translator_sidecar("", Some(app_config_dir));
     let msg = if probe.available {
-        "已在应用隔离虚拟环境中安装并启用 pdf2zh-next".to_string()
+        format!("已在应用隔离环境中安装并启用 pdf2zh-next（{source_label}）")
     } else {
         "PyPI 环境已安装，但未发现可执行入口，请在高级设置中确认路径".to_string()
     };
     diag.record("translator", "info", &msg, probe.resolved_path.as_deref());
+    on_progress(SidecarInstallProgressDto {
+        stage: "done".to_string(),
+        method: "pypi-venv".to_string(),
+        source_label: source_label.to_string(),
+        downloaded_bytes: 0,
+        total_bytes: None,
+        percent: Some(100),
+        speed_bps: 0,
+        eta_secs: Some(0),
+        message: msg.clone(),
+    });
     Ok(SidecarInstallResultDto {
         ok: probe.available,
         method: "pypi-venv".to_string(),
@@ -516,21 +1116,44 @@ fn install_sidecar_via_pypi_venv(app_config_dir: &Path) -> Result<SidecarInstall
 
 pub fn install_translator_sidecar(
     method: &str,
+    source_mode: &str,
+    local_zip_path: Option<&Path>,
     app_config_dir: &Path,
+    cancel_mgr: Option<&SidecarInstallManager>,
+    on_progress: &mut dyn FnMut(SidecarInstallProgressDto),
 ) -> Result<SidecarInstallResultDto, RlaError> {
-    if method == "pypi-venv" {
-        return install_sidecar_via_pypi_venv(app_config_dir);
+    if let Some(zip_p) = local_zip_path {
+        let candidates = vec![(
+            "本地 ZIP 文件".to_string(),
+            zip_p.display().to_string(),
+            false,
+        )];
+        return install_sidecar_from_zip_candidates(
+            "local-zip",
+            "local-zip",
+            &candidates,
+            app_config_dir,
+            cancel_mgr,
+            on_progress,
+        );
     }
-    let override_url = std::env::var("RLA_SIDECAR_ZIP_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    if method == "pypi-venv" {
+        return install_sidecar_via_pypi_venv(app_config_dir, source_mode, cancel_mgr, on_progress);
+    }
     let (version, default_url) = match method {
         "github-lite" => ("v1.9.11-lite", PDF2ZH_V1_9_11_LITE_URL),
         _ => ("v1.9.11-with-assets", PDF2ZH_V1_9_11_WITH_ASSETS_URL),
     };
-    let url = override_url.as_deref().unwrap_or(default_url);
-    install_sidecar_from_zip_source(method, version, url, app_config_dir)
+    let has_proxy = detect_system_proxy().is_some();
+    let candidates = build_zip_download_candidates(default_url, source_mode, has_proxy);
+    install_sidecar_from_zip_candidates(
+        method,
+        version,
+        &candidates,
+        app_config_dir,
+        cancel_mgr,
+        on_progress,
+    )
 }
 
 pub fn find_sibling_translated_pdf(orig_pdf: &Path) -> Option<PathBuf> {
@@ -901,5 +1524,16 @@ mod tests {
         let probe = detect_translator_sidecar("", Some(&cfg_dir));
         assert!(probe.available);
         assert_eq!(probe.engine_kind, "pdf2zh");
+    }
+
+    #[test]
+    fn parse_last_content_length_skips_redirect_zero_header() {
+        let headers = "\
+HTTP/1.1 302 Found\r\n\
+Location: https://cdn.example/file.zip\r\n\
+Content-Length: 0\r\n\r\n\
+HTTP/1.1 200 OK\r\n\
+Content-Length: 52428800\r\n\r\n";
+        assert_eq!(parse_last_content_length(headers), Some(52_428_800));
     }
 }

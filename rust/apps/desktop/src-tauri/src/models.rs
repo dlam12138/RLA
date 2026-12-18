@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::diagnostics::SessionDiagnostics;
-use crate::proc_util::{build_background_command, resolve_executable};
+use crate::proc_util::{build_background_command, detect_system_proxy, resolve_executable};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteModelsResultDto {
@@ -155,6 +155,12 @@ pub fn fetch_remote_models(
         format!("url = \"{}\"", sanitize_curl_header_val(&target_url)),
         "header = \"Accept: application/json\"".to_string(),
     ];
+    if target_url.to_ascii_lowercase().starts_with("https://") {
+        if let Some(proxy) = detect_system_proxy() {
+            cfg_lines.push(format!("proxy = \"{}\"", sanitize_curl_header_val(&proxy)));
+            cfg_lines.push("noproxy = \"127.0.0.1,localhost,::1\"".to_string());
+        }
+    }
     if let Some(k) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         let clean_k = sanitize_curl_header_val(k);
         if proto_lower == "anthropic" {

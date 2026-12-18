@@ -251,10 +251,13 @@ export interface RlaIpcError {
 export interface ZoteroProbeDto {
   running: boolean;
   port: number;
+  status_kind: string;
+  detected_automatically: boolean;
   api_version: string | null;
   server_id: string | null;
   item_count_hint: number | null;
   message: string;
+  setup_hint: string;
 }
 
 export interface ZoteroCollectionDto {
@@ -415,6 +418,30 @@ export interface TranslatorSidecarProbeDto {
 export interface TranslatePaperResultDto {
   job: TranslationJob;
   paper: Paper;
+}
+
+export interface SavedSecretsDto {
+  cipher_label: string;
+  secrets: Record<string, string>;
+}
+
+export interface SecretSlotReceiptDto {
+  slot: string;
+  saved: boolean;
+  cipher_label: string;
+  message: string;
+}
+
+export interface SidecarInstallProgressDto {
+  stage: string;
+  method: string;
+  source_label: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+  speed_bps: number;
+  eta_secs: number | null;
+  message: string;
 }
 
 export interface SidecarInstallResultDto {
@@ -654,21 +681,63 @@ export async function detectTranslatorSidecar(
   return callCmd("detect_translator_sidecar", { customCliPath });
 }
 
+export async function getSavedSecrets(): Promise<SavedSecretsDto> {
+  return callCmd("get_saved_secrets");
+}
+
+export async function saveSecretKey(slot: string, value: string): Promise<SecretSlotReceiptDto> {
+  return callCmd("save_secret_key", { slot, value });
+}
+
+export async function clearSecretKey(slot: string): Promise<SecretSlotReceiptDto> {
+  return callCmd("clear_secret_key", { slot });
+}
+
 export async function installTranslatorSidecar(
   method: string,
+  sourceMode = "auto",
+  localZipPath?: string | null,
 ): Promise<SidecarInstallResultDto> {
-  return callCmd("install_translator_sidecar", { method });
+  return callCmd("install_translator_sidecar", {
+    method,
+    sourceMode,
+    localZipPath: localZipPath ?? null,
+  });
+}
+
+export async function cancelSidecarInstall(): Promise<boolean> {
+  return callCmd("cancel_sidecar_install");
+}
+
+export async function subscribeSidecarProgress(
+  handler: (ev: SidecarInstallProgressDto) => void,
+): Promise<() => void> {
+  if (!isBrowserFallbackMode() && isTauriRuntime()) {
+    return listen<SidecarInstallProgressDto>("sidecar://install-progress", (event) => {
+      handler(event.payload);
+    });
+  }
+  const onDom = (ev: Event) => {
+    const custom = ev as CustomEvent<SidecarInstallProgressDto>;
+    if (custom.detail) handler(custom.detail);
+  };
+  window.addEventListener("rla-sidecar-progress", onDom);
+  return () => {
+    window.removeEventListener("rla-sidecar-progress", onDom);
+  };
 }
 
 export async function fetchRemoteModels(
   baseUrl: string,
   apiKey: string | null | undefined,
   protocol: string,
+  slot?: string | null,
 ): Promise<RemoteModelsResultDto> {
   return callCmd("fetch_remote_models", {
     baseUrl,
     apiKey: apiKey ?? null,
     protocol,
+    slot: slot ?? null,
   });
 }
 
@@ -788,6 +857,16 @@ export async function pickLocalPdfDialog(): Promise<string | null> {
     multiple: false,
     title: "选择本机 PDF 文献",
     filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickLocalZipDialog(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "选择本地 PDFMathTranslate / pdf2zh 压缩包",
+    filters: [{ name: "ZIP 压缩包", extensions: ["zip"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

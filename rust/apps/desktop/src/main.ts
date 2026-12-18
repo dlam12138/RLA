@@ -5,6 +5,7 @@ import "./styles/window-chrome.css";
 import {
   detectTranslatorSidecar,
   getDiagnosticsSummary,
+  getSavedSecrets,
   getWorkspaceSnapshot,
   parseIpcError,
   probeZoteroLocal,
@@ -171,6 +172,18 @@ async function bootstrap(): Promise<void> {
   setAppState(createInitialState(snap));
   applyWorkspaceSnapshot(snap);
 
+  try {
+    const vault = await getSavedSecrets();
+    const st = getState();
+    st.savedSecrets = vault.secrets;
+    st.secretCipherLabel = vault.cipher_label;
+    st.sessionCustomApiKey = vault.secrets["agent:custom"] ?? "";
+    const trSlot = `translator:${st.preferences.translator_config.service}`;
+    st.sessionTranslatorKey = vault.secrets[trSlot] ?? "";
+  } catch {
+    // Non-fatal in preview or restricted env
+  }
+
   if (migrationCandidate) {
     const st = getState();
     st.pendingMigrationDir = migrationCandidate;
@@ -220,13 +233,13 @@ async function bootstrap(): Promise<void> {
     })
     .catch(() => {});
 
-  const probePort = Number(getState().preferences.zotero_port.trim()) || 23119;
-  void probeZoteroLocal(probePort)
+  void probeZoteroLocal()
     .then((res) => {
       const st = getState();
       st.zoteroProbe = res;
       if (res.running) {
-        st.testStatusZotero = `已连通 (127.0.0.1:${res.port})`;
+        st.preferences.zotero_port = String(res.port);
+        st.testStatusZotero = res.message;
       }
       if (st.onboardingOpen) {
         renderOnboardingOverlay(false);

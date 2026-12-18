@@ -6,6 +6,7 @@ mod acp;
 mod diagnostics;
 mod models;
 mod proc_util;
+mod secrets;
 mod translator;
 mod zotero;
 
@@ -1136,6 +1137,7 @@ impl DesktopController {
 
 pub struct ManagedWorkbench(pub Mutex<DesktopController>);
 pub struct ManagedAcp(pub Arc<acp::AcpSessionManager>);
+pub struct ManagedSidecarInstaller(pub Arc<translator::SidecarInstallManager>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
@@ -1494,9 +1496,60 @@ async fn detect_translator_sidecar(
 }
 
 #[tauri::command]
-async fn install_translator_sidecar(
+fn get_saved_secrets(state: State<'_, ManagedWorkbench>) -> Result<secrets::SavedSecretsDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    secrets::load_all_secrets(&cfg_dir).map_err(err_str)
+}
+
+#[tauri::command]
+fn save_secret_key(
     state: State<'_, ManagedWorkbench>,
+    slot: String,
+    value: String,
+) -> Result<secrets::SecretSlotReceiptDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    secrets::save_secret(&cfg_dir, &slot, &value).map_err(err_str)
+}
+
+#[tauri::command]
+fn clear_secret_key(
+    state: State<'_, ManagedWorkbench>,
+    slot: String,
+) -> Result<secrets::SecretSlotReceiptDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    secrets::clear_secret(&cfg_dir, &slot).map_err(err_str)
+}
+
+#[tauri::command]
+fn cancel_sidecar_install(
+    sidecar_state: State<'_, ManagedSidecarInstaller>,
+) -> Result<bool, String> {
+    Ok(sidecar_state.0.cancel())
+}
+
+#[tauri::command]
+async fn install_translator_sidecar(
+    app: tauri::AppHandle,
+    state: State<'_, ManagedWorkbench>,
+    sidecar_state: State<'_, ManagedSidecarInstaller>,
     method: String,
+    source_mode: Option<String>,
+    local_zip_path: Option<String>,
 ) -> Result<translator::SidecarInstallResultDto, String> {
     let cfg_dir = {
         let ctrl = lock_ctrl(&state)?;
@@ -1504,8 +1557,23 @@ async fn install_translator_sidecar(
             .clone()
             .unwrap_or_else(|| default_app_config_dir(None))
     };
+    let installer = sidecar_state.0.clone();
+    let src_mode = source_mode.unwrap_or_else(|| "auto".to_string());
+    let local_zip = local_zip_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
     tauri::async_runtime::spawn_blocking(move || {
-        translator::install_translator_sidecar(&method, &cfg_dir)
+        translator::install_translator_sidecar(
+            &method,
+            &src_mode,
+            local_zip.as_deref(),
+            &cfg_dir,
+            Some(&installer),
+            &mut |ev| {
+                let _ = app.emit("sidecar://install-progress", ev);
+            },
+        )
     })
     .await
     .map_err(|e| format!("Sidecar 安装线程异常：{e}"))?
@@ -1514,12 +1582,31 @@ async fn install_translator_sidecar(
 
 #[tauri::command]
 async fn fetch_remote_models(
+    state: State<'_, ManagedWorkbench>,
     base_url: String,
     api_key: Option<String>,
     protocol: String,
+    slot: Option<String>,
 ) -> Result<models::RemoteModelsResultDto, String> {
+    let explicit_key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let effective_key = if explicit_key.is_some() {
+        explicit_key
+    } else if let Some(slot_name) = slot.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let cfg_dir = {
+            let ctrl = lock_ctrl(&state)?;
+            ctrl.config_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None))
+        };
+        secrets::load_secret(&cfg_dir, slot_name).ok().flatten()
+    } else {
+        None
+    };
+
     tauri::async_runtime::spawn_blocking(move || {
-        models::fetch_remote_models(&base_url, api_key.as_deref(), &protocol)
+        models::fetch_remote_models(&base_url, effective_key.as_deref(), &protocol)
     })
     .await
     .map_err(|e| format!("拉取模型列表线程异常：{e}"))
@@ -1549,6 +1636,18 @@ async fn translate_paper_pdf(
     let created = now_utc_iso_string();
     let job_id = format!("tr-{}-{}", paper_id, now_epoch_millis());
     let cfg = prefs.translator_config.clone();
+    let resolved_cfg_dir = cfg_dir
+        .clone()
+        .unwrap_or_else(|| default_app_config_dir(None));
+    let explicit_tr_key = ephemeral_api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let effective_tr_key = if explicit_tr_key.is_some() {
+        explicit_tr_key
+    } else {
+        let slot = format!("translator:{}", cfg.service.trim().to_ascii_lowercase());
+        secrets::load_secret(&resolved_cfg_dir, &slot).ok().flatten()
+    };
 
     let translation_out = tauri::async_runtime::spawn_blocking(move || {
         let probe = translator::detect_translator_sidecar(&cfg.custom_cli_path, cfg_dir.as_deref());
@@ -1558,7 +1657,7 @@ async fn translate_paper_pdf(
             Path::new(&orig_pdf_str),
             &ws_dir,
             &paper_id,
-            ephemeral_api_key.as_deref(),
+            effective_tr_key.as_deref(),
         )
     })
     .await
@@ -1629,19 +1728,45 @@ async fn probe_zotero_local(
     state: State<'_, ManagedWorkbench>,
     port: Option<u16>,
 ) -> Result<zotero::ZoteroProbeDto, String> {
-    let resolved_port = resolve_zotero_port_arg(&state, port)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let res = zotero::probe_zotero_local(resolved_port);
+    let saved_port_opt = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.app
+            .storage
+            .get_preferences()
+            .ok()
+            .and_then(|p| p.zotero_port.trim().parse::<u16>().ok())
+            .filter(|p| *p > 0)
+    };
+    let explicit_port = port.filter(|p| *p > 0);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let res = match explicit_port {
+            Some(p) => zotero::probe_zotero_local(p),
+            None => zotero::auto_detect_zotero(saved_port_opt),
+        };
         diagnostics::SessionDiagnostics::global().record(
             "zotero",
             if res.running { "info" } else { "warn" },
             &res.message,
-            Some(&format!("port={}", res.port)),
+            Some(&format!("port={} kind={}", res.port, res.status_kind)),
         );
         res
     })
     .await
-    .map_err(|e| format!("Zotero 探测线程异常：{e}"))
+    .map_err(|e| format!("Zotero 探测线程异常：{e}"))?;
+
+    if res.running {
+        if let Ok(mut ctrl) = lock_ctrl(&state) {
+            if let Ok(mut prefs) = ctrl.app.storage.get_preferences() {
+                let port_str = res.port.to_string();
+                if prefs.zotero_port != port_str {
+                    prefs.zotero_port = port_str;
+                    let _ = ctrl.save_preferences(prefs);
+                }
+            }
+        }
+    }
+
+    Ok(res)
 }
 
 #[tauri::command]
@@ -1994,6 +2119,9 @@ pub fn run() {
             };
             app.manage(ManagedWorkbench(Mutex::new(controller)));
             app.manage(ManagedAcp(Arc::new(acp::AcpSessionManager::new())));
+            app.manage(ManagedSidecarInstaller(Arc::new(
+                translator::SidecarInstallManager::new(),
+            )));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2026,8 +2154,12 @@ pub fn run() {
             export_notes_to_file,
             run_doctor,
             load_demo_data,
+            get_saved_secrets,
+            save_secret_key,
+            clear_secret_key,
             detect_translator_sidecar,
             install_translator_sidecar,
+            cancel_sidecar_install,
             fetch_remote_models,
             translate_paper_pdf,
             probe_zotero_local,
@@ -2053,6 +2185,9 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             if let Some(acp_state) = app_handle.try_state::<ManagedAcp>() {
                 acp_state.0.reset_session();
+            }
+            if let Some(sc_state) = app_handle.try_state::<ManagedSidecarInstaller>() {
+                sc_state.0.cancel();
             }
         }
     });

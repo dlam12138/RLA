@@ -150,6 +150,24 @@ export function getActiveAgentModelId(): string {
   return ag.custom_model;
 }
 
+export function formatDockModelLabel(rawModelId: string): string {
+  const trimmed = rawModelId.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const last = parsed[parsed.length - 1];
+        if (typeof last === "string" && last.trim()) {
+          return last.trim();
+        }
+      }
+    } catch {
+      // Keep raw fallback
+    }
+  }
+  return trimmed;
+}
+
 export function syncDockPrivacyBadgeText(): void {
   const s = getState();
   const ag = s.preferences.agent_config;
@@ -167,12 +185,12 @@ export function syncDockPrivacyBadgeText(): void {
   };
   const backendLabel =
     ag.mode === "acp" ? (runnerLabels[ag.acp_agent] ?? "ACP") : ag.mode === "local" ? "本地" : "自定义";
-  const modelId = getActiveAgentModelId();
+  const modelLabel = formatDockModelLabel(getActiveAgentModelId());
   const effortLbl = effortLabels[ag.thinking_effort] ?? "均衡";
   const permLbl = permLabels[ag.approval_mode] ?? "提议";
   const badgeEl = document.getElementById("dock-privacy-badge");
   if (badgeEl) {
-    badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelId)} · ${effortLbl} · ${permLbl}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
+    badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelLabel)} · ${effortLbl} · ${permLbl}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
   }
 }
 

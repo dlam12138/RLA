@@ -15,6 +15,7 @@ import type {
   PdfHighlight,
   Proposal,
   ReadingActivityEntry,
+  SidecarInstallProgressDto,
   SidecarInstallResultDto,
   TranslationJob,
   TranslatorSidecarProbeDto,
@@ -138,6 +139,8 @@ export interface DesktopState {
   customModelInputOpen: Record<string, boolean>;
   sessionCustomApiKey: string;
   sessionTranslatorKey: string;
+  savedSecrets: Record<string, string>;
+  secretCipherLabel: string;
   testStatusAgent: string;
   testStatusMcp: string;
   testStatusTranslator: string;
@@ -150,6 +153,7 @@ export interface DesktopState {
   zoteroSelectedItems: string[];
   zoteroCopyPdfs: boolean;
   zoteroImporting: boolean;
+  showAdvancedZoteroPort: boolean;
   sidecarProbe: TranslatorSidecarProbeDto | null;
   translatingPaperId: string | null;
   bilingualSyncScroll: boolean;
@@ -159,7 +163,9 @@ export interface DesktopState {
   acpAdapters: AcpAdapterStatusDto[];
   installingAcpAdapterId: string | null;
   showSidecarInstaller: boolean;
+  sidecarSourceMode: "auto" | "mirror" | "direct";
   installingSidecarMethod: string | null;
+  sidecarProgress: SidecarInstallProgressDto | null;
   lastSidecarInstall: SidecarInstallResultDto | null;
   diagnosticsSummary: DiagnosticSummaryDto | null;
   diagnosticExportModules: string[];

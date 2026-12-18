@@ -26,6 +26,9 @@ import type {
   ReadingActivityEntry,
   ReadingStatus,
   RemoteModelsResultDto,
+  SavedSecretsDto,
+  SecretSlotReceiptDto,
+  SidecarInstallProgressDto,
   SidecarInstallResultDto,
   TranslatePaperResultDto,
   TranslatorSidecarProbeDto,
@@ -211,6 +214,14 @@ function buildPreviewAcpSessionStatus(): AcpSessionStatusDto {
     current_model_id: modelOpt?.current_value ?? null,
     config_options: structuredClone(mockAcpState.config_options),
   };
+}
+
+const mockSecretsStore: Record<string, string> = {};
+let mockSidecarCancelled = false;
+
+function emitPreviewSidecarProgress(ev: SidecarInstallProgressDto): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<SidecarInstallProgressDto>("rla-sidecar-progress", { detail: ev }));
 }
 
 const mockSessionDiag = {
@@ -881,10 +892,13 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       const res: ZoteroProbeDto = {
         running: true,
         port,
+        status_kind: "connected",
+        detected_automatically: args.port === undefined || args.port === null,
         api_version: "3",
         server_id: "DEMO12345678",
         item_count_hint: 2,
-        message: `浏览器预览：模拟 Zotero 10（端口 ${port}，2 条可导入示例记录）`,
+        message: `浏览器预览：已自动连接 Zotero（2 条可导入示例记录）`,
+        setup_hint: "",
       };
       return res as T;
     }
@@ -1130,14 +1144,86 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       const meta: CustomMediaMeta = { media_hash: "0".repeat(64), media_name: "local-preview", media_type: "image", mime_type: "image/png", byte_len: 0 };
       return meta as T;
     }
+    case "get_saved_secrets": {
+      const res: SavedSecretsDto = {
+        cipher_label: "Windows DPAPI（预览模拟本机加密）",
+        secrets: structuredClone(mockSecretsStore),
+      };
+      return res as T;
+    }
+    case "save_secret_key": {
+      const slot = String(args.slot ?? "");
+      const value = String(args.value ?? "").trim();
+      if (value) mockSecretsStore[slot] = value;
+      else delete mockSecretsStore[slot];
+      const res: SecretSlotReceiptDto = {
+        slot,
+        saved: Boolean(value),
+        cipher_label: "Windows DPAPI（预览模拟本机加密）",
+        message: value ? "已加密保存，下次打开自动复用" : "已清除本地加密凭据",
+      };
+      return res as T;
+    }
+    case "clear_secret_key": {
+      const slot = String(args.slot ?? "");
+      delete mockSecretsStore[slot];
+      const res: SecretSlotReceiptDto = {
+        slot,
+        saved: false,
+        cipher_label: "Windows DPAPI（预览模拟本机加密）",
+        message: "已清除本机保存的 API Key",
+      };
+      return res as T;
+    }
+    case "cancel_sidecar_install":
+      mockSidecarCancelled = true;
+      return true as T;
     case "install_translator_sidecar": {
       const method = String(args.method ?? "github-with-assets");
+      const sourceMode = String(args.sourceMode ?? "auto");
+      mockSidecarCancelled = false;
+      emitPreviewSidecarProgress({
+        stage: "connecting",
+        method,
+        source_label: sourceMode === "mirror" ? "国内镜像 gh-proxy" : "自动优选镜像",
+        downloaded_bytes: 0,
+        total_bytes: 100 * 1024 * 1024,
+        percent: 0,
+        speed_bps: 0,
+        eta_secs: null,
+        message: "正在连接下载源…",
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      if (mockSidecarCancelled) throw new Error("已取消下载翻译引擎");
+      emitPreviewSidecarProgress({
+        stage: "downloading",
+        method,
+        source_label: sourceMode === "mirror" ? "国内镜像 gh-proxy" : "自动优选镜像",
+        downloaded_bytes: 50 * 1024 * 1024,
+        total_bytes: 100 * 1024 * 1024,
+        percent: 50,
+        speed_bps: 12 * 1024 * 1024,
+        eta_secs: 4,
+        message: "国内镜像 gh-proxy · 50% · 50.0 MB / 100.0 MB · 12.0 MB/s",
+      });
+      await new Promise((r) => setTimeout(r, 40));
       const probe: TranslatorSidecarProbeDto = {
         available: true,
         resolved_path: `browser-preview://sidecars/${method}/pdf2zh.exe`,
         engine_kind: "pdf2zh",
         message: "浏览器预览模式：已模拟下载并启用独立翻译引擎",
       };
+      emitPreviewSidecarProgress({
+        stage: "done",
+        method,
+        source_label: sourceMode,
+        downloaded_bytes: 100 * 1024 * 1024,
+        total_bytes: 100 * 1024 * 1024,
+        percent: 100,
+        speed_bps: 0,
+        eta_secs: 0,
+        message: probe.message,
+      });
       const res: SidecarInstallResultDto = {
         ok: true,
         method,

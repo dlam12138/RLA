@@ -153,6 +153,116 @@ pub fn build_background_command(resolved: &Path, args: &[String]) -> Command {
     }
 }
 
+fn normalize_single_proxy_endpoint(raw: &str, default_scheme: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("socks4://")
+        || lower.starts_with("socks5://")
+        || lower.starts_with("socks5h://")
+    {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("{default_scheme}://{trimmed}"))
+    }
+}
+
+pub fn parse_windows_proxy_server(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains('=') {
+        let mut https_ep = None;
+        let mut http_ep = None;
+        let mut socks_ep = None;
+        for part in trimmed.split(';') {
+            let Some((proto, addr)) = part.split_once('=') else {
+                continue;
+            };
+            let p_low = proto.trim().to_ascii_lowercase();
+            if p_low == "https" {
+                https_ep = normalize_single_proxy_endpoint(addr, "http");
+            } else if p_low == "http" {
+                http_ep = normalize_single_proxy_endpoint(addr, "http");
+            } else if p_low.starts_with("socks") {
+                socks_ep = normalize_single_proxy_endpoint(addr, "socks5h");
+            }
+        }
+        return https_ep.or(http_ep).or(socks_ep);
+    }
+    normalize_single_proxy_endpoint(trimmed, "http")
+}
+
+pub fn detect_system_proxy() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(clean) = parse_windows_proxy_endpoint_or_raw(&val) {
+                return Some(clean);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Stdio;
+        let reg = resolve_executable("reg")?;
+        let out = build_background_command(
+            &reg,
+            &[
+                "query".to_string(),
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings".to_string(),
+            ],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut enabled = false;
+        let mut server_val: Option<String> = None;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("ProxyEnable") {
+                enabled = trimmed
+                    .split_whitespace()
+                    .last()
+                    .is_some_and(|v| v == "0x1" || v == "1");
+            } else if let Some(rest) = trimmed.strip_prefix("ProxyServer") {
+                if let Some((_, val)) = rest.split_once("REG_SZ") {
+                    server_val = Some(val.trim().to_string());
+                }
+            }
+        }
+        if enabled {
+            if let Some(raw_srv) = server_val {
+                return parse_windows_proxy_server(&raw_srv);
+            }
+        }
+    }
+
+    None
+}
+
+fn parse_windows_proxy_endpoint_or_raw(val: &str) -> Option<String> {
+    parse_windows_proxy_server(val)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +296,26 @@ mod tests {
         } else {
             assert_eq!(resolved, shim);
         }
+    }
+
+    #[test]
+    fn parse_windows_proxy_server_handles_bare_url_and_per_protocol_formats() {
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:10808").as_deref(),
+            Some("http://127.0.0.1:10808")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http://127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:1080").as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("socks=127.0.0.1:1080").as_deref(),
+            Some("socks5h://127.0.0.1:1080")
+        );
+        assert_eq!(parse_windows_proxy_server(""), None);
     }
 }

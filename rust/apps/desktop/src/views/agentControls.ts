@@ -406,10 +406,11 @@ export async function refreshBucketModels(
         : bucket.includes("deepseek")
           ? "deepseek"
           : "openai";
+    const slot = isTranslator ? bucket : "agent:custom";
 
-    if (isTauriRuntime() && apiKey.trim().length > 0) {
+    if (isTauriRuntime() && (apiKey.trim().length > 0 || Boolean(s.savedSecrets[slot]))) {
       try {
-        const res = await fetchRemoteModels(baseUrl, apiKey.trim(), proto);
+        const res = await fetchRemoteModels(baseUrl, apiKey.trim() || null, proto, slot);
         if (res.ok && res.models.length > 0) {
           loadedIds = res.models;
           sourceLabel = `接口实时拉取 (${loadedIds.length} 项 · ${nowClock()})`;
