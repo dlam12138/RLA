@@ -1058,6 +1058,9 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     }
     case "acp_ask_grounded": {
       const q = String(args.question ?? "");
+      const pids = Array.isArray(args.paperIds) ? args.paperIds.map(String) : [];
+      const targetPapers = pids.length ? memStore.papers.filter((p) => pids.includes(p.id)) : memStore.papers;
+      const singlePaper = targetPapers.length === 1 ? targetPapers[0] : null;
       const turnId = String(args.turnId ?? `turn-${Date.now()}`);
       const delayMs = q.includes("中断") ? 350 : 45;
       mockAcpState.active = true;
@@ -1076,14 +1079,21 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
           turn_id: turnId,
           session_id: mockAcpState.session_id,
           kind: "thought_delta",
-          text: `检索本地只读上下文（${memStore.papers.length} 篇，已隔离手写笔记）…`,
+          text: singlePaper
+            ? `聚焦单篇在读文献 [${singlePaper.id}]《${singlePaper.title}》只读上下文（已隔离手写笔记）…`
+            : `检索本地只读上下文（${targetPapers.length} 篇，已隔离手写笔记）…`,
           stop_reason: null,
         });
       }
-      const chunks = [
-        `已完成常驻 ACP 流式分析「${q}」，`,
-        `共索引 ${memStore.papers.length} 篇文献。`,
-      ];
+      const chunks = singlePaper
+        ? [
+            `### 单篇伴读分析 · [${singlePaper.id.toUpperCase()}] ${singlePaper.title}\n\n`,
+            `已完成常驻 ACP 流式分析「${q}」（聚焦 **${singlePaper.venue} · ${singlePaper.year}**，共索引 ${targetPapers.length} 篇）：\n\n- 核心主题：${singlePaper.abstract_text.slice(0, 140) || singlePaper.title}\n- 说明：支持继续追问或对比原文页码与已记录核验指标。`,
+          ]
+        : [
+            `已完成常驻 ACP 流式分析「${q}」，`,
+            `共索引 ${targetPapers.length} 篇文献。`,
+          ];
       let acc = "";
       for (const ch of chunks) {
         if (mockAcpState.cancel_requested) break;
@@ -1107,12 +1117,15 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         text: "",
         stop_reason: cancelled ? "cancelled" : "end_turn",
       });
+      const cited = (singlePaper ? [singlePaper] : targetPapers.slice(0, 2)).map((p) => p.id);
       const res: AcpAnswerDto = {
         answer: acc || (cancelled ? "已手动停止本次 ACP 生成。" : ""),
-        thought_summary: `检索本地只读上下文（${memStore.papers.length} 篇）`,
+        thought_summary: singlePaper
+          ? `聚焦单篇文献 [${singlePaper.id}] 只读上下文`
+          : `检索本地只读上下文（${targetPapers.length} 篇）`,
         agent_name: "preview-acp",
         model_id: memStore.preferences.agent_config.acp_model,
-        cited_papers: memStore.papers.slice(0, 2).map((p) => p.id),
+        cited_papers: cited,
         cancelled,
         session_id: mockAcpState.session_id,
         turn_count: mockAcpState.turn_count,
@@ -1122,9 +1135,15 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     }
     case "ask_ai_grounded": {
       const q = String(args.question ?? "");
+      const pids = Array.isArray(args.paperIds) ? args.paperIds.map(String) : [];
+      const targetPapers = pids.length ? memStore.papers.filter((p) => pids.includes(p.id)) : memStore.papers;
+      const singlePaper = targetPapers.length === 1 ? targetPapers[0] : null;
+      const cited = (singlePaper ? [singlePaper] : targetPapers.slice(0, 2)).map((p) => p.id);
       const res: AiAnswer = {
-        answer: `本地只读检索汇总（浏览器预览）：收到问题「${q}」，当前索引 ${memStore.papers.length} 篇文献。`,
-        cited_papers: memStore.papers.slice(0, 2).map((p) => p.id),
+        answer: singlePaper
+          ? `### 单篇离线问答 · ${singlePaper.title}\n\n收到问题「${q}」（共索引 ${targetPapers.length} 篇）。`
+          : `本地只读检索汇总（浏览器预览）：收到问题「${q}」，当前索引 ${targetPapers.length} 篇文献。`,
+        cited_papers: cited,
       };
       return res as T;
     }

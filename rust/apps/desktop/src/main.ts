@@ -30,6 +30,8 @@ import {
   collapseAgentDock,
   expandAgentDock,
   renderAgentConfigPopover,
+  setReadingAiOpen,
+  syncAgentLayout,
   triggerPrompt,
 } from "./views/agentDock";
 import {
@@ -49,7 +51,9 @@ import {
 import {
   bindStaticReadingEvents,
   renderReadingView,
+  resyncReadingPdfLayout,
   stopReadingTimer,
+  syncReadingAiButtons,
 } from "./views/reading";
 import {
   bindStaticStudioShellEvents,
@@ -72,6 +76,10 @@ registerViewCallbacks({
   closeAgentConfigPopover,
   stopReadingTimer,
   triggerAgentPrompt: triggerPrompt,
+  syncAgentLayout,
+  setReadingAiOpen,
+  resyncReadingPdfLayout,
+  syncReadingAiButtons,
 });
 
 function bindGlobalStaticEvents(): void {

@@ -1959,9 +1959,11 @@ pub fn map_approval_to_acp_option(approval_mode: &str, opt: &AcpConfigOptionDto)
 }
 
 fn compute_safe_papers_digest(safe_papers: &[Paper]) -> String {
-    let mut acc = String::new();
+    let mut acc = format!("count={}\n", safe_papers.len());
     for p in safe_papers.iter().take(12) {
         acc.push_str(&p.id.0);
+        acc.push('|');
+        acc.push_str(&p.doi);
         acc.push('|');
         acc.push_str(&p.title);
         acc.push('|');
@@ -1984,6 +1986,46 @@ fn build_safe_grounded_prompt(
         3 => "high",
         _ => "max",
     };
+    if let [p] = safe_papers {
+        let mut ctx = String::new();
+        ctx.push_str(&format!("- 文献标识: [{}]\n", p.id.0));
+        ctx.push_str(&format!("- 英文标题: {}\n", p.title));
+        if !p.title_zh.trim().is_empty() {
+            ctx.push_str(&format!("- 中文标题: {}\n", p.title_zh));
+        }
+        if !p.authors.trim().is_empty() {
+            ctx.push_str(&format!("- 作者: {}\n", p.authors));
+        }
+        ctx.push_str(&format!("- 发表载体: {} ({})\n", p.venue, p.year));
+        if !p.doi.trim().is_empty() {
+            ctx.push_str(&format!("- DOI: {}\n", p.doi));
+        }
+        if !p.keywords.is_empty() {
+            ctx.push_str(&format!("- 关键词: {}\n", p.keywords.join(", ")));
+        }
+        let abs: String = p.abstract_text.chars().take(2400).collect();
+        if !abs.trim().is_empty() {
+            ctx.push_str(&format!("- 完整摘要: {abs}\n"));
+        }
+        if !p.evidence.is_empty() {
+            ctx.push_str("- 已记录核验指标与证据:\n");
+            for ev in p.evidence.iter().take(12) {
+                let st = if ev.verified_by_human { "已人工核验" } else { "待核验" };
+                ctx.push_str(&format!(
+                    "  * [P{}] {}: {} ({st})\n",
+                    ev.page, ev.label, ev.value
+                ));
+            }
+        }
+        let prompt = format!(
+            "你正在为科研文献工作台 RLA 提供单篇文献伴读问答。用户当前正在阅读单篇文献 [{}]，请直接围绕该篇文献回答，引用时使用方括号编号（如 [{}]）。\n\
+             权限模式：{approval_mode}；推理强度提示：{effort_name}。不要捏造未列出的实验指标；手写笔记与原始 PDF 字节未提供给你。\n\n\
+             ## 当前在读文献信息\n{ctx}\n## 用户问题\n{question}",
+            p.id.0, p.id.0
+        );
+        return (prompt, vec![p.id.0.clone()]);
+    }
+
     let mut ctx = String::new();
     let mut cited = Vec::new();
     for p in safe_papers.iter().take(12) {
@@ -2024,9 +2066,14 @@ fn build_followup_grounded_prompt(
     };
     let cited: Vec<String> = safe_papers.iter().take(12).map(|p| p.id.0.clone()).collect();
     let ids_joined = cited.join(", ");
+    let focus_line = if let [p] = safe_papers {
+        format!("继续围绕当前在读单篇文献 [{}] 作答，引用时使用方括号编号 [{}]。", p.id.0, p.id.0)
+    } else {
+        format!("继续基于本会话已有文献范围 [{ids_joined}] 作答，引用时使用方括号编号（如 [p01]）。")
+    };
     let prompt = format!(
-        "继续基于本会话已有文献范围 [{ids_joined}] 作答，引用时使用方括号编号（如 [p01]）。\n\
-         当前权限模式：{approval_mode}；推理强度提示：{effort_name}。手写笔记与原始 PDF 正文仍未提供给你。\n\n\
+        "{focus_line}\n\
+         当前权限模式：{approval_mode}；推理强度提示：{effort_name}。手写笔记与原始 PDF 字节仍未提供给你。\n\n\
          ## 追问问题\n{question}"
     );
     (prompt, cited)
@@ -2638,5 +2685,32 @@ for raw in sys.stdin:
             probe.config_options.len()
         );
         mgr.reset_session();
+    }
+
+    #[test]
+    fn single_paper_grounded_prompt_includes_full_abstract_authors_and_excludes_private_fields() {
+        let mut paper = make_sample_paper();
+        paper.keywords = vec!["MLIP".to_string(), "Hydroformylation".to_string()];
+        paper.evidence = vec![rla_domain::EvidenceAnchor {
+            id: "ev1".to_string(),
+            label: "MAE".to_string(),
+            value: "0.33 kcal/mol".to_string(),
+            page: 4,
+            verified_by_human: true,
+        }];
+        let long_abs = "A".repeat(900);
+        paper.abstract_text = long_abs.clone();
+
+        let (prompt, cited) =
+            build_safe_grounded_prompt("总结本文核心方法", &[paper.clone()], 3, "propose");
+        assert_eq!(cited, vec!["p01".to_string()]);
+        assert!(prompt.contains("正在阅读单篇文献 [p01]"));
+        assert!(prompt.contains("Ni-N4 Catalysis"));
+        assert!(prompt.contains("单原子催化"));
+        assert!(prompt.contains("L. Wang"));
+        assert!(prompt.contains("MLIP, Hydroformylation"));
+        assert!(prompt.contains("MAE: 0.33 kcal/mol"));
+        assert!(prompt.contains(&long_abs));
+        assert!(!prompt.contains("SECRET_HANDWRITTEN_DO_NOT_SEND"));
     }
 }

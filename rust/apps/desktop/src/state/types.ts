@@ -104,6 +104,9 @@ export interface DesktopState {
   agentChatOpen: boolean;
   agentConfigOpen: boolean;
   agentScope: "tray" | "all";
+  readingAgentScope: "current" | "tray" | "all";
+  readingAiOpen: boolean;
+  agentLayoutMode: "bottom" | "side";
   messages: AgentChatMessage[];
 
   toolsOpenBranch: string | null;

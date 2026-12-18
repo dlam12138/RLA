@@ -22,10 +22,11 @@ import {
 import {
   getActiveAgentBucket,
   getActiveAgentModelId,
+  notifyReadingAiToggled,
   openPaperInReader,
   persistPreferencesSafe,
   refreshAgentConfigPopoverUi,
-  trayPapers,
+  resolveActivePaperPool,
   updateGlobalBadges,
 } from "./navigation";
 import { renderFieldStageOnly } from "./studio";
@@ -60,11 +61,76 @@ export function syncAgentStreamingControls(): void {
   }
 }
 
-export function expandAgentDock(): void {
-  if (document.body.classList.contains("agent-hidden")) return;
+export function syncAgentLayout(): void {
   const s = getState();
+  const sideDocked =
+    (s.view === "reading" && s.readingAiOpen) ||
+    (s.view === "studio" && s.agentLayoutMode === "side" && s.agentExpanded);
+  document.body.classList.toggle("agent-side-docked", sideDocked);
+  document.body.classList.toggle("reading-ai-open", s.view === "reading" && s.readingAiOpen);
+  if (sideDocked) {
+    document.body.classList.add("agent-dock-open", "agent-chat-open");
+    document.getElementById("agent-sheet")?.classList.add("open");
+    s.agentExpanded = true;
+    s.agentChatOpen = true;
+  }
+  const modeBtn = document.getElementById("agent-dock-mode-btn");
+  if (modeBtn) {
+    if (s.view === "reading") {
+      modeBtn.style.display = "none";
+    } else {
+      modeBtn.style.display = "";
+      modeBtn.textContent = s.agentLayoutMode === "side" ? "底部浮动" : "停靠右侧";
+    }
+  }
+  const closeBtn = document.getElementById("agent-close-chat-btn");
+  if (closeBtn) {
+    closeBtn.textContent =
+      s.view === "reading"
+        ? s.readMode === "notes"
+          ? "切回笔记"
+          : "收起伴读"
+        : "仅收起对话";
+  }
+}
+
+export function setReadingAiOpen(open: boolean): void {
+  const s = getState();
+  s.readingAiOpen = open;
+  if (open) {
+    s.agentExpanded = true;
+    s.agentChatOpen = true;
+  } else {
+    s.agentExpanded = false;
+    s.agentChatOpen = false;
+    s.agentConfigOpen = false;
+    document.body.classList.remove("agent-dock-open", "agent-chat-open");
+    document.getElementById("agent-sheet")?.classList.remove("open");
+    document.getElementById("agent-config-popover")?.classList.remove("open");
+  }
+  if (s.view === "reading") {
+    document.body.classList.toggle("agent-hidden", !open);
+  }
+  syncAgentLayout();
+  updateGlobalBadges();
+  notifyReadingAiToggled();
+  if (open) {
+    window.setTimeout(() => {
+      (document.getElementById("agent-input") as HTMLInputElement | null)?.focus();
+    }, 140);
+  }
+}
+
+export function expandAgentDock(): void {
+  const s = getState();
+  if (s.view === "reading") {
+    setReadingAiOpen(true);
+    return;
+  }
+  if (document.body.classList.contains("agent-hidden")) return;
   s.agentExpanded = true;
   document.body.classList.add("agent-dock-open");
+  syncAgentLayout();
   window.setTimeout(() => {
     (document.getElementById("agent-input") as HTMLInputElement | null)?.focus();
   }, 140);
@@ -72,18 +138,32 @@ export function expandAgentDock(): void {
 
 export function collapseAgentDock(): void {
   const s = getState();
+  if (s.view === "reading" && s.readingAiOpen) {
+    setReadingAiOpen(false);
+    return;
+  }
   s.agentExpanded = false;
   s.agentChatOpen = false;
   s.agentConfigOpen = false;
   document.body.classList.remove("agent-dock-open", "agent-chat-open");
   document.getElementById("agent-sheet")?.classList.remove("open");
   document.getElementById("agent-config-popover")?.classList.remove("open");
+  syncAgentLayout();
 }
 
 export function closeAgentChatOnly(): void {
-  getState().agentChatOpen = false;
+  const s = getState();
+  if (s.view === "reading") {
+    setReadingAiOpen(false);
+    return;
+  }
+  if (s.view === "studio" && s.agentLayoutMode === "side") {
+    s.agentLayoutMode = "bottom";
+  }
+  s.agentChatOpen = false;
   document.body.classList.remove("agent-chat-open");
   document.getElementById("agent-sheet")?.classList.remove("open");
+  syncAgentLayout();
 }
 
 export function closeAgentConfigPopover(): void {
@@ -171,6 +251,93 @@ export function renderAgentConfigPopover(): void {
   `;
 }
 
+function formatInlineAgentMd(escaped: string): string {
+  return escaped
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function renderMarkdownLinesSegment(rawSeg: string): string {
+  const lines = rawSeg.replace(/\r\n/g, "\n").split("\n");
+  const html: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let paraLines: string[] = [];
+
+  const flushPara = () => {
+    if (!paraLines.length) return;
+    html.push(`<p>${paraLines.map((l) => formatInlineAgentMd(escapeHtml(l))).join("<br />")}</p>`);
+    paraLines = [];
+  };
+  const flushList = () => {
+    if (!listType) return;
+    html.push(`</${listType}>`);
+    listType = null;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      continue;
+    }
+    const hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (hMatch) {
+      flushPara();
+      flushList();
+      const tag = hMatch[1].length <= 2 ? "h3" : "h4";
+      html.push(`<${tag}>${formatInlineAgentMd(escapeHtml(hMatch[2]))}</${tag}>`);
+      continue;
+    }
+    const ulMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (ulMatch) {
+      flushPara();
+      if (listType !== "ul") {
+        flushList();
+        listType = "ul";
+        html.push("<ul>");
+      }
+      html.push(`<li>${formatInlineAgentMd(escapeHtml(ulMatch[1]))}</li>`);
+      continue;
+    }
+    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (olMatch) {
+      flushPara();
+      if (listType !== "ol") {
+        flushList();
+        listType = "ol";
+        html.push("<ol>");
+      }
+      html.push(`<li>${formatInlineAgentMd(escapeHtml(olMatch[1]))}</li>`);
+      continue;
+    }
+    flushList();
+    paraLines.push(line);
+  }
+  flushPara();
+  flushList();
+  return html.join("");
+}
+
+function renderSafeAgentMarkdown(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const fenceRe = /```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
+  const parts: string[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRe.exec(normalized)) !== null) {
+    if (match.index > cursor) {
+      parts.push(renderMarkdownLinesSegment(normalized.slice(cursor, match.index)));
+    }
+    parts.push(`<pre><code>${escapeHtml(match[1])}</code></pre>`);
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < normalized.length) {
+    parts.push(renderMarkdownLinesSegment(normalized.slice(cursor)));
+  }
+  return parts.join("");
+}
+
 export function renderChat(): void {
   const feed = document.getElementById("agent-feed");
   if (!feed) return;
@@ -213,12 +380,12 @@ export function renderChat(): void {
       const thoughtHtml = m.thoughtSummary
         ? `<details style="margin-bottom:6px; font-size:11.5px; color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
-      const bodyText = m.text
-        ? escapeHtml(m.text)
+      const bodyHtml = m.text
+        ? renderSafeAgentMarkdown(m.text)
         : m.streaming
           ? '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>'
           : "";
-      return `<div class="msg-agent">${statusHtml}${thoughtHtml}<div style="white-space:pre-wrap;">${bodyText}</div>${extra}</div>`;
+      return `<div class="msg-agent">${statusHtml}${thoughtHtml}<div class="agent-md-body">${bodyHtml}</div>${extra}</div>`;
     })
     .join("");
   feed.scrollTop = feed.scrollHeight;
@@ -240,8 +407,15 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
   renderChat();
 
   const lower = query.toLowerCase();
+  const isSingleReading = s.view === "reading" && s.readingAgentScope === "current";
+  const isExplicitInboxTriage =
+    !isSingleReading &&
+    (lower.includes("待整理") ||
+      lower.includes("收件箱") ||
+      lower.includes("归类") ||
+      lower.includes("整理文献"));
   try {
-    if (lower.includes("整理") || lower.includes("分类")) {
+    if (isExplicitInboxTriage) {
       const proposals = await planInboxClassification();
       if (proposals.length === 0) {
         s.messages.push({
@@ -258,8 +432,7 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
         }
       }
     } else {
-      const pool =
-        s.agentScope === "tray" && trayPapers().length > 0 ? trayPapers() : s.papers;
+      const pool = resolveActivePaperPool();
       const poolIds = pool.map((p) => p.id);
       if (s.preferences.agent_config.mode === "acp") {
         const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -380,6 +553,14 @@ export function bindAgentDockEvents(): void {
   document.getElementById("agent-flap")?.addEventListener("click", expandAgentDock);
   document.getElementById("agent-collapse-btn")?.addEventListener("click", collapseAgentDock);
   document.getElementById("agent-close-chat-btn")?.addEventListener("click", closeAgentChatOnly);
+  document.getElementById("agent-dock-mode-btn")?.addEventListener("click", () => {
+    const s = getState();
+    if (s.view === "reading") return;
+    s.agentLayoutMode = s.agentLayoutMode === "side" ? "bottom" : "side";
+    s.agentExpanded = true;
+    s.agentChatOpen = true;
+    syncAgentLayout();
+  });
   document.getElementById("agent-stop-btn")?.addEventListener("click", () => {
     const s = getState();
     const msg = s.acpStreamingTurnId
@@ -408,7 +589,13 @@ export function bindAgentDockEvents(): void {
 
   document.getElementById("scope-toggle")?.addEventListener("click", () => {
     const s = getState();
-    s.agentScope = s.agentScope === "tray" ? "all" : "tray";
+    if (s.view === "reading") {
+      const order: Array<"current" | "tray" | "all"> = ["current", "tray", "all"];
+      const idx = order.indexOf(s.readingAgentScope);
+      s.readingAgentScope = order[(idx + 1) % order.length];
+    } else {
+      s.agentScope = s.agentScope === "tray" ? "all" : "tray";
+    }
     updateGlobalBadges();
   });
 
@@ -452,8 +639,7 @@ export function bindAgentDockEvents(): void {
       msg.fallbackQuestion = undefined;
       void (async () => {
         try {
-          const pool =
-            s.agentScope === "tray" && trayPapers().length > 0 ? trayPapers() : s.papers;
+          const pool = resolveActivePaperPool();
           const res = await askAiGrounded(
             fq,
             pool.map((p) => p.id),

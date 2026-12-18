@@ -46,6 +46,7 @@ import {
   openStudioFromReading,
   recordActivityDelta,
   selectFieldMode,
+  toggleReadingAiViaHost,
   updateGlobalBadges,
 } from "./navigation";
 
@@ -174,11 +175,30 @@ function refreshHighlightLayersAndSidebar(p: Paper): void {
 
 function computeDisplayScaleForMode(mode: ReadMode): number {
   if (mode === "bilingual") {
-    const wsW = document.getElementById("reading-workspace")?.clientWidth || window.innerWidth;
-    const colAvail = Math.max(380, (wsW - 24) / 2 - 64);
-    return Math.min(pdfViewerState.scale, Math.max(0.75, Number((colAvail / 612).toFixed(2))));
+    const s = getState();
+    const ws = document.getElementById("reading-workspace");
+    const sideReserve = s.view === "reading" && s.readingAiOpen ? 454 : 12;
+    const availTotal = Math.max(480, (ws?.clientWidth || window.innerWidth) - 12 - sideReserve);
+    const colAvail = Math.max(320, (availTotal - 12) / 2 - 48);
+    return Math.min(pdfViewerState.scale, Math.max(0.6, Number((colAvail / 612).toFixed(2))));
   }
   return pdfViewerState.scale;
+}
+
+export function syncReadingAiButtons(): void {
+  const s = getState();
+  const active = s.view === "reading" && s.readingAiOpen;
+  document.getElementById("reading-ai-toggle-btn")?.classList.toggle("toggled", active);
+  document.getElementById("reading-tab-notes")?.classList.toggle("active", !active);
+  document.getElementById("reading-tab-ai")?.classList.toggle("active", active);
+}
+
+export function resyncReadingPdfLayout(): void {
+  const s = getState();
+  if (s.view !== "reading" || s.readMode !== "bilingual") return;
+  const fitScale = computeDisplayScaleForMode("bilingual");
+  void origHandle?.setScale(fitScale, false);
+  void transHandle?.setScale(fitScale, false);
 }
 
 function mergeLineRects(rects: NormRect[]): NormRect[] {
@@ -471,6 +491,10 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
 
   return `
     <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
+      <div class="reading-side-tabs" role="tablist">
+        <button type="button" class="reading-side-tab ${!s.readingAiOpen ? "active" : ""}" id="reading-tab-notes" data-action="reading-side-tab" data-tab="notes">笔记与摘要</button>
+        <button type="button" class="reading-side-tab ${s.readingAiOpen ? "active" : ""}" id="reading-tab-ai" data-action="reading-side-tab" data-tab="ai">AI 伴读</button>
+      </div>
       <aside class="reading-sidebar">
         <div class="card">
           <div class="card-head">
@@ -588,6 +612,7 @@ export function renderReadingView(): void {
   const el = document.getElementById("view-reading");
   const p = currentPaper();
   if (!el) return;
+  document.body.dataset.readMode = s.readMode;
   if (!p) {
     el.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:12px;"><span class="pill">当前文献库为空</span><button type="button" class="btn sm primary" data-action="back-studio">返回工作台</button></div>`;
     return;
@@ -608,7 +633,7 @@ export function renderReadingView(): void {
         <div class="reading-top-left">
           <button type="button" class="btn sm" id="reading-back-btn" data-action="back-studio">← 返回工作台</button>
           <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
-          ${deskSwitcher ? `<div style="display:flex; gap:4px; align-items:center;"><span style="font-size:11px;color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
+          ${deskSwitcher ? `<div class="reading-desk-switcher"><span style="font-size:11px;color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
         </div>
 
         <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
@@ -636,6 +661,7 @@ export function renderReadingView(): void {
           <button type="button" class="btn sm ${p.in_deep_read ? "toggled" : ""}" data-action="toggle-in-deep-read">精读</button>
           <button type="button" class="btn sm" data-action="goto-export">导出</button>
           <button type="button" class="btn sm" data-action="goto-settings">设置</button>
+          <button type="button" class="btn sm ${s.readingAiOpen ? "toggled" : ""}" id="reading-ai-toggle-btn" data-action="toggle-reading-ai" title="打开/收起右侧 AI 伴读 (/)">AI 伴读</button>
         </div>
       </header>
 
@@ -658,6 +684,7 @@ export function renderReadingView(): void {
   requestAnimationFrame(() =>
     syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false),
   );
+  syncReadingAiButtons();
 
   void mountSidePdfs(p, Boolean(p.pdf_path), s.readMode === "bilingual" && Boolean(p.translated_pdf_path));
 }
@@ -831,6 +858,7 @@ export function bindStaticReadingEvents(): void {
         if (s.readMode === mode || !p) return;
         clearFloatingOverlays();
         s.readMode = mode;
+        document.body.dataset.readMode = mode;
         const seg = document.getElementById("reading-mode-segmented");
         const slot = document.getElementById("reading-secondary-slot");
         const ws = document.getElementById("reading-workspace");
@@ -860,9 +888,18 @@ export function bindStaticReadingEvents(): void {
               if (getState().readMode === "focus") slot.innerHTML = "";
             }, 320);
           }
+          toggleReadingAiViaHost(s.readingAiOpen);
         } else {
           renderReadingView();
         }
+        break;
+      }
+      case "toggle-reading-ai":
+        toggleReadingAiViaHost(!s.readingAiOpen);
+        break;
+      case "reading-side-tab": {
+        const tab = target.dataset.tab;
+        toggleReadingAiViaHost(tab === "ai");
         break;
       }
       case "toggle-sync-scroll":

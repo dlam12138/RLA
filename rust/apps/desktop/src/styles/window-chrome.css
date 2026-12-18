@@ -105,9 +105,46 @@ html:not([data-visual-theme="paper"]) .win-ctrl-btn.close:hover {
 }
 
 .view-reading {
-  padding-top: 34px;
+  padding-top: 0;
+}
+
+body.view-reading .window-titlebar {
+  height: 50px;
+  padding: 0 10px 0 0;
+}
+
+body.view-reading .window-drag-region {
+  display: none;
+}
+
+body.view-reading .window-controls {
+  padding-left: 8px;
+  margin-left: 4px;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+}
+
+html body.view-reading .win-ctrl-btn {
+  color: var(--ink-muted);
+  opacity: 0.9;
+}
+
+html body.view-reading .win-ctrl-btn:hover {
+  color: var(--ink);
+  background: var(--bg-hover);
+  opacity: 1;
+}
+
+html body.view-reading .win-ctrl-btn.close:hover {
+  background: rgba(186, 56, 42, 0.88);
+  color: #fffaf5;
+  opacity: 1;
 }
 
 .toast {
   top: 42px;
+}
+
+body.view-reading .toast {
+  top: 58px;
 }

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +12,7 @@ use rla_app::read_bounded_pdf_bytes;
 use rla_domain::{compute_sha256_hex, ErrorCode, RlaError, TranslatorConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostics::SessionDiagnostics;
+use crate::diagnostics::{scrub_sensitive_text, SessionDiagnostics};
 use crate::proc_util::{
     build_background_command, detect_system_proxy, resolve_executable, split_command_line,
 };
@@ -1168,6 +1168,37 @@ pub fn find_sibling_translated_pdf(orig_pdf: &Path) -> Option<PathBuf> {
     None
 }
 
+fn spawn_tail_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    max_tail_bytes: usize,
+) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let Some(mut reader) = pipe else {
+            return String::new();
+        };
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.len() > max_tail_bytes.saturating_mul(2) {
+                        let keep_from = buf.len().saturating_sub(max_tail_bytes);
+                        buf.drain(..keep_from);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        if buf.len() > max_tail_bytes {
+            let keep_from = buf.len().saturating_sub(max_tail_bytes);
+            buf.drain(..keep_from);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    })
+}
+
 fn build_sidecar_args(
     engine_kind: &str,
     config: &TranslatorConfig,
@@ -1187,7 +1218,86 @@ fn build_sidecar_args(
             "--lang-out".to_string(),
             "zh".to_string(),
         ],
-        "pdf2zh" | "pdf2zh_next" => {
+        "pdf2zh_next" => {
+            let mut args = vec![
+                "--lang-in".to_string(),
+                "en".to_string(),
+                "--lang-out".to_string(),
+                "zh".to_string(),
+                "--output".to_string(),
+                out_str,
+                "--disable-config-auto-save".to_string(),
+                "--watermark-output-mode".to_string(),
+                "no_watermark".to_string(),
+                if config.output_layout == "dual" {
+                    "--no-mono".to_string()
+                } else {
+                    "--no-dual".to_string()
+                },
+            ];
+            match config.service.as_str() {
+                "deepseek" => {
+                    let ds_base = config.deepseek_url.trim().trim_end_matches('/');
+                    let is_official = ds_base.is_empty()
+                        || ds_base.eq_ignore_ascii_case("https://api.deepseek.com")
+                        || ds_base.eq_ignore_ascii_case("https://api.deepseek.com/v1");
+                    let ds_model = if config.deepseek_model.trim().is_empty() {
+                        "deepseek-chat"
+                    } else {
+                        config.deepseek_model.trim()
+                    };
+                    if is_official {
+                        args.push("--deepseek".to_string());
+                        args.push("--deepseek-model".to_string());
+                        args.push(ds_model.to_string());
+                    } else {
+                        args.push("--openai".to_string());
+                        args.push("--openai-model".to_string());
+                        args.push(ds_model.to_string());
+                        args.push("--openai-base-url".to_string());
+                        args.push(ds_base.to_string());
+                    }
+                }
+                "openai" => {
+                    let oa_model = if config.openai_model.trim().is_empty() {
+                        "gpt-4.1-mini"
+                    } else {
+                        config.openai_model.trim()
+                    };
+                    args.push("--openai".to_string());
+                    args.push("--openai-model".to_string());
+                    args.push(oa_model.to_string());
+                    let oa_base = config.openai_url.trim();
+                    if !oa_base.is_empty() {
+                        args.push("--openai-base-url".to_string());
+                        args.push(oa_base.to_string());
+                    }
+                }
+                "ollama" => {
+                    let ol_model = if config.ollama_model.trim().is_empty() {
+                        "qwen2.5:14b"
+                    } else {
+                        config.ollama_model.trim()
+                    };
+                    let ol_host = if config.ollama_url.trim().is_empty() {
+                        "http://127.0.0.1:11434"
+                    } else {
+                        config.ollama_url.trim()
+                    };
+                    args.push("--ollama".to_string());
+                    args.push("--ollama-model".to_string());
+                    args.push(ol_model.to_string());
+                    args.push("--ollama-host".to_string());
+                    args.push(ol_host.to_string());
+                }
+                _ => {
+                    args.push("--deepl".to_string());
+                }
+            }
+            args.push(in_str);
+            args
+        }
+        "pdf2zh" => {
             let mut args = vec![
                 in_str,
                 "-li".to_string(),
@@ -1286,21 +1396,33 @@ pub fn run_sidecar_translation(
     cmd.current_dir(workspace_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
 
-    cmd.env("OLLAMA_HOST", config.ollama_url.trim());
-    cmd.env("OLLAMA_MODEL", config.ollama_model.trim());
+    apply_proxy_env_if_present(&mut cmd, detect_system_proxy().as_deref());
+
+    let ol_host = config.ollama_url.trim();
+    let ol_model = config.ollama_model.trim();
+    cmd.env("OLLAMA_HOST", ol_host)
+        .env("OLLAMA_MODEL", ol_model)
+        .env("PDF2ZH_OLLAMA_HOST", ol_host)
+        .env("PDF2ZH_OLLAMA_MODEL", ol_model);
     if let Some(key) = ephemeral_api_key.map(str::trim).filter(|k| !k.is_empty()) {
         match config.service.as_str() {
             "deepseek" => {
-                cmd.env("DEEPSEEK_API_KEY", key);
-                cmd.env("OPENAI_API_KEY", key);
+                cmd.env("DEEPSEEK_API_KEY", key)
+                    .env("OPENAI_API_KEY", key)
+                    .env("PDF2ZH_DEEPSEEK_API_KEY", key)
+                    .env("PDF2ZH_OPENAI_API_KEY", key);
             }
             "deepl" => {
-                cmd.env("DEEPL_AUTH_KEY", key);
+                cmd.env("DEEPL_AUTH_KEY", key)
+                    .env("PDF2ZH_DEEPL_AUTH_KEY", key);
             }
             _ => {
-                cmd.env("OPENAI_API_KEY", key);
+                cmd.env("OPENAI_API_KEY", key)
+                    .env("PDF2ZH_OPENAI_API_KEY", key);
             }
         }
     }
@@ -1323,8 +1445,11 @@ pub fn run_sidecar_translation(
         )
     })?;
 
+    let stdout_handle = spawn_tail_reader(child.stdout.take(), 4096);
+    let stderr_handle = spawn_tail_reader(child.stderr.take(), 4096);
+
     let start = Instant::now();
-    let timeout = Duration::from_secs(180);
+    let timeout = Duration::from_secs(600);
     let exit_status = loop {
         if let Some(st) = child.try_wait().map_err(|e| {
             RlaError::new(
@@ -1336,31 +1461,53 @@ pub fn run_sidecar_translation(
             break st;
         }
         if start.elapsed() > timeout {
+            let pid = child.id();
+            kill_process_tree(pid);
             let _ = child.kill();
             let _ = child.wait();
-            diag.record("translator", "error", "Sidecar 翻译进程超时终止 (>180s)", Some(paper_id));
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            diag.record("translator", "error", "Sidecar 翻译进程超时终止 (>600s)", Some(paper_id));
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
-                "Sidecar 翻译进程超过 180 秒仍未结束，已安全终止",
-                "检查本地模型服务是否过慢或更换服务后端后重试。",
+                "Sidecar 翻译进程超过 600 秒仍未结束，已安全终止",
+                "检查网络代理、模型服务响应速度或更换翻译后端后重试。",
             ));
         }
         thread::sleep(Duration::from_millis(120));
     };
 
+    let out_tail = stdout_handle.join().unwrap_or_default();
+    let err_tail = stderr_handle.join().unwrap_or_default();
+
     if !exit_status.success() {
-        let msg = format!("Sidecar 翻译进程异常退出（退出码 {:?}）", exit_status.code());
-        let mut stderr_snip = String::new();
-        if let Some(mut err_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = err_pipe.read_to_string(&mut stderr_snip);
-        }
-        let clipped: String = stderr_snip.trim().chars().take(280).collect();
-        diag.record("translator", "error", &msg, Some(&clipped));
+        let base_msg = format!("Sidecar 翻译进程异常退出（退出码 {:?}）", exit_status.code());
+        let raw_detail = if !err_tail.trim().is_empty() {
+            err_tail.trim()
+        } else {
+            out_tail.trim()
+        };
+        let sanitized = scrub_sensitive_text(raw_detail);
+        let log_clip: String = sanitized.chars().take(480).collect();
+        let ui_clip: String = sanitized
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(&sanitized)
+            .trim()
+            .chars()
+            .take(160)
+            .collect();
+        diag.record("translator", "error", &base_msg, Some(&log_clip));
+        let user_msg = if ui_clip.is_empty() {
+            base_msg
+        } else {
+            format!("{base_msg}：{ui_clip}")
+        };
         return Err(RlaError::new(
             ErrorCode::ExternalConnectorOffline,
-            msg,
-            "检查本地 Ollama / API Key 或 Sidecar 命令行参数设置，或在诊断日志导出排查详情。",
+            user_msg,
+            "请确认已填写并保存对应服务 API Key / Ollama 状态正常；可在诊断日志导出完整堆栈。",
         ));
     }
 
@@ -1535,5 +1682,70 @@ Content-Length: 0\r\n\r\n\
 HTTP/1.1 200 OK\r\n\
 Content-Length: 52428800\r\n\r\n";
         assert_eq!(parse_last_content_length(headers), Some(52_428_800));
+    }
+
+    #[test]
+    fn build_sidecar_args_separates_pdf2zh_next_and_legacy_pdf2zh_flags() {
+        let in_pdf = Path::new("E:/papers/sample.pdf");
+        let out_dir = Path::new("E:/ws/pdfs/staging");
+
+        let mut ds_cfg = TranslatorConfig {
+            service: "deepseek".to_string(),
+            output_layout: "mono".to_string(),
+            deepseek_url: "https://api.deepseek.com/v1".to_string(),
+            deepseek_model: "deepseek-flash".to_string(),
+            ..TranslatorConfig::default()
+        };
+        let next_ds = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir);
+        assert!(next_ds.contains(&"--deepseek".to_string()));
+        assert!(next_ds.contains(&"--deepseek-model".to_string()));
+        assert!(next_ds.contains(&"deepseek-flash".to_string()));
+        assert!(next_ds.contains(&"--no-dual".to_string()));
+        assert!(next_ds.contains(&"--disable-config-auto-save".to_string()));
+        assert_eq!(next_ds.last().map(String::as_str), Some("E:/papers/sample.pdf"));
+        assert!(!next_ds.contains(&"-li".to_string()));
+        assert!(!next_ds.iter().any(|a| a.contains("sk-")));
+
+        ds_cfg.deepseek_url = "https://proxy.example.org/v1".to_string();
+        ds_cfg.output_layout = "dual".to_string();
+        let next_ds_proxy = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir);
+        assert!(next_ds_proxy.contains(&"--openai".to_string()));
+        assert!(next_ds_proxy.contains(&"--openai-base-url".to_string()));
+        assert!(next_ds_proxy.contains(&"https://proxy.example.org/v1".to_string()));
+        assert!(next_ds_proxy.contains(&"--no-mono".to_string()));
+
+        let oa_cfg = TranslatorConfig {
+            service: "openai".to_string(),
+            openai_url: "https://api.openai.com/v1".to_string(),
+            openai_model: "gpt-4.1-mini".to_string(),
+            ..TranslatorConfig::default()
+        };
+        let next_oa = build_sidecar_args("pdf2zh_next", &oa_cfg, in_pdf, out_dir);
+        assert!(next_oa.contains(&"--openai".to_string()));
+        assert!(next_oa.contains(&"--openai-model".to_string()));
+        assert!(next_oa.contains(&"gpt-4.1-mini".to_string()));
+
+        let ol_cfg = TranslatorConfig {
+            service: "ollama".to_string(),
+            ollama_url: "http://127.0.0.1:11434".to_string(),
+            ollama_model: "qwen2.5:14b".to_string(),
+            ..TranslatorConfig::default()
+        };
+        let next_ol = build_sidecar_args("pdf2zh_next", &ol_cfg, in_pdf, out_dir);
+        assert!(next_ol.contains(&"--ollama".to_string()));
+        assert!(next_ol.contains(&"--ollama-host".to_string()));
+
+        let dl_cfg = TranslatorConfig {
+            service: "deepl".to_string(),
+            ..TranslatorConfig::default()
+        };
+        let next_dl = build_sidecar_args("pdf2zh_next", &dl_cfg, in_pdf, out_dir);
+        assert!(next_dl.contains(&"--deepl".to_string()));
+
+        let legacy = build_sidecar_args("pdf2zh", &ds_cfg, in_pdf, out_dir);
+        assert_eq!(legacy[0], "E:/papers/sample.pdf");
+        assert!(legacy.contains(&"-li".to_string()));
+        assert!(legacy.contains(&"-lo".to_string()));
+        assert!(legacy.contains(&"-s".to_string()));
     }
 }

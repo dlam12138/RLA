@@ -78,4 +78,16 @@ export async function initWindowChrome(): Promise<void> {
       }
     });
   });
+
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest(".reading-topbar")) return;
+    if (target.closest("button, a, input, select, textarea, .segmented, .no-drag")) return;
+    if (e.detail === 2) {
+      void win.toggleMaximize();
+    } else {
+      void win.startDragging();
+    }
+  });
 }

@@ -30,6 +30,10 @@ export interface ViewCallbacks {
   closeAgentConfigPopover: () => void;
   stopReadingTimer: () => void;
   triggerAgentPrompt: (text: string) => void;
+  syncAgentLayout: () => void;
+  setReadingAiOpen: (open: boolean) => void;
+  syncReadingAiButtons: () => void;
+  resyncReadingPdfLayout: () => void;
 }
 
 let callbacks: Partial<ViewCallbacks> = {};
@@ -194,6 +198,27 @@ export function syncDockPrivacyBadgeText(): void {
   }
 }
 
+export function resolveActivePaperPool(): Paper[] {
+  const s = getState();
+  if (s.view === "reading") {
+    const cur = currentPaper();
+    if (cur && s.readingAgentScope === "current") {
+      return [cur];
+    }
+    if (s.readingAgentScope === "tray" && trayPapers().length > 0) {
+      return trayPapers();
+    }
+    return s.papers;
+  }
+  return s.agentScope === "tray" && trayPapers().length > 0 ? trayPapers() : s.papers;
+}
+
+function shortTitleForBadge(title: string, maxChars = 18): string {
+  const compact = title.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxChars) return compact;
+  return `${compact.slice(0, maxChars - 1)}…`;
+}
+
 export function updateGlobalBadges(): void {
   const s = getState();
   const total = s.papers.length;
@@ -252,10 +277,48 @@ export function updateGlobalBadges(): void {
     `;
   }
 
-  const scopeText =
-    s.agentScope === "tray" ? `精读 ${tray} 篇` : `全库 ${total} 篇`;
+  let scopeText: string;
+  const curPaper = currentPaper();
+  if (s.view === "reading" && curPaper) {
+    if (s.readingAgentScope === "current") {
+      scopeText = `当前文献 · ${shortTitleForBadge(curPaper.title_zh || curPaper.title, 16)}`;
+    } else if (s.readingAgentScope === "tray") {
+      scopeText = `精读 ${tray} 篇`;
+    } else {
+      scopeText = `全库 ${total} 篇`;
+    }
+  } else {
+    scopeText = s.agentScope === "tray" ? `精读 ${tray} 篇` : `全库 ${total} 篇`;
+  }
   setTxt("scope-toggle", `上下文：${scopeText}`);
   setTxt("flap-ctx-badge", scopeText);
+
+  const quickChips = document.querySelectorAll<HTMLElement>(".agent-quick-prompt");
+  const readingPrompts: Array<[string, string]> = [
+    ["总结本文核心", "请基于当前在读文献提炼核心研究问题、主要方法与关键结论"],
+    ["解读方法与数据", "请分析当前文献的实验/计算方法设计与主要结果指标"],
+    ["梳理阅读要点", "请列出阅读这篇文献时应重点核查的关键证据与潜在局限"],
+  ];
+  const studioPrompts: Array<[string, string]> = [
+    ["整理待整理", "请结合已有分类标准，联合整理待整理文献"],
+    ["对比文献", "对比精读文献的催化剂与核心机制"],
+    ["查关键证据", "总结过电位与反应能垒证据"],
+  ];
+  const presetList = s.view === "reading" && curPaper ? readingPrompts : studioPrompts;
+  quickChips.forEach((chip, i) => {
+    const pair = presetList[i];
+    if (pair) {
+      chip.textContent = pair[0];
+      chip.dataset.prompt = pair[1];
+    }
+  });
+  const agentInp = document.getElementById("agent-input") as HTMLInputElement | null;
+  if (agentInp) {
+    agentInp.placeholder =
+      s.view === "reading" && curPaper
+        ? `围绕当前文献（${shortTitleForBadge(curPaper.title_zh || curPaper.title, 20)}）提问……`
+        : "基于本地文献提问、对比精读文献，或整理待整理文献……";
+  }
 
   syncDockPrivacyBadgeText();
 
@@ -392,13 +455,16 @@ export function toggleFollowSystemTheme(nextVal: boolean, fromSettings = false):
 
 export function syncAgentVisibility(): void {
   const s = getState();
-  const hide =
+  const hideStudio =
     s.view === "studio" &&
     ["settings", "tools", "export", "history", "stats"].includes(s.fieldMode);
+  const hideReadingClosed = s.view === "reading" && !s.readingAiOpen;
+  const hide = hideStudio || hideReadingClosed;
   document.body.classList.toggle("agent-hidden", hide);
   if (hide && (s.agentExpanded || s.agentChatOpen || s.agentConfigOpen)) {
     callbacks.collapseAgentDock?.();
   }
+  callbacks.syncAgentLayout?.();
 }
 
 export function switchView(next: ViewKind | FieldMode): void {
@@ -413,9 +479,16 @@ export function switchView(next: ViewKind | FieldMode): void {
   }
   if (s.view === "reading" && targetView !== "reading") {
     callbacks.stopReadingTimer?.();
+    if (s.readingAiOpen) {
+      s.readingAiOpen = false;
+      s.agentExpanded = false;
+      s.agentChatOpen = false;
+      s.agentConfigOpen = false;
+    }
   }
   s.view = targetView;
   document.body.classList.toggle("view-reading", targetView === "reading");
+  document.body.dataset.readMode = targetView === "reading" ? s.readMode : "";
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   document.getElementById(`view-${targetView}`)?.classList.add("active");
   if (targetView === "reading") {
@@ -528,12 +601,16 @@ export function returnToReadingFromStudio(): void {
   }
   s.readingPaperId = ctx.paperId;
   s.readMode = ctx.readMode || "notes";
+  s.readingAgentScope = "current";
   switchView("reading");
 }
 
 export function openPaperInReader(paperId: string, mode: ReadMode = "notes"): void {
   const s = getState();
   s.returnToReading = null;
+  if (s.readingPaperId !== paperId) {
+    s.readingAgentScope = "current";
+  }
   s.readingPaperId = paperId;
   s.readMode = mode;
   void recordActivityDelta(8, paperId, 0);
@@ -542,6 +619,16 @@ export function openPaperInReader(paperId: string, mode: ReadMode = "notes"): vo
 
 export function navigateStudioBack(): void {
   const s = getState();
+  if (s.view === "reading") {
+    if (s.agentConfigOpen) {
+      callbacks.closeAgentConfigPopover?.();
+      return;
+    }
+    if (s.readingAiOpen) {
+      callbacks.setReadingAiOpen?.(false);
+    }
+    return;
+  }
   if (s.agentConfigOpen) {
     callbacks.closeAgentConfigPopover?.();
     return;
@@ -616,6 +703,15 @@ export function refreshAgentConfigPopoverUi(): void {
 
 export function triggerAgentPrompt(text: string): void {
   callbacks.triggerAgentPrompt?.(text);
+}
+
+export function notifyReadingAiToggled(): void {
+  callbacks.syncReadingAiButtons?.();
+  callbacks.resyncReadingPdfLayout?.();
+}
+
+export function toggleReadingAiViaHost(open: boolean): void {
+  callbacks.setReadingAiOpen?.(open);
 }
 
 export function renderAll(): void {
