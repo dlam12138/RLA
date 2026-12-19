@@ -5305,6 +5305,11 @@ body.agent-side-docked .agent-flap-wrap {
   align-items: stretch;
 }
 
+body.agent-side-docked:not(.view-reading) .studio-scroll {
+  padding-left: 118px;
+  padding-right: 468px;
+}
+
 body.view-reading.reading-ai-open[data-read-mode="notes"] .agent-flap-wrap {
   top: 106px;
   right: 12px;

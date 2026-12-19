@@ -6,9 +6,6 @@
 
 [English](README.en.md) · [架构](ARCHITECTURE.md) · [贡献与开发](CONTRIBUTING.md) · [设计文档](docs/RUST_WORKBENCH_DESIGN.md) · [品牌声明](BRAND.md) · [许可协议](LICENSE)
 
-> [!NOTE]
-> **早期 Alpha 版本（Early Alpha）**：当前主线已转向纯 Rust 8-crate 核心 + Tauri 2 桌面端（Windows / macOS / Linux），在 macOS `arm64` 与 Windows `x64` 完成原生编译与核验。本地构建与测试流程详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
 ---
 
 #### 核心特性

@@ -6,9 +6,6 @@
 
 [简体中文](README.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Design Doc](docs/RUST_WORKBENCH_DESIGN.md) · [Brand Notice](BRAND.md) · [License](LICENSE)
 
-> [!NOTE]
-> **Early Alpha**: RLA is developed as a pure Rust 8-crate workspace with a Tauri 2 desktop shell (Windows / macOS / Linux), built and verified natively on macOS `arm64` and Windows `x64`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local build and verification instructions.
-
 ---
 
 #### Highlights
