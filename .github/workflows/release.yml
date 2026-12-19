@@ -112,13 +112,16 @@ jobs:
           if (woff2 !== 220 || cdnHits !== 0) process.exit(1);
           '
 
-      - name: Run Rust tests
+      - name: Run Rust workspace tests
         if: matrix.run_tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --manifest-path rust/Cargo.toml --workspace --locked
-          cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
+        run: cargo test --manifest-path rust/Cargo.toml --workspace --locked
+
+      - name: Run Tauri desktop tests
+        if: matrix.run_tests
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
 
       - name: Build Tauri installers
         shell: bash
