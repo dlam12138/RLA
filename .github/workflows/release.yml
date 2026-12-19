@@ -1,0 +1,306 @@
+name: Release Cross-Platform
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0; defaults to v<tauri.conf.json version>)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            run_tests: true
+          - label: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            bundles: dmg
+            run_tests: true
+          - label: macos-x64
+            os: macos-15
+            target: x86_64-apple-darwin
+            bundles: dmg
+            run_tests: false
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+            run_tests: true
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libfuse2 \
+            rpm \
+            unzip
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rust/apps/desktop/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build and verify offline desktop frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix rust/apps/desktop ci
+          npm --prefix rust/apps/desktop run typecheck
+          npm --prefix rust/apps/desktop run build
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const dist = path.join("rust", "apps", "desktop", "dist");
+          const assets = path.join(dist, "assets");
+          const files = fs.readdirSync(assets);
+          const woff2 = files.filter((f) => f.endsWith(".woff2")).length;
+          const cdnRe = /https?:\/\/(fonts\.|cdn\.|unpkg\.|jsdelivr\.)/gi;
+          const scanFiles = [
+            path.join(dist, "index.html"),
+            ...files.filter((f) => f.endsWith(".css") || f.endsWith(".js")).map((f) => path.join(assets, f)),
+          ];
+          let cdnHits = 0;
+          for (const f of scanFiles) {
+            const text = fs.readFileSync(f, "utf8");
+            const matches = text.match(cdnRe);
+            if (matches) cdnHits += matches.length;
+          }
+          console.log(`DIST_CHECK: woff2=${woff2} ExternalCDNMatches=${cdnHits}`);
+          if (woff2 !== 220 || cdnHits !== 0) process.exit(1);
+          '
+
+      - name: Run Rust tests
+        if: matrix.run_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path rust/Cargo.toml --workspace --locked
+          cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
+
+      - name: Build Tauri installers
+        shell: bash
+        env:
+          CI: "true"
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="rust/apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            if ! npm --prefix rust/apps/desktop run tauri -- build \
+              --target "${{ matrix.target }}" \
+              --bundles app,dmg; then
+              echo "Initial macOS app,dmg build failed; retrying once after 5s..."
+              sleep 5
+              if ! npm --prefix rust/apps/desktop run tauri -- build \
+                --target "${{ matrix.target }}" \
+                --bundles app,dmg; then
+                echo "Falling back to app bundle + manual UDZO hdiutil DMG..."
+                npm --prefix rust/apps/desktop run tauri -- build \
+                  --target "${{ matrix.target }}" \
+                  --bundles app
+              fi
+            fi
+            shopt -s nullglob
+            dmgs=("${BUNDLE_DIR}/dmg/"*.dmg)
+            if [ "${#dmgs[@]}" -eq 0 ] && [ -d "${BUNDLE_DIR}/macos/RLA Workbench.app" ]; then
+              VERSION="$(node -p "require('./rust/apps/desktop/src-tauri/tauri.conf.json').version")"
+              mkdir -p "${BUNDLE_DIR}/dmg"
+              STAGING="$(mktemp -d)"
+              ditto "${BUNDLE_DIR}/macos/RLA Workbench.app" "${STAGING}/RLA Workbench.app"
+              ln -s /Applications "${STAGING}/Applications"
+              hdiutil create -volname "RLA Workbench ${VERSION}" \
+                -srcfolder "${STAGING}" \
+                -ov -format UDZO \
+                "${BUNDLE_DIR}/dmg/RLA-Workbench-${VERSION}-${{ matrix.label }}.dmg"
+              rm -rf "${STAGING}"
+            fi
+          else
+            npm --prefix rust/apps/desktop run tauri -- build \
+              --target "${{ matrix.target }}" \
+              --bundles "${{ matrix.bundles }}"
+          fi
+
+      - name: Collect and normalize installer filenames
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          VERSION="$(node -p "require('./rust/apps/desktop/src-tauri/tauri.conf.json').version")"
+          BUNDLE_DIR="rust/apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          copy_one() {
+            local dest="$1"
+            shift
+            local matches=( "$@" )
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "Expected exactly 1 file for '${dest}', found ${#matches[@]}:"
+              printf '  %s\n' "${matches[@]}"
+              exit 1
+            fi
+            cp "${matches[0]}" "${dest}"
+            test -s "${dest}"
+          }
+
+          case "${{ matrix.label }}" in
+            windows-x64)
+              copy_one "release-assets/RLA-Workbench-${VERSION}-windows-x64-setup.exe" "${BUNDLE_DIR}/nsis/"*.exe
+              copy_one "release-assets/RLA-Workbench-${VERSION}-windows-x64.msi" "${BUNDLE_DIR}/msi/"*.msi
+              ;;
+            macos-arm64|macos-x64)
+              copy_one "release-assets/RLA-Workbench-${VERSION}-${{ matrix.label }}.dmg" "${BUNDLE_DIR}/dmg/"*.dmg
+              ;;
+            linux-x64)
+              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.AppImage" "${BUNDLE_DIR}/appimage/"*.AppImage
+              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.deb" "${BUNDLE_DIR}/deb/"*.deb
+              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.rpm" "${BUNDLE_DIR}/rpm/"*.rpm
+              ;;
+            *)
+              echo "Unknown matrix label: ${{ matrix.label }}"
+              exit 1
+              ;;
+          esac
+
+          ls -lh release-assets/
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rla-release-${{ matrix.label }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rla-release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Verify installers and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
+          expected=(
+            "RLA-Workbench-${VERSION}-windows-x64-setup.exe"
+            "RLA-Workbench-${VERSION}-windows-x64.msi"
+            "RLA-Workbench-${VERSION}-macos-arm64.dmg"
+            "RLA-Workbench-${VERSION}-macos-x64.dmg"
+            "RLA-Workbench-${VERSION}-linux-x64.AppImage"
+            "RLA-Workbench-${VERSION}-linux-x64.deb"
+            "RLA-Workbench-${VERSION}-linux-x64.rpm"
+          )
+          for f in "${expected[@]}"; do
+            test -s "release-assets/${f}" || { echo "Missing or empty asset: ${f}"; exit 1; }
+          done
+          (cd release-assets && sha256sum "${expected[@]}" > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          ls -lh release-assets/
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="v${VERSION}"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+
+          cat > release-notes.md <<EOF
+          ## RLA ${TAG}
+
+          **Keep what you read.** 本地优先的科研文献库与 PDF 精读工作台 / A local-first research library and PDF reading workbench built with Rust and Tauri 2.
+
+          ### 下载安装包 / Downloads
+
+          | 平台 / Platform | 文件 / Asset | 说明 / Notes |
+          | --- | --- | --- |
+          | Windows (x64) | \`RLA-Workbench-${VERSION}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |
+          | Windows (x64) | \`RLA-Workbench-${VERSION}-windows-x64.msi\` | MSI 安装包 / Installer |
+          | macOS (Apple Silicon) | \`RLA-Workbench-${VERSION}-macos-arm64.dmg\` | M1/M2/M3/M4+ |
+          | macOS (Intel) | \`RLA-Workbench-${VERSION}-macos-x64.dmg\` | Intel x86_64 |
+          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.AppImage\` | 免安装可执行包 / Portable |
+          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.deb\` | Debian / Ubuntu |
+          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |
+          | Checksums | \`SHA256SUMS.txt\` | SHA-256 校验值 |
+
+          ### 首次打开说明（未签名构建） / First-Launch Notice (Unsigned Builds)
+
+          当前版本为未进行商业代码签名的社区构建 / These builds are currently unsigned:
+
+          - **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 \`xattr -cr "/Applications/RLA Workbench.app"\`。
+            / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run \`xattr -cr "/Applications/RLA Workbench.app"\` after moving it to Applications).
+          - **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
+            / If Windows SmartScreen warns, click **More info → Run anyway**.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "RLA ${TAG}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* --title "RLA ${TAG}" --notes-file release-notes.md
+          fi
