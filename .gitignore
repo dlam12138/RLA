@@ -1,34 +1,13 @@
-# Project-local tools, downloaded artifacts, verification environments, and logs
+# OS files
+.DS_Store
+
+# Project-local tools, logs, and agent state
 /.tools/
-
-# Project-local virtual environments
-/.venv*/
-
-# Agent tool state
 /.codex/
 
-# Read-only historical reference tree
-/Research-Library-Automation-Integrated/
-
-# Host-local raw evidence JSON (reports, baseline, and root Markdown stay tracked)
-/docs/audits/2026-11-17-p0-env-execution-primary.json
-/docs/audits/2026-11-17-p0-env-execution-tester.json
-/docs/audits/2026-11-17-p0-env-verification.json
-/docs/audits/2026-11-17-verification.json
-
-# Python and packaging outputs
-__pycache__/
-*.py[cod]
-*.egg-info/
-/build/
-/dist/
-.coverage
-htmlcov/
-
-# Rust build artifacts
+# Rust & desktop build artifacts
 /rust/target/
 /rust/apps/desktop/node_modules/
 /rust/apps/desktop/dist/
 /rust/apps/desktop/src-tauri/target/
 /rust/apps/desktop/src-tauri/gen/schemas/
-/rust/apps/gpui-future/target/

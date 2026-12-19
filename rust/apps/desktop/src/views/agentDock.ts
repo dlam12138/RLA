@@ -278,7 +278,7 @@ export function renderAgentConfigPopover(): void {
 
   pop.innerHTML = `
     <div style="display:flex; align-items:center; justify-content:space-between;">
-      <span style="font-size:13px; font-weight:600;">Agent 运行配置</span>
+      <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">Agent 运行配置</span>
       <button type="button" class="icon-btn" style="width:24px;height:24px;" data-pop-action="close">${SVG_CLOSE}</button>
     </div>
     <div>
@@ -438,9 +438,9 @@ export function renderChat(): void {
         const applied = Boolean(m.appliedOpId);
         extra += `
           <div class="proposal-box">
-            <div style="font-size:12.5px; font-weight:600;">${escapeHtml(m.proposal.title)}</div>
-            <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(m.proposal.summary)}</div>
-            <pre style="margin:6px 0 0; font-size:11px; color:var(--ink-muted); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(m.proposal.diff_preview)}</pre>
+            <div style="font-size:calc(12.5px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(m.proposal.title)}</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(m.proposal.summary)}</div>
+            <pre style="margin:6px 0 0; font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(m.proposal.diff_preview)}</pre>
             <div style="display:flex; justify-content:flex-end; margin-top:8px;">
               <button type="button" class="btn sm primary" ${applied ? 'disabled style="opacity:0.5"' : ""} data-chat-action="apply-proposal" data-msg-idx="${idx}">${applied ? "已应用" : "批准并应用"}</button>
             </div>
@@ -485,7 +485,7 @@ export function renderChat(): void {
               .join("")}</div>`
           : "";
       const thoughtHtml = m.thoughtSummary
-        ? `<details style="margin-bottom:6px; font-size:11.5px; color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
+        ? `<details style="margin-bottom:6px; font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
       const displayMd = m.streaming ? healStreamingMarkdown(m.text) : m.text;
       const bodyHtml = displayMd

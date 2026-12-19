@@ -100,22 +100,3 @@ jobs:
           path: rust/apps/desktop/src-tauri/target/release/bundle/**/*
           if-no-files-found: warn
           retention-days: 7
-
-  python-core-unix:
-    name: Python Core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run Python core unit tests
-        env:
-          RLA_TEST_USE_SRC: "1"
-        run: python3 -I -B -m unittest discover -s tests -p "test_*.py" -v

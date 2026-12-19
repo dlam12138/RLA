@@ -166,24 +166,35 @@ export function refreshAppearancePreviewOnly(): void {
     const el = document.getElementById(id);
     if (el) el.textContent = txt;
   };
+  const uiScale = (Math.max(12, Math.min(20, Math.round(d.ui_size || 14))) / 14).toFixed(4);
   setTxt("draft-opacity-label", `背景动态强度：${Math.round(d.bg_motion * 100)}%`);
-  setTxt("draft-uisize-label", `界面字号：${d.ui_size} px`);
+  setTxt("draft-uisize-label", `界面字号：${d.ui_size} px（${Math.round((d.ui_size / 14) * 100)}%）`);
   setTxt("draft-leading-label", `正文行高：${d.read_leading.toFixed(2)}`);
   setTxt("custom-blur-label", `背景柔焦：${d.custom_theme.blur_px} px`);
   setTxt("custom-veil-label", `护眼薄纱浓度：${d.custom_theme.veil_opacity}%`);
   setTxt("custom-grain-label", `细腻颗粒噪点：${d.custom_theme.grain}%`);
 
+  const stage = document.getElementById("appearance-preview-stage");
+  if (stage) {
+    stage.style.setProperty("--ui-scale", uiScale);
+  }
   const excerpt = document.getElementById("preview-paper-excerpt");
   if (excerpt) {
     excerpt.style.fontSize = `${d.ui_size}px`;
     excerpt.style.lineHeight = String(d.read_leading);
   }
+  document
+    .querySelectorAll<HTMLButtonElement>('[data-action="draft-ui-size-preset"]')
+    .forEach((btn) => {
+      btn.classList.toggle("primary", Number(btn.dataset.val) === d.ui_size);
+    });
   const dirty = isAppearanceDirty();
   const pill = document.getElementById("appearance-dirty-pill");
   if (pill) {
     pill.textContent = dirty ? "尚未应用" : "已同步";
     pill.className = `pill ${dirty ? "accent" : "sage"}`;
   }
+  setTxt("appearance-apply-hint", dirty ? "预览尚未应用到全局" : "已同步到全局");
   const applyBtn = document.getElementById("appearance-apply-btn") as HTMLButtonElement | null;
   if (applyBtn) {
     applyBtn.disabled = !dirty;
@@ -267,7 +278,7 @@ export function buildSettingsFieldHtml(): string {
       <div class="field-toolbar">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
-          <span style="font-size:12.5px; color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
+          <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
         </div>
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
@@ -288,8 +299,8 @@ export function buildSettingsFieldHtml(): string {
                       (it) => `
                     <button type="button" class="overview-item" data-action="${it.isOnboarding ? "open-onboarding" : "open-tab"}" data-tab="${it.targetTab ?? g.tab}">
                       <div style="min-width:0;">
-                        <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                        <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                        <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
+                        <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
                       </div>
                       ${SVG_CHEVRON_SM}
                     </button>`,
@@ -353,7 +364,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="appearance-split">
         <div class="appearance-controls-col">
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">全局主题与自定义视觉</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">全局主题与自定义视觉</div>
             <div class="setting-row">
               <div>
                 <div class="setting-label">跟随系统明暗</div>
@@ -391,8 +402,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   .map(
                     ([k, t, desc, feat]) => `
                   <button type="button" class="radio-card ${feat ? "featured " : ""}${d.visual_theme === k ? "active" : ""}" data-action="draft-vtheme" data-val="${k}">
-                    <span style="font-size:13px; font-weight:600;">${t}</span>
-                    <span style="font-size:11.5px; color:var(--ink-muted);">${desc}</span>
+                    <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">${t}</span>
+                    <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">${desc}</span>
                   </button>`,
                   )
                   .join("")}
@@ -401,7 +412,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 d.visual_theme === "custom"
                   ? `<div class="dynamic-subpanel custom-theme-panel" style="margin-top:8px;">
                       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                        <span style="font-size:12.5px; font-weight:600;">自定义视觉工作台</span>
+                        <span style="font-size:calc(12.5px * var(--ui-scale, 1)); font-weight:600;">自定义视觉工作台</span>
                         <span class="pill sage">${ct.media_type === "gradient" ? `流光网格 · ${CUSTOM_GRADIENT_PRESETS[ct.gradient_preset]?.label ?? ""}` : `本地${ct.media_type === "video" ? "视频" : "图片"} · ${escapeHtml(ct.media_name || "已载入")}`}</span>
                       </div>
                       <div class="form-field">
@@ -422,7 +433,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                         </div>
                       </div>
                       <div class="setting-row" style="padding:4px 0;">
-                        <div class="setting-label" style="font-size:12.5px;">背景渲染滤镜</div>
+                        <div class="setting-label" style="font-size:calc(12.5px * var(--ui-scale, 1));">背景渲染滤镜</div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                           ${(
                             [
@@ -441,7 +452,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                         </div>
                       </div>
                       <div class="setting-row" style="padding:4px 0; flex-wrap:wrap; gap:8px;">
-                        <div class="setting-label" style="font-size:12.5px;">全局强调色</div>
+                        <div class="setting-label" style="font-size:calc(12.5px * var(--ui-scale, 1));">全局强调色</div>
                         <div class="custom-swatch-row" style="flex-wrap:wrap;">
                           ${["#0d6e9e", "#3c4fc9", "#b55d35", "#4c8233", "#c93818", "#7b52ab", "#8c6d2c"]
                             .map(
@@ -466,7 +477,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                           <input type="range" min="0" max="100" step="1" value="${ct.grain}" data-action="draft-custom-grain" />
                         </div>
                       </div>
-                      <div style="font-size:11px; color:var(--ink-muted); line-height:1.45;">
+                      <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.45;">
                         导入的本地图片或 MP4/WebM 以 SHA-256 副本保存在本机工作区 media 目录，不上传云端。
                       </div>
                     </div>`
@@ -484,7 +495,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
 
           <div class="card">
-            <div style="font-size:14px; font-weight:600;">排版字体栈</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">排版字体栈</div>
             <div class="setting-row">
               <div class="setting-label">西文字体</div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -503,9 +514,30 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 <button type="button" class="btn sm ${d.cjk_font === "Noto Sans SC" ? "primary" : ""}" data-action="draft-cjk-font" data-val="Noto Sans SC">思源黑体</button>
               </div>
             </div>
-            <div class="setting-row">
-              <div class="setting-label" id="draft-uisize-label">界面字号：${d.ui_size} px</div>
-              <input type="range" min="13" max="17" step="1" value="${d.ui_size}" data-action="draft-ui-size" />
+            <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                <div class="setting-label" id="draft-uisize-label">界面字号：${d.ui_size} px（${Math.round((d.ui_size / 14) * 100)}%）</div>
+                <input type="range" min="12" max="20" step="1" value="${d.ui_size}" data-action="draft-ui-size" />
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${(
+                    [
+                      [12, "紧凑 12"],
+                      [14, "标准 14"],
+                      [16, "舒适 16"],
+                      [18, "大字 18"],
+                      [20, "特大 20"],
+                    ] as const
+                  )
+                    .map(
+                      ([sz, label]) =>
+                        `<button type="button" class="btn sm ${d.ui_size === sz ? "primary" : ""}" data-action="draft-ui-size-preset" data-val="${sz}">${label}</button>`,
+                    )
+                    .join("")}
+                </div>
+                <span class="setting-desc" style="margin-top:0;">快捷键：Cmd/Ctrl + / - / 0</span>
+              </div>
             </div>
             <div class="setting-row">
               <div class="setting-label" id="draft-leading-label">正文行高：${d.read_leading.toFixed(2)}</div>
@@ -521,24 +553,24 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         <div class="appearance-preview-col">
           <div class="card">
             <div class="card-head">
-              <span style="font-size:13.5px; font-weight:600;">效果预览</span>
+              <span style="font-size:calc(13.5px * var(--ui-scale, 1)); font-weight:600;">效果预览</span>
               <span class="pill ${dirty ? "accent" : "sage"}" id="appearance-dirty-pill">${dirty ? "尚未应用" : "已同步"}</span>
             </div>
-            <div class="appearance-preview-stage" id="appearance-preview-stage" style="background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};${hasAnimPreview ? " padding-top:76px;" : ""}">
+            <div class="appearance-preview-stage" id="appearance-preview-stage" style="--ui-scale:${(Math.max(12, Math.min(20, Math.round(d.ui_size || 14))) / 14).toFixed(4)}; background:${pal.canvas}; border-color:${pal.border}; color:${pal.ink}; font-family:${escapeAttr(previewFont)};${hasAnimPreview ? " padding-top:76px;" : ""}">
               <canvas id="preview-ascii-canvas" class="preview-ascii-canvas" aria-hidden="true"></canvas>
               <div class="preview-foreground">
-                <div class="preview-mini-bar" style="background:${previewBarBg}; border:1px solid ${pal.border};${previewFrost}">
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <strong style="letter-spacing:0.14em; font-size:14px;">RLA</strong>
-                    <span style="font-size:11.5px; padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg};">文献库</span>
+                <div class="preview-mini-bar" style="background:${previewBarBg}; border:1px solid ${pal.border};${previewFrost}; flex-wrap:wrap; gap:6px;">
+                  <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    <strong style="letter-spacing:0.14em; font-size:calc(14px * var(--ui-scale, 1)); white-space:nowrap;">RLA</strong>
+                    <span style="font-size:calc(11.5px * var(--ui-scale, 1)); padding:2px 8px; border-radius:999px; background:${pal.tabBg}; color:${pal.tabFg}; white-space:nowrap;">文献库</span>
                   </div>
-                  <div style="display:flex; align-items:center; gap:6px;">
-                    <span style="font-size:11px; color:${pal.inkMuted};">${escapeHtml(THEME_TOKENS[d.visual_theme]?.label ?? d.visual_theme)} · ${d.theme === "dark" ? "暗夜" : "日间"}</span>
-                    <span style="font-size:11.5px; padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500;">主按钮</span>
+                  <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    <span style="font-size:calc(11px * var(--ui-scale, 1)); color:${pal.inkMuted}; white-space:nowrap;">${escapeHtml(THEME_TOKENS[d.visual_theme]?.label ?? d.visual_theme)} · ${d.theme === "dark" ? "暗夜" : "日间"}</span>
+                    <span style="font-size:calc(11.5px * var(--ui-scale, 1)); padding:3px 9px; border-radius:7px; background:${pal.btnBg}; color:${pal.btnFg}; font-weight:500; white-space:nowrap;">主按钮</span>
                   </div>
                 </div>
                 <div class="preview-mini-paper" style="background:${previewCardBg}; color:${previewSheetInk}; border:1px solid ${pal.border};${previewFrost}">
-                  <div style="font-size:11px; color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latin_font)} + ${escapeHtml(d.cjk_font)}</div>
+                  <div style="font-size:calc(11px * var(--ui-scale, 1)); color:${pal.inkMuted}; margin-bottom:4px; font-family:var(--font-mono);">${escapeHtml(d.latin_font)} + ${escapeHtml(d.cjk_font)}</div>
                   <div id="preview-paper-excerpt" style="font-size:${d.ui_size}px; line-height:${d.read_leading};">
                     Dynamic axial coordination modulates single-atom Ni-N<sub>4</sub> catalysis — 动态轴向配体调控单原子 Ni-N<sub>4</sub> 位点在 -0.68 V vs. RHE 下的吸附能垒。
                   </div>
@@ -548,7 +580,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
 
           <div class="apply-bar">
-            <span style="font-size:12px; color:var(--ink-muted);">${dirty ? "预览尚未应用到全局" : "已同步到全局"}</span>
+            <span id="appearance-apply-hint" style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">${dirty ? "预览尚未应用到全局" : "已同步到全局"}</span>
             <div style="display:flex; gap:8px;">
               <button type="button" class="btn sm" id="appearance-reset-btn" ${dirty ? "" : 'disabled style="opacity:0.45; cursor:not-allowed;"'} data-action="appearance-reset">重置</button>
               <button type="button" class="btn sm primary" id="appearance-apply-btn" ${dirty ? "" : 'disabled style="opacity:0.45; cursor:not-allowed;"'} data-action="appearance-apply">应用到全局</button>
@@ -608,7 +640,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
-              <span style="font-size:11px; color:var(--ink-faint);">只读工具列表 (${ag.mcp_server_enabled ? "已开启" : "已停用"})</span>
+              <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint);">只读工具列表 (${ag.mcp_server_enabled ? "已开启" : "已停用"})</span>
               <span class="inline-mono-list">search_library · get_highlights · get_paper_text · propose_categories</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -630,7 +662,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   ${(s.acpSessionStatus?.config_options ?? [])
                     .map(
                       (opt) =>
-                        `<span>${escapeHtml(opt.name || opt.id)}: <strong style="color:var(--ink); font-family:var(--font-mono); font-size:11px;">${escapeHtml(opt.current_value || "默认")}</strong></span>`,
+                        `<span>${escapeHtml(opt.name || opt.id)}: <strong style="color:var(--ink); font-family:var(--font-mono); font-size:calc(11px * var(--ui-scale, 1));">${escapeHtml(opt.current_value || "默认")}</strong></span>`,
                     )
                     .join("")}
                 </div>`
@@ -657,11 +689,11 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   <div class="acp-adapter-row" data-adapter-row="${escapeAttr(ad.id)}">
                     <div class="acp-adapter-meta">
                       <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <span style="font-size:12.5px; font-weight:600;">${escapeHtml(ad.label)}</span>
-                        <code style="font-size:11px; color:var(--ink-muted);">${escapeHtml(ad.package_name)}</code>
+                        <span style="font-size:calc(12.5px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(ad.label)}</span>
+                        <code style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(ad.package_name)}</code>
                         ${ad.installed_managed ? `<span class="pill sage">已托管${ad.installed_version ? ` v${escapeHtml(ad.installed_version)}` : ""}</span>` : ad.system_path ? `<span class="pill sage">系统 PATH</span>` : `<span class="pill">未托管</span>`}
                       </div>
-                      <div style="font-size:11.5px; color:var(--ink-muted);">${escapeHtml(ad.status_text)}</div>
+                      <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(ad.status_text)}</div>
                     </div>
                     <button type="button" class="btn sm ${ad.installed_managed ? "ghost" : "primary"}" ${isBusy ? "disabled" : ""} data-action="install-acp-adapter" data-adapter-id="${escapeAttr(ad.id)}">
                       ${isThisBusy ? "安装中…" : ad.installed_managed ? "重新安装" : "安装到应用"}
@@ -672,7 +704,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           ${
             s.acpLiveProbe && !s.acpLiveProbe.available && s.acpLiveProbe.stderr_excerpt
-              ? `<div class="callout-soft" style="margin-top:6px; font-size:11.5px; font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
+              ? `<div class="callout-soft" style="margin-top:6px; font-size:calc(11.5px * var(--ui-scale, 1)); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
               : ""
           }
         </div>`;
@@ -756,7 +788,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               ${s.savedSecrets["agent:custom"] ? `<button type="button" class="btn sm ghost" id="clear-custom-key-btn" data-action="clear-custom-key">清除</button>` : ""}
               <button type="button" class="btn sm primary" data-action="test-custom-agent">验证配置</button>
             </div>
-            <div style="font-size:11.5px; color:var(--ink-muted); margin-top:4px;">采用 ${escapeHtml(s.secretCipherLabel)} 存于本机应用配置目录，不写入 workspace SQLite。</div>
+            <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:4px;">采用 ${escapeHtml(s.secretCipherLabel)} 存于本机应用配置目录，不写入 workspace SQLite。</div>
           </div>
           <div class="kv-grid-2" style="padding-top:6px;">
             <div class="kv-cell">
@@ -775,7 +807,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     return `
       <div class="card">
         <div class="card-head">
-          <div style="font-size:14px; font-weight:600;">Agent 接入模式、模型列表与思考强度</div>
+          <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">Agent 接入模式、模型列表与思考强度</div>
           <button type="button" class="btn sm primary" data-action="save-prefs-now">保存配置</button>
         </div>
         <div class="radio-grid">
@@ -789,8 +821,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             .map(
               ([k, t, desc]) => `
             <button type="button" class="radio-card ${ag.mode === k ? "active" : ""}" data-action="ai-mode" data-val="${k}">
-              <span style="font-size:13px; font-weight:600;">${t}</span>
-              <span style="font-size:11.5px; color:var(--ink-muted); line-height:1.45;">${desc}</span>
+              <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">${t}</span>
+              <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.45;">${desc}</span>
             </button>`,
             )
             .join("")}
@@ -818,7 +850,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         </div>
       </div>
       <div class="card">
-        <div style="font-size:14px; font-weight:600;">防碎片化分类规则</div>
+        <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">防碎片化分类规则</div>
         <div class="setting-row">
           <div>
             <div class="setting-label">启用防碎片化分类规则</div>
@@ -862,8 +894,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card">
         <div class="card-head">
           <div>
-            <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">独立保留版式与公式翻译进程（AGPL-3.0 隔离）；支持应用内下载安装、自定义路径及输出版式设置。</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">内置双语翻译引擎（独立 Sidecar）</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">独立保留版式与公式翻译进程（AGPL-3.0 隔离）；支持应用内下载安装、自定义路径及输出版式设置。</div>
           </div>
           <button type="button" class="switch ${tr.enabled ? "on" : ""}" role="switch" aria-checked="${tr.enabled}" aria-label="启用内置双语翻译引擎" data-action="tr-enabled"></button>
         </div>
@@ -959,7 +991,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       </div>`
                     : ""
                 }
-                <div class="callout-soft" style="font-size:11.5px; line-height:1.6;">
+                <div class="callout-soft" style="font-size:calc(11.5px * var(--ui-scale, 1)); line-height:1.6;">
                   <div style="font-weight:600; margin-bottom:2px;">隔离与配额说明</div>
                   <div>回环桥仅绑定 <code>127.0.0.1</code> 临时端口，每次运行生成随机 Bearer Token（仅经环境变量注入，不入命令行），强制 <code>mcpServers: []</code>、禁用思考与术语表提取，并跳过工具权限请求。翻译消耗你本机 CLI 订阅额度；若选择 DSH/Codex，请确认终端已登录。</div>
                 </div>
@@ -1091,7 +1123,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           ${
             ["deepseek", "openai", "deepl"].includes(tr.service)
               ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                  <span style="font-size:11.5px; color:var(--ink-muted);">采用 ${escapeHtml(s.secretCipherLabel)} 存于应用配置目录（不写入 workspace SQLite），启动翻译或同步模型时自动注入。</span>
+                  <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">采用 ${escapeHtml(s.secretCipherLabel)} 存于应用配置目录（不写入 workspace SQLite），启动翻译或同步模型时自动注入。</span>
                   ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") || s.testStatusTranslator.includes("保存") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
                 </div>`
               : ""
@@ -1131,11 +1163,11 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         ${
           s.showSidecarInstaller
             ? `<div class="dynamic-subpanel" id="sidecar-installer-panel">
-                <div style="font-size:12px; color:var(--ink-muted); line-height:1.55;">
+                <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.55;">
                   将 <span style="font-family:var(--font-mono);">PDFMathTranslate (pdf2zh v1.9.11 / pdf2zh-next)</span> 下载或导入至应用托管配置目录，仅作为独立外部子进程调用，不静态链接进 RLA 核心。
                 </div>
                 <div class="setting-row" style="padding:6px 0; border-top:none;">
-                  <span style="font-size:12px; color:var(--ink-muted);">下载源</span>
+                  <span style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">下载源</span>
                   <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     ${(
                       [
@@ -1176,7 +1208,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   s.installingSidecarMethod || s.sidecarProgress
                     ? `<div class="sidecar-progress-box" id="sidecar-progress-box">
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                          <span id="sidecar-progress-msg" style="font-size:12px; color:var(--ink); font-family:var(--font-mono);">${escapeHtml(s.sidecarProgress?.message || "准备安装…")}</span>
+                          <span id="sidecar-progress-msg" style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink); font-family:var(--font-mono);">${escapeHtml(s.sidecarProgress?.message || "准备安装…")}</span>
                           ${
                             s.installingSidecarMethod
                               ? `<button type="button" class="btn sm danger" id="cancel-sidecar-install-btn" data-action="cancel-sidecar-install">取消下载</button>`
@@ -1191,7 +1223,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 }
                 ${
                   s.lastSidecarInstall
-                    ? `<div style="font-size:11.5px; color:var(--ink-muted); font-family:var(--font-mono);">
+                    ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono);">
                         ${escapeHtml(s.lastSidecarInstall.message)}${s.lastSidecarInstall.resolved_path ? ` · ${escapeHtml(s.lastSidecarInstall.resolved_path)}` : ""}
                       </div>`
                     : ""
@@ -1217,8 +1249,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card">
         <div class="card-head">
           <div>
-            <div style="font-size:14px; font-weight:600;">Zotero 只读连接（可选）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">自动发现本机运行中的 Zotero，无需手动记端口号，不读写 Zotero SQLite 文件。</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">Zotero 只读连接（可选）</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">自动发现本机运行中的 Zotero，无需手动记端口号，不读写 Zotero SQLite 文件。</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连接")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? escapeHtml(s.zoteroProbe.message) : p.zotero_enabled ? s.testStatusZotero || "已启用（等待检测）" : "独立运行（未启用）"}</span>
@@ -1268,12 +1300,12 @@ function buildSettingsTabBody(tab: SettingsTab): string {
 
       <div class="card">
         <div class="card-head">
-          <div style="font-size:14px; font-weight:600;">Obsidian 导出与外发白名单</div>
+          <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">Obsidian 导出与外发白名单</div>
           <button type="button" class="btn sm primary" data-action="save-prefs-now">保存集成配置</button>
         </div>
         <div class="form-field">
           <label class="form-label">Obsidian 派生笔记导出目录（Handwritten 目录只读不覆写）</label>
-          <input type="text" class="field-input" spellcheck="false" value="${escapeAttr(p.obsidian_vault)}" data-action="obsidian-vault" />
+          <input type="text" class="field-input" spellcheck="false" placeholder="~/Vault/RLA/Generated" value="${escapeAttr(p.obsidian_vault)}" data-action="obsidian-vault" />
         </div>
         <div class="kv-grid-2" style="padding-top:4px;">
           <div class="kv-cell">
@@ -1311,9 +1343,9 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card">
         <div class="card-head">
           <div style="min-width:0;">
-            <div style="font-size:14px; font-weight:600;">工作区与存储体检</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
-            <div style="font-size:11px; color:var(--ink-faint); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">系统默认文档工作区：${escapeHtml(s.defaultWorkspaceDir)}</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">工作区与存储体检</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
+            <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint); margin-top:2px; font-family:var(--font-mono); word-break:break-all;">系统默认文档工作区：${escapeHtml(s.defaultWorkspaceDir)}</div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
             ${isTauriRuntime() ? `<button type="button" class="btn sm ghost" data-action="pick-workspace">选择工作区目录</button>` : ""}
@@ -1374,8 +1406,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         ${
           s.pendingMigrationDir
             ? `<div class="dynamic-subpanel" style="margin-top:6px;">
-                <div style="font-size:13px; font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
-                <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(s.pendingMigrationError)}</div>
+                <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
+                <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(s.pendingMigrationError)}</div>
                 <div style="display:flex; gap:8px; margin-top:6px;">
                   <button type="button" class="btn sm primary" data-action="confirm-upgrade-v2">先自动备份并升级到 v2</button>
                   <button type="button" class="btn sm ghost" data-action="cancel-upgrade-v2">取消</button>
@@ -1388,8 +1420,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
       <div class="card" id="doctor-diagnostics-card">
         <div class="card-head">
           <div>
-            <div style="font-size:14px; font-weight:600;">本次会话诊断日志（按模块分域）</div>
-            <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">默认开启；仅记录本次打开后的独立会话（关闭重开即重建新会话），自动脱敏 API Key，严禁写入手写笔记与原始 PDF。</div>
+            <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">本次会话诊断日志（按模块分域）</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">默认开启；仅记录本次打开后的独立会话（关闭重开即重建新会话），自动脱敏 API Key，严禁写入手写笔记与原始 PDF。</div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             <span class="pill ${s.preferences.diagnostic_session_logging ? "sage" : ""}">${s.preferences.diagnostic_session_logging ? "已开启" : "已关闭"}</span>
@@ -1398,7 +1430,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         </div>
         <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
           <div style="display:flex; gap:14px; align-items:center; flex:1 1 280px; min-width:0; flex-wrap:wrap;">
-            <span style="font-size:11.5px; font-family:var(--font-mono); color:var(--ink-muted);">会话 ${escapeHtml(diag?.session_id || "初始化中")}</span>
+            <span style="font-size:calc(11.5px * var(--ui-scale, 1)); font-family:var(--font-mono); color:var(--ink-muted);">会话 ${escapeHtml(diag?.session_id || "初始化中")}</span>
             <div style="flex:1 1 180px; max-width:260px;">
               ${renderProgressBarHtml({
                 label: "本次会话记录缓冲",
@@ -1438,7 +1470,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         ${
           diag && diag.recent_entries.length > 0
             ? `<details style="margin-top:6px;">
-                <summary style="cursor:pointer; font-size:12px; color:var(--ink-muted);">查看最近 ${Math.min(10, diag.recent_entries.length)} 条本次会话日志</summary>
+                <summary style="cursor:pointer; font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">查看最近 ${Math.min(10, diag.recent_entries.length)} 条本次会话日志</summary>
                 <div class="diag-log-console">
                   ${diag.recent_entries
                     .slice(0, 10)
@@ -1456,11 +1488,11 @@ function buildSettingsTabBody(tab: SettingsTab): string {
 
   return `
     <div class="card">
-      <div style="font-size:15px; font-weight:600;">RLA — Keep what you read.</div>
-      <div style="font-size:13px; color:var(--ink-muted); line-height:1.7;">
+      <div style="font-size:calc(15px * var(--ui-scale, 1)); font-weight:600;">RLA — Keep what you read.</div>
+      <div style="font-size:calc(13px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.7;">
         Rust 多 crate 本地核 + Tauri 2 无边框桌面界面 + 离线 PDF.js + WebGL2 主题引擎（Living-ASCII / 流光渐变 / 彩铅草地）+ 内置 SIL OFL-1.1 可变字体包。
       </div>
-      <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+      <div style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.7;">
         数据边界：原始 PDF、高亮、阅读时长统计与手写笔记均仅保存在本机工作区；写操作经统一网关记录 SHA-256 写前快照并支持撤销；外发过滤默认拦截手写笔记与原始 PDF。
       </div>
       <div class="setting-row" style="margin-top:4px;">
@@ -1578,6 +1610,16 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         d.cjk_font = target.dataset.val || "Noto Serif SC";
         rerenderStage();
         break;
+      case "draft-ui-size-preset": {
+        const next = Math.max(12, Math.min(20, Math.round(Number(target.dataset.val) || 14)));
+        d.ui_size = next;
+        const slider = document.querySelector<HTMLInputElement>(
+          'input[data-action="draft-ui-size"]',
+        );
+        if (slider) slider.value = String(next);
+        refreshAppearancePreviewOnly();
+        break;
+      }
       case "draft-pangu":
         d.pangu_spacing = !d.pangu_spacing;
         rerenderStage();

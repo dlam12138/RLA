@@ -10,6 +10,7 @@ import {
   parseIpcError,
   probeZoteroLocal,
   recordFrontendDiagnostic,
+  savePreferences,
 } from "./ipc";
 import { fallbackInvoke } from "./ipc_browser_fallback";
 import { applyGlobalAppearanceVars, initThemeRuntimeListeners } from "./renderers/themeManager";
@@ -42,6 +43,7 @@ import {
   selectFieldMode,
   updateGlobalBadges,
 } from "./views/navigation";
+import { refreshAppearancePreviewOnly } from "./views/settings";
 import {
   bindStaticOnboardingEvents,
   closeOnboarding,
@@ -150,6 +152,45 @@ function bindGlobalStaticEvents(): void {
       if (s.view !== "studio") selectFieldMode("home");
       searchInp?.focus();
       searchInp?.select();
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !inInput &&
+      !s.onboardingOpen &&
+      !s.zoteroModalOpen &&
+      (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "_" || e.key === "0")
+    ) {
+      e.preventDefault();
+      const current = Math.max(12, Math.min(20, Math.round(s.preferences.ui_size || 14)));
+      const next =
+        e.key === "0"
+          ? 14
+          : e.key === "=" || e.key === "+"
+            ? Math.min(20, current + 1)
+            : Math.max(12, current - 1);
+      if (next !== current) {
+        s.preferences.ui_size = next;
+        s.draftAppearance.ui_size = next;
+        applyGlobalAppearanceVars();
+        const slider = document.querySelector<HTMLInputElement>(
+          'input[data-action="draft-ui-size"]',
+        );
+        if (slider) slider.value = String(next);
+        document
+          .querySelectorAll<HTMLButtonElement>('[data-action="draft-ui-size-preset"]')
+          .forEach((btn) => {
+            btn.classList.toggle("primary", Number(btn.dataset.val) === next);
+          });
+        refreshAppearancePreviewOnly();
+        void savePreferences(s.preferences)
+          .then((saved) => {
+            s.preferences = saved;
+          })
+          .catch((err) => {
+            showToast(parseIpcError(err).message);
+          });
+      }
+      showToast(`界面字号：${next} px（${Math.round((next / 14) * 100)}%）`);
     } else if (e.key === "/" && !inInput) {
       e.preventDefault();
       expandAgentDock();

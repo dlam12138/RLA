@@ -1,9 +1,0 @@
-{
-  "id": "rla-workbench",
-  "name": "RLA Workbench",
-  "version": "0.2.0",
-  "minAppVersion": "1.15.1",
-  "description": "Browse the isolated RLA workbench, confirm reading, and review frozen task plans over an authenticated loopback service.",
-  "author": "RLA",
-  "isDesktopOnly": true
-}

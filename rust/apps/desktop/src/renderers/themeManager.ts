@@ -69,7 +69,9 @@ export function applyGlobalAppearanceVars(onCustomColorDetected?: () => void): v
     prefs.latin_font === "Geist" && prefs.cjk_font === "Noto Sans SC" ? "sans-serif" : "serif";
   root.style.setProperty("--font-ui", `${latinStack}, ${cjkStack}, ${fallback}`);
   root.style.setProperty("--font-display", `${latinStack}, ${cjkStack}, ${fallback}`);
-  root.style.setProperty("--ui-size", `${prefs.ui_size}px`);
+  const uiSize = Math.max(12, Math.min(20, Math.round(prefs.ui_size || 14)));
+  root.style.setProperty("--ui-size", `${uiSize}px`);
+  root.style.setProperty("--ui-scale", (uiSize / 14).toFixed(4));
   root.style.setProperty("--read-leading", String(prefs.read_leading));
 
   syncAllThemeEngines(onCustomColorDetected);

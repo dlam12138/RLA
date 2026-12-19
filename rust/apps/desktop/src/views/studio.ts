@@ -99,9 +99,9 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
     return `
       <div class="search-results-drawer">
         <div class="search-results-head">
-          <span style="font-size:12.5px; color:var(--ink-muted);">找到 <strong style="color:var(--ink);">${filtered.length}</strong> 篇匹配文献</span>
+          <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">找到 <strong style="color:var(--ink);">${filtered.length}</strong> 篇匹配文献</span>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span style="font-size:11px; color:var(--ink-faint);">滚轮浏览</span>
+            <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint);">滚轮浏览</span>
             <button type="button" class="btn sm ghost" data-action="goto-library">文献库全览 →</button>
           </div>
         </div>
@@ -132,7 +132,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                              ${renderAuthorAvatarGroupHtml(p.authors, { maxVisible: 2, showText: true, compact: true })}
                              <span class="paper-venue-year">${escapeHtml(p.venue)} · ${p.year}</span>
                              ${colHtml}
-                             <span style="font-size:11px; color:var(--ink-faint);">${escapeHtml(readingStatusLabel(p.reading))}</span>
+                             <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint);">${escapeHtml(readingStatusLabel(p.reading))}</span>
                            </div>
                            ${p.handwritten_note ? `<div class="search-result-note">${escapeHtml(p.handwritten_note)}</div>` : ""}
                          </div>
@@ -180,11 +180,11 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
         : s.fieldMode === "library"
           ? `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                ${progressBlock}
-               <span style="font-size:11.5px; color:var(--ink-muted);" title="${s.preferences.zotero_enabled ? "目录结构映射自本机 Zotero 只读核对" : "本地独立多级专题树，无需安装 Zotero"}">${s.preferences.zotero_enabled ? "Zotero 只读" : "本地专题"} · ${filtered.length} 篇</span>
+               <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" title="${s.preferences.zotero_enabled ? "目录结构映射自本机 Zotero 只读核对" : "本地独立多级专题树，无需安装 Zotero"}">${s.preferences.zotero_enabled ? "Zotero 只读" : "本地专题"} · ${filtered.length} 篇</span>
              </div>`
           : `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                ${progressBlock}
-               <span style="font-size:11.5px; color:var(--ink-muted);">${filtered.length} 篇</span>
+               <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">${filtered.length} 篇</span>
              </div>`;
 
   let toolbarHtml = "";
@@ -235,7 +235,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
     toolbarHtml = `
       <div class="field-toolbar">
         <div class="chip-row">
-          <span style="font-size:12.5px; color:var(--ink-muted);">显示 ${filtered.length} 篇文献</span>
+          <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">显示 ${filtered.length} 篇文献</span>
         </div>
         ${toolbarRight}
       </div>

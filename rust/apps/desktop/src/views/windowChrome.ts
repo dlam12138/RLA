@@ -24,7 +24,10 @@ function detectHostPlatform(): "macos" | "linux" | "windows" {
 }
 
 export async function initWindowChrome(): Promise<void> {
-  document.documentElement.dataset.platform = detectHostPlatform();
+  const platform = detectHostPlatform();
+  document.documentElement.dataset.platform = platform;
+  const useNativeMacChrome = platform === "macos" && isTauriRuntime();
+  document.documentElement.dataset.nativeWindowChrome = useNativeMacChrome ? "true" : "false";
   const dragEl = document.getElementById("window-drag-region");
   const minBtn = document.getElementById("win-min-btn");
   const maxBtn = document.getElementById("win-max-btn");
@@ -65,27 +68,29 @@ export async function initWindowChrome(): Promise<void> {
     void win.startDragging();
   });
 
-  minBtn?.addEventListener("click", () => {
-    void win.minimize();
-  });
-
-  maxBtn?.addEventListener("click", () => {
-    void win.toggleMaximize();
-  });
-
-  closeBtn?.addEventListener("click", () => {
-    void win.close();
-  });
-
-  handles.forEach((h) => {
-    h.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      const dir = h.dataset.resizeDir as ResizeDir | undefined;
-      if (dir) {
-        void win.startResizeDragging(dir);
-      }
+  if (!useNativeMacChrome) {
+    minBtn?.addEventListener("click", () => {
+      void win.minimize();
     });
-  });
+
+    maxBtn?.addEventListener("click", () => {
+      void win.toggleMaximize();
+    });
+
+    closeBtn?.addEventListener("click", () => {
+      void win.close();
+    });
+
+    handles.forEach((h) => {
+      h.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        const dir = h.dataset.resizeDir as ResizeDir | undefined;
+        if (dir) {
+          void win.startResizeDragging(dir);
+        }
+      });
+    });
+  }
 
   document.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;

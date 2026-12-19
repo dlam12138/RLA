@@ -4,6 +4,7 @@
 name = "rla-desktop"
 version = "0.1.0-alpha.2"
 edition = "2021"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "rla_desktop_lib"

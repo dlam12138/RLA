@@ -140,8 +140,8 @@ export function renderOnboardingOverlay(animateStep = false): void {
           <div class="setting-row" style="border-top:none; padding-top:0;">
             <div style="min-width:0; flex:1;">
               <div class="setting-label">当前工作区路径</div>
-              <div id="ob-workspace-path" style="font-size:12px; color:var(--ink); font-family:var(--font-mono); margin-top:3px; word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
-              <div style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono); margin-top:2px; word-break:break-all;">系统默认文档目录：${escapeHtml(s.defaultWorkspaceDir)}</div>
+              <div id="ob-workspace-path" style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink); font-family:var(--font-mono); margin-top:3px; word-break:break-all;">${escapeHtml(s.workspaceDir)}</div>
+              <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono); margin-top:2px; word-break:break-all;">系统默认文档目录：${escapeHtml(s.defaultWorkspaceDir)}</div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
               ${isTauriRuntime() ? `<button type="button" class="btn sm primary" id="ob-pick-workspace-btn" data-ob-action="pick-workspace">选择其他目录</button>` : ""}
@@ -199,8 +199,8 @@ export function renderOnboardingOverlay(animateStep = false): void {
           ${
             s.pendingMigrationDir
               ? `<div class="dynamic-subpanel" style="margin-top:6px;">
-                  <div style="font-size:12.5px; font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
-                  <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${escapeHtml(s.pendingMigrationError)}</div>
+                  <div style="font-size:calc(12.5px * var(--ui-scale, 1)); font-weight:600;">检测到旧版 v1 工作区，需要显式备份升级</div>
+                  <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${escapeHtml(s.pendingMigrationError)}</div>
                   <div style="display:flex; gap:8px; margin-top:6px;">
                     <button type="button" class="btn sm primary" data-ob-action="confirm-upgrade-v2">先自动备份并升级到 v2</button>
                     <button type="button" class="btn sm" data-ob-action="cancel-upgrade-v2">取消</button>
@@ -225,11 +225,11 @@ export function renderOnboardingOverlay(animateStep = false): void {
             return `
               <button type="button" class="ob-theme-card ${isSel ? "active" : ""}" data-ob-action="theme" data-val="${t.key}">
                 <div style="min-width:0;">
-                  <div style="font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;">
+                  <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600; display:flex; align-items:center; gap:6px;">
                     <span>${t.name}</span>
                     ${isSel ? `<span class="pill sage">当前</span>` : ""}
                   </div>
-                  <div style="font-size:11.5px; color:var(--ink-muted); margin-top:3px;">${t.desc}</div>
+                  <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:3px;">${t.desc}</div>
                 </div>
                 <span class="ob-swatch" style="background:${t.color};"></span>
               </button>`;
@@ -237,8 +237,8 @@ export function renderOnboardingOverlay(animateStep = false): void {
         </div>
         <div class="ob-polarity-bar">
           <div>
-            <div style="font-size:12.5px; font-weight:600;">明暗极性</div>
-            <div style="font-size:11px; color:var(--ink-muted);">支持固定日间或暗夜，或跟随系统切换</div>
+            <div style="font-size:calc(12.5px * var(--ui-scale, 1)); font-weight:600;">明暗极性</div>
+            <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted);">支持固定日间或暗夜，或跟随系统切换</div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" class="btn sm ${polarityMode === "light" ? "primary" : ""}" data-ob-action="pol" data-val="light">${SVG_SUN} 日间晴朗</button>
@@ -267,9 +267,9 @@ export function renderOnboardingOverlay(animateStep = false): void {
               </div>
             </div>
             <div class="ob-spatial-center">
-              <div style="font-family:var(--font-display); font-size:18px; letter-spacing:0.16em;">RLA</div>
-              <div style="padding:4px 10px; border-radius:999px; background:var(--bg-canvas); border:1px solid var(--border); font-size:11.5px; color:var(--ink-muted);">居中搜索文献、DOI 与作者</div>
-              <div style="font-size:11px; color:var(--ink-faint); line-height:1.45;">悬停边缘标签预览前 3 篇摘要；点击空白处或按 Esc 逐级回到主页。</div>
+              <div style="font-family:var(--font-display); font-size:calc(18px * var(--ui-scale, 1)); letter-spacing:0.16em;">RLA</div>
+              <div style="padding:4px 10px; border-radius:999px; background:var(--bg-canvas); border:1px solid var(--border); font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">居中搜索文献、DOI 与作者</div>
+              <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint); line-height:1.45;">悬停边缘标签预览前 3 篇摘要；点击空白处或按 Esc 逐级回到主页。</div>
             </div>
             <div class="ob-spatial-rail">
               <div class="ob-spatial-zone">
@@ -347,7 +347,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
       <div class="onboarding-head">
         <div style="display:flex; align-items:center; gap:8px;">
           <span class="pill sage" id="onboarding-step-pill">${stepLabel}</span>
-          <span style="font-size:12px; color:var(--ink-muted);">首次使用引导</span>
+          <span style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">首次使用引导</span>
         </div>
         <button type="button" class="icon-btn" id="onboarding-close-btn" aria-label="关闭引导" data-ob-action="close">${SVG_CLOSE}</button>
       </div>

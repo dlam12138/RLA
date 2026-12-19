@@ -366,8 +366,8 @@ export function buildToolsFieldHtml(): string {
             (it) => `
           <button type="button" class="overview-item" data-action="tools-export" data-fmt="${it.fmt}">
             <div style="min-width:0;">
-              <div style="font-size:13px; font-weight:500;">${it.title}</div>
-              <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+              <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
+              <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
               ${it.badge ? `<span class="pill ${it.active ? "sage" : ""}">${it.badge}</span>` : ""}
@@ -393,8 +393,8 @@ export function buildToolsFieldHtml(): string {
                   (it) => `
                 <button type="button" class="overview-item" data-action="tools-stats">
                   <div style="min-width:0;">
-                    <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                    <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                    <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
+                    <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
                   </div>
                   <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                     <span class="pill sage">${it.badge}</span>
@@ -417,8 +417,8 @@ export function buildToolsFieldHtml(): string {
                   (it) => `
                 <button type="button" class="overview-item" data-action="${it.id === "onboarding" ? "open-onboarding" : "goto-history"}">
                   <div style="min-width:0;">
-                    <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                    <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                    <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
+                    <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
                   </div>
                   <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                     <span class="pill">${it.badge}</span>
@@ -442,7 +442,7 @@ export function buildToolsFieldHtml(): string {
         <div class="sys-theme-row">
           <div style="min-width:0;">
             <div style="font-weight:500;">跟随系统明暗</div>
-            <div style="font-size:11px; color:var(--ink-muted);">${prefs.follow_system_theme ? `已同步（${prefs.theme === "dark" ? "暗夜" : "日间"}）` : "手动切换日间 / 暗夜"}</div>
+            <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted);">${prefs.follow_system_theme ? `已同步（${prefs.theme === "dark" ? "暗夜" : "日间"}）` : "手动切换日间 / 暗夜"}</div>
           </div>
           <button type="button" class="switch ${prefs.follow_system_theme ? "on" : ""}" role="switch" aria-checked="${prefs.follow_system_theme}" aria-label="跟随系统明暗" id="tools-follow-sys-switch" data-action="toggle-follow-sys"></button>
         </div>
@@ -503,8 +503,8 @@ export function buildToolsFieldHtml(): string {
               <div class="theme-branch-row ${isBranchOpen ? "branch-open" : ""}" data-theme-key="${it.key}">
                 <button type="button" class="overview-item ${it.active ? "active-theme-row" : ""}" data-action="toggle-theme-branch" data-row-key="${it.key}">
                   <div style="min-width:0;">
-                    <div style="font-size:13px; font-weight:500;">${it.title}</div>
-                    <div style="font-size:11.5px; color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
+                    <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
+                    <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
                   </div>
                   <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                     ${it.key === "custom" ? `<span class="pill" data-action="open-custom-settings" title="打开外观自定义面板">自定义</span>` : ""}
@@ -524,7 +524,7 @@ export function buildToolsFieldHtml(): string {
       <div class="field-toolbar">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
-          <span style="font-size:12.5px; color:var(--ink-muted);">当前主题：${escapeHtml(THEME_TOKENS[prefs.visual_theme]?.label ?? prefs.visual_theme)}</span>
+          <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">当前主题：${escapeHtml(THEME_TOKENS[prefs.visual_theme]?.label ?? prefs.visual_theme)}</span>
         </div>
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
@@ -647,7 +647,7 @@ export function buildStatsFieldHtml(): string {
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
         <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
-        <span style="font-size:12.5px; color:var(--ink-muted);">阅读统计（仅存本地）</span>
+        <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读统计（仅存本地）</span>
       </div>
       <div style="display:flex; gap:6px;">
         <button type="button" class="btn sm ghost" data-action="export-stats-md">复制统计简报 (.md)</button>
@@ -658,22 +658,22 @@ export function buildStatsFieldHtml(): string {
     <div style="display:flex; flex-direction:column; gap:14px;">
       <div class="stats-kpi-strip">
         <div class="stats-kpi-cell">
-          <span style="font-size:11.5px; color:var(--ink-muted);">近 365 天累计阅读</span>
+          <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">近 365 天累计阅读</span>
           <span class="stats-kpi-val">${(streaks.totalMinutes / 60).toFixed(1)} h</span>
           <span class="stats-kpi-sub">活跃 ${streaks.totalDays} 天</span>
         </div>
         <div class="stats-kpi-cell">
-          <span style="font-size:11.5px; color:var(--ink-muted);">连续阅读</span>
+          <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">连续阅读</span>
           <span class="stats-kpi-val">${streaks.current} 天</span>
           <span class="stats-kpi-sub">历史最长 ${streaks.longest} 天</span>
         </div>
         <div class="stats-kpi-cell">
-          <span style="font-size:11.5px; color:var(--ink-muted);">已读 / 精读文献</span>
+          <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">已读 / 精读文献</span>
           <span class="stats-kpi-val">${streaks.completedPapers} 篇</span>
           <span class="stats-kpi-sub">其中精读 ${streaks.intensivePapers} 篇</span>
         </div>
         <div class="stats-kpi-cell">
-          <span style="font-size:11.5px; color:var(--ink-muted);">高亮与注释</span>
+          <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">高亮与注释</span>
           <span class="stats-kpi-val">${streaks.totalAnnotations} 条</span>
           <span class="stats-kpi-sub">含批注与随笔记录</span>
         </div>
@@ -702,8 +702,8 @@ export function buildStatsFieldHtml(): string {
       <div class="card">
         <div class="card-head">
           <div>
-            <span style="font-size:14px; font-weight:600;">年度阅读热力图</span>
-            <span style="font-size:11.5px; color:var(--ink-muted); margin-left:8px;">点击日期查看详情</span>
+            <span style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">年度阅读热力图</span>
+            <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-left:8px;">点击日期查看详情</span>
           </div>
           <span class="pill sage">${streaks.totalDays} / 365 活跃日</span>
         </div>
@@ -761,30 +761,30 @@ export function buildStatsFieldHtml(): string {
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <button type="button" class="btn sm ghost" data-action="stats-offset" data-delta="-1">‹ 上一期</button>
-            <span style="font-size:13px; font-weight:600; min-width:160px; text-align:center;">${escapeHtml(rep.title)}</span>
+            <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600; min-width:160px; text-align:center;">${escapeHtml(rep.title)}</span>
             <button type="button" class="btn sm ghost" ${s.statsOffset >= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed;"' : ""} data-action="stats-offset" data-delta="1">下一期 ›</button>
           </div>
         </div>
 
         <div class="stats-report-grid">
           <div style="display:flex; flex-direction:column; gap:8px;">
-            <div style="font-size:12px; color:var(--ink-muted);">阅读时长分布（分钟）</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读时长分布（分钟）</div>
             ${barChartSvg}
           </div>
           <div style="display:flex; flex-direction:column; gap:10px;">
             <div class="callout-soft">
               ${escapeHtml(rep.insight)}
             </div>
-            <div style="font-size:12px; font-weight:600;">专题阅读比重</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600;">专题阅读比重</div>
             ${
               rep.topics.length === 0
-                ? `<div style="font-size:12px; color:var(--ink-faint);">该周期暂无专题阅读记录</div>`
+                ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">该周期暂无专题阅读记录</div>`
                 : rep.topics
                     .slice(0, 4)
                     .map(
                       ([topic, cnt]) => `
                   <div style="display:flex; flex-direction:column; gap:3px;">
-                    <div style="display:flex; justify-content:space-between; font-size:11.5px;">
+                    <div style="display:flex; justify-content:space-between; font-size:calc(11.5px * var(--ui-scale, 1));">
                       <span>${escapeHtml(topic)}</span>
                       <span style="color:var(--ink-muted); font-family:var(--font-mono);">${cnt} 篇</span>
                     </div>
@@ -934,7 +934,7 @@ export function buildExportFieldHtml(): string {
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
         <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
-        <span style="font-size:12.5px; color:var(--ink-muted);">仅新建文件，不覆盖已有文件</span>
+        <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">仅新建文件，不覆盖已有文件</span>
       </div>
       <div style="display:flex; gap:6px;">
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
@@ -1021,7 +1021,7 @@ export function buildExportFieldHtml(): string {
       </div>
       <div class="card">
         <div class="card-head">
-          <span style="font-size:13px; font-weight:600;">${isPdf ? `PDF 分页预览（${targetPapers.length} 篇 · ${escapeHtml(EXPORT_PDF_FONT_LABELS[s.exportPdfFont] ?? "思源宋体")}）` : `实时预览（${targetPapers.length} 篇）`}</span>
+          <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">${isPdf ? `PDF 分页预览（${targetPapers.length} 篇 · ${escapeHtml(EXPORT_PDF_FONT_LABELS[s.exportPdfFont] ?? "思源宋体")}）` : `实时预览（${targetPapers.length} 篇）`}</span>
           ${isPdf ? `<span class="pill sage">${escapeHtml(s.exportPdfPaper)} · ${s.exportPdfFontSize}pt</span>` : `<button type="button" class="btn sm" data-action="copy-export-preview">复制预览</button>`}
         </div>
         ${isPdf ? buildPdfExportPreviewHtml(targetPapers) : `<pre class="code-preview" id="export-preview-pre">${escapeHtml(preview)}</pre>`}
@@ -1036,7 +1036,7 @@ export function buildHistoryFieldHtml(): string {
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px;">
         <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
-        <span style="font-size:12.5px; color:var(--ink-muted);">写前生成 SHA-256 快照，支持撤销</span>
+        <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">写前生成 SHA-256 快照，支持撤销</span>
       </div>
       <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
     </div>
@@ -1050,16 +1050,16 @@ export function buildHistoryFieldHtml(): string {
               <div class="history-row">
                 <div class="card-head">
                   <div>
-                    <span style="font-size:13.5px; font-weight:600;">${escapeHtml(log.title)}</span>
-                    <span style="font-size:11.5px; color:var(--ink-faint); margin-left:8px;">${escapeHtml(log.created_at_utc.slice(0, 19).replace("T", " "))}</span>
+                    <span style="font-size:calc(13.5px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(log.title)}</span>
+                    <span style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-faint); margin-left:8px;">${escapeHtml(log.created_at_utc.slice(0, 19).replace("T", " "))}</span>
                   </div>
                   <div style="display:flex; gap:6px; align-items:center;">
                     <span class="pill ${log.status === "Applied" ? "sage" : ""}">${log.status === "Applied" ? "已应用" : "已撤销"}</span>
                     ${log.snapshot_id && log.status === "Applied" ? `<button type="button" class="btn sm primary" data-action="undo-op" data-op-id="${escapeAttr(log.op_id)}">撤销</button>` : ""}
                   </div>
                 </div>
-                <div style="font-size:12px; color:var(--ink-muted);">${escapeHtml(log.diff_preview || "工作区状态变更")}</div>
-                <div style="font-size:11px; color:var(--ink-faint); font-family:var(--font-mono);">op_id: ${escapeHtml(log.op_id)} · digest: ${escapeHtml(log.plan_digest_hex.slice(0, 16))}…</div>
+                <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(log.diff_preview || "工作区状态变更")}</div>
+                <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint); font-family:var(--font-mono);">op_id: ${escapeHtml(log.op_id)} · digest: ${escapeHtml(log.plan_digest_hex.slice(0, 16))}…</div>
               </div>`,
               )
               .join("")}

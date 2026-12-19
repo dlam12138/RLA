@@ -110,7 +110,7 @@ const DEFAULT_PREFS: AppPreferences = {
   zotero_enabled: false,
   zotero_port: "23119",
   auto_jasminum: true,
-  obsidian_vault: "D:\\Vault\\RLA\\Generated",
+  obsidian_vault: "",
   onboarding_done: false,
   diagnostic_session_logging: true,
 };

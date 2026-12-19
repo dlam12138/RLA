@@ -2,6 +2,7 @@
 name = "rla-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 rla-domain = { workspace = true }

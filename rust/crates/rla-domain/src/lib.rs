@@ -372,7 +372,7 @@ impl Default for AppPreferences {
             zotero_enabled: false,
             zotero_port: "23119".to_string(),
             auto_jasminum: true,
-            obsidian_vault: "D:\\Vault\\RLA\\Generated".to_string(),
+            obsidian_vault: String::new(),
             onboarding_done: false,
             diagnostic_session_logging: true,
         }

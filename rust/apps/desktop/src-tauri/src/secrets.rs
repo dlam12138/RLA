@@ -271,7 +271,7 @@ mod unix_vault {
         let decoded = hex_decode(&hex)?;
         let mut arr = [0u8; 32];
         arr.copy_from_slice(&decoded[..32]);
-        fs::write(&key_path, &arr).map_err(|e| {
+        fs::write(&key_path, arr).map_err(|e| {
             RlaError::new(ErrorCode::IoError, format!("写入密钥文件失败：{e}"), "检查配置目录权限。")
         })?;
         let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));

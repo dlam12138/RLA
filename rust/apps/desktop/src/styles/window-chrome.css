@@ -176,11 +176,11 @@ html[data-platform="macos"] .window-titlebar {
 }
 
 html[data-platform="macos"] .window-drag-region {
-  inset: 0 0 0 84px;
+  inset: 0 0 0 92px;
 }
 
 html[data-platform="macos"] .window-controls {
-  flex-direction: row-reverse;
+  flex-direction: row;
   gap: 7px;
   padding: 4px 6px;
 }
@@ -208,14 +208,17 @@ html[data-platform="macos"] .window-controls:hover .win-ctrl-btn svg {
 
 html[data-platform="macos"] #win-close-btn {
   background: #ff5f57;
+  order: 1;
 }
 
 html[data-platform="macos"] #win-min-btn {
   background: #febc2e;
+  order: 2;
 }
 
 html[data-platform="macos"] #win-max-btn {
   background: #28c840;
+  order: 3;
 }
 
 html[data-platform="macos"] body.view-reading .window-titlebar {
@@ -230,6 +233,16 @@ html[data-platform="macos"] body.view-reading .window-controls {
 }
 
 html[data-platform="macos"] body.view-reading .reading-topbar {
-  padding-left: 84px;
+  padding-left: 92px;
   padding-right: 16px;
+}
+
+/* Native macOS Tauri window chrome (Overlay titlebar + real AppKit traffic lights & rounded corners) */
+html[data-platform="macos"][data-native-window-chrome="true"] .window-controls,
+html[data-platform="macos"][data-native-window-chrome="true"] .window-resize-handle {
+  display: none;
+}
+
+html[data-platform="macos"][data-native-window-chrome="true"] .window-titlebar {
+  height: 40px;
 }

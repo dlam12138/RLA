@@ -2317,7 +2317,7 @@ pub fn run() {
             clear_session_diagnostics,
             export_diagnostic_log,
         ])
-        .build(tauri::generate_context!())
+        .build(build_tauri_context())
         .expect("error while building RLA desktop workbench");
 
     app.run(|app_handle, event| {
@@ -2333,6 +2333,10 @@ pub fn run() {
             }
         }
     });
+}
+
+fn build_tauri_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }
 
 #[cfg(test)]
@@ -2441,11 +2445,33 @@ mod tests {
 
     #[test]
     fn embedded_frontend_assets_and_zero_dev_url_configured() {
-        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let ctx: tauri::Context<tauri::Wry> = build_tauri_context();
         assert!(
             ctx.config().build.dev_url.is_none(),
             "desktop binary must not depend on a localhost dev server"
         );
+        assert_eq!(
+            ctx.config().app.windows.len(),
+            1,
+            "platform config merge must replace rather than duplicate the main window"
+        );
+        let win = &ctx.config().app.windows[0];
+        #[cfg(target_os = "macos")]
+        {
+            assert!(win.decorations, "macOS must use native decorated window for rounded corners and native traffic lights");
+            assert_eq!(win.title_bar_style, tauri::TitleBarStyle::Overlay);
+            assert!(win.hidden_title);
+            let pos = win
+                .traffic_light_position
+                .as_ref()
+                .expect("macOS Overlay window must configure traffic_light_position");
+            assert!((pos.x - 18.0).abs() < f64::EPSILON);
+            assert!((pos.y - 26.0).abs() < f64::EPSILON);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!win.decorations);
+        }
         let index = ctx
             .assets()
             .get(&"index.html".into())

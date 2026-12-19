@@ -312,7 +312,7 @@ function showHighlightCommentPopover(opts: {
   pop.innerHTML = `
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
       <div style="display:flex; align-items:center; gap:6px;">
-        <span style="font-size:12px; font-weight:600;">${existing ? `P${existing.page} 批注` : `新建 P${pending?.page ?? 1} 批注`}</span>
+        <span style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600;">${existing ? `P${existing.page} 批注` : `新建 P${pending?.page ?? 1} 批注`}</span>
         <div style="display:flex; gap:5px;">
           ${HL_COLOR_OPTIONS.map(
             (c) =>
@@ -324,7 +324,7 @@ function showHighlightCommentPopover(opts: {
     </div>
     ${
       quoteText
-        ? `<div style="font-size:11.5px; color:var(--ink-muted); max-height:48px; overflow:hidden; text-overflow:ellipsis;">「${escapeHtml(quoteText.slice(0, 140))}」</div>`
+        ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); max-height:48px; overflow:hidden; text-overflow:ellipsis;">「${escapeHtml(quoteText.slice(0, 140))}」</div>`
         : ""
     }
     <textarea class="field-input" rows="2" placeholder="输入批注说明（本地保存，默认不外发）……" style="resize:vertical;">${escapeHtml(initialComment)}</textarea>
@@ -475,7 +475,7 @@ function buildOrigPdfToolbarHtml(p: Paper): string {
         <button type="button" class="btn sm ghost ${s.pdfPanMode ? "toggled" : ""}" data-action="toggle-pdf-pan" title="抓手拖拽平移（也可按住空格或鼠标中键拖动）">抓手</button>
       </div>
       <div class="pdf-toolbar-group shrink-right">
-        <span id="rla-pdf-status" style="font-size:11.5px; color:var(--ink-muted);"></span>
+        <span id="rla-pdf-status" style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);"></span>
         <button type="button" class="btn sm" data-action="attach-pdf" title="${p.pdf_path ? "更换本地 PDF" : "关联本地 PDF"}">${p.pdf_path ? "换 PDF" : "关联 PDF"}</button>
       </div>
     </div>
@@ -498,8 +498,8 @@ function buildOrigPdfStageHtml(p: Paper): string {
               ? renderPdfSkeletonHtml("正在渲染多页 PDF 文档…")
               : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                    <span class="pill">尚未关联本地 PDF</span>
-                   <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title)}</div>
-                   <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.6;">
+                   <div style="font-size:calc(15px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(p.title)}</div>
+                   <div style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.6;">
                      当前条目尚未关联本机 PDF 文件；点击下方选择本机 PDF 后即可连续滚动阅读与划词高亮。
                    </div>
                    <div style="display:flex; gap:8px; margin-top:4px;">
@@ -587,8 +587,8 @@ function buildBilingualSecondaryHtml(p: Paper, animate = true): string {
                   ? renderPdfSkeletonHtml("正在渲染译文 PDF…")
                   : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                      <span class="pill ${sidecarAvailable ? "sage" : ""}">${escapeHtml(s.sidecarProbe?.message || "Sidecar 独立进程翻译")} · ${tr.output_layout === "dual" ? "双语混排" : "纯中文对照"}</span>
-                     <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
-                     <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+                     <div style="font-size:calc(15px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
+                     <div style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.7;">
                        点击右上角「翻译」调用本地 Sidecar 保留版式翻译（或在「设置」配置外部引擎路径），也可点击「关联译文」直接打开本地双语/中文 PDF 同步对比。
                      </div>
                      ${
@@ -628,8 +628,8 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
             <span class="rs-section-title">文献信息</span>
             <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(p.id.toUpperCase())}</span>
           </div>
-          <div style="font-size:13.5px; font-weight:600; line-height:1.42;">${escapeHtml(p.title)}</div>
-          ${p.title_zh ? `<div style="font-size:12px; color:var(--ink-muted); line-height:1.45;">${escapeHtml(p.title_zh)}</div>` : ""}
+          <div style="font-size:calc(13.5px * var(--ui-scale, 1)); font-weight:600; line-height:1.42;">${escapeHtml(p.title)}</div>
+          ${p.title_zh ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.45;">${escapeHtml(p.title_zh)}</div>` : ""}
           ${renderAuthorAvatarGroupHtml(p.authors, { maxVisible: 4, showText: true })}
           <div class="kv-grid-2">
             <div class="kv-cell" style="padding-right:0;">
@@ -641,7 +641,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
               <span class="kv-val" id="reading-sidebar-status">${escapeHtml(readingStatusLabel(p.reading))}</span>
             </div>
           </div>
-          ${p.doi ? `<div style="font-size:11.5px; color:var(--accent); font-family:var(--font-mono); word-break:break-all;">DOI: ${escapeHtml(p.doi)}</div>` : ""}
+          ${p.doi ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--accent); font-family:var(--font-mono); word-break:break-all;">DOI: ${escapeHtml(p.doi)}</div>` : ""}
           ${p.keywords.length ? `<div class="chip-row">${p.keywords.map((k) => `<span class="pill">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
           ${p.abstract_text ? `<div class="rs-abstract">${escapeHtml(p.abstract_text)}</div>` : ""}
         </section>
@@ -664,16 +664,16 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
           }
           ${
             p.evidence.length === 0 && pHighlights.length === 0
-              ? `<div style="font-size:12px; color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
+              ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
               : `${p.evidence
                   .map(
                     (ev) => `
                   <div class="rs-evidence-item">
-                    <div style="display:flex; justify-content:space-between; gap:6px; font-size:11.5px; align-items:center;">
+                    <div style="display:flex; justify-content:space-between; gap:6px; font-size:calc(11.5px * var(--ui-scale, 1)); align-items:center;">
                       <strong>${escapeHtml(ev.label)}</strong>
                       <span class="pill ${ev.verified_by_human ? "sage" : ""}">P${ev.page} · ${ev.verified_by_human ? "已人工核验" : "待核验"}</span>
                     </div>
-                    <div style="font-size:12px; color:var(--ink-muted); line-height:1.5;">${escapeHtml(ev.value)}</div>
+                    <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.5;">${escapeHtml(ev.value)}</div>
                   </div>`,
                   )
                   .join("")}
@@ -682,10 +682,10 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
                     (hl) => `
                   <div class="rs-hl-item" style="--hl-bar:${dotColor[hl.color] || "#f5c242"};" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                      <span style="font-size:11px; color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
+                      <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
                       <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}" title="删除高亮">${SVG_CLOSE}</button>
                     </div>
-                    <div style="font-size:12px; line-height:1.5;">${escapeHtml(hl.quote)}</div>
+                    <div style="font-size:calc(12px * var(--ui-scale, 1)); line-height:1.5;">${escapeHtml(hl.quote)}</div>
                     ${hl.comment ? `<div class="paper-item-quote">${escapeHtml(hl.comment)}</div>` : ""}
                   </div>`,
                   )
@@ -793,7 +793,7 @@ export function renderReadingView(): void {
         <div class="reading-top-left">
           <button type="button" class="btn sm ghost" id="reading-back-btn" data-action="back-studio">← 返回工作台</button>
           <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
-          ${deskSwitcher ? `<div class="reading-desk-switcher"><span style="font-size:11px;color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
+          ${deskSwitcher ? `<div class="reading-desk-switcher"><span style="font-size:calc(11px * var(--ui-scale, 1));color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
         </div>
 
         <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">

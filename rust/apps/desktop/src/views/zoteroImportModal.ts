@@ -63,7 +63,7 @@ export function renderZoteroImportModal(): void {
     el.innerHTML = `
       <div class="onboarding-card zotero-modal-card">
         <div class="onboarding-head">
-          <span style="font-size:14px; font-weight:600;">Zotero 10 只读预览与选择导入</span>
+          <span style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">Zotero 10 只读预览与选择导入</span>
           <button type="button" class="icon-btn" data-zot-action="close">${SVG_CLOSE}</button>
         </div>
         <div class="onboarding-body" style="text-align:center; padding:36px 20px; color:var(--ink-muted);">
@@ -91,13 +91,13 @@ export function renderZoteroImportModal(): void {
       <div class="onboarding-head">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span class="pill sage">127.0.0.1:${pv.port} · v3</span>
-          <span style="font-size:14px; font-weight:600;">预览并勾选要导入的 Zotero 文献</span>
+          <span style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">预览并勾选要导入的 Zotero 文献</span>
         </div>
         <button type="button" class="icon-btn" id="zotero-modal-close-btn" data-zot-action="close">${SVG_CLOSE}</button>
       </div>
       <div class="onboarding-body">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span style="font-size:12px; color:var(--ink-muted);">
+          <span style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">
             只读拉取集合与书目元数据；若勾选「复制 PDF 副本」，将原件按 SHA-256 复制到 RLA 工作区，绝不修改 Zotero 原库。
           </span>
           <div style="display:flex; gap:6px;">
@@ -108,10 +108,10 @@ export function renderZoteroImportModal(): void {
 
         <div class="zotero-split-grid">
           <div class="zotero-pane">
-            <div style="font-size:12px; font-weight:600; margin-bottom:2px;">专题集合 (${pv.collections.length})</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600; margin-bottom:2px;">专题集合 (${pv.collections.length})</div>
             ${
               pv.collections.length === 0
-                ? `<div style="font-size:12px; color:var(--ink-faint);">未发现集合，将按条目导入待整理</div>`
+                ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">未发现集合，将按条目导入待整理</div>`
                 : pv.collections
                     .map(
                       (c) => `
@@ -126,10 +126,10 @@ export function renderZoteroImportModal(): void {
           </div>
 
           <div class="zotero-pane">
-            <div style="font-size:12px; font-weight:600; margin-bottom:2px;">文献条目（筛选可见 ${visibleItems.length} / 总计 ${pv.items.length} · 已选 ${itemSet.size}）</div>
+            <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600; margin-bottom:2px;">文献条目（筛选可见 ${visibleItems.length} / 总计 ${pv.items.length} · 已选 ${itemSet.size}）</div>
             ${
               visibleItems.length === 0
-                ? `<div style="font-size:12px; color:var(--ink-faint);">当前勾选集合内暂无文献条目</div>`
+                ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">当前勾选集合内暂无文献条目</div>`
                 : visibleItems
                     .map(
                       (it) => `
@@ -137,7 +137,7 @@ export function renderZoteroImportModal(): void {
                     <input type="checkbox" data-zot-item="${escapeAttr(it.key)}" ${itemSet.has(it.key) ? "checked" : ""} />
                     <div style="flex:1; min-width:0;">
                       <div style="font-weight:600;">${escapeHtml(it.title)}</div>
-                      <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">
+                      <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">
                         ${escapeHtml(it.authors || "未知作者")} · ${escapeHtml(it.venue || "期刊未知")} (${it.year})
                         ${it.collection_keys.map((k) => ` · ${escapeHtml(colNameMap.get(k) ?? k)}`).join("")}
                       </div>
