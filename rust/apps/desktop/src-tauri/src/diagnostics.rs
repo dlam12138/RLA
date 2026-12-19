@@ -147,6 +147,10 @@ pub fn scrub_sensitive_text(input: &str) -> String {
         ("OPENAI_API_KEY=", true),
         ("DEEPL_AUTH_KEY=", true),
         ("ANTHROPIC_API_KEY=", true),
+        ("PDF2ZH_OPENAI_COMPATIBLE_API_KEY=", true),
+        ("PDF2ZH_DEEPSEEK_API_KEY=", true),
+        ("PDF2ZH_OPENAI_API_KEY=", true),
+        ("PDF2ZH_DEEPL_AUTH_KEY=", true),
         ("x-api-key:", true),
         ("api_key=", true),
         ("api_key:", true),
@@ -611,11 +615,13 @@ mod tests {
 
     #[test]
     fn scrub_sensitive_text_redacts_api_keys_and_tokens() {
-        let raw = "DEEPSEEK_API_KEY=sk-abc123456789xyz Bearer mySecretTok_999 x-api-key: sec-key-0001";
+        let raw = "DEEPSEEK_API_KEY=sk-abc123456789xyz Bearer mySecretTok_999 x-api-key: sec-key-0001 PDF2ZH_OPENAI_COMPATIBLE_API_KEY=bridge_tok_777 PDF2ZH_DEEPSEEK_API_KEY=ds_key_888";
         let scrubbed = scrub_sensitive_text(raw);
         assert!(!scrubbed.contains("sk-abc123456789xyz"));
         assert!(!scrubbed.contains("mySecretTok_999"));
         assert!(!scrubbed.contains("sec-key-0001"));
+        assert!(!scrubbed.contains("bridge_tok_777"));
+        assert!(!scrubbed.contains("ds_key_888"));
         assert!(scrubbed.contains("[REDACTED]"));
     }
 

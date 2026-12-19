@@ -57,6 +57,11 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "o4-mini", label: "o4-mini", ctx: "200K", reasoning: true },
     { id: "gpt-4.1", label: "gpt-4.1", ctx: "1M", reasoning: false },
   ],
+  "acp:gemini": [
+    { id: "gemini-2.5-pro", label: "gemini-2.5-pro", ctx: "1M", reasoning: true },
+    { id: "gemini-2.5-flash", label: "gemini-2.5-flash", ctx: "1M", reasoning: true },
+    { id: "gemini-2.0-flash", label: "gemini-2.0-flash", ctx: "1M", reasoning: false },
+  ],
   "acp:custom": [
     { id: "deepseek-flash", label: "deepseek-flash", ctx: "1M", reasoning: true },
     { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
@@ -121,6 +126,7 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "deepseek-r1:14b", label: "deepseek-r1:14b", ctx: "64K", reasoning: true },
   ],
   "translator:deepseek": [
+    { id: "deepseek-chat", label: "deepseek-chat（推荐·低成本非推理）", ctx: "128K", reasoning: false },
     { id: "deepseek-flash", label: "deepseek-flash (V4.1)", ctx: "1M", reasoning: true },
     { id: "deepseek-v4-pro", label: "deepseek-v4-pro", ctx: "1M", reasoning: true },
     { id: "deepseek-v4-flash", label: "deepseek-v4-flash", ctx: "1M", reasoning: true },
@@ -328,6 +334,7 @@ export async function refreshBucketModels(
       dsh: "DSH ACP",
       claude: "Claude Code ACP",
       codex: "Codex CLI ACP",
+      gemini: "Gemini CLI ACP",
       custom: "自定义 ACP",
     };
     const runnerKey = bucket.split(":")[1] || "dsh";

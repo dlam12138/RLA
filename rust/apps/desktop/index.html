@@ -132,6 +132,7 @@
             </div>
           </div>
           <div class="agent-feed" id="agent-feed"></div>
+          <button type="button" class="agent-jump-latest" id="agent-jump-latest" aria-label="回到最新消息" hidden>↓ 回到最新</button>
         </div>
 
         <div class="agent-dock">
@@ -175,7 +176,7 @@
 
     <div class="onboarding-backdrop" id="onboarding-overlay" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" aria-hidden="true"></div>
     <div class="onboarding-backdrop" id="zotero-import-modal" role="dialog" aria-modal="true" aria-label="从 Zotero 10 选择导入" aria-hidden="true"></div>
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

@@ -155,7 +155,7 @@ struct AcpAdapterSpec {
     host_cli_bin: &'static str,
 }
 
-const ACP_ADAPTER_SPECS: [AcpAdapterSpec; 3] = [
+const ACP_ADAPTER_SPECS: [AcpAdapterSpec; 4] = [
     AcpAdapterSpec {
         id: "dsh",
         label: "DSH",
@@ -179,6 +179,14 @@ const ACP_ADAPTER_SPECS: [AcpAdapterSpec; 3] = [
         bin_name: "codex-acp",
         preset_command: "npx -y @agentclientprotocol/codex-acp",
         host_cli_bin: "codex",
+    },
+    AcpAdapterSpec {
+        id: "gemini",
+        label: "Gemini CLI",
+        package_name: "@google/gemini-cli",
+        bin_name: "gemini",
+        preset_command: "gemini --experimental-acp",
+        host_cli_bin: "gemini",
     },
 ];
 
@@ -243,6 +251,9 @@ fn detect_known_adapter_target(parts: &[String]) -> Option<(&'static str, usize)
     if stem == "codex-acp" {
         return Some(("codex", 1));
     }
+    if stem == "gemini" {
+        return Some(("gemini", 1));
+    }
     if stem == "npx" {
         for (idx, arg) in parts.iter().enumerate().skip(1) {
             let lower = arg.trim().to_ascii_lowercase();
@@ -258,6 +269,9 @@ fn detect_known_adapter_target(parts: &[String]) -> Option<(&'static str, usize)
             }
             if lower == "@deepseek-ai/dsh" || lower.starts_with("@deepseek-ai/dsh@") {
                 return Some(("dsh", idx + 1));
+            }
+            if lower == "@google/gemini-cli" || lower.starts_with("@google/gemini-cli@") {
+                return Some(("gemini", idx + 1));
             }
         }
     }
@@ -302,6 +316,29 @@ pub fn resolve_acp_command(
                     ErrorCode::NotFound,
                     msg,
                     "可在设置页「应用托管 ACP 适配器」安装 DSH，或确认全局 dsh 已加入 PATH。",
+                ));
+            }
+            "gemini" => {
+                if let Some(sys_bin) = resolve_executable("gemini") {
+                    return Ok((sys_bin, extra_args, false));
+                }
+                if let Some(managed) =
+                    app_config_dir.and_then(|dir| find_managed_adapter_bin(dir, "gemini", "gemini"))
+                {
+                    diag.record(
+                        "acp",
+                        "info",
+                        "使用应用内置托管 Gemini CLI 适配器",
+                        Some(&managed.display().to_string()),
+                    );
+                    return Ok((managed, extra_args, false));
+                }
+                let msg = "未在系统 PATH 或应用托管目录找到 'gemini'".to_string();
+                diag.record("acp", "warn", &msg, None);
+                return Err(RlaError::new(
+                    ErrorCode::NotFound,
+                    msg,
+                    "可在设置页「应用托管 ACP 适配器」安装 Gemini CLI，或确认全局 gemini 已加入 PATH。",
                 ));
             }
             "claude" | "codex" => {
@@ -393,7 +430,7 @@ pub fn detect_acp_adapters(app_config_dir: Option<&Path>) -> Vec<AcpAdapterStatu
 
             let status_text = if installed_managed {
                 let ver_label = version.as_deref().unwrap_or("已安装");
-                if spec.id == "dsh" || host_cli_available {
+                if spec.id == "dsh" || spec.id == "gemini" || host_cli_available {
                     format!("已托管到应用（{ver_label}，直连本地入口）")
                 } else {
                     format!(
@@ -439,7 +476,7 @@ pub fn install_acp_adapter(
             RlaError::new(
                 ErrorCode::InvalidInput,
                 format!("未知的 ACP 适配器标识：{adapter_id}"),
-                "请选择 dsh、claude 或 codex。",
+                "请选择 dsh、claude、codex 或 gemini。",
             )
         })?;
 
@@ -586,6 +623,14 @@ impl AcpSession {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if std::env::var_os("HTTPS_PROXY").is_none() && std::env::var_os("https_proxy").is_none() {
+            if let Some(proxy) = detect_system_proxy() {
+                cmd.env("HTTPS_PROXY", &proxy)
+                    .env("HTTP_PROXY", &proxy)
+                    .env("NO_PROXY", "127.0.0.1,localhost,::1")
+                    .env("no_proxy", "127.0.0.1,localhost,::1");
+            }
+        }
 
         let mut child = cmd.spawn().map_err(|e| {
             let msg = format!("启动 ACP 进程 '{}' 失败：{e}", resolved.display());
@@ -1956,6 +2001,303 @@ pub fn map_approval_to_acp_option(approval_mode: &str, opt: &AcpConfigOptionDto)
         }
     }
     None
+}
+
+pub struct AcpBridgeSession {
+    session: AcpSession,
+    workspace_dir: PathBuf,
+    session_id: String,
+    agent_name: String,
+    supports_close: bool,
+    preferred_model: String,
+    requests_in_session: u32,
+    rotate_every: u32,
+}
+
+impl AcpBridgeSession {
+    pub fn connect(
+        command_str: &str,
+        workspace_dir: &Path,
+        app_config_dir: Option<&Path>,
+        preferred_model: &str,
+    ) -> Result<Self, RlaError> {
+        let normalized_cmd = command_str.trim();
+        let (mut session, _resolved, is_npx_launch) =
+            AcpSession::spawn(normalized_cmd, workspace_dir, app_config_dir)?;
+        let init_timeout = if is_npx_launch {
+            Duration::from_secs(45)
+        } else {
+            Duration::from_secs(20)
+        };
+        let init_val = session.call_method(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": { "name": "rla-desktop-bridge", "version": "0.1.0-alpha.2" }
+            }),
+            init_timeout,
+            &mut |_| {},
+        )?;
+        let agent_name = init_val
+            .get("agentInfo")
+            .and_then(|a| a.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("ACP Agent")
+            .to_string();
+        let supports_close = init_val
+            .get("agentCapabilities")
+            .and_then(|c| c.get("sessionCapabilities"))
+            .and_then(|s| s.get("close"))
+            .is_some();
+
+        let session_id =
+            Self::open_and_configure_session(&mut session, workspace_dir, preferred_model)?;
+
+        Ok(Self {
+            session,
+            workspace_dir: workspace_dir.to_path_buf(),
+            session_id,
+            agent_name,
+            supports_close,
+            preferred_model: preferred_model.trim().to_string(),
+            requests_in_session: 0,
+            rotate_every: 16,
+        })
+    }
+
+    fn open_and_configure_session(
+        session: &mut AcpSession,
+        workspace_dir: &Path,
+        preferred_model: &str,
+    ) -> Result<String, RlaError> {
+        let sess_val = session.call_method(
+            "session/new",
+            json!({
+                "cwd": workspace_dir.display().to_string(),
+                "mcpServers": []
+            }),
+            Duration::from_secs(25),
+            &mut |_| {},
+        )?;
+        let session_id = sess_val
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::ExternalConnectorOffline,
+                    "ACP 翻译桥接 session/new 响应缺少 sessionId",
+                    "请检查所选 ACP Agent 版本兼容性。",
+                )
+            })?
+            .to_string();
+
+        let (models, mut current_model_id, _, mut config_options) =
+            extract_session_capabilities(&sess_val);
+
+        let trimmed_model = preferred_model.trim();
+        if !trimmed_model.is_empty() {
+            let model_known =
+                models.is_empty() || models.iter().any(|item| item.id == trimmed_model);
+            let model_differs = current_model_id.as_deref() != Some(trimmed_model);
+            if model_known && model_differs {
+                if let Some(cfg_id) = find_model_config_id(&config_options).map(ToString::to_string) {
+                    if let Ok(res) = session.call_method(
+                        "session/set_config_option",
+                        json!({
+                            "sessionId": session_id,
+                            "configId": cfg_id,
+                            "value": trimmed_model,
+                        }),
+                        Duration::from_secs(8),
+                        &mut |_| {},
+                    ) {
+                        apply_config_option_update(
+                            &mut config_options,
+                            &mut current_model_id,
+                            &cfg_id,
+                            trimmed_model,
+                            &res,
+                        );
+                    }
+                } else if session
+                    .call_method(
+                        "session/set_model",
+                        json!({ "sessionId": session_id, "modelId": trimmed_model }),
+                        Duration::from_secs(8),
+                        &mut |_| {},
+                    )
+                    .is_ok()
+                {
+                    current_model_id = Some(trimmed_model.to_string());
+                }
+            }
+        }
+
+        // Disable or minimize reasoning effort during translation to conserve subscription quota
+        if let Some(thought_opt) = find_thought_level_option(&config_options).cloned() {
+            if let Some(mapped_val) = map_effort_to_acp_option(0, &thought_opt) {
+                if thought_opt.current_value.as_deref() != Some(mapped_val.as_str()) {
+                    if let Ok(res) = session.call_method(
+                        "session/set_config_option",
+                        json!({
+                            "sessionId": session_id,
+                            "configId": thought_opt.id,
+                            "value": mapped_val,
+                        }),
+                        Duration::from_secs(8),
+                        &mut |_| {},
+                    ) {
+                        apply_config_option_update(
+                            &mut config_options,
+                            &mut current_model_id,
+                            &thought_opt.id,
+                            &mapped_val,
+                            &res,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Lock mode to readonly/plan if exposed by agent
+        if let Some(mode_opt) = find_mode_option(&config_options).cloned() {
+            if let Some(mapped_mode) = map_approval_to_acp_option("readonly", &mode_opt) {
+                if mode_opt.current_value.as_deref() != Some(mapped_mode.as_str()) {
+                    let _ = session.call_method(
+                        "session/set_config_option",
+                        json!({
+                            "sessionId": session_id,
+                            "configId": mode_opt.id,
+                            "value": mapped_mode,
+                        }),
+                        Duration::from_secs(8),
+                        &mut |_| {},
+                    );
+                }
+            }
+        }
+
+        Ok(session_id)
+    }
+
+    pub fn agent_name(&self) -> &str {
+        &self.agent_name
+    }
+
+    #[cfg(test)]
+    pub fn set_rotate_every_for_test(&mut self, every: u32) {
+        self.rotate_every = every.max(1);
+    }
+
+    fn rotate_session(&mut self) -> Result<(), RlaError> {
+        if self.supports_close && self.session.is_alive() {
+            let _ = self.session.call_method(
+                "session/close",
+                json!({ "sessionId": self.session_id }),
+                Duration::from_millis(1200),
+                &mut |_| {},
+            );
+        }
+        let new_sid = Self::open_and_configure_session(
+            &mut self.session,
+            &self.workspace_dir,
+            &self.preferred_model,
+        )?;
+        self.session_id = new_sid;
+        self.requests_in_session = 0;
+        Ok(())
+    }
+
+    pub fn translate_prompt(
+        &mut self,
+        prompt: &str,
+        cancel_flag: Option<&AtomicBool>,
+    ) -> Result<String, RlaError> {
+        if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "已取消本次翻译",
+                "可随时重新发起翻译。",
+            ));
+        }
+        if !self.session.is_alive() {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "ACP 翻译桥接子进程已意外退出",
+                "请检查对应 CLI 登录态或诊断日志后重试。",
+            ));
+        }
+        if self.requests_in_session >= self.rotate_every {
+            self.rotate_session()?;
+        }
+
+        let mut answer_chunks = String::new();
+        let outcome = self.session.call_method_with_cancel(
+            "session/prompt",
+            json!({
+                "sessionId": self.session_id,
+                "prompt": [{ "type": "text", "text": prompt }]
+            }),
+            Duration::from_secs(150),
+            cancel_flag,
+            &mut |params| {
+                let upd = params.get("update").unwrap_or(params);
+                if upd.get("sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk") {
+                    for txt in extract_update_text_fragments(upd) {
+                        answer_chunks.push_str(&txt);
+                    }
+                }
+            },
+        )?;
+
+        match outcome {
+            CallOutcome::CancelledByStop => Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "已取消本次 ACP 桥接翻译",
+                "可随时重新发起翻译。",
+            )),
+            CallOutcome::Completed(prompt_res) => {
+                if prompt_res.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
+                    return Err(RlaError::new(
+                        ErrorCode::InvalidInput,
+                        "ACP 翻译请求已中断",
+                        "可随时重新发起翻译。",
+                    ));
+                }
+                self.requests_in_session += 1;
+                Ok(strip_think_tags(&answer_chunks))
+            }
+        }
+    }
+
+    pub fn close_gracefully(mut self) {
+        if self.supports_close && self.session.is_alive() {
+            let _ = self.session.call_method(
+                "session/close",
+                json!({ "sessionId": self.session_id }),
+                Duration::from_millis(1200),
+                &mut |_| {},
+            );
+        }
+        drop(self);
+    }
+}
+
+pub fn strip_think_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(open_rel) = rest.find("<think>") {
+        out.push_str(&rest[..open_rel]);
+        let after_open = &rest[open_rel + "<think>".len()..];
+        if let Some(close_rel) = after_open.find("</think>") {
+            rest = &after_open[close_rel + "</think>".len()..];
+        } else {
+            return out.trim().to_string();
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 fn compute_safe_papers_digest(safe_papers: &[Paper]) -> String {

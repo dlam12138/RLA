@@ -3,6 +3,12 @@ import type { AppearanceDraft, DesktopState } from "./types";
 
 let stateRef: DesktopState | null = null;
 let toastTimer: number | null = null;
+let toastRemainingMs = 0;
+let toastDeadlineMs = 0;
+let toastPaused = false;
+let toastActiveDurationMs = 0;
+let toastElWired = false;
+let toastToken = 0;
 
 export const SVG_CLOSE =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
@@ -127,6 +133,8 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     showAdvancedZoteroPort: false,
     sidecarProbe: null,
     translatingPaperId: null,
+    translationProgress: null,
+    showAdvancedAcpBridgeCmd: false,
     bilingualSyncScroll: true,
     acpLiveProbe: null,
     acpSessionStatus: null,
@@ -241,23 +249,156 @@ export function isAppearanceDirty(): boolean {
   );
 }
 
+const TOAST_ICON_CHECK =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+const TOAST_ICON_UNDO =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+const TOAST_ICON_CLOSE =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+function clearToastTimer(): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+}
+
+function dismissToast(el: HTMLElement): void {
+  clearToastTimer();
+  toastPaused = false;
+  toastRemainingMs = 0;
+  el.classList.remove("show", "is-paused", "is-action", "is-undone");
+  el.style.removeProperty("--toast-duration");
+}
+
+function scheduleToastDismiss(el: HTMLElement, ms: number, token: number): void {
+  clearToastTimer();
+  toastRemainingMs = Math.max(0, ms);
+  toastDeadlineMs = performance.now() + toastRemainingMs;
+  toastTimer = window.setTimeout(() => {
+    if (token !== toastToken) return;
+    dismissToast(el);
+  }, toastRemainingMs);
+}
+
+function pauseToastTimer(el: HTMLElement): void {
+  if (!el.classList.contains("show") || toastPaused || toastTimer === null) return;
+  toastPaused = true;
+  toastRemainingMs = Math.max(400, toastDeadlineMs - performance.now());
+  clearToastTimer();
+  el.classList.add("is-paused");
+}
+
+function resumeToastTimer(el: HTMLElement): void {
+  if (!el.classList.contains("show") || !toastPaused) return;
+  toastPaused = false;
+  el.classList.remove("is-paused");
+  scheduleToastDismiss(el, toastRemainingMs, toastToken);
+}
+
+function wireToastElement(el: HTMLElement): void {
+  if (toastElWired) return;
+  toastElWired = true;
+  el.addEventListener("mouseenter", () => pauseToastTimer(el));
+  el.addEventListener("mouseleave", () => {
+    if (!el.contains(document.activeElement)) resumeToastTimer(el);
+  });
+  el.addEventListener("focusin", () => pauseToastTimer(el));
+  el.addEventListener("focusout", (ev) => {
+    const next = (ev as FocusEvent).relatedTarget as Node | null;
+    if (!next || !el.contains(next)) {
+      if (!el.matches(":hover")) resumeToastTimer(el);
+    }
+  });
+  el.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      dismissToast(el);
+    }
+  });
+}
+
 export function showToast(msg: string, undoCb: (() => void) | null = null): void {
   const el = document.getElementById("toast");
   if (!el) return;
+  wireToastElement(el);
+  toastToken += 1;
+  const myToken = toastToken;
+  clearToastTimer();
+  toastPaused = false;
+  toastActiveDurationMs = undoCb ? 5600 : 3400;
+
+  el.classList.remove("is-paused", "is-action", "is-undone");
+  el.classList.toggle("is-action", Boolean(undoCb));
+  el.style.setProperty("--toast-duration", `${toastActiveDurationMs}ms`);
   el.textContent = "";
+
+  const iconTile = document.createElement("span");
+  iconTile.className = "toast-icon";
+  iconTile.innerHTML = undoCb ? TOAST_ICON_UNDO : TOAST_ICON_CHECK;
+  el.appendChild(iconTile);
+
   const textSpan = document.createElement("span");
+  textSpan.className = "toast-msg";
   textSpan.textContent = msg;
   el.appendChild(textSpan);
+
   if (undoCb) {
     const btn = document.createElement("button");
     btn.type = "button";
+    btn.className = "toast-undo-btn";
     btn.textContent = "撤销";
-    btn.addEventListener("click", undoCb);
+    btn.addEventListener("click", () => {
+      if (myToken !== toastToken) return;
+      undoCb();
+      // Transition in place to a short confirmation toast (Tip 016)
+      iconTile.innerHTML = TOAST_ICON_CHECK;
+      textSpan.textContent = "已撤销刚才的操作";
+      btn.remove();
+      const oldBar = el.querySelector(".toast-progress");
+      if (oldBar) oldBar.remove();
+      el.classList.remove("is-action", "is-paused");
+      el.classList.add("is-undone");
+      const sheen = document.createElement("span");
+      sheen.className = "toast-sheen";
+      sheen.setAttribute("aria-hidden", "true");
+      el.appendChild(sheen);
+      toastActiveDurationMs = 1600;
+      toastPaused = false;
+      scheduleToastDismiss(el, 1600, myToken);
+    });
     el.appendChild(btn);
   }
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close-btn";
+  closeBtn.setAttribute("aria-label", "关闭提示");
+  closeBtn.innerHTML = TOAST_ICON_CLOSE;
+  closeBtn.addEventListener("click", () => dismissToast(el));
+  el.appendChild(closeBtn);
+
+  const sheen = document.createElement("span");
+  sheen.className = "toast-sheen";
+  sheen.setAttribute("aria-hidden", "true");
+  el.appendChild(sheen);
+
+  if (undoCb) {
+    const bar = document.createElement("span");
+    bar.className = "toast-progress";
+    bar.setAttribute("aria-hidden", "true");
+    el.appendChild(bar);
+  }
+
+  // Restart CSS animations cleanly when updating an already visible toast
+  el.classList.remove("show");
+  void el.offsetWidth;
   el.classList.add("show");
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el.classList.remove("show");
-  }, 3200);
+  if (el.matches(":hover") || el.contains(document.activeElement)) {
+    toastPaused = true;
+    toastRemainingMs = toastActiveDurationMs;
+    el.classList.add("is-paused");
+  } else {
+    scheduleToastDismiss(el, toastActiveDurationMs, myToken);
+  }
 }

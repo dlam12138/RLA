@@ -112,6 +112,21 @@ export interface TranslatorConfig {
   openai_url: string;
   openai_model: string;
   deepl_tier: string;
+  skip_auto_glossary: boolean;
+  deepseek_disable_thinking: boolean;
+  acp_bridge_agent: string;
+  acp_bridge_command: string;
+  acp_bridge_model: string;
+  acp_bridge_qps: number;
+}
+
+export interface TranslationProgressDto {
+  paper_id: string;
+  stage: string;
+  service: string;
+  translated_chunks: number;
+  elapsed_secs: number;
+  message: string;
 }
 
 export interface AppPreferences {
@@ -746,6 +761,28 @@ export async function translatePaperPdf(
   ephemeralApiKey?: string | null,
 ): Promise<TranslatePaperResultDto> {
   return callCmd("translate_paper_pdf", { paperId, ephemeralApiKey });
+}
+
+export async function cancelPaperTranslation(): Promise<boolean> {
+  return callCmd("cancel_paper_translation");
+}
+
+export async function subscribeTranslationProgress(
+  handler: (ev: TranslationProgressDto) => void,
+): Promise<() => void> {
+  if (!isBrowserFallbackMode() && isTauriRuntime()) {
+    return listen<TranslationProgressDto>("translator://progress", (event) => {
+      handler(event.payload);
+    });
+  }
+  const onDom = (ev: Event) => {
+    const custom = ev as CustomEvent<TranslationProgressDto>;
+    if (custom.detail) handler(custom.detail);
+  };
+  window.addEventListener("rla-translation-progress", onDom);
+  return () => {
+    window.removeEventListener("rla-translation-progress", onDom);
+  };
 }
 
 export async function probeZoteroLocal(port?: number): Promise<ZoteroProbeDto> {

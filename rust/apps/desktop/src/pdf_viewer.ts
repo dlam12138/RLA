@@ -112,6 +112,7 @@ export async function mountPdfDocument(opts: {
   let currentScale = opts.scale;
   let basePageWidth = 612;
   let disposed = false;
+  let buildGen = 0;
   let observer: IntersectionObserver | null = null;
   const renderedPages = new Set<number>();
   const renderingPages = new Set<number>();
@@ -153,8 +154,15 @@ export async function mountPdfDocument(opts: {
 
   setStatusState(false, "");
 
-  const renderSinglePage = async (pageNumber: number) => {
-    if (disposed || renderedPages.has(pageNumber) || renderingPages.has(pageNumber)) return;
+  const renderSinglePage = async (pageNumber: number, expectedGen = buildGen) => {
+    if (
+      disposed ||
+      expectedGen !== buildGen ||
+      renderedPages.has(pageNumber) ||
+      renderingPages.has(pageNumber)
+    ) {
+      return;
+    }
     const stage = container.querySelector<HTMLElement>(
       `.pdf-page-stage[data-side="${side}"][data-page="${pageNumber}"]`,
     );
@@ -162,7 +170,7 @@ export async function mountPdfDocument(opts: {
     renderingPages.add(pageNumber);
     try {
       const page = await doc.getPage(pageNumber);
-      if (disposed) return;
+      if (disposed || expectedGen !== buildGen) return;
       const viewport = page.getViewport({ scale: currentScale });
       const dpr = window.devicePixelRatio || 1;
       const wCss = Math.floor(viewport.width);
@@ -184,11 +192,13 @@ export async function mountPdfDocument(opts: {
           const task = page.render({ canvasContext: ctx, viewport, canvas });
           activeRenderTasks.set(pageNumber, task);
           await task.promise;
-          activeRenderTasks.delete(pageNumber);
+          if (expectedGen === buildGen) {
+            activeRenderTasks.delete(pageNumber);
+          }
         }
       }
 
-      if (disposed) return;
+      if (disposed || expectedGen !== buildGen) return;
 
       const textLayerEl = stage.querySelector<HTMLElement>(".textLayer");
       if (textLayerEl) {
@@ -202,6 +212,7 @@ export async function mountPdfDocument(opts: {
         await tl.render();
       }
 
+      if (disposed || expectedGen !== buildGen) return;
       renderedPages.add(pageNumber);
       paintHighlightsForContainer(
         container,
@@ -212,23 +223,32 @@ export async function mountPdfDocument(opts: {
       onStatusUpdate?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes("RenderingCancelledException") && !disposed) {
+      if (expectedGen === buildGen && !msg.includes("RenderingCancelledException") && !disposed) {
         setStatusState(false, msg);
       }
     } finally {
-      renderingPages.delete(pageNumber);
+      if (expectedGen === buildGen) {
+        renderingPages.delete(pageNumber);
+      }
     }
   };
 
   const buildSheets = async () => {
+    buildGen += 1;
+    const myGen = buildGen;
     observer?.disconnect();
     renderedPages.clear();
     renderingPages.clear();
-    activeRenderTasks.forEach((t) => t.cancel());
+    const prevTasks = Array.from(activeRenderTasks.values());
     activeRenderTasks.clear();
+    prevTasks.forEach((t) => t.cancel());
+    if (prevTasks.length > 0) {
+      await Promise.allSettled(prevTasks.map((t) => t.promise));
+    }
+    if (disposed || myGen !== buildGen) return;
 
     const firstPage = await doc.getPage(1);
-    if (disposed) return;
+    if (disposed || myGen !== buildGen) return;
     basePageWidth = firstPage.getViewport({ scale: 1 }).width || 612;
     const defaultVp = firstPage.getViewport({ scale: currentScale });
     const defW = Math.floor(defaultVp.width);
@@ -290,7 +310,7 @@ export async function mountPdfDocument(opts: {
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const pNum = Number((entry.target as HTMLElement).dataset.page || "1");
-            void renderSinglePage(pNum);
+            void renderSinglePage(pNum, myGen);
           }
         }
       },
@@ -300,10 +320,10 @@ export async function mountPdfDocument(opts: {
       observer?.observe(el);
     });
 
-    await renderSinglePage(1);
-    if (numPages >= 2) {
+    await renderSinglePage(1, myGen);
+    if (numPages >= 2 && !disposed && myGen === buildGen) {
       // Eagerly render page 2 in background so multi-page view & selection work immediately
-      void renderSinglePage(2);
+      void renderSinglePage(2, myGen);
     }
   };
 
@@ -393,6 +413,7 @@ export async function mountPdfDocument(opts: {
     getBasePageWidth: () => basePageWidth,
     dispose: () => {
       disposed = true;
+      buildGen += 1;
       observer?.disconnect();
       container.removeEventListener("scroll", handleScroll);
       activeRenderTasks.forEach((t) => t.cancel());

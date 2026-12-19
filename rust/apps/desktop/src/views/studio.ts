@@ -24,8 +24,10 @@ import {
   SVG_STAR_ON,
 } from "../state/store";
 import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
+import { attachRailHoverIntent } from "../utils/hoverIntent";
 import {
   renderAuthorAvatarGroupHtml,
+  renderEmptyStateHtml,
   renderProgressBarHtml,
   renderStatusSelectHtml,
 } from "../utils/uiComponents";
@@ -105,7 +107,16 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
         </div>
         ${
           filtered.length === 0
-            ? `<div style="text-align:center; padding:26px; font-size:13px; color:var(--ink-muted);">暂无匹配文献</div>`
+            ? renderEmptyStateHtml({
+                size: "card",
+                kind: "no-results",
+                title: "没有找到匹配的文献",
+                description: "试试更短的关键词、作者姓氏或 DOI",
+                actions: [
+                  { label: "清空搜索", action: "clear-search", variant: "primary" },
+                  { label: "查看全部文献", action: "goto-library", variant: "ghost" },
+                ],
+              })
             : `<div class="search-results-scroll" id="search-results-scroll">
                  ${filtered
                    .map((p) => {
@@ -240,19 +251,52 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
     ${toolbarHtml}
     ${
       s.papers.length === 0
-        ? `<div class="card" id="studio-empty-library-card" style="text-align:center; padding:34px 24px;">
-            <div style="font-size:15px; font-weight:600;">当前工作区尚无文献</div>
-            <div style="font-size:12.5px; color:var(--ink-muted); margin-top:6px; line-height:1.6;">
+        ? `<div class="ui-empty-state size-page kind-first-use" id="studio-empty-library-card">
+            <svg class="ui-empty-svg" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+              <rect x="14" y="9" width="26" height="30" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+              <rect x="24" y="13" width="26" height="26" rx="4" fill="var(--bg-paper)" stroke="var(--accent)" stroke-width="1.5"/>
+              <path d="M30 22h14M30 28h10" stroke="var(--border-strong)" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <div class="ui-empty-title">当前工作区尚无文献</div>
+            <div class="ui-empty-desc">
               新建工作区保持干净。可导入本地 PDF、从正在运行的 Zotero 10 只读预览导入，或载入示例文献熟悉功能。
             </div>
-            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:16px;">
+            <div class="ui-empty-actions">
               <button type="button" class="btn sm primary" data-action="import-pdf">+ 导入本地 PDF</button>
               <button type="button" class="btn sm" id="studio-empty-zotero-btn" data-action="open-zotero-import">${s.zoteroProbe?.running ? "从 Zotero 10 预览导入（已检测到运行）" : "从 Zotero 10 预览导入..."}</button>
               <button type="button" class="btn sm ghost" id="studio-empty-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
             </div>
           </div>`
         : filtered.length === 0
-          ? `<div class="card" style="text-align:center; padding:32px; color:var(--ink-muted);">暂无匹配文献</div>`
+          ? q || (s.fieldMode === "library" && s.activeCategory !== "all")
+            ? renderEmptyStateHtml({
+                size: "card",
+                kind: "no-results",
+                title: "没有找到匹配的文献",
+                description: "当前搜索或专题筛选下没有结果，可一键重置条件。",
+                actions: [
+                  { label: "重置筛选", action: "reset-filter", variant: "primary" },
+                  { label: "查看全部文献", action: "goto-library", variant: "ghost" },
+                ],
+              })
+            : s.fieldMode === "inbox"
+              ? renderEmptyStateHtml({
+                  size: "card",
+                  kind: "all-done",
+                  title: "待整理区已清空",
+                  description: "新导入的文献会先落在这里，等待你或 Agent 给出归类建议。",
+                  actions: [
+                    { label: "导入 PDF", action: "import-pdf", variant: "primary" },
+                    { label: "前往文献库", action: "goto-library", variant: "ghost" },
+                  ],
+                })
+              : renderEmptyStateHtml({
+                  size: "card",
+                  kind: "empty-shelf",
+                  title: s.fieldMode === "tray" ? "精读架暂时为空" : "在读书架暂时为空",
+                  description: "在文献库卡片上点击「在读」或「精读架」，即可快速加入此处。",
+                  actions: [{ label: "前往文献库", action: "goto-library", variant: "primary" }],
+                })
           : `<div class="field-grid">
             ${filtered
               .map((p) => {
@@ -369,6 +413,21 @@ function bindCollectionStageEvents(root: HTMLElement): void {
       case "goto-library":
         selectFieldMode("library");
         break;
+      case "clear-search": {
+        s.search = "";
+        const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
+        if (inp) inp.value = "";
+        renderFieldStageOnly();
+        break;
+      }
+      case "reset-filter": {
+        s.search = "";
+        s.activeCategory = "all";
+        const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
+        if (inp) inp.value = "";
+        renderFieldStageOnly();
+        break;
+      }
       case "set-category": {
         s.activeCategory = target.dataset.catId || "all";
         renderFieldStageOnly();
@@ -737,6 +796,9 @@ export function bindStaticStudioShellEvents(): void {
     ["tab-desk", "desk"],
     ["tab-tray", "tray"],
   ];
+  document.querySelectorAll<HTMLElement>(".edge-rail").forEach((rail) => {
+    attachRailHoverIntent(rail);
+  });
   for (const [elId, mode] of edgeConfigs) {
     const slot = document.getElementById(elId);
     slot?.addEventListener("click", (e) => {

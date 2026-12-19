@@ -444,7 +444,7 @@ export function buildToolsFieldHtml(): string {
             <div style="font-weight:500;">跟随系统明暗</div>
             <div style="font-size:11px; color:var(--ink-muted);">${prefs.follow_system_theme ? `已同步（${prefs.theme === "dark" ? "暗夜" : "日间"}）` : "手动切换日间 / 暗夜"}</div>
           </div>
-          <button type="button" class="switch ${prefs.follow_system_theme ? "on" : ""}" id="tools-follow-sys-switch" aria-pressed="${prefs.follow_system_theme}" data-action="toggle-follow-sys"></button>
+          <button type="button" class="switch ${prefs.follow_system_theme ? "on" : ""}" role="switch" aria-checked="${prefs.follow_system_theme}" aria-label="跟随系统明暗" id="tools-follow-sys-switch" data-action="toggle-follow-sys"></button>
         </div>
         ${visThemes
           .map((it) => {
@@ -1014,7 +1014,7 @@ export function buildExportFieldHtml(): string {
           !isPdf && s.exportFormat === "Markdown"
             ? `<div class="setting-row">
                 <div class="setting-label">使用 Obsidian [[双链]] 格式</div>
-                <button type="button" class="switch ${s.exportObsidianLinks ? "on" : ""}" data-action="exp-obsidian"></button>
+                <button type="button" class="switch ${s.exportObsidianLinks ? "on" : ""}" role="switch" aria-checked="${s.exportObsidianLinks}" aria-label="使用 Obsidian 双链格式" data-action="exp-obsidian"></button>
               </div>`
             : ""
         }

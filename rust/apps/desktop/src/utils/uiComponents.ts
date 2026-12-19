@@ -170,3 +170,131 @@ export function renderStatusSelectHtml(opts: {
       .join("")}
   </select>`;
 }
+
+export type EmptyStateSize = "page" | "card" | "row";
+export type EmptyStateKind = "first-use" | "no-results" | "all-done" | "empty-shelf";
+
+export interface EmptyStateAction {
+  id?: string;
+  label: string;
+  action: string;
+  variant?: "primary" | "default" | "ghost";
+}
+
+function renderEmptyStateSvg(kind: EmptyStateKind): string {
+  if (kind === "no-results") {
+    return `<svg class="ui-empty-svg" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+      <circle cx="27" cy="22" r="12" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.6"/>
+      <circle cx="27" cy="22" r="6" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 2.5"/>
+      <path d="m36 31 9 9" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+      <path d="M46 14h10M49 20h7" stroke="var(--border-strong)" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (kind === "all-done") {
+    return `<svg class="ui-empty-svg" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+      <rect x="14" y="10" width="36" height="28" rx="6" fill="var(--sage-soft)" stroke="var(--sage)" stroke-width="1.5"/>
+      <path d="m24 24 6 6 12-13" stroke="var(--sage)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M8 22h4M52 22h4" stroke="var(--border-strong)" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (kind === "empty-shelf") {
+    return `<svg class="ui-empty-svg" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+      <path d="M12 34h40" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round"/>
+      <rect x="18" y="14" width="10" height="20" rx="2" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.4"/>
+      <rect x="31" y="18" width="10" height="16" rx="2" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3 2"/>
+      <path d="M44 26h4v8h-4z" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.2"/>
+    </svg>`;
+  }
+  return `<svg class="ui-empty-svg" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+    <rect x="14" y="9" width="26" height="30" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+    <rect x="24" y="13" width="26" height="26" rx="4" fill="var(--bg-paper)" stroke="var(--accent)" stroke-width="1.5"/>
+    <path d="M30 22h14M30 28h10" stroke="var(--border-strong)" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+/** Renders a structured empty state with two-tone CSS-var SVG and up to 2 verb actions (Tip 022). */
+export function renderEmptyStateHtml(opts: {
+  id?: string;
+  size?: EmptyStateSize;
+  kind: EmptyStateKind;
+  title: string;
+  description?: string;
+  actions?: EmptyStateAction[];
+}): string {
+  const size = opts.size ?? "card";
+  const actions = (opts.actions ?? []).slice(0, 2);
+  const liveAttr = opts.kind === "no-results" ? ' role="status" aria-live="polite"' : "";
+  const idAttr = opts.id ? ` id="${escapeAttr(opts.id)}"` : "";
+  const actionsHtml = actions.length
+    ? `<div class="ui-empty-actions">${actions
+        .map((a) => {
+          const variant =
+            a.variant === "primary" ? " primary" : a.variant === "ghost" ? " ghost" : "";
+          const aid = a.id ? ` id="${escapeAttr(a.id)}"` : "";
+          return `<button type="button" class="btn sm${variant}"${aid} data-action="${escapeAttr(a.action)}">${escapeHtml(a.label)}</button>`;
+        })
+        .join("")}</div>`
+    : "";
+  return `<div class="ui-empty-state size-${size} kind-${opts.kind}"${idAttr}${liveAttr}>
+    ${size === "row" ? "" : renderEmptyStateSvg(opts.kind)}
+    <div class="ui-empty-title">${escapeHtml(opts.title)}</div>
+    ${opts.description ? `<div class="ui-empty-desc">${escapeHtml(opts.description)}</div>` : ""}
+    ${actionsHtml}
+  </div>`;
+}
+
+/** Renders a document-shaped skeleton placeholder while a PDF renders (Tip 017). */
+export function renderPdfSkeletonHtml(label = "正在渲染 PDF 页面…"): string {
+  return `<div class="pdf-skeleton" role="status" aria-live="polite" aria-label="${escapeAttr(label)}">
+    <div class="pdf-skeleton-page">
+      <div class="pdf-skeleton-line title"></div>
+      <div class="pdf-skeleton-line sub"></div>
+      <div class="pdf-skeleton-gap"></div>
+      <div class="pdf-skeleton-line"></div>
+      <div class="pdf-skeleton-line"></div>
+      <div class="pdf-skeleton-line short"></div>
+      <div class="pdf-skeleton-gap"></div>
+      <div class="pdf-skeleton-block"></div>
+      <div class="pdf-skeleton-gap"></div>
+      <div class="pdf-skeleton-line"></div>
+      <div class="pdf-skeleton-line medium"></div>
+      <div class="pdf-skeleton-line short"></div>
+    </div>
+    <div class="pdf-skeleton-caption">${escapeHtml(label)}</div>
+  </div>`;
+}
+
+/** Renders a live translation progress card using the Rose Canvas loader (Tip 017 + Tip 031). */
+export function renderTranslationStageCardHtml(opts: {
+  service: string;
+  stage: string;
+  message: string;
+  translatedChunks: number;
+  elapsedSecs: number;
+  outputLayout: string;
+}): string {
+  const stageLabels: Record<string, string> = {
+    bridge: "连接 ACP 回环会话",
+    layout: "版面与公式解析",
+    translating: "分段翻译正文",
+    cancelled: "正在取消翻译",
+    done: "翻译完成",
+  };
+  const phase = opts.stage === "bridge" || opts.stage === "layout" ? "thinking" : "working";
+  const stageTitle = stageLabels[opts.stage] ?? "正在调用翻译引擎";
+  const metaParts: string[] = [opts.service.toUpperCase(), opts.outputLayout === "dual" ? "双语混排" : "纯中文对照"];
+  if (opts.translatedChunks > 0) metaParts.push(`已完成 ${opts.translatedChunks} 段`);
+  metaParts.push(`已耗时 ${opts.elapsedSecs}s`);
+  return `<div class="tr-stage-card" id="reading-tr-stage-card" role="status" aria-live="polite">
+    <div class="tr-stage-head">
+      <canvas class="agent-loader-canvas" data-loader-phase="${phase}" data-loader-size="22" aria-hidden="true"></canvas>
+      <div class="tr-stage-title-wrap">
+        <div class="tr-stage-title loader-shimmer">${escapeHtml(stageTitle)}</div>
+        <div class="tr-stage-meta">${escapeHtml(metaParts.join(" · "))}</div>
+      </div>
+      <button type="button" class="btn sm danger" id="reading-cancel-translate-btn" data-action="cancel-translate">取消翻译</button>
+    </div>
+    <div class="tr-stage-msg">${escapeHtml(opts.message || "正在保持版面与公式占位符安全翻译…")}</div>
+    <div class="tr-stage-bar"><span class="tr-stage-bar-fill"></span></div>
+  </div>`;
+}

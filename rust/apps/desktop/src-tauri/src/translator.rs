@@ -12,6 +12,7 @@ use rla_app::read_bounded_pdf_bytes;
 use rla_domain::{compute_sha256_hex, ErrorCode, RlaError, TranslatorConfig};
 use serde::{Deserialize, Serialize};
 
+use crate::acp_bridge::AcpBridgeEndpoint;
 use crate::diagnostics::{scrub_sensitive_text, SessionDiagnostics};
 use crate::proc_util::{
     build_background_command, detect_system_proxy, resolve_executable, split_command_line,
@@ -1199,16 +1200,111 @@ fn spawn_tail_reader<R: Read + Send + 'static>(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranslationProgressDto {
+    pub paper_id: String,
+    pub stage: String,
+    pub service: String,
+    pub translated_chunks: u32,
+    pub elapsed_secs: u64,
+    pub message: String,
+}
+
+#[derive(Default)]
+pub struct TranslationRunManager {
+    cancel_flag: Arc<AtomicBool>,
+    active_pid: Arc<Mutex<Option<u32>>>,
+}
+
+impl TranslationRunManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset_before_start(&self) {
+        self.cancel_flag.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = self.active_pid.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn cancel_flag_arc(&self) -> Arc<AtomicBool> {
+        self.cancel_flag.clone()
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    fn set_pid(&self, pid: Option<u32>) {
+        if let Ok(mut g) = self.active_pid.lock() {
+            *g = pid;
+        }
+    }
+
+    pub fn cancel(&self) -> bool {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+        let pid_opt = self.active_pid.lock().ok().and_then(|mut g| g.take());
+        if let Some(pid) = pid_opt {
+            kill_process_tree(pid);
+            SessionDiagnostics::global().record(
+                "translator",
+                "info",
+                format!("用户取消翻译任务，已终止子进程 PID {pid}"),
+                None,
+            );
+            return true;
+        }
+        false
+    }
+}
+
+struct TranslationPidGuard<'a> {
+    mgr: Option<&'a TranslationRunManager>,
+}
+
+impl Drop for TranslationPidGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(m) = self.mgr {
+            m.set_pid(None);
+        }
+    }
+}
+
+fn merge_loopback_no_proxy(existing: &str) -> String {
+    let mut parts: Vec<String> = existing
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    for required in ["127.0.0.1", "localhost", "::1"] {
+        if !parts.iter().any(|p| p.eq_ignore_ascii_case(required)) {
+            parts.push(required.to_string());
+        }
+    }
+    parts.join(",")
+}
+
+fn ensure_loopback_no_proxy(cmd: &mut std::process::Command) {
+    let existing = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    let merged = merge_loopback_no_proxy(&existing);
+    cmd.env("NO_PROXY", &merged).env("no_proxy", &merged);
+}
+
 fn build_sidecar_args(
     engine_kind: &str,
     config: &TranslatorConfig,
     input_pdf: &Path,
     output_dir: &Path,
-) -> Vec<String> {
+    acp_bridge: Option<&AcpBridgeEndpoint>,
+) -> Result<Vec<String>, RlaError> {
     let in_str = input_pdf.to_string_lossy().into_owned();
     let out_str = output_dir.to_string_lossy().into_owned();
     match engine_kind {
-        "babeldoc" => vec![
+        "babeldoc" => Ok(vec![
             "--files".to_string(),
             in_str,
             "--output".to_string(),
@@ -1217,7 +1313,7 @@ fn build_sidecar_args(
             "en".to_string(),
             "--lang-out".to_string(),
             "zh".to_string(),
-        ],
+        ]),
         "pdf2zh_next" => {
             let mut args = vec![
                 "--lang-in".to_string(),
@@ -1235,14 +1331,38 @@ fn build_sidecar_args(
                     "--no-dual".to_string()
                 },
             ];
+            if config.skip_auto_glossary || config.service == "acp" {
+                args.push("--no-auto-extract-glossary".to_string());
+            }
             match config.service.as_str() {
+                "acp" => {
+                    let ep = acp_bridge.ok_or_else(|| {
+                        RlaError::new(
+                            ErrorCode::InvalidInput,
+                            "ACP 订阅翻译桥接尚未初始化",
+                            "请确认已选择有效的 ACP 代理端后重试。",
+                        )
+                    })?;
+                    let qps = config.acp_bridge_qps.clamp(1, 2);
+                    args.push("--openaicompatible".to_string());
+                    args.push("--openai-compatible-base-url".to_string());
+                    args.push(ep.base_url.clone());
+                    args.push("--openai-compatible-model".to_string());
+                    args.push(ep.model_tag.clone());
+                    args.push("--openai-compatible-timeout".to_string());
+                    args.push("180".to_string());
+                    args.push("--qps".to_string());
+                    args.push(qps.to_string());
+                    args.push("--pool-max-workers".to_string());
+                    args.push("1".to_string());
+                }
                 "deepseek" => {
                     let ds_base = config.deepseek_url.trim().trim_end_matches('/');
                     let is_official = ds_base.is_empty()
                         || ds_base.eq_ignore_ascii_case("https://api.deepseek.com")
                         || ds_base.eq_ignore_ascii_case("https://api.deepseek.com/v1");
                     let ds_model = if config.deepseek_model.trim().is_empty() {
-                        "deepseek-chat"
+                        "deepseek-flash"
                     } else {
                         config.deepseek_model.trim()
                     };
@@ -1250,6 +1370,10 @@ fn build_sidecar_args(
                         args.push("--deepseek".to_string());
                         args.push("--deepseek-model".to_string());
                         args.push(ds_model.to_string());
+                        if config.deepseek_disable_thinking {
+                            args.push("--deepseek-thinking-mode".to_string());
+                            args.push("disabled".to_string());
+                        }
                     } else {
                         args.push("--openai".to_string());
                         args.push("--openai-model".to_string());
@@ -1290,12 +1414,21 @@ fn build_sidecar_args(
                     args.push("--ollama-host".to_string());
                     args.push(ol_host.to_string());
                 }
+                "siliconflowfree" => {
+                    args.push("--siliconflowfree".to_string());
+                }
+                "google" => {
+                    args.push("--google".to_string());
+                }
+                "bing" => {
+                    args.push("--bing".to_string());
+                }
                 _ => {
                     args.push("--deepl".to_string());
                 }
             }
             args.push(in_str);
-            args
+            Ok(args)
         }
         "pdf2zh" => {
             let mut args = vec![
@@ -1308,6 +1441,19 @@ fn build_sidecar_args(
                 out_str,
             ];
             match config.service.as_str() {
+                "acp" => {
+                    let ep = acp_bridge.ok_or_else(|| {
+                        RlaError::new(
+                            ErrorCode::InvalidInput,
+                            "ACP 订阅翻译桥接尚未初始化",
+                            "请确认已选择有效的 ACP 代理端后重试。",
+                        )
+                    })?;
+                    args.push("-s".to_string());
+                    args.push(format!("openai:{}", ep.model_tag));
+                    args.push("-t".to_string());
+                    args.push("1".to_string());
+                }
                 "ollama" => {
                     args.push("-s".to_string());
                     args.push(format!("ollama:{}", config.ollama_model));
@@ -1320,24 +1466,40 @@ fn build_sidecar_args(
                     args.push("-s".to_string());
                     args.push(format!("openai:{}", config.openai_model));
                 }
+                "google" => {
+                    args.push("-s".to_string());
+                    args.push("google".to_string());
+                }
+                "bing" => {
+                    args.push("-s".to_string());
+                    args.push("bing".to_string());
+                }
+                "siliconflowfree" => {
+                    return Err(RlaError::new(
+                        ErrorCode::InvalidInput,
+                        "旧版 pdf2zh (v1.9.11) 不支持 SiliconFlow 免费后端",
+                        "请在「设置 · 翻译与集成 -> 下载翻译引擎到应用」安装 pdf2zh-next。",
+                    ));
+                }
                 _ => {
                     args.push("-s".to_string());
                     args.push("deepl".to_string());
                 }
             }
-            args
+            Ok(args)
         }
-        _ => vec![
+        _ => Ok(vec![
             "--input".to_string(),
             in_str,
             "--output-dir".to_string(),
             out_str,
             "--layout".to_string(),
             config.output_layout.clone(),
-        ],
+        ]),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_sidecar_translation(
     probe: &TranslatorSidecarProbeDto,
     config: &TranslatorConfig,
@@ -1345,6 +1507,9 @@ pub fn run_sidecar_translation(
     workspace_dir: &Path,
     paper_id: &str,
     ephemeral_api_key: Option<&str>,
+    acp_bridge: Option<&AcpBridgeEndpoint>,
+    cancel_mgr: Option<&TranslationRunManager>,
+    on_progress: &mut dyn FnMut(TranslationProgressDto),
 ) -> Result<PathBuf, RlaError> {
     let exe_str = probe.resolved_path.as_deref().ok_or_else(|| {
         RlaError::new(
@@ -1390,7 +1555,8 @@ pub fn run_sidecar_translation(
         config,
         input_pdf,
         &staging_dir,
-    ));
+        acp_bridge,
+    )?);
 
     let mut cmd = build_background_command(exe_path, &args);
     cmd.current_dir(workspace_dir)
@@ -1401,6 +1567,7 @@ pub fn run_sidecar_translation(
         .env("PYTHONIOENCODING", "utf-8");
 
     apply_proxy_env_if_present(&mut cmd, detect_system_proxy().as_deref());
+    ensure_loopback_no_proxy(&mut cmd);
 
     let ol_host = config.ollama_url.trim();
     let ol_model = config.ollama_model.trim();
@@ -1408,7 +1575,14 @@ pub fn run_sidecar_translation(
         .env("OLLAMA_MODEL", ol_model)
         .env("PDF2ZH_OLLAMA_HOST", ol_host)
         .env("PDF2ZH_OLLAMA_MODEL", ol_model);
-    if let Some(key) = ephemeral_api_key.map(str::trim).filter(|k| !k.is_empty()) {
+
+    if config.service == "acp" {
+        if let Some(ep) = acp_bridge {
+            cmd.env("PDF2ZH_OPENAI_COMPATIBLE_API_KEY", &ep.bearer_token)
+                .env("OPENAI_API_KEY", &ep.bearer_token)
+                .env("OPENAI_BASE_URL", &ep.base_url);
+        }
+    } else if let Some(key) = ephemeral_api_key.map(str::trim).filter(|k| !k.is_empty()) {
         match config.service.as_str() {
             "deepseek" => {
                 cmd.env("DEEPSEEK_API_KEY", key)
@@ -1420,10 +1594,11 @@ pub fn run_sidecar_translation(
                 cmd.env("DEEPL_AUTH_KEY", key)
                     .env("PDF2ZH_DEEPL_AUTH_KEY", key);
             }
-            _ => {
+            "openai" => {
                 cmd.env("OPENAI_API_KEY", key)
                     .env("PDF2ZH_OPENAI_API_KEY", key);
             }
+            _ => {}
         }
     }
 
@@ -1435,6 +1610,15 @@ pub fn run_sidecar_translation(
         Some(paper_id),
     );
 
+    on_progress(TranslationProgressDto {
+        paper_id: paper_id.to_string(),
+        stage: "layout".to_string(),
+        service: config.service.clone(),
+        translated_chunks: 0,
+        elapsed_secs: 0,
+        message: "正在识别 PDF 版面、图表与公式…".to_string(),
+    });
+
     let mut child = cmd.spawn().map_err(|e| {
         let msg = format!("启动 Sidecar 翻译进程失败：{e}");
         diag.record("translator", "error", &msg, None);
@@ -1445,12 +1629,42 @@ pub fn run_sidecar_translation(
         )
     })?;
 
+    if let Some(mgr) = cancel_mgr {
+        mgr.set_pid(Some(child.id()));
+    }
+    let _pid_guard = TranslationPidGuard { mgr: cancel_mgr };
+
     let stdout_handle = spawn_tail_reader(child.stdout.take(), 4096);
     let stderr_handle = spawn_tail_reader(child.stderr.take(), 4096);
 
     let start = Instant::now();
-    let timeout = Duration::from_secs(600);
+    let timeout = if config.service == "acp" {
+        Duration::from_secs(1200)
+    } else {
+        Duration::from_secs(600)
+    };
     let exit_status = loop {
+        if cancel_mgr.is_some_and(TranslationRunManager::is_cancelled) {
+            let pid = child.id();
+            kill_process_tree(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            on_progress(TranslationProgressDto {
+                paper_id: paper_id.to_string(),
+                stage: "cancelled".to_string(),
+                service: config.service.clone(),
+                translated_chunks: 0,
+                elapsed_secs: start.elapsed().as_secs(),
+                message: "已取消翻译任务".to_string(),
+            });
+            return Err(RlaError::new(
+                ErrorCode::InvalidInput,
+                "已取消翻译任务",
+                "可随时重新发起翻译或切换后端。",
+            ));
+        }
         if let Some(st) = child.try_wait().map_err(|e| {
             RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
@@ -1467,10 +1681,15 @@ pub fn run_sidecar_translation(
             let _ = child.wait();
             let _ = stdout_handle.join();
             let _ = stderr_handle.join();
-            diag.record("translator", "error", "Sidecar 翻译进程超时终止 (>600s)", Some(paper_id));
+            diag.record(
+                "translator",
+                "error",
+                format!("Sidecar 翻译进程超时终止 (>{}s)", timeout.as_secs()),
+                Some(paper_id),
+            );
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
-                "Sidecar 翻译进程超过 600 秒仍未结束，已安全终止",
+                format!("Sidecar 翻译进程超过 {} 秒仍未结束，已安全终止", timeout.as_secs()),
                 "检查网络代理、模型服务响应速度或更换翻译后端后重试。",
             ));
         }
@@ -1618,7 +1837,18 @@ mod tests {
         let probe = detect_translator_sidecar(&fake_cli.display().to_string(), None);
         assert!(probe.available);
         let cfg = TranslatorConfig::default();
-        let out = run_sidecar_translation(&probe, &cfg, &orig_pdf, &ws, "p01", None).unwrap();
+        let out = run_sidecar_translation(
+            &probe,
+            &cfg,
+            &orig_pdf,
+            &ws,
+            "p01",
+            None,
+            None,
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
         assert!(out.exists());
         let bytes = read_bounded_pdf_bytes(&out).unwrap();
         assert!(bytes.starts_with(b"%PDF-1.4"));
@@ -1696,23 +1926,70 @@ Content-Length: 52428800\r\n\r\n";
             deepseek_model: "deepseek-flash".to_string(),
             ..TranslatorConfig::default()
         };
-        let next_ds = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir);
+        let next_ds = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir, None).unwrap();
         assert!(next_ds.contains(&"--deepseek".to_string()));
         assert!(next_ds.contains(&"--deepseek-model".to_string()));
         assert!(next_ds.contains(&"deepseek-flash".to_string()));
         assert!(next_ds.contains(&"--no-dual".to_string()));
+        assert!(next_ds.contains(&"--no-auto-extract-glossary".to_string()));
+        assert!(next_ds.contains(&"--deepseek-thinking-mode".to_string()));
+        assert!(next_ds.contains(&"disabled".to_string()));
         assert!(next_ds.contains(&"--disable-config-auto-save".to_string()));
         assert_eq!(next_ds.last().map(String::as_str), Some("E:/papers/sample.pdf"));
         assert!(!next_ds.contains(&"-li".to_string()));
         assert!(!next_ds.iter().any(|a| a.contains("sk-")));
 
+        // Opting out of cost-saving flags omits them cleanly
+        ds_cfg.skip_auto_glossary = false;
+        ds_cfg.deepseek_disable_thinking = false;
+        let next_ds_full = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir, None).unwrap();
+        assert!(!next_ds_full.contains(&"--no-auto-extract-glossary".to_string()));
+        assert!(!next_ds_full.contains(&"--deepseek-thinking-mode".to_string()));
+
+        // Custom DeepSeek proxy routes via --openai and never passes --deepseek-thinking-mode
         ds_cfg.deepseek_url = "https://proxy.example.org/v1".to_string();
+        ds_cfg.deepseek_disable_thinking = true;
         ds_cfg.output_layout = "dual".to_string();
-        let next_ds_proxy = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir);
+        let next_ds_proxy = build_sidecar_args("pdf2zh_next", &ds_cfg, in_pdf, out_dir, None).unwrap();
         assert!(next_ds_proxy.contains(&"--openai".to_string()));
         assert!(next_ds_proxy.contains(&"--openai-base-url".to_string()));
         assert!(next_ds_proxy.contains(&"https://proxy.example.org/v1".to_string()));
         assert!(next_ds_proxy.contains(&"--no-mono".to_string()));
+        assert!(!next_ds_proxy.contains(&"--deepseek-thinking-mode".to_string()));
+
+        // ACP loopback bridge forces glossary skip, qps=1..2, pool-max-workers=1, no raw token in argv
+        let ep = AcpBridgeEndpoint {
+            base_url: "http://127.0.0.1:43210/v1".to_string(),
+            bearer_token: "SECRET_EPHEMERAL_TOKEN_SHOULD_NOT_BE_IN_ARGV".to_string(),
+            model_tag: "acp-bridge".to_string(),
+        };
+        let acp_cfg = TranslatorConfig {
+            service: "acp".to_string(),
+            skip_auto_glossary: false,
+            acp_bridge_qps: 1,
+            ..TranslatorConfig::default()
+        };
+        let next_acp = build_sidecar_args("pdf2zh_next", &acp_cfg, in_pdf, out_dir, Some(&ep)).unwrap();
+        assert!(next_acp.contains(&"--openaicompatible".to_string()));
+        assert!(next_acp.contains(&"http://127.0.0.1:43210/v1".to_string()));
+        assert!(next_acp.contains(&"--no-auto-extract-glossary".to_string()));
+        assert!(next_acp.contains(&"--qps".to_string()));
+        assert!(next_acp.contains(&"--pool-max-workers".to_string()));
+        assert!(!next_acp.iter().any(|a| a.contains("SECRET_EPHEMERAL_TOKEN")));
+
+        // Free backends
+        for (svc, flag) in [
+            ("siliconflowfree", "--siliconflowfree"),
+            ("google", "--google"),
+            ("bing", "--bing"),
+        ] {
+            let f_cfg = TranslatorConfig {
+                service: svc.to_string(),
+                ..TranslatorConfig::default()
+            };
+            let f_args = build_sidecar_args("pdf2zh_next", &f_cfg, in_pdf, out_dir, None).unwrap();
+            assert!(f_args.contains(&flag.to_string()), "{svc} missing {flag}");
+        }
 
         let oa_cfg = TranslatorConfig {
             service: "openai".to_string(),
@@ -1720,7 +1997,7 @@ Content-Length: 52428800\r\n\r\n";
             openai_model: "gpt-4.1-mini".to_string(),
             ..TranslatorConfig::default()
         };
-        let next_oa = build_sidecar_args("pdf2zh_next", &oa_cfg, in_pdf, out_dir);
+        let next_oa = build_sidecar_args("pdf2zh_next", &oa_cfg, in_pdf, out_dir, None).unwrap();
         assert!(next_oa.contains(&"--openai".to_string()));
         assert!(next_oa.contains(&"--openai-model".to_string()));
         assert!(next_oa.contains(&"gpt-4.1-mini".to_string()));
@@ -1731,7 +2008,7 @@ Content-Length: 52428800\r\n\r\n";
             ollama_model: "qwen2.5:14b".to_string(),
             ..TranslatorConfig::default()
         };
-        let next_ol = build_sidecar_args("pdf2zh_next", &ol_cfg, in_pdf, out_dir);
+        let next_ol = build_sidecar_args("pdf2zh_next", &ol_cfg, in_pdf, out_dir, None).unwrap();
         assert!(next_ol.contains(&"--ollama".to_string()));
         assert!(next_ol.contains(&"--ollama-host".to_string()));
 
@@ -1739,13 +2016,52 @@ Content-Length: 52428800\r\n\r\n";
             service: "deepl".to_string(),
             ..TranslatorConfig::default()
         };
-        let next_dl = build_sidecar_args("pdf2zh_next", &dl_cfg, in_pdf, out_dir);
+        let next_dl = build_sidecar_args("pdf2zh_next", &dl_cfg, in_pdf, out_dir, None).unwrap();
         assert!(next_dl.contains(&"--deepl".to_string()));
 
-        let legacy = build_sidecar_args("pdf2zh", &ds_cfg, in_pdf, out_dir);
+        let legacy = build_sidecar_args("pdf2zh", &ds_cfg, in_pdf, out_dir, None).unwrap();
         assert_eq!(legacy[0], "E:/papers/sample.pdf");
         assert!(legacy.contains(&"-li".to_string()));
         assert!(legacy.contains(&"-lo".to_string()));
         assert!(legacy.contains(&"-s".to_string()));
+
+        let sf_legacy = TranslatorConfig {
+            service: "siliconflowfree".to_string(),
+            ..TranslatorConfig::default()
+        };
+        assert!(build_sidecar_args("pdf2zh", &sf_legacy, in_pdf, out_dir, None).is_err());
+    }
+
+    #[test]
+    fn merge_loopback_no_proxy_preserves_existing_and_adds_loopbacks() {
+        assert_eq!(
+            merge_loopback_no_proxy("internal.corp,127.0.0.1"),
+            "internal.corp,127.0.0.1,localhost,::1"
+        );
+        assert_eq!(merge_loopback_no_proxy(""), "127.0.0.1,localhost,::1");
+    }
+
+    #[test]
+    fn legacy_translator_config_json_deserializes_with_cost_saving_defaults() {
+        let legacy_json = r#"{
+            "enabled": true,
+            "service": "deepseek",
+            "output_layout": "mono",
+            "sidecar_mode": "builtin-sidecar-r4",
+            "custom_cli_path": "",
+            "auto_detect_sibling": true,
+            "ollama_url": "http://127.0.0.1:11434",
+            "ollama_model": "qwen2.5:14b",
+            "deepseek_url": "https://api.deepseek.com/v1",
+            "deepseek_model": "deepseek-flash",
+            "openai_url": "https://api.openai.com/v1",
+            "openai_model": "gpt-4.1-mini",
+            "deepl_tier": "free"
+        }"#;
+        let legacy: TranslatorConfig = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.skip_auto_glossary);
+        assert!(legacy.deepseek_disable_thinking);
+        assert_eq!(legacy.acp_bridge_agent, "inherit");
+        assert_eq!(legacy.acp_bridge_qps, 1);
     }
 }

@@ -18,6 +18,7 @@ import type {
   SidecarInstallProgressDto,
   SidecarInstallResultDto,
   TranslationJob,
+  TranslationProgressDto,
   TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
   ZoteroPreviewDto,
@@ -69,6 +70,10 @@ export interface AgentChatMessage {
   streaming?: boolean;
   statusText?: string;
   cancelled?: boolean;
+  startedAtMs?: number;
+  elapsedSecs?: number;
+  loaderPhase?: "thinking" | "working" | "waiting" | "done" | "error";
+  toolSteps?: Array<{ label: string; elapsedSecs: number; status: "done" | "error" }>;
 }
 
 export interface DesktopState {
@@ -164,6 +169,8 @@ export interface DesktopState {
   showAdvancedZoteroPort: boolean;
   sidecarProbe: TranslatorSidecarProbeDto | null;
   translatingPaperId: string | null;
+  translationProgress: TranslationProgressDto | null;
+  showAdvancedAcpBridgeCmd: boolean;
   bilingualSyncScroll: boolean;
   acpLiveProbe: AcpProbeResultDto | null;
   acpSessionStatus: AcpSessionStatusDto | null;

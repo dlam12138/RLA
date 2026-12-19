@@ -157,7 +157,7 @@ export function renderOnboardingOverlay(animateStep = false): void {
               <div class="setting-label">切换工作区时默认新建项目子文件夹</div>
               <div class="setting-desc">若所选目录已包含 rla.sqlite3 或同名目录，则直接打开，不再重复嵌套</div>
             </div>
-            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" id="ob-ws-subfolder-switch" data-ob-action="ws-toggle-subfolder"></button>
+            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" role="switch" aria-checked="${s.workspaceCreateSubfolder}" aria-label="切换工作区时默认新建项目子文件夹" id="ob-ws-subfolder-switch" data-ob-action="ws-toggle-subfolder"></button>
           </div>
           ${
             s.workspaceCreateSubfolder

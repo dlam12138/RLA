@@ -11,7 +11,9 @@ import {
   undoOperation,
 } from "../ipc";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
+import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml } from "../utils/html";
+import { healStreamingMarkdown, StreamPaceBuffer } from "../utils/streamRenderer";
 import {
   alignModelToBucket,
   bindModelAndEffortEvents,
@@ -32,6 +34,89 @@ import {
 import { renderFieldStageOnly } from "./studio";
 
 let acpStreamBound = false;
+let agentFeedScrollBound = false;
+let agentUserScrolledUp = false;
+let activeStreamPace: StreamPaceBuffer | null = null;
+let activeStreamTurnId: string | null = null;
+let elapsedTickTimer: number | null = null;
+
+function stopElapsedTick(): void {
+  if (elapsedTickTimer !== null) {
+    window.clearInterval(elapsedTickTimer);
+    elapsedTickTimer = null;
+  }
+}
+
+function ensureElapsedTick(): void {
+  if (elapsedTickTimer !== null) return;
+  elapsedTickTimer = window.setInterval(() => {
+    const s = getState();
+    const tid = s.acpStreamingTurnId;
+    if (!tid) {
+      stopElapsedTick();
+      return;
+    }
+    const msg = s.messages.find((m) => m.turnId === tid);
+    if (!msg?.startedAtMs) return;
+    const secs = Math.max(0, Math.floor((Date.now() - msg.startedAtMs) / 1000));
+    msg.elapsedSecs = secs;
+    const el = document.querySelector<HTMLElement>(`[data-streaming-turn="${tid}"] .agent-elapsed`);
+    if (el) el.textContent = `${secs}s`;
+  }, 1000);
+}
+
+function updateJumpLatestBtn(): void {
+  const btn = document.getElementById("agent-jump-latest");
+  const feed = document.getElementById("agent-feed");
+  if (!btn || !feed) return;
+  btn.hidden = !agentUserScrolledUp || feed.scrollHeight <= feed.clientHeight + 24;
+}
+
+function maybeStickFeedToBottom(feed: HTMLElement, force = false): void {
+  if (force || !agentUserScrolledUp) {
+    feed.scrollTop = feed.scrollHeight;
+    agentUserScrolledUp = false;
+  }
+  updateJumpLatestBtn();
+}
+
+function resolveTurnLoaderPhase(m: {
+  streaming?: boolean;
+  cancelled?: boolean;
+  loaderPhase?: AgentLoaderPhase;
+  proposal?: unknown;
+  statusText?: string;
+}): AgentLoaderPhase {
+  if (m.loaderPhase) return m.loaderPhase;
+  if (m.cancelled) return "error";
+  if (m.proposal && !m.streaming) return "waiting";
+  if (m.streaming) {
+    if (m.statusText?.includes("工具")) return "working";
+    return "thinking";
+  }
+  return "done";
+}
+
+function ensureStreamPace(turnId: string): StreamPaceBuffer {
+  if (activeStreamPace && activeStreamTurnId === turnId) return activeStreamPace;
+  activeStreamPace?.stop();
+  activeStreamTurnId = turnId;
+  activeStreamPace = new StreamPaceBuffer((displayed, fullyDrained) => {
+    const feed = document.getElementById("agent-feed");
+    const bodyEl = feed?.querySelector<HTMLElement>(
+      `[data-streaming-turn="${turnId}"] .agent-md-body`,
+    );
+    if (bodyEl) {
+      const rendered = fullyDrained ? displayed : healStreamingMarkdown(displayed);
+      bodyEl.innerHTML = rendered
+        ? renderSafeAgentMarkdown(rendered)
+        : '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>';
+      bodyEl.setAttribute("aria-busy", fullyDrained ? "false" : "true");
+      if (feed) maybeStickFeedToBottom(feed);
+    }
+  });
+  return activeStreamPace;
+}
 
 export function syncAgentStreamingControls(): void {
   const s = getState();
@@ -202,6 +287,7 @@ export function renderAgentConfigPopover(): void {
         <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "dsh" ? "active" : ""}" data-pop-action="acp" data-agent="dsh" data-cmd="dsh --profile acp">ACP · DSH</button>
         <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "claude" ? "active" : ""}" data-pop-action="acp" data-agent="claude" data-cmd="npx -y @agentclientprotocol/claude-agent-acp">ACP · Claude</button>
         <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "codex" ? "active" : ""}" data-pop-action="acp" data-agent="codex" data-cmd="npx -y @agentclientprotocol/codex-acp">ACP · Codex</button>
+        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "gemini" ? "active" : ""}" data-pop-action="acp" data-agent="gemini" data-cmd="gemini --experimental-acp">ACP · Gemini</button>
         <button type="button" class="chip ${ag.mode === "local" ? "active" : ""}" data-pop-action="local">本地模型</button>
         <button type="button" class="chip ${ag.mode === "custom" ? "active" : ""}" data-pop-action="custom">自定义端点</button>
       </div>
@@ -373,22 +459,53 @@ export function renderChat(): void {
           })
           .join("")}</div>`;
       }
+      const phase = resolveTurnLoaderPhase(m);
+      const isLive = Boolean(m.streaming);
+      const isError = phase === "error";
+      const elapsedVal =
+        m.elapsedSecs ?? (m.startedAtMs ? Math.max(0, Math.floor((Date.now() - m.startedAtMs) / 1000)) : 0);
+      const liveStatusLabel =
+        m.statusText ||
+        (m.cancelled ? "已手动停止" : isLive ? "正在流式生成…" : isError ? "执行未完成" : "");
       const statusHtml =
-        m.statusText || m.streaming || m.cancelled
-          ? `<div class="msg-streaming-status"><span class="pill ${m.cancelled ? "accent" : m.streaming ? "sage" : ""}">${escapeHtml(m.statusText || (m.cancelled ? "已手动停止" : "正在流式生成…"))}</span></div>`
+        isLive || m.cancelled || (isError && m.statusText)
+          ? `<div class="agent-live-status${isError ? " is-error" : ""}">
+               <canvas class="agent-loader-canvas" data-loader-phase="${phase}" data-loader-size="18" aria-hidden="true"></canvas>
+               <span class="${isLive ? "loader-shimmer" : ""}">${escapeHtml(liveStatusLabel)}</span>
+               ${isLive || elapsedVal > 0 ? `<span class="agent-elapsed">${elapsedVal}s</span>` : ""}
+             </div>`
+          : "";
+      const toolStepsHtml =
+        m.toolSteps && m.toolSteps.length > 0
+          ? `<div class="agent-tool-steps">${m.toolSteps
+              .map(
+                (st) =>
+                  `<div class="agent-tool-step-row"><span>${escapeHtml(st.label)}</span><span class="agent-elapsed">${st.elapsedSecs}s</span></div>`,
+              )
+              .join("")}</div>`
           : "";
       const thoughtHtml = m.thoughtSummary
         ? `<details style="margin-bottom:6px; font-size:11.5px; color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
-      const bodyHtml = m.text
-        ? renderSafeAgentMarkdown(m.text)
+      const displayMd = m.streaming ? healStreamingMarkdown(m.text) : m.text;
+      const bodyHtml = displayMd
+        ? renderSafeAgentMarkdown(displayMd)
         : m.streaming
           ? '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>'
           : "";
-      return `<div class="msg-agent">${statusHtml}${thoughtHtml}<div class="agent-md-body">${bodyHtml}</div>${extra}</div>`;
+      const turnMetaHtml =
+        !isLive && m.text
+          ? `<div class="agent-turn-meta">
+               <span>${elapsedVal > 0 ? `耗时 ${elapsedVal}s` : m.cancelled ? "已手动停止" : "已完成"}</span>
+               <button type="button" class="btn sm ghost" data-chat-action="copy-msg" data-msg-idx="${idx}">复制</button>
+             </div>`
+          : "";
+      const turnAttr = m.turnId ? ` data-streaming-turn="${escapeAttr(m.turnId)}"` : "";
+      return `<div class="msg-agent"${turnAttr}>${statusHtml}${toolStepsHtml}${thoughtHtml}<div class="agent-md-body" aria-busy="${isLive ? "true" : "false"}">${bodyHtml}</div>${extra}${turnMetaHtml}</div>`;
     })
     .join("");
-  feed.scrollTop = feed.scrollHeight;
+  syncMountedAgentLoaders(feed);
+  maybeStickFeedToBottom(feed);
 }
 
 export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
@@ -403,6 +520,7 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
   if (!explicitQuery && input) input.value = "";
 
   openAgentChat();
+  agentUserScrolledUp = false;
   s.messages.push({ role: "user", text: query });
   renderChat();
 
@@ -438,6 +556,7 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
         const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         s.acpStreamingTurnId = turnId;
         const placeholderIdx = s.messages.length;
+        const startedAtMs = Date.now();
         s.messages.push({
           role: "assistant",
           text: "",
@@ -445,11 +564,19 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
           statusText: "正在连接常驻 ACP 会话…",
           turnId,
           streaming: true,
+          startedAtMs,
+          elapsedSecs: 0,
+          loaderPhase: "thinking",
+          toolSteps: [],
         });
+        ensureStreamPace(turnId).reset("");
+        ensureElapsedTick();
         renderChat();
         syncAgentStreamingControls();
         try {
           const res = await acpAskGrounded(query, poolIds, turnId);
+          activeStreamPace?.flushNow();
+          stopElapsedTick();
           const targetMsg = s.messages[placeholderIdx];
           if (targetMsg && targetMsg.turnId === turnId) {
             targetMsg.text = res.answer;
@@ -457,6 +584,8 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
             targetMsg.citedPapers = res.cited_papers;
             targetMsg.streaming = false;
             targetMsg.cancelled = res.cancelled;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = res.cancelled ? "error" : "done";
             targetMsg.statusText = res.cancelled ? "已手动停止（常驻会话保留）" : undefined;
           }
           s.acpSessionStatus = {
@@ -480,14 +609,20 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
             s.acpLiveProbe.session_id = res.session_id;
           }
         } catch (acpErr) {
+          activeStreamPace?.stop();
+          stopElapsedTick();
           const targetMsg = s.messages[placeholderIdx];
           if (targetMsg && targetMsg.turnId === turnId) {
             targetMsg.text = `ACP Agent 调用失败：${parseIpcError(acpErr).message}`;
             targetMsg.streaming = false;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = "error";
             targetMsg.statusText = "ACP 调用失败";
             targetMsg.fallbackQuestion = query;
           }
         } finally {
+          activeStreamPace?.stop();
+          stopElapsedTick();
           if (s.acpStreamingTurnId === turnId) {
             s.acpStreamingTurnId = null;
           }
@@ -528,25 +663,80 @@ export function bindAgentDockEvents(): void {
       if (!msg) return;
       if (ev.kind === "status") {
         msg.statusText = ev.text;
+        msg.loaderPhase = "thinking";
+        const statusSpan = document.querySelector<HTMLElement>(
+          `[data-streaming-turn="${ev.turn_id}"] .agent-live-status span`,
+        );
+        if (statusSpan) statusSpan.textContent = ev.text;
       } else if (ev.kind === "thought_delta") {
         msg.thoughtSummary = `${msg.thoughtSummary ?? ""}${ev.text}`;
+        msg.loaderPhase = "thinking";
+        renderChat();
       } else if (ev.kind === "text_delta") {
         msg.text += ev.text;
         msg.statusText = "正在流式回复…";
+        msg.loaderPhase = "working";
+        const pace = ensureStreamPace(ev.turn_id);
+        pace.pushFullText(msg.text);
+        const turnCard = document.querySelector<HTMLElement>(
+          `[data-streaming-turn="${ev.turn_id}"]`,
+        );
+        if (turnCard) {
+          const canvas = turnCard.querySelector<HTMLCanvasElement>(".agent-loader-canvas");
+          if (canvas) {
+            canvas.dataset.loaderPhase = "working";
+            syncMountedAgentLoaders(turnCard);
+          }
+          const lbl = turnCard.querySelector<HTMLElement>(".agent-live-status span");
+          if (lbl) lbl.textContent = "正在流式回复…";
+        } else {
+          renderChat();
+        }
       } else if (ev.kind === "tool_call") {
+        const elapsed = msg.startedAtMs
+          ? Math.max(0, Math.floor((Date.now() - msg.startedAtMs) / 1000))
+          : 0;
         msg.statusText = `工具调用：${ev.text}`;
+        msg.loaderPhase = "working";
+        msg.toolSteps = [...(msg.toolSteps ?? []), { label: ev.text, elapsedSecs: elapsed, status: "done" }];
+        renderChat();
       } else if (ev.kind === "cancelled") {
+        activeStreamPace?.markFinished();
+        stopElapsedTick();
         msg.cancelled = true;
         msg.streaming = false;
+        msg.loaderPhase = "error";
         msg.statusText = "已停止生成";
+        renderChat();
       } else if (ev.kind === "done") {
+        activeStreamPace?.markFinished();
+        stopElapsedTick();
         msg.streaming = false;
+        msg.loaderPhase = "done";
+        renderChat();
       } else if (ev.kind === "error") {
+        activeStreamPace?.stop();
+        stopElapsedTick();
         msg.streaming = false;
+        msg.loaderPhase = "error";
         msg.statusText = ev.text;
+        renderChat();
       }
-      renderChat();
       syncAgentStreamingControls();
+    });
+  }
+
+  if (!agentFeedScrollBound) {
+    agentFeedScrollBound = true;
+    const feedEl = document.getElementById("agent-feed");
+    feedEl?.addEventListener("scroll", () => {
+      const dist = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight;
+      agentUserScrolledUp = dist > 60;
+      updateJumpLatestBtn();
+    });
+    document.getElementById("agent-jump-latest")?.addEventListener("click", () => {
+      const feed = document.getElementById("agent-feed");
+      if (feed) maybeStickFeedToBottom(feed, true);
     });
   }
 
@@ -630,6 +820,14 @@ export function bindAgentDockEvents(): void {
     const act = btn.dataset.chatAction;
     if (act === "open-cited" && btn.dataset.paperId) {
       openPaperInReader(btn.dataset.paperId);
+    } else if (act === "copy-msg") {
+      const idx = Number(btn.dataset.msgIdx || "-1");
+      const msg = getState().messages[idx];
+      if (!msg?.text) return;
+      void navigator.clipboard
+        ?.writeText(msg.text)
+        .then(() => showToast("已复制回复内容"))
+        .catch(() => showToast("当前环境不支持自动复制"));
     } else if (act === "fallback-local-qa") {
       const idx = Number(btn.dataset.msgIdx || "-1");
       const s = getState();

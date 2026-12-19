@@ -161,7 +161,7 @@ export function renderZoteroImportModal(): void {
             <div class="setting-label">同时复制选定条目的 PDF 副本到 RLA 工作区</div>
             <div class="setting-desc">保留 Zotero 原文件夹不动；重导同 DOI 条目时严格保留你已写的手写笔记</div>
           </div>
-          <button type="button" class="switch ${s.zoteroCopyPdfs ? "on" : ""}" id="zotero-copy-pdf-switch" data-zot-action="toggle-copy-pdfs"></button>
+          <button type="button" class="switch ${s.zoteroCopyPdfs ? "on" : ""}" role="switch" aria-checked="${s.zoteroCopyPdfs}" aria-label="同时复制选定条目的 PDF 副本到 RLA 工作区" id="zotero-copy-pdf-switch" data-zot-action="toggle-copy-pdfs"></button>
         </div>
       </div>
       <div class="onboarding-foot">

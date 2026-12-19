@@ -3,6 +3,7 @@
 //! Zero localhost HTTP server is started; all frontend-to-Rust calls flow through Tauri IPC.
 
 mod acp;
+mod acp_bridge;
 mod diagnostics;
 mod models;
 mod proc_util;
@@ -1138,6 +1139,7 @@ impl DesktopController {
 pub struct ManagedWorkbench(pub Mutex<DesktopController>);
 pub struct ManagedAcp(pub Arc<acp::AcpSessionManager>);
 pub struct ManagedSidecarInstaller(pub Arc<translator::SidecarInstallManager>);
+pub struct ManagedTranslator(pub Arc<translator::TranslationRunManager>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
@@ -1612,9 +1614,57 @@ async fn fetch_remote_models(
     .map_err(|e| format!("拉取模型列表线程异常：{e}"))
 }
 
+fn resolve_acp_bridge_target(prefs: &AppPreferences) -> (String, String, String) {
+    let tr = &prefs.translator_config;
+    let ag = &prefs.agent_config;
+    let model_override = tr.acp_bridge_model.trim();
+    match tr.acp_bridge_agent.as_str() {
+        "dsh" => ("dsh --profile acp".to_string(), model_override.to_string(), "DSH".to_string()),
+        "codex" => (
+            "npx -y @agentclientprotocol/codex-acp".to_string(),
+            model_override.to_string(),
+            "Codex CLI".to_string(),
+        ),
+        "claude" => (
+            "npx -y @agentclientprotocol/claude-agent-acp".to_string(),
+            model_override.to_string(),
+            "Claude Code".to_string(),
+        ),
+        "gemini" => (
+            "gemini --experimental-acp".to_string(),
+            model_override.to_string(),
+            "Gemini CLI".to_string(),
+        ),
+        "custom" => (
+            tr.acp_bridge_command.trim().to_string(),
+            model_override.to_string(),
+            "自定义 ACP".to_string(),
+        ),
+        _ => {
+            let m = if !model_override.is_empty() {
+                model_override.to_string()
+            } else if ag.mode == "acp" {
+                ag.acp_model.trim().to_string()
+            } else {
+                String::new()
+            };
+            (ag.acp_command.trim().to_string(), m, ag.acp_agent.to_ascii_uppercase())
+        }
+    }
+}
+
+#[tauri::command]
+fn cancel_paper_translation(
+    tr_state: State<'_, ManagedTranslator>,
+) -> Result<bool, String> {
+    Ok(tr_state.0.cancel())
+}
+
 #[tauri::command]
 async fn translate_paper_pdf(
+    app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
+    tr_state: State<'_, ManagedTranslator>,
     paper_id: String,
     ephemeral_api_key: Option<String>,
 ) -> Result<TranslatePaperResultDto, String> {
@@ -1639,26 +1689,106 @@ async fn translate_paper_pdf(
     let resolved_cfg_dir = cfg_dir
         .clone()
         .unwrap_or_else(|| default_app_config_dir(None));
-    let explicit_tr_key = ephemeral_api_key
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let effective_tr_key = if explicit_tr_key.is_some() {
-        explicit_tr_key
+    let needs_secret_key = matches!(cfg.service.as_str(), "deepseek" | "openai" | "deepl");
+    let effective_tr_key = if needs_secret_key {
+        let explicit_tr_key = ephemeral_api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if explicit_tr_key.is_some() {
+            explicit_tr_key
+        } else {
+            let slot = format!("translator:{}", cfg.service.trim().to_ascii_lowercase());
+            secrets::load_secret(&resolved_cfg_dir, &slot).ok().flatten()
+        }
     } else {
-        let slot = format!("translator:{}", cfg.service.trim().to_ascii_lowercase());
-        secrets::load_secret(&resolved_cfg_dir, &slot).ok().flatten()
+        None
     };
+
+    let tr_mgr = tr_state.0.clone();
+    tr_mgr.reset_before_start();
+    let cancel_flag = tr_mgr.cancel_flag_arc();
+    let app_for_worker = app.clone();
+    let pid_for_worker = paper_id.clone();
+    let svc_for_worker = cfg.service.clone();
+    let bridge_target = if cfg.service == "acp" {
+        Some(resolve_acp_bridge_target(&prefs))
+    } else {
+        None
+    };
+
+    let _ = app.emit(
+        "translator://progress",
+        translator::TranslationProgressDto {
+            paper_id: paper_id.clone(),
+            stage: if cfg.service == "acp" {
+                "connecting".to_string()
+            } else {
+                "layout".to_string()
+            },
+            service: cfg.service.clone(),
+            translated_chunks: 0,
+            elapsed_secs: 0,
+            message: if cfg.service == "acp" {
+                "正在连接订阅 ACP 桥接会话…".to_string()
+            } else {
+                "正在启动版面解析与翻译进程…".to_string()
+            },
+        },
+    );
 
     let translation_out = tauri::async_runtime::spawn_blocking(move || {
         let probe = translator::detect_translator_sidecar(&cfg.custom_cli_path, cfg_dir.as_deref());
-        translator::run_sidecar_translation(
+        let bridge_guard = if let Some((b_cmd, b_model, b_label)) = bridge_target {
+            if b_cmd.trim().is_empty() {
+                return Err(RlaError::new(
+                    ErrorCode::InvalidInput,
+                    "ACP 翻译桥接启动命令为空",
+                    "请在「设置 · 翻译与集成」选择 ACP 代理端或填写自定义命令。",
+                ));
+            }
+            let app_cb = app_for_worker.clone();
+            let pid_cb = pid_for_worker.clone();
+            let svc_cb = svc_for_worker.clone();
+            let label_cb = b_label.clone();
+            Some(acp_bridge::AcpTranslationBridge::start(
+                &b_cmd,
+                &ws_dir,
+                cfg_dir.as_deref(),
+                &b_model,
+                cancel_flag,
+                move |chunks, elapsed_secs| {
+                    let _ = app_cb.emit(
+                        "translator://progress",
+                        translator::TranslationProgressDto {
+                            paper_id: pid_cb.clone(),
+                            stage: "translating".to_string(),
+                            service: svc_cb.clone(),
+                            translated_chunks: chunks,
+                            elapsed_secs,
+                            message: format!("ACP ({label_cb}) 已翻译 {chunks} 段 · {elapsed_secs}s"),
+                        },
+                    );
+                },
+            )?)
+        } else {
+            None
+        };
+
+        let res = translator::run_sidecar_translation(
             &probe,
             &cfg,
             Path::new(&orig_pdf_str),
             &ws_dir,
-            &paper_id,
+            &pid_for_worker,
             effective_tr_key.as_deref(),
-        )
+            bridge_guard.as_ref().map(|b| &b.endpoint),
+            Some(&tr_mgr),
+            &mut |ev| {
+                let _ = app_for_worker.emit("translator://progress", ev);
+            },
+        );
+        drop(bridge_guard);
+        res
     })
     .await
     .map_err(|e| format!("翻译工作线程异常：{e}"))?;
@@ -1687,12 +1817,17 @@ async fn translate_paper_pdf(
             Ok(TranslatePaperResultDto { job, paper })
         }
         Err(err) => {
+            let cancelled = err.message.contains("取消");
             let job = TranslationJob {
                 id: job_id,
                 paper_id: pid,
                 service: prefs.translator_config.service,
                 output_layout: prefs.translator_config.output_layout,
-                status: TranslationJobStatus::Failed,
+                status: if cancelled {
+                    TranslationJobStatus::Cancelled
+                } else {
+                    TranslationJobStatus::Failed
+                },
                 output_pdf_path: None,
                 error_message: Some(err.message.clone()),
                 created_at_utc: created,
@@ -2122,6 +2257,9 @@ pub fn run() {
             app.manage(ManagedSidecarInstaller(Arc::new(
                 translator::SidecarInstallManager::new(),
             )));
+            app.manage(ManagedTranslator(Arc::new(
+                translator::TranslationRunManager::new(),
+            )));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2162,6 +2300,7 @@ pub fn run() {
             cancel_sidecar_install,
             fetch_remote_models,
             translate_paper_pdf,
+            cancel_paper_translation,
             probe_zotero_local,
             preview_zotero_library,
             import_zotero_selection,
@@ -2188,6 +2327,9 @@ pub fn run() {
             }
             if let Some(sc_state) = app_handle.try_state::<ManagedSidecarInstaller>() {
                 sc_state.0.cancel();
+            }
+            if let Some(tr_state) = app_handle.try_state::<ManagedTranslator>() {
+                tr_state.0.cancel();
             }
         }
     });

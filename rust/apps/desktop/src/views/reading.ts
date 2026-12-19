@@ -1,11 +1,13 @@
 import {
   attachLocalPdf,
   attachTranslatedPdf,
+  cancelPaperTranslation,
   deleteHighlight,
   getWorkspaceSnapshot,
   parseIpcError,
   pickLocalPdfDialog,
   setReadingStatus,
+  subscribeTranslationProgress,
   toggleInDeepRead,
   toggleInReading,
   toggleStarred,
@@ -37,11 +39,14 @@ import {
   SVG_STAR_ON,
 } from "../state/store";
 import type { BilingualPaneMode, ReadMode } from "../state/types";
+import { syncMountedAgentLoaders } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml, readingStatusLabel } from "../utils/html";
 import {
   renderAuthorAvatarGroupHtml,
+  renderPdfSkeletonHtml,
   renderProgressBarHtml,
   renderStatusSelectHtml,
+  renderTranslationStageCardHtml,
 } from "../utils/uiComponents";
 import {
   currentPaper,
@@ -490,7 +495,7 @@ function buildOrigPdfStageHtml(p: Paper): string {
         <div class="pdf-scroll${s.pdfPanMode ? " pan-mode" : ""}" id="pdf-scroll-orig">
           ${
             hasFile
-              ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载多页 PDF 文档……</div>`
+              ? renderPdfSkeletonHtml("正在渲染多页 PDF 文档…")
               : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                    <span class="pill">尚未关联本地 PDF</span>
                    <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title)}</div>
@@ -548,21 +553,39 @@ function buildBilingualToolbarHtml(p: Paper): string {
   `;
 }
 
-function buildBilingualSecondaryHtml(p: Paper): string {
+function buildBilingualSecondaryHtml(p: Paper, animate = true): string {
   const s = getState();
   const tr = s.preferences.translator_config;
   const sidecarAvailable = Boolean(s.sidecarProbe?.available);
+  const translatingThis = s.translatingPaperId === p.id;
+  const prog =
+    s.translationProgress && s.translationProgress.paper_id === p.id
+      ? s.translationProgress
+      : null;
 
   return `
-    <div class="reading-pane-anim" style="display:flex; flex-direction:column; flex:1; min-height:0; width:100%; height:100%;">
+    <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; flex:1; min-height:0; width:100%; height:100%;">
       <div class="pdf-stage">
         ${buildBilingualToolbarHtml(p)}
         <div class="pdf-viewport-wrap" id="pdf-wrap-mirror">
           <div class="pdf-scroll${s.pdfPanMode ? " pan-mode" : ""}" id="pdf-scroll-mirror">
             ${
-              p.translated_pdf_path
-                ? `<div style="padding:24px; font-size:12.5px; color:var(--ink-muted);">正在加载译文 PDF……</div>`
-                : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
+              translatingThis
+                ? renderTranslationStageCardHtml({
+                    service: prog?.service || tr.service,
+                    stage: prog?.stage || (tr.service === "acp" ? "bridge" : "layout"),
+                    message:
+                      prog?.message ||
+                      (tr.service === "acp"
+                        ? "正在启动本机回环 ACP 翻译会话…"
+                        : "正在准备翻译引擎与版面解析…"),
+                    translatedChunks: prog?.translated_chunks ?? 0,
+                    elapsedSecs: prog?.elapsed_secs ?? 0,
+                    outputLayout: tr.output_layout,
+                  })
+                : p.translated_pdf_path
+                  ? renderPdfSkeletonHtml("正在渲染译文 PDF…")
+                  : `<article class="pdf-page-sheet" style="display:flex; flex-direction:column; gap:10px; align-items:flex-start;">
                      <span class="pill ${sidecarAvailable ? "sage" : ""}">${escapeHtml(s.sidecarProbe?.message || "Sidecar 独立进程翻译")} · ${tr.output_layout === "dual" ? "双语混排" : "纯中文对照"}</span>
                      <div style="font-size:15px; font-weight:600;">${escapeHtml(p.title_zh || p.title)}</div>
                      <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
@@ -862,6 +885,26 @@ export function bindStaticReadingEvents(): void {
   const el = document.getElementById("view-reading");
   if (!el || staticReadingBound) return;
   staticReadingBound = true;
+
+  void subscribeTranslationProgress((ev) => {
+    const s = getState();
+    s.translationProgress = ev;
+    if (s.translatingPaperId !== ev.paper_id) return;
+    if (s.view !== "reading" || s.readMode !== "bilingual") return;
+    const mirror = document.getElementById("pdf-scroll-mirror");
+    if (!mirror) return;
+    const p = currentPaper();
+    if (!p || p.id !== ev.paper_id) return;
+    mirror.innerHTML = renderTranslationStageCardHtml({
+      service: ev.service || s.preferences.translator_config.service,
+      stage: ev.stage,
+      message: ev.message,
+      translatedChunks: ev.translated_chunks,
+      elapsedSecs: ev.elapsed_secs,
+      outputLayout: s.preferences.translator_config.output_layout,
+    });
+    syncMountedAgentLoaders(mirror);
+  });
 
   const isTypingTarget = (node: EventTarget | null): boolean => {
     const t = node as HTMLElement | null;
@@ -1315,29 +1358,54 @@ export function bindStaticReadingEvents(): void {
         break;
       case "translate-paper":
         if (p && p.pdf_path) {
+          const svc = s.preferences.translator_config.service;
           s.translatingPaperId = p.id;
+          s.translationProgress = {
+            paper_id: p.id,
+            stage: svc === "acp" ? "bridge" : "layout",
+            service: svc,
+            translated_chunks: 0,
+            elapsed_secs: 0,
+            message:
+              svc === "acp"
+                ? "正在启动本机回环 ACP 翻译会话（无工具只读）…"
+                : `正在调用 ${svc.toUpperCase()} 准备版面解析…`,
+          };
           const slot = document.getElementById("reading-secondary-slot");
-          if (slot && s.readMode === "bilingual") slot.innerHTML = buildBilingualSecondaryHtml(p);
+          if (slot && s.readMode === "bilingual") {
+            slot.innerHTML = buildBilingualSecondaryHtml(p, false);
+            syncMountedAgentLoaders(slot);
+          }
           void (async () => {
             try {
               const res = await translatePaperPdf(p.id, s.sessionTranslatorKey || null);
               replacePaperInStore(res.paper);
               invalidatePdfCache(p.id, "Translated");
               s.translatingPaperId = null;
+              s.translationProgress = null;
               if (s.readMode === "bilingual") {
                 const mSlot = document.getElementById("reading-secondary-slot");
-                if (mSlot) mSlot.innerHTML = buildBilingualSecondaryHtml(res.paper);
+                if (mSlot) mSlot.innerHTML = buildBilingualSecondaryHtml(res.paper, false);
                 await mountSidePdfs(res.paper, false, true);
               }
               showToast("译文 PDF 生成完成");
             } catch (err) {
               s.translatingPaperId = null;
+              s.translationProgress = null;
               const mSlot = document.getElementById("reading-secondary-slot");
-              if (mSlot && s.readMode === "bilingual") mSlot.innerHTML = buildBilingualSecondaryHtml(p);
+              if (mSlot && s.readMode === "bilingual") {
+                mSlot.innerHTML = buildBilingualSecondaryHtml(p, false);
+                if (p.translated_pdf_path) await mountSidePdfs(p, false, true);
+              }
               showToast(parseIpcError(err).message);
             }
           })();
         }
+        break;
+      case "cancel-translate":
+        void cancelPaperTranslation().then(() => {
+          showToast("已请求取消翻译");
+        });
         break;
       case "attach-translated-pdf":
         if (p) {

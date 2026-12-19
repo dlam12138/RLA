@@ -31,6 +31,7 @@ import type {
   SidecarInstallProgressDto,
   SidecarInstallResultDto,
   TranslatePaperResultDto,
+  TranslationProgressDto,
   TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
   ZoteroImportReceiptDto,
@@ -99,6 +100,12 @@ const DEFAULT_PREFS: AppPreferences = {
     openai_url: "https://api.openai.com/v1",
     openai_model: "gpt-4.1-mini",
     deepl_tier: "free",
+    skip_auto_glossary: true,
+    deepseek_disable_thinking: true,
+    acp_bridge_agent: "inherit",
+    acp_bridge_command: "",
+    acp_bridge_model: "",
+    acp_bridge_qps: 1,
   },
   zotero_enabled: false,
   zotero_port: "23119",
@@ -172,6 +179,7 @@ function buildPreviewAdapterStatuses(): AcpAdapterStatusDto[] {
     { id: "dsh", label: "DSH", pkg: "@deepseek-ai/dsh", cmd: "dsh --profile acp", sys: "dsh.cmd" },
     { id: "claude", label: "Claude Code", pkg: "@agentclientprotocol/claude-agent-acp", cmd: "npx -y @agentclientprotocol/claude-agent-acp", sys: null },
     { id: "codex", label: "Codex CLI", pkg: "@agentclientprotocol/codex-acp", cmd: "npx -y @agentclientprotocol/codex-acp", sys: null },
+    { id: "gemini", label: "Gemini CLI", pkg: "@google/gemini-cli", cmd: "gemini --experimental-acp", sys: null },
   ];
   return specs.map((sp) => {
     const managed = Boolean(mockAcpState.installedManaged[sp.id]);
@@ -218,6 +226,12 @@ function buildPreviewAcpSessionStatus(): AcpSessionStatusDto {
 
 const mockSecretsStore: Record<string, string> = {};
 let mockSidecarCancelled = false;
+let mockTranslationCancelled = false;
+
+function emitPreviewTranslationProgress(ev: TranslationProgressDto): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<TranslationProgressDto>("rla-translation-progress", { detail: ev }));
+}
 
 function emitPreviewSidecarProgress(ev: SidecarInstallProgressDto): void {
   if (typeof window === "undefined") return;
@@ -864,19 +878,69 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       };
       return res as T;
     }
+    case "cancel_paper_translation":
+      mockTranslationCancelled = true;
+      return true as T;
     case "translate_paper_pdf": {
       const pid = String(args.paperId ?? "");
       const p = memStore.papers.find((x) => x.id === pid);
       if (!p) throw new Error(`paper ${pid} not found`);
-      const outPath = `pdfs/translated/${pid}-${memStore.preferences.translator_config.output_layout}.pdf`;
+      const cfg = memStore.preferences.translator_config;
+      const service = cfg.service;
+      mockTranslationCancelled = false;
+      const steps: Array<{ stage: string; chunks: number; elapsed: number; message: string }> =
+        service === "acp"
+          ? [
+              { stage: "bridge", chunks: 0, elapsed: 0, message: `正在启动本机回环 ACP 桥（${cfg.acp_bridge_agent}，无工具只读会话）…` },
+              { stage: "layout", chunks: 2, elapsed: 1, message: "正在解析版面与公式占位符（跳过术语表提取）…" },
+              { stage: "translating", chunks: 5, elapsed: 2, message: `正在经由 ACP 会话分段翻译（QPS ${cfg.acp_bridge_qps}，复用单会话）…` },
+            ]
+          : [
+              { stage: "layout", chunks: 0, elapsed: 0, message: `正在准备 ${service} 引擎与 PDF 版面解析…` },
+              { stage: "translating", chunks: 4, elapsed: 1, message: `正在分段翻译正文与公式占位符${cfg.skip_auto_glossary ? "（已跳过术语表提取）" : ""}…` },
+            ];
+      for (const st of steps) {
+        if (mockTranslationCancelled) {
+          emitPreviewTranslationProgress({
+            paper_id: pid,
+            stage: "cancelled",
+            service,
+            translated_chunks: st.chunks,
+            elapsed_secs: st.elapsed,
+            message: "已取消翻译",
+          });
+          throw new Error("已取消翻译");
+        }
+        emitPreviewTranslationProgress({
+          paper_id: pid,
+          stage: st.stage,
+          service,
+          translated_chunks: st.chunks,
+          elapsed_secs: st.elapsed,
+          message: st.message,
+        });
+        await new Promise((r) => setTimeout(r, 160));
+      }
+      if (mockTranslationCancelled) {
+        throw new Error("已取消翻译");
+      }
+      const outPath = `pdfs/translated/${pid}-${cfg.output_layout}.pdf`;
       p.translated_pdf_path = outPath;
       const now = new Date().toISOString();
+      emitPreviewTranslationProgress({
+        paper_id: pid,
+        stage: "done",
+        service,
+        translated_chunks: service === "acp" ? 8 : 6,
+        elapsed_secs: 2,
+        message: "翻译完成（预览模拟）",
+      });
       const res: TranslatePaperResultDto = {
         job: {
           id: `tr-preview-${Date.now()}`,
           paper_id: pid,
-          service: memStore.preferences.translator_config.service,
-          output_layout: memStore.preferences.translator_config.output_layout,
+          service,
+          output_layout: cfg.output_layout,
           status: "Completed",
           output_pdf_path: outPath,
           error_message: null,

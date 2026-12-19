@@ -359,7 +359,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 <div class="setting-label">跟随系统明暗</div>
                 <div class="setting-desc">${d.follow_system_theme ? `当前跟随系统（${getSystemPolarity() === "dark" ? "暗夜" : "日间"}）` : "开启后自动匹配系统浅色或暗色主题"}</div>
               </div>
-              <button type="button" class="switch ${d.follow_system_theme ? "on" : ""}" id="settings-follow-sys-switch" data-action="draft-follow-sys"></button>
+              <button type="button" class="switch ${d.follow_system_theme ? "on" : ""}" role="switch" aria-checked="${d.follow_system_theme}" aria-label="跟随系统明暗" id="settings-follow-sys-switch" data-action="draft-follow-sys"></button>
             </div>
             ${
               d.follow_system_theme
@@ -479,7 +479,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
             <div class="setting-row">
               <div class="setting-label">暗夜模式下保持 PDF 白纸底色</div>
-              <button type="button" class="switch ${d.pdf_warm_paper_in_dark ? "on" : ""}" data-action="draft-pdf-warm-paper"></button>
+              <button type="button" class="switch ${d.pdf_warm_paper_in_dark ? "on" : ""}" role="switch" aria-checked="${d.pdf_warm_paper_in_dark}" aria-label="暗夜模式下保持 PDF 白纸底色" data-action="draft-pdf-warm-paper"></button>
             </div>
           </div>
 
@@ -513,7 +513,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             </div>
             <div class="setting-row">
               <div class="setting-label">中西文混排自动留白</div>
-              <button type="button" class="switch ${d.pangu_spacing ? "on" : ""}" data-action="draft-pangu"></button>
+              <button type="button" class="switch ${d.pangu_spacing ? "on" : ""}" role="switch" aria-checked="${d.pangu_spacing}" aria-label="中西文混排自动留白" data-action="draft-pangu"></button>
             </div>
           </div>
         </div>
@@ -574,6 +574,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   ["dsh", "DSH", "dsh --profile acp"],
                   ["claude", "Claude Code", "npx -y @agentclientprotocol/claude-agent-acp"],
                   ["codex", "Codex CLI", "npx -y @agentclientprotocol/codex-acp"],
+                  ["gemini", "Gemini CLI", "gemini --experimental-acp"],
                   ["custom", "自定义命令", "custom-agent --acp"],
                 ] as const
               )
@@ -603,7 +604,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <div class="setting-label">RLA 本地 MCP Server</div>
               <div class="setting-desc">供外部 Lody / Claude / Codex 反调只读文献工具</div>
             </div>
-            <button type="button" class="switch ${ag.mcp_server_enabled ? "on" : ""}" data-action="ai-mcp-toggle"></button>
+            <button type="button" class="switch ${ag.mcp_server_enabled ? "on" : ""}" role="switch" aria-checked="${ag.mcp_server_enabled}" aria-label="RLA 本地 MCP Server" data-action="ai-mcp-toggle"></button>
           </div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
@@ -646,6 +647,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                   { id: "dsh", label: "DSH", package_name: "@deepseek-ai/dsh", preset_command: "dsh --profile acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
                   { id: "claude", label: "Claude Code", package_name: "@agentclientprotocol/claude-agent-acp", preset_command: "npx -y @agentclientprotocol/claude-agent-acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
                   { id: "codex", label: "Codex CLI", package_name: "@agentclientprotocol/codex-acp", preset_command: "npx -y @agentclientprotocol/codex-acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
+                  { id: "gemini", label: "Gemini CLI", package_name: "@google/gemini-cli", preset_command: "gemini --experimental-acp", installed_managed: false, installed_version: null, managed_path: null, system_path: null, host_cli_available: false, npm_available: true, status_text: "点击「刷新适配器状态」探测本机状态" },
                 ]
             )
               .map((ad) => {
@@ -822,7 +824,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div class="setting-label">启用防碎片化分类规则</div>
             <div class="setting-desc">优先匹配已有上位专题树与典型样本文献，避免单篇孤立分类</div>
           </div>
-          <button type="button" class="switch ${ag.anti_fragment ? "on" : ""}" data-action="ai-anti-fragment"></button>
+          <button type="button" class="switch ${ag.anti_fragment ? "on" : ""}" role="switch" aria-checked="${ag.anti_fragment}" aria-label="启用防碎片化分类规则" data-action="ai-anti-fragment"></button>
         </div>
         <div class="setting-row">
           <div>
@@ -863,138 +865,257 @@ function buildSettingsTabBody(tab: SettingsTab): string {
             <div style="font-size:14px; font-weight:600;">内置双语翻译引擎（独立 Sidecar）</div>
             <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">独立保留版式与公式翻译进程（AGPL-3.0 隔离）；支持应用内下载安装、自定义路径及输出版式设置。</div>
           </div>
-          <button type="button" class="switch ${tr.enabled ? "on" : ""}" data-action="tr-enabled"></button>
+          <button type="button" class="switch ${tr.enabled ? "on" : ""}" role="switch" aria-checked="${tr.enabled}" aria-label="启用内置双语翻译引擎" data-action="tr-enabled"></button>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:10px;">
           <div class="setting-label">翻译服务后端</div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            ${(
-              [
-                ["ollama", "Ollama 本地"],
-                ["deepseek", "DeepSeek"],
-                ["openai", "OpenAI 兼容"],
-                ["deepl", "DeepL"],
-              ] as const
-            )
-              .map(
-                ([k, l]) =>
-                  `<button type="button" class="btn sm ${tr.service === k ? "primary" : ""}" data-action="tr-service" data-val="${k}">${l}</button>`,
-              )
-              .join("")}
+          <div class="tr-service-groups" role="group" aria-label="翻译服务后端">
+            <div class="tr-service-group">
+              <span class="tr-service-group-label">订阅与免费</span>
+              <div class="tr-service-chips">
+                ${(
+                  [
+                    ["acp", "ACP 订阅桥"],
+                    ["ollama", "Ollama 本地"],
+                    ["siliconflowfree", "硅基免费"],
+                    ["google", "Google"],
+                    ["bing", "Bing"],
+                  ] as const
+                )
+                  .map(
+                    ([k, l]) =>
+                      `<button type="button" class="btn sm ${tr.service === k ? "primary" : ""}" aria-pressed="${tr.service === k}" data-action="tr-service" data-val="${k}">${l}</button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>
+            <div class="tr-service-group">
+              <span class="tr-service-group-label">按量 API</span>
+              <div class="tr-service-chips">
+                ${(
+                  [
+                    ["deepseek", "DeepSeek"],
+                    ["openai", "OpenAI 兼容"],
+                    ["deepl", "DeepL"],
+                  ] as const
+                )
+                  .map(
+                    ([k, l]) =>
+                      `<button type="button" class="btn sm ${tr.service === k ? "primary" : ""}" aria-pressed="${tr.service === k}" data-action="tr-service" data-val="${k}">${l}</button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>
           </div>
         </div>
         <div class="dynamic-subpanel">
           ${
-            tr.service === "ollama"
-              ? `<div class="form-grid-2">
-                  <div class="form-field"><label class="form-label">Ollama 地址</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_url)}" data-action="tr-ollama-url" /></div>
-                  <div class="form-field">
-                    <label class="form-label">翻译模型（本地列表）</label>
-                    ${buildModelPickerHtml({
-                      bucket: "translator:ollama",
-                      selectedId: tr.ollama_model,
-                      targetField: "tr-ollama",
-                      buttonText: "拉取本地列表",
-                    })}
+            tr.service === "acp"
+              ? `<div class="setting-row" style="border-top:none; padding-top:0; flex-wrap:wrap; gap:8px;">
+                  <div>
+                    <div class="setting-label">ACP 代理选择</div>
+                    <div class="setting-desc">复用本机 CLI 登录态，单篇翻译期间启动一次性 127.0.0.1 回环桥并复用单一会话</div>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;" role="group" aria-label="ACP 翻译代理">
+                    ${(
+                      [
+                        ["inherit", "跟随主 Agent"],
+                        ["dsh", "DSH"],
+                        ["codex", "Codex"],
+                        ["claude", "Claude"],
+                        ["gemini", "Gemini"],
+                        ["custom", "自定义"],
+                      ] as const
+                    )
+                      .map(
+                        ([k, l]) =>
+                          `<button type="button" class="btn sm ${tr.acp_bridge_agent === k ? "primary" : ""}" aria-pressed="${tr.acp_bridge_agent === k}" data-action="tr-acp-agent" data-val="${k}">${l}</button>`,
+                      )
+                      .join("")}
                   </div>
                 </div>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label class="form-label">可选模型覆写（留空使用代理默认）</label>
+                    <input type="text" class="field-input" spellcheck="false" placeholder="留空跟随代理当前模型" value="${escapeAttr(tr.acp_bridge_model)}" data-action="tr-acp-model" />
+                  </div>
+                  <div class="form-field">
+                    <label class="form-label">并发限速（QPS，保护订阅配额）</label>
+                    <div style="display:flex; gap:6px; align-items:center;" role="group" aria-label="ACP 翻译 QPS">
+                      ${([1, 2] as const)
+                        .map(
+                          (q) =>
+                            `<button type="button" class="btn sm ${tr.acp_bridge_qps === q ? "primary" : ""}" aria-pressed="${tr.acp_bridge_qps === q}" data-action="tr-acp-qps" data-val="${q}">QPS ${q}${q === 1 ? "（推荐）" : ""}</button>`,
+                        )
+                        .join("")}
+                    </div>
+                  </div>
+                </div>
+                ${
+                  s.showAdvancedAcpBridgeCmd || tr.acp_bridge_agent === "custom"
+                    ? `<div class="form-field">
+                        <label class="form-label">自定义 ACP 启动命令（留空按所选代理自动解析）</label>
+                        <input type="text" class="field-input" spellcheck="false" placeholder="例如 codex-acp 或 gemini --experimental-acp" value="${escapeAttr(tr.acp_bridge_command)}" data-action="tr-acp-command" />
+                      </div>`
+                    : ""
+                }
+                <div class="callout-soft" style="font-size:11.5px; line-height:1.6;">
+                  <div style="font-weight:600; margin-bottom:2px;">隔离与配额说明</div>
+                  <div>回环桥仅绑定 <code>127.0.0.1</code> 临时端口，每次运行生成随机 Bearer Token（仅经环境变量注入，不入命令行），强制 <code>mcpServers: []</code>、禁用思考与术语表提取，并跳过工具权限请求。翻译消耗你本机 CLI 订阅额度；若选择 DSH/Codex，请确认终端已登录。</div>
+                </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span class="pill sage">纯本地推理 · 无需外发 API Key</span>
+                  <button type="button" class="btn sm ghost" id="tr-toggle-acp-cmd" data-action="tr-toggle-acp-cmd">${s.showAdvancedAcpBridgeCmd || tr.acp_bridge_agent === "custom" ? "收起自定义命令" : "高级：自定义命令"}</button>
                   <div style="display:flex; gap:6px; align-items:center;">
-                    ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("连通") || s.testStatusTranslator.includes("就绪") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
-                    <button type="button" class="btn sm" data-action="test-translator-service">测试服务</button>
+                    ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") || s.testStatusTranslator.includes("连通") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+                    <button type="button" class="btn sm" data-action="test-translator-service">测试 ACP 握手</button>
                   </div>
                 </div>`
-              : tr.service === "deepseek"
+              : tr.service === "ollama"
                 ? `<div class="form-grid-2">
-                    <div class="form-field"><label class="form-label">DeepSeek Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_url)}" data-action="tr-deepseek-url" /></div>
+                    <div class="form-field"><label class="form-label">Ollama 地址</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.ollama_url)}" data-action="tr-ollama-url" /></div>
                     <div class="form-field">
-                      <label class="form-label">模型名称（官方目录）</label>
+                      <label class="form-label">翻译模型（本地列表）</label>
                       ${buildModelPickerHtml({
-                        bucket: "translator:deepseek",
-                        selectedId: tr.deepseek_model,
-                        targetField: "tr-deepseek",
-                        buttonText: "同步模型",
+                        bucket: "translator:ollama",
+                        selectedId: tr.ollama_model,
+                        targetField: "tr-ollama",
+                        buttonText: "拉取本地列表",
                       })}
                     </div>
                   </div>
-                  <div class="form-field">
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-                      <label class="form-label" style="margin:0;">DeepSeek API Key（本机加密保存，下次打开自动复用）</label>
-                      ${renderSecretStatusPill("translator:deepseek", "tr-secret-status-pill")}
-                    </div>
-                    <div class="secret-wrap">
-                      <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                      <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                      <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                      ${s.savedSecrets["translator:deepseek"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
-                      <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span class="pill sage">纯本地推理 · 无需外发 API Key</span>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("连通") || s.testStatusTranslator.includes("就绪") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+                      <button type="button" class="btn sm" data-action="test-translator-service">测试服务</button>
                     </div>
                   </div>`
-                : tr.service === "openai"
-                  ? `<div class="form-grid-2">
-                      <div class="form-field"><label class="form-label">OpenAI 兼容 Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_url)}" data-action="tr-openai-url" /></div>
+                : tr.service === "siliconflowfree" || tr.service === "google" || tr.service === "bing"
+                  ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                      <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:1;">
+                        <div class="setting-label">${tr.service === "siliconflowfree" ? "硅基流动免费接口（SiliconFlow Free）" : tr.service === "google" ? "Google 翻译（免 Key）" : "Bing 翻译（免 Key）"}</div>
+                        <div class="setting-desc">${
+                          tr.service === "siliconflowfree"
+                            ? "由 pdf2zh-next 内置免费通道驱动，无需 API Key；仅适用于 pdf2zh-next Sidecar，注意公共接口限流。"
+                            : tr.service === "google"
+                              ? "使用公共免 Key 网页翻译通道，速度较快但可能受网络环境或代理影响，且专业术语一致性略弱于大模型。"
+                              : "使用 Bing 公共免 Key 翻译通道，国内网络直连通常较稳定，适合初筛与快速浏览。"
+                        }</div>
+                      </div>
+                      <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+                        <span class="pill sage">免 API Key</span>
+                        ${s.testStatusTranslator ? `<span class="pill sage">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+                        <button type="button" class="btn sm" data-action="test-translator-service">检查配置</button>
+                      </div>
+                    </div>`
+                  : tr.service === "deepseek"
+                    ? `<div class="form-grid-2">
+                        <div class="form-field"><label class="form-label">DeepSeek Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.deepseek_url)}" data-action="tr-deepseek-url" /></div>
+                        <div class="form-field">
+                          <label class="form-label">模型名称（建议非推理模型省 Token）</label>
+                          ${buildModelPickerHtml({
+                            bucket: "translator:deepseek",
+                            selectedId: tr.deepseek_model,
+                            targetField: "tr-deepseek",
+                            buttonText: "同步模型",
+                          })}
+                        </div>
+                      </div>
+                      <div class="setting-row" style="padding:8px 0;">
+                        <div>
+                          <div class="setting-label">关闭深度思考模式（推荐，显著降低费用）</div>
+                          <div class="setting-desc">仅对官方 api.deepseek.com 端点传入 --deepseek-thinking-mode disabled；推荐使用 deepseek-chat 等非推理模型</div>
+                        </div>
+                        <button type="button" class="switch ${tr.deepseek_disable_thinking ? "on" : ""}" id="tr-deepseek-no-thinking-switch" role="switch" aria-checked="${tr.deepseek_disable_thinking}" aria-label="关闭 DeepSeek 深度思考模式" data-action="tr-deepseek-no-thinking"></button>
+                      </div>
                       <div class="form-field">
-                        <label class="form-label">模型名称（官方目录）</label>
-                        ${buildModelPickerHtml({
-                          bucket: "translator:openai",
-                          selectedId: tr.openai_model,
-                          targetField: "tr-openai",
-                          buttonText: "同步模型",
-                        })}
-                      </div>
-                    </div>
-                    <div class="form-field">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-                        <label class="form-label" style="margin:0;">API Key（本机加密保存，下次打开自动复用）</label>
-                        ${renderSecretStatusPill("translator:openai", "tr-secret-status-pill")}
-                      </div>
-                      <div class="secret-wrap">
-                        <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                        <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                        <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                        ${s.savedSecrets["translator:openai"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
-                        <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
-                      </div>
-                    </div>`
-                  : `<div class="setting-row" style="border-top:none; padding-top:0;">
-                      <div class="setting-label">DeepL API 等级</div>
-                      <div style="display:flex; gap:6px;">
-                        <button type="button" class="btn sm ${tr.deepl_tier === "free" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="free">API Free</button>
-                        <button type="button" class="btn sm ${tr.deepl_tier === "pro" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="pro">API Pro</button>
-                      </div>
-                    </div>
-                    <div class="form-field">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-                        <label class="form-label" style="margin:0;">DeepL Auth Key（本机加密保存，下次打开自动复用）</label>
-                        ${renderSecretStatusPill("translator:deepl", "tr-secret-status-pill")}
-                      </div>
-                      <div class="secret-wrap">
-                        <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
-                        <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
-                        <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
-                        ${s.savedSecrets["translator:deepl"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
-                        <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
-                      </div>
-                    </div>`
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                          <label class="form-label" style="margin:0;">DeepSeek API Key（本机加密保存，下次打开自动复用）</label>
+                          ${renderSecretStatusPill("translator:deepseek", "tr-secret-status-pill")}
+                        </div>
+                        <div class="secret-wrap">
+                          <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                          <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                          <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                          ${s.savedSecrets["translator:deepseek"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                          <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                        </div>
+                      </div>`
+                    : tr.service === "openai"
+                      ? `<div class="form-grid-2">
+                          <div class="form-field"><label class="form-label">OpenAI 兼容 Base URL</label><input type="text" class="field-input" spellcheck="false" value="${escapeAttr(tr.openai_url)}" data-action="tr-openai-url" /></div>
+                          <div class="form-field">
+                            <label class="form-label">模型名称（官方目录）</label>
+                            ${buildModelPickerHtml({
+                              bucket: "translator:openai",
+                              selectedId: tr.openai_model,
+                              targetField: "tr-openai",
+                              buttonText: "同步模型",
+                            })}
+                          </div>
+                        </div>
+                        <div class="form-field">
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                            <label class="form-label" style="margin:0;">API Key（本机加密保存，下次打开自动复用）</label>
+                            ${renderSecretStatusPill("translator:openai", "tr-secret-status-pill")}
+                          </div>
+                          <div class="secret-wrap">
+                            <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="sk-..." value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                            <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                            <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                            ${s.savedSecrets["translator:openai"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                            <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                          </div>
+                        </div>`
+                      : `<div class="setting-row" style="border-top:none; padding-top:0;">
+                          <div class="setting-label">DeepL API 等级</div>
+                          <div style="display:flex; gap:6px;">
+                            <button type="button" class="btn sm ${tr.deepl_tier === "free" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="free">API Free</button>
+                            <button type="button" class="btn sm ${tr.deepl_tier === "pro" ? "primary" : ""}" data-action="tr-deepl-tier" data-val="pro">API Pro</button>
+                          </div>
+                        </div>
+                        <div class="form-field">
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                            <label class="form-label" style="margin:0;">DeepL Auth Key（本机加密保存，下次打开自动复用）</label>
+                            ${renderSecretStatusPill("translator:deepl", "tr-secret-status-pill")}
+                          </div>
+                          <div class="secret-wrap">
+                            <input type="${s.showPdf2zhKey ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="xxxx:fx" value="${escapeAttr(s.sessionTranslatorKey)}" data-action="tr-session-key" />
+                            <button type="button" class="btn sm ghost" data-action="tr-toggle-key">${s.showPdf2zhKey ? "隐藏" : "显示"}</button>
+                            <button type="button" class="btn sm" id="save-tr-key-btn" data-action="save-tr-key">加密保存</button>
+                            ${s.savedSecrets["translator:deepl"] ? `<button type="button" class="btn sm ghost" id="clear-tr-key-btn" data-action="clear-tr-key">清除</button>` : ""}
+                            <button type="button" class="btn sm primary" data-action="test-translator-service">验证配置</button>
+                          </div>
+                        </div>`
           }
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-            <span style="font-size:11.5px; color:var(--ink-muted);">采用 ${escapeHtml(s.secretCipherLabel)} 存于应用配置目录（不写入 workspace SQLite），启动翻译或同步模型时自动注入。</span>
-            ${tr.service !== "ollama" && s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") || s.testStatusTranslator.includes("保存") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+          ${
+            ["deepseek", "openai", "deepl"].includes(tr.service)
+              ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <span style="font-size:11.5px; color:var(--ink-muted);">采用 ${escapeHtml(s.secretCipherLabel)} 存于应用配置目录（不写入 workspace SQLite），启动翻译或同步模型时自动注入。</span>
+                  ${s.testStatusTranslator ? `<span class="pill ${s.testStatusTranslator.includes("就绪") || s.testStatusTranslator.includes("保存") ? "sage" : ""}">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
+                </div>`
+              : ""
+          }
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">跳过自动术语表提取（省 Token，推荐开启）</div>
+            <div class="setting-desc">${tr.service === "acp" ? "ACP 订阅桥模式下已强制开启（--no-auto-extract-glossary），避免额外消耗配额。" : "向 pdf2zh-next 传递 --no-auto-extract-glossary，显著减少前置扫描调用与 Token 消耗。"}</div>
           </div>
+          <button type="button" class="switch ${tr.skip_auto_glossary || tr.service === "acp" ? "on" : ""}" id="tr-skip-glossary-switch" role="switch" aria-checked="${tr.skip_auto_glossary || tr.service === "acp"}" aria-label="跳过自动术语表提取" ${tr.service === "acp" ? 'disabled style="opacity:0.6; cursor:not-allowed;"' : ""} data-action="tr-skip-glossary"></button>
         </div>
         <div class="setting-row">
           <div class="setting-label">译文输出版式</div>
           <div style="display:flex; gap:6px;">
-            <button type="button" class="btn sm ${tr.output_layout === "mono" ? "primary" : ""}" data-action="tr-layout" data-val="mono">纯中文对照</button>
-            <button type="button" class="btn sm ${tr.output_layout === "dual" ? "primary" : ""}" data-action="tr-layout" data-val="dual">双语混排</button>
+            <button type="button" class="btn sm ${tr.output_layout === "mono" ? "primary" : ""}" aria-pressed="${tr.output_layout === "mono"}" data-action="tr-layout" data-val="mono">纯中文对照</button>
+            <button type="button" class="btn sm ${tr.output_layout === "dual" ? "primary" : ""}" aria-pressed="${tr.output_layout === "dual"}" data-action="tr-layout" data-val="dual">双语混排</button>
           </div>
         </div>
         <div class="setting-row">
           <div>
             <div class="setting-label">自动关联同目录已有译文 PDF</div>
           </div>
-          <button type="button" class="switch ${tr.auto_detect_sibling ? "on" : ""}" data-action="tr-auto-sibling"></button>
+          <button type="button" class="switch ${tr.auto_detect_sibling ? "on" : ""}" role="switch" aria-checked="${tr.auto_detect_sibling}" aria-label="自动关联同目录已有译文 PDF" data-action="tr-auto-sibling"></button>
         </div>
         <div class="setting-row">
           <div style="min-width:0; flex:1;">
@@ -1092,7 +1213,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <span class="pill ${(p.zotero_enabled && s.testStatusZotero.includes("连接")) || s.zoteroProbe?.running ? "sage" : ""}">${s.zoteroProbe?.running ? escapeHtml(s.zoteroProbe.message) : p.zotero_enabled ? s.testStatusZotero || "已启用（等待检测）" : "独立运行（未启用）"}</span>
-            <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
+            <button type="button" class="switch ${p.zotero_enabled ? "on" : ""}" role="switch" aria-checked="${p.zotero_enabled}" aria-label="启用 Zotero 只读连接" id="zotero-enabled-switch" data-action="zotero-toggle"></button>
           </div>
         </div>
         ${
@@ -1115,7 +1236,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 }
                 <div class="setting-row">
                   <div><div class="setting-label">支持多级专题与 Jasminum 元数据对齐</div></div>
-                  <button type="button" class="switch ${p.auto_jasminum ? "on" : ""}" data-action="zotero-jasminum"></button>
+                  <button type="button" class="switch ${p.auto_jasminum ? "on" : ""}" role="switch" aria-checked="${p.auto_jasminum}" aria-label="支持多级专题与 Jasminum 元数据对齐" data-action="zotero-jasminum"></button>
                 </div>
                 <div style="padding-top:4px;">
                   <button type="button" class="btn sm ghost" id="toggle-zotero-advanced-port" data-action="toggle-zotero-advanced-port">${s.showAdvancedZoteroPort ? "收起手动端口" : "高级：手动指定端口（默认自动检测）"}</button>
@@ -1198,7 +1319,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <div class="setting-label">切换目录时默认新建项目子文件夹</div>
               <div class="setting-desc">选择已有 RLA 工作区（含 rla.sqlite3）或同名目录时直接打开，避免重复嵌套</div>
             </div>
-            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" data-action="ws-toggle-subfolder"></button>
+            <button type="button" class="switch ${s.workspaceCreateSubfolder ? "on" : ""}" role="switch" aria-checked="${s.workspaceCreateSubfolder}" aria-label="切换目录时默认新建项目子文件夹" data-action="ws-toggle-subfolder"></button>
           </div>
           ${
             s.workspaceCreateSubfolder
@@ -1263,7 +1384,7 @@ function buildSettingsTabBody(tab: SettingsTab): string {
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             <span class="pill ${s.preferences.diagnostic_session_logging ? "sage" : ""}">${s.preferences.diagnostic_session_logging ? "已开启" : "已关闭"}</span>
-            <button type="button" class="switch ${s.preferences.diagnostic_session_logging ? "on" : ""}" id="diag-logging-switch" data-action="diag-toggle-logging"></button>
+            <button type="button" class="switch ${s.preferences.diagnostic_session_logging ? "on" : ""}" role="switch" aria-checked="${s.preferences.diagnostic_session_logging}" aria-label="本次会话诊断日志" id="diag-logging-switch" data-action="diag-toggle-logging"></button>
           </div>
         </div>
         <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
@@ -1799,10 +1920,69 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         }
         break;
       }
+      case "tr-skip-glossary":
+        if (s.preferences.translator_config.service === "acp") break;
+        s.preferences.translator_config.skip_auto_glossary =
+          !s.preferences.translator_config.skip_auto_glossary;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-deepseek-no-thinking":
+        s.preferences.translator_config.deepseek_disable_thinking =
+          !s.preferences.translator_config.deepseek_disable_thinking;
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-acp-agent":
+        s.preferences.translator_config.acp_bridge_agent = target.dataset.val || "inherit";
+        s.testStatusTranslator = "";
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-acp-qps":
+        s.preferences.translator_config.acp_bridge_qps = Math.max(
+          1,
+          Math.min(2, Number(target.dataset.val) || 1),
+        );
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "tr-toggle-acp-cmd":
+        s.showAdvancedAcpBridgeCmd = !s.showAdvancedAcpBridgeCmd;
+        rerenderStage();
+        break;
       case "test-translator-service":
         void (async () => {
           const tr = s.preferences.translator_config;
-          if (tr.service === "ollama") {
+          if (tr.service === "acp") {
+            const cmdOverride =
+              tr.acp_bridge_command.trim() ||
+              (tr.acp_bridge_agent === "dsh"
+                ? "dsh --profile acp"
+                : tr.acp_bridge_agent === "codex"
+                  ? "npx -y @agentclientprotocol/codex-acp"
+                  : tr.acp_bridge_agent === "claude"
+                    ? "npx -y @agentclientprotocol/claude-agent-acp"
+                    : tr.acp_bridge_agent === "gemini"
+                      ? "gemini --experimental-acp"
+                      : s.preferences.agent_config.acp_command.trim() || "dsh --profile acp");
+            s.testStatusTranslator = "正在测试 ACP 握手…";
+            rerenderStage();
+            try {
+              const probe = await acpProbeAndListModels(cmdOverride, false);
+              s.testStatusTranslator = probe.available
+                ? `ACP 就绪 · ${probe.agent_name || "代理"}`
+                : `握手未通过：${probe.message}`;
+            } catch (err) {
+              s.testStatusTranslator = `握手失败：${parseIpcError(err).message}`;
+            }
+          } else if (
+            tr.service === "siliconflowfree" ||
+            tr.service === "google" ||
+            tr.service === "bing"
+          ) {
+            s.testStatusTranslator = `免 Key 后端已就绪（${tr.service}）`;
+          } else if (tr.service === "ollama") {
             const base = tr.ollama_url.trim().replace(/\/$/, "");
             let ok = false;
             if (
@@ -2289,6 +2469,12 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         break;
       case "tr-session-key":
         s.sessionTranslatorKey = target.value;
+        break;
+      case "tr-acp-model":
+        s.preferences.translator_config.acp_bridge_model = target.value;
+        break;
+      case "tr-acp-command":
+        s.preferences.translator_config.acp_bridge_command = target.value;
         break;
       case "tr-custom-cli":
         s.preferences.translator_config.custom_cli_path = target.value;

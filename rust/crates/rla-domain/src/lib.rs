@@ -258,7 +258,16 @@ impl Default for AgentConfig {
     }
 }
 
+fn default_acp_bridge_agent() -> String {
+    "inherit".to_string()
+}
+
+fn default_one() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TranslatorConfig {
     pub enabled: bool,
     pub service: String,
@@ -273,6 +282,18 @@ pub struct TranslatorConfig {
     pub openai_url: String,
     pub openai_model: String,
     pub deepl_tier: String,
+    #[serde(default = "default_true")]
+    pub skip_auto_glossary: bool,
+    #[serde(default = "default_true")]
+    pub deepseek_disable_thinking: bool,
+    #[serde(default = "default_acp_bridge_agent")]
+    pub acp_bridge_agent: String,
+    #[serde(default)]
+    pub acp_bridge_command: String,
+    #[serde(default)]
+    pub acp_bridge_model: String,
+    #[serde(default = "default_one")]
+    pub acp_bridge_qps: u32,
 }
 
 impl Default for TranslatorConfig {
@@ -291,6 +312,12 @@ impl Default for TranslatorConfig {
             openai_url: "https://api.openai.com/v1".to_string(),
             openai_model: "gpt-4.1-mini".to_string(),
             deepl_tier: "free".to_string(),
+            skip_auto_glossary: true,
+            deepseek_disable_thinking: true,
+            acp_bridge_agent: default_acp_bridge_agent(),
+            acp_bridge_command: String::new(),
+            acp_bridge_model: String::new(),
+            acp_bridge_qps: 1,
         }
     }
 }
@@ -369,6 +396,13 @@ impl AppPreferences {
         self.agent_config.thinking_effort = self.agent_config.thinking_effort.min(4);
         self.agent_config.min_cluster = self.agent_config.min_cluster.clamp(2, 5);
         self.agent_config.max_categories = self.agent_config.max_categories.clamp(1, 3);
+        self.translator_config.acp_bridge_qps = self.translator_config.acp_bridge_qps.clamp(1, 2);
+        if !matches!(
+            self.translator_config.acp_bridge_agent.as_str(),
+            "inherit" | "dsh" | "codex" | "claude" | "gemini" | "custom"
+        ) {
+            self.translator_config.acp_bridge_agent = default_acp_bridge_agent();
+        }
     }
 }
 
@@ -530,16 +564,24 @@ mod tests {
         assert!(!prefs.pdf_warm_paper_in_dark);
         assert!(prefs.diagnostic_session_logging);
         assert_eq!(prefs.translator_config.deepseek_model, "deepseek-flash");
+        assert!(prefs.translator_config.skip_auto_glossary);
+        assert!(prefs.translator_config.deepseek_disable_thinking);
+        assert_eq!(prefs.translator_config.acp_bridge_agent, "inherit");
+        assert_eq!(prefs.translator_config.acp_bridge_qps, 1);
 
         prefs.agent_config.custom_protocol = "unknown".to_string();
         prefs.agent_config.thinking_effort = 9;
         prefs.agent_config.min_cluster = 0;
         prefs.agent_config.max_categories = 9;
+        prefs.translator_config.acp_bridge_agent = "invalid-runner".to_string();
+        prefs.translator_config.acp_bridge_qps = 9;
         prefs.sanitize();
 
         assert_eq!(prefs.agent_config.custom_protocol, "openai");
         assert_eq!(prefs.agent_config.thinking_effort, 4);
         assert_eq!(prefs.agent_config.min_cluster, 2);
         assert_eq!(prefs.agent_config.max_categories, 3);
+        assert_eq!(prefs.translator_config.acp_bridge_agent, "inherit");
+        assert_eq!(prefs.translator_config.acp_bridge_qps, 2);
     }
 }
