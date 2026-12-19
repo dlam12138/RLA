@@ -1151,18 +1151,27 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                       .join("")}
                   </div>
                 </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button type="button" class="btn sm primary" data-action="install-sidecar" data-method="pypi-venv" ${s.installingSidecarMethod ? "disabled" : ""}>
-                    ${s.installingSidecarMethod === "pypi-venv" ? "正在安装虚拟环境……" : "隔离 Python 安装 pdf2zh-next（推荐）"}
-                  </button>
-                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-lite" ${s.installingSidecarMethod ? "disabled" : ""}>
-                    ${s.installingSidecarMethod === "github-lite" ? "正在下载轻量包……" : "下载轻量便携包 (win64)"}
-                  </button>
-                  <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-with-assets" ${s.installingSidecarMethod ? "disabled" : ""}>
-                    ${s.installingSidecarMethod === "github-with-assets" ? "正在下载完整包……" : "下载完整便携包（约 500 MB）"}
-                  </button>
-                  <button type="button" class="btn sm" id="import-sidecar-zip-btn" data-action="import-sidecar-zip" ${s.installingSidecarMethod ? "disabled" : ""}>导入本地 ZIP</button>
-                </div>
+                ${(() => {
+                  const isWindowsHost = /Win/i.test(
+                    `${navigator.platform || ""} ${navigator.userAgent || ""}`,
+                  );
+                  const winOnlyAttr = isWindowsHost
+                    ? ""
+                    : ' disabled title="仅提供 Windows x64 便携包；macOS / Linux 请使用隔离 Python 安装"';
+                  const winOnlyTag = isWindowsHost ? "" : "（仅 Windows）";
+                  return `<div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn sm primary" data-action="install-sidecar" data-method="pypi-venv" ${s.installingSidecarMethod ? "disabled" : ""}>
+                      ${s.installingSidecarMethod === "pypi-venv" ? "正在安装虚拟环境……" : "隔离 Python 安装 pdf2zh-next（推荐）"}
+                    </button>
+                    <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-lite" ${s.installingSidecarMethod ? "disabled" : winOnlyAttr}>
+                      ${s.installingSidecarMethod === "github-lite" ? "正在下载轻量包……" : `下载轻量便携包 (win64)${winOnlyTag}`}
+                    </button>
+                    <button type="button" class="btn sm" data-action="install-sidecar" data-method="github-with-assets" ${s.installingSidecarMethod ? "disabled" : winOnlyAttr}>
+                      ${s.installingSidecarMethod === "github-with-assets" ? "正在下载完整包……" : `下载完整便携包（约 500 MB）${winOnlyTag}`}
+                    </button>
+                    <button type="button" class="btn sm" id="import-sidecar-zip-btn" data-action="import-sidecar-zip" ${s.installingSidecarMethod ? "disabled" : ""}>导入本地 ZIP</button>
+                  </div>`;
+                })()}
                 ${
                   s.installingSidecarMethod || s.sidecarProgress
                     ? `<div class="sidecar-progress-box" id="sidecar-progress-box">

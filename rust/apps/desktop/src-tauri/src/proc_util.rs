@@ -198,6 +198,195 @@ pub fn parse_windows_proxy_server(raw: &str) -> Option<String> {
     normalize_single_proxy_endpoint(trimmed, "http")
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+pub fn collect_unix_descendant_pids(ps_output: &str, root_pid: u32) -> Vec<u32> {
+    let mut children_by_ppid: std::collections::HashMap<u32, Vec<u32>> =
+        std::collections::HashMap::new();
+    for line in ps_output.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(pid_s), Some(ppid_s)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(pid), Ok(ppid)) = (pid_s.parse::<u32>(), ppid_s.parse::<u32>()) {
+            if pid > 0 && pid != ppid {
+                children_by_ppid.entry(ppid).or_default().push(pid);
+            }
+        }
+    }
+
+    // BFS from root_pid (cycle-safe), then reverse so descendants are terminated bottom-up
+    let mut visited = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let mut descendants = Vec::new();
+    visited.insert(root_pid);
+    queue.push_back(root_pid);
+
+    while let Some(parent) = queue.pop_front() {
+        if let Some(children) = children_by_ppid.get(&parent) {
+            for &child in children {
+                if visited.insert(child) {
+                    descendants.push(child);
+                    queue.push_back(child);
+                }
+            }
+        }
+    }
+    descendants.reverse();
+    descendants
+}
+
+pub fn terminate_process_tree(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let pid_str = pid.to_string();
+        let _ = Command::new("taskkill.exe")
+            .args(["/PID", &pid_str, "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::process::Stdio;
+        use std::time::Duration;
+        let kill_bin = resolve_executable("kill");
+        if let (Some(ps_bin), Some(kill_path)) = (resolve_executable("ps"), kill_bin.as_ref()) {
+            let ps_out = build_background_command(
+                &ps_bin,
+                &["-eo".to_string(), "pid=,ppid=".to_string()],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok();
+            let mut targets = ps_out
+                .map(|o| {
+                    let txt = String::from_utf8_lossy(&o.stdout);
+                    collect_unix_descendant_pids(&txt, pid)
+                })
+                .unwrap_or_default();
+            targets.push(pid);
+
+            let mut term_args = vec!["-TERM".to_string()];
+            term_args.extend(targets.iter().map(|p| p.to_string()));
+            let _ = build_background_command(kill_path, &term_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+
+            std::thread::sleep(Duration::from_millis(60));
+
+            let mut kill_args = vec!["-KILL".to_string()];
+            kill_args.extend(targets.iter().map(|p| p.to_string()));
+            let _ = build_background_command(kill_path, &kill_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else {
+            if let Some(pkill_bin) = resolve_executable("pkill") {
+                let _ = build_background_command(
+                    &pkill_bin,
+                    &["-KILL".to_string(), "-P".to_string(), pid.to_string()],
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            }
+            if let Some(kill_path) = kill_bin.as_ref() {
+                let _ = build_background_command(
+                    kill_path,
+                    &["-KILL".to_string(), pid.to_string()],
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn parse_macos_scutil_proxy(raw: &str) -> Option<String> {
+    let mut map = std::collections::HashMap::new();
+    for line in raw.lines() {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if !key.is_empty() && !val.is_empty() {
+            map.insert(key, val);
+        }
+    }
+    let build = |enable_key: &str, host_key: &str, port_key: &str, scheme: &str| {
+        if map.get(enable_key).copied() != Some("1") {
+            return None;
+        }
+        let host = map.get(host_key).copied()?.trim();
+        if host.is_empty() {
+            return None;
+        }
+        let port = map.get(port_key).copied().map(str::trim).unwrap_or("");
+        let endpoint = if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            format!("{host}:{port}")
+        } else {
+            host.to_string()
+        };
+        normalize_single_proxy_endpoint(&endpoint, scheme)
+    };
+    build("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http")
+        .or_else(|| build("HTTPEnable", "HTTPProxy", "HTTPPort", "http"))
+        .or_else(|| build("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5h"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_gsettings_proxy(
+    mode: &str,
+    https_host: &str,
+    https_port: &str,
+    http_host: &str,
+    http_port: &str,
+    socks_host: &str,
+    socks_port: &str,
+) -> Option<String> {
+    let clean_mode = mode.trim().trim_matches('\'').trim_matches('"');
+    if !clean_mode.eq_ignore_ascii_case("manual") {
+        return None;
+    }
+    let build = |raw_host: &str, raw_port: &str, scheme: &str| {
+        let host = raw_host.trim().trim_matches('\'').trim_matches('"');
+        if host.is_empty() {
+            return None;
+        }
+        let port = raw_port.trim().trim_matches('\'').trim_matches('"');
+        let endpoint = if !port.is_empty()
+            && port != "0"
+            && port.chars().all(|c| c.is_ascii_digit())
+        {
+            format!("{host}:{port}")
+        } else {
+            host.to_string()
+        };
+        normalize_single_proxy_endpoint(&endpoint, scheme)
+    };
+    build(https_host, https_port, "http")
+        .or_else(|| build(http_host, http_port, "http"))
+        .or_else(|| build(socks_host, socks_port, "socks5h"))
+}
+
 pub fn detect_system_proxy() -> Option<String> {
     for key in [
         "HTTPS_PROXY",
@@ -253,6 +442,54 @@ pub fn detect_system_proxy() -> Option<String> {
             if let Some(raw_srv) = server_val {
                 return parse_windows_proxy_server(&raw_srv);
             }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Stdio;
+        let scutil = resolve_executable("scutil")?;
+        let out = build_background_command(&scutil, &["--proxy".to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            return parse_macos_scutil_proxy(&text);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        let gsettings = resolve_executable("gsettings")?;
+        let read_key = |schema: &str, key: &str| -> String {
+            build_background_command(
+                &gsettings,
+                &["get".to_string(), schema.to_string(), key.to_string()],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+        };
+        let mode = read_key("org.gnome.system.proxy", "mode");
+        if mode.trim().trim_matches('\'').eq_ignore_ascii_case("manual") {
+            return parse_gsettings_proxy(
+                &mode,
+                &read_key("org.gnome.system.proxy.https", "host"),
+                &read_key("org.gnome.system.proxy.https", "port"),
+                &read_key("org.gnome.system.proxy.http", "host"),
+                &read_key("org.gnome.system.proxy.http", "port"),
+                &read_key("org.gnome.system.proxy.socks", "host"),
+                &read_key("org.gnome.system.proxy.socks", "port"),
+            );
         }
     }
 
@@ -317,5 +554,82 @@ mod tests {
             Some("socks5h://127.0.0.1:1080")
         );
         assert_eq!(parse_windows_proxy_server(""), None);
+    }
+
+    #[test]
+    fn collect_unix_descendant_pids_orders_bottom_up_and_handles_cycles() {
+        let ps_out = "\
+  100     1\n\
+  101   100\n\
+  102   100\n\
+  201   101\n\
+  202   201\n\
+  300   999\n\
+  400   401\n\
+  401   400\n";
+        let desc = collect_unix_descendant_pids(ps_out, 100);
+        assert!(!desc.contains(&100));
+        assert!(!desc.contains(&300));
+        assert!(!desc.contains(&400));
+        assert_eq!(desc.len(), 4);
+        // Deepest child 202 must come before 201 and 101
+        let pos = |p: u32| desc.iter().position(|&x| x == p).unwrap();
+        assert!(pos(202) < pos(201));
+        assert!(pos(201) < pos(101));
+        assert!(desc.contains(&102));
+    }
+
+    #[test]
+    fn parse_macos_scutil_proxy_prefers_https_then_http_then_socks() {
+        let sample = "\
+<dictionary> {\n\
+  ExceptionsList : <array> {\n\
+    0 : *.local\n\
+  }\n\
+  HTTPEnable : 1\n\
+  HTTPPort : 7890\n\
+  HTTPProxy : 127.0.0.1\n\
+  HTTPSEnable : 1\n\
+  HTTPSPort : 7891\n\
+  HTTPSProxy : 127.0.0.1\n\
+  SOCKSEnable : 1\n\
+  SOCKSPort : 7892\n\
+  SOCKSProxy : 127.0.0.1\n\
+}\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(sample).as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        let socks_only = "HTTPEnable : 0\nHTTPSEnable : 0\nSOCKSEnable : 1\nSOCKSProxy : 127.0.0.1\nSOCKSPort : 1080\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(socks_only).as_deref(),
+            Some("socks5h://127.0.0.1:1080")
+        );
+        assert_eq!(parse_macos_scutil_proxy("HTTPEnable : 0\n"), None);
+    }
+
+    #[test]
+    fn parse_gsettings_proxy_respects_mode_and_priority() {
+        assert_eq!(
+            parse_gsettings_proxy("'none'", "'127.0.0.1'", "7890", "", "0", "", "0"),
+            None
+        );
+        assert_eq!(
+            parse_gsettings_proxy(
+                "'manual'",
+                "'127.0.0.1'",
+                "7891",
+                "'127.0.0.1'",
+                "7890",
+                "'127.0.0.1'",
+                "1080"
+            )
+            .as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(
+            parse_gsettings_proxy("'manual'", "''", "0", "''", "0", "'127.0.0.1'", "1080").as_deref(),
+            Some("socks5h://127.0.0.1:1080")
+        );
     }
 }

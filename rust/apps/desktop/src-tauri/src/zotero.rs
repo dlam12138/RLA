@@ -345,6 +345,7 @@ fn check_zotero_headers(
     Ok(server_id.to_string())
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn parse_windows_zotero_listening_ports(
     tasklist_csv: &str,
     netstat_out: &str,
@@ -396,6 +397,73 @@ pub fn parse_windows_zotero_listening_ports(
     (process_running, ports.into_iter().collect())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+pub fn parse_lsof_listening_ports(raw: &str) -> Vec<u16> {
+    let mut ports = BTreeSet::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.contains("(LISTEN)") {
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let Some(listen_idx) = tokens.iter().position(|t| *t == "(LISTEN)") else {
+            continue;
+        };
+        if listen_idx == 0 {
+            continue;
+        }
+        let addr = tokens[listen_idx - 1];
+        if let Some(port_str) = addr
+            .strip_prefix("127.0.0.1:")
+            .or_else(|| addr.strip_prefix("[::1]:"))
+            .or_else(|| addr.strip_prefix("localhost:"))
+            .or_else(|| addr.strip_prefix("*:"))
+        {
+            if let Ok(port) = port_str.parse::<u16>() {
+                if port > 0 {
+                    ports.insert(port);
+                }
+            }
+        }
+    }
+    ports.into_iter().collect()
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+pub fn parse_ss_listening_ports(raw: &str, pids: &HashSet<u32>) -> Vec<u16> {
+    let mut ports = BTreeSet::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.contains("LISTEN") {
+            continue;
+        }
+        let matches_pid = pids.iter().any(|pid| {
+            let needle = format!("pid={pid},");
+            let needle_end = format!("pid={pid})");
+            trimmed.contains(&needle) || trimmed.contains(&needle_end)
+        });
+        if !matches_pid {
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() < 4 {
+            continue;
+        }
+        let local_addr = tokens[3];
+        if let Some(port_str) = local_addr
+            .strip_prefix("127.0.0.1:")
+            .or_else(|| local_addr.strip_prefix("[::1]:"))
+        {
+            if let Ok(port) = port_str.parse::<u16>() {
+                if port > 0 {
+                    ports.insert(port);
+                }
+            }
+        }
+    }
+    ports.into_iter().collect()
+}
+
 fn discover_running_zotero_ports() -> (bool, Vec<u16>) {
     #[cfg(target_os = "windows")]
     {
@@ -441,17 +509,78 @@ fn discover_running_zotero_ports() -> (bool, Vec<u16>) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let running = resolve_executable("pgrep")
-            .and_then(|pg| {
-                build_background_command(&pg, &["-ix".to_string(), "zotero".to_string()])
+        let mut pids = HashSet::new();
+        if let Some(pg) = resolve_executable("pgrep") {
+            for proc_name in ["zotero", "zotero-bin"] {
+                if let Ok(out) = build_background_command(
+                    &pg,
+                    &["-ix".to_string(), proc_name.to_string()],
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output()
+                {
+                    if out.status.success() {
+                        for tok in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+                            if let Ok(pid) = tok.parse::<u32>() {
+                                if pid > 0 {
+                                    pids.insert(pid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if pids.is_empty() {
+            return (false, Vec::new());
+        }
+        let mut pid_list: Vec<String> = pids.iter().map(|p| p.to_string()).collect();
+        pid_list.sort();
+        let pid_csv = pid_list.join(",");
+
+        let mut ports = Vec::new();
+        if let Some(lsof) = resolve_executable("lsof") {
+            if let Ok(out) = build_background_command(
+                &lsof,
+                &[
+                    "-nP".to_string(),
+                    "-a".to_string(),
+                    "-p".to_string(),
+                    pid_csv,
+                    "-iTCP".to_string(),
+                    "-sTCP:LISTEN".to_string(),
+                ],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            {
+                if out.status.success() {
+                    ports = parse_lsof_listening_ports(&String::from_utf8_lossy(&out.stdout));
+                }
+            }
+        }
+        if ports.is_empty() {
+            if let Some(ss) = resolve_executable("ss") {
+                if let Ok(out) = build_background_command(&ss, &["-tlnp".to_string()])
                     .stdin(Stdio::null())
-                    .stdout(Stdio::null())
+                    .stdout(Stdio::piped())
                     .stderr(Stdio::null())
-                    .status()
-                    .ok()
-            })
-            .is_some_and(|st| st.success());
-        (running, Vec::new())
+                    .output()
+                {
+                    if out.status.success() {
+                        ports = parse_ss_listening_ports(
+                            &String::from_utf8_lossy(&out.stdout),
+                            &pids,
+                        );
+                    }
+                }
+            }
+        }
+        (true, ports)
     }
 }
 
@@ -1486,6 +1615,25 @@ mod tests {
         let (not_running, empty_ports) = parse_windows_zotero_listening_ports("INFO: No tasks", netstat_out);
         assert!(!not_running);
         assert!(empty_ports.is_empty());
+    }
+
+    #[test]
+    fn parse_lsof_and_ss_listening_ports_extract_loopback_ports() {
+        let lsof_out = "\
+COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n\
+zotero   4120 user   52u  IPv4 0xabc      0t0  TCP 127.0.0.1:23119 (LISTEN)\n\
+zotero   4120 user   53u  IPv6 0xdef      0t0  TCP [::1]:24502 (LISTEN)\n\
+zotero   4120 user   54u  IPv4 0x111      0t0  TCP 192.168.1.5:8080 (LISTEN)\n";
+        assert_eq!(parse_lsof_listening_ports(lsof_out), vec![23119, 24502]);
+
+        let ss_out = "\
+State   Recv-Q  Send-Q  Local Address:Port   Peer Address:Port  Process\n\
+LISTEN  0       128     127.0.0.1:23119      0.0.0.0:*          users:((\"zotero-bin\",pid=4120,fd=52))\n\
+LISTEN  0       128     127.0.0.1:29999      0.0.0.0:*          users:((\"other\",pid=9999,fd=12))\n\
+LISTEN  0       128     [::1]:24503          [::]:*             users:((\"zotero-bin\",pid=4120,fd=55))\n";
+        let mut pids = HashSet::new();
+        pids.insert(4120);
+        assert_eq!(parse_ss_listening_ports(ss_out, &pids), vec![23119, 24503]);
     }
 
     #[test]

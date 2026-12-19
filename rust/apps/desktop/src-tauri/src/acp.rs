@@ -903,19 +903,7 @@ impl Drop for AcpSession {
             }
             thread::sleep(Duration::from_millis(25));
         }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let pid = self.child.id().to_string();
-            let _ = std::process::Command::new("taskkill.exe")
-                .args(["/PID", &pid, "/T", "/F"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
-        }
+        crate::proc_util::terminate_process_tree(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

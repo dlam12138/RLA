@@ -1,0 +1,121 @@
+name: Desktop Cross-Platform
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_bundle:
+        description: Build platform installers (.msi/.dmg/.AppImage/.deb) via Tauri CLI
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-cross-platform:
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            unzip
+
+      - name: Ensure Rust clippy component
+        run: rustup component add clippy
+
+      - name: Build and verify offline desktop frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix rust/apps/desktop ci
+          npm --prefix rust/apps/desktop run typecheck
+          npm --prefix rust/apps/desktop run build
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const dist = path.join("rust", "apps", "desktop", "dist");
+          const assets = path.join(dist, "assets");
+          const files = fs.readdirSync(assets);
+          const woff2 = files.filter((f) => f.endsWith(".woff2")).length;
+          const cdnRe = /https?:\/\/(fonts\.|cdn\.|unpkg\.|jsdelivr\.)/gi;
+          const scanFiles = [
+            path.join(dist, "index.html"),
+            ...files.filter((f) => f.endsWith(".css") || f.endsWith(".js")).map((f) => path.join(assets, f)),
+          ];
+          let cdnHits = 0;
+          for (const f of scanFiles) {
+            const text = fs.readFileSync(f, "utf8");
+            const matches = text.match(cdnRe);
+            if (matches) cdnHits += matches.length;
+          }
+          console.log(`DIST_CHECK: woff2=${woff2} ExternalCDNMatches=${cdnHits}`);
+          if (woff2 !== 220 || cdnHits !== 0) process.exit(1);
+          '
+
+      - name: Test and lint Rust workspace
+        run: |
+          cargo test --manifest-path rust/Cargo.toml --workspace --locked
+          cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Test, lint, and build Tauri desktop app
+        run: |
+          cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
+          cargo clippy --manifest-path rust/apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo build --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
+
+      - name: Build Tauri platform installers (optional)
+        if: ${{ inputs.build_bundle }}
+        run: npm --prefix rust/apps/desktop run tauri -- build
+
+      - name: Upload installer artifacts
+        if: ${{ inputs.build_bundle && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rla-desktop-bundle-${{ matrix.os }}-${{ github.run_id }}
+          path: rust/apps/desktop/src-tauri/target/release/bundle/**/*
+          if-no-files-found: warn
+          retention-days: 7
+
+  python-core-unix:
+    name: Python Core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Python core unit tests
+        env:
+          RLA_TEST_USE_SRC: "1"
+        run: python3 -I -B -m unittest discover -s tests -p "test_*.py" -v

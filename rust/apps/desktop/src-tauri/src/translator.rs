@@ -16,6 +16,7 @@ use crate::acp_bridge::AcpBridgeEndpoint;
 use crate::diagnostics::{scrub_sensitive_text, SessionDiagnostics};
 use crate::proc_util::{
     build_background_command, detect_system_proxy, resolve_executable, split_command_line,
+    terminate_process_tree,
 };
 
 const PDF2ZH_V1_9_11_WITH_ASSETS_URL: &str =
@@ -82,23 +83,7 @@ impl SidecarInstallManager {
 }
 
 fn kill_process_tree(pid: u32) {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let pid_str = pid.to_string();
-        let _ = std::process::Command::new("taskkill.exe")
-            .args(["/PID", &pid_str, "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = pid;
-    }
+    terminate_process_tree(pid);
 }
 
 pub fn parse_last_content_length(headers_text: &str) -> Option<u64> {
@@ -752,42 +737,9 @@ pub fn install_sidecar_from_zip_candidates(
             message: "正在解压并部署翻译引擎…".to_string(),
         });
 
-        let tar = resolve_executable("tar").ok_or_else(|| {
-            RlaError::new(
-                ErrorCode::NotFound,
-                "未找到系统解压工具 tar，无法解压 Sidecar 压缩包",
-                "请手动解压至应用侧边目录并在设置填写路径。",
-            )
+        extract_zip_archive(&zip_path, &extracted).inspect_err(|err| {
+            diag.record("translator", "error", "Sidecar 解压失败", Some(&err.message));
         })?;
-        let tar_out = build_background_command(
-            &tar,
-            &[
-                "-xf".to_string(),
-                zip_path.display().to_string(),
-                "-C".to_string(),
-                extracted.display().to_string(),
-            ],
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| {
-            RlaError::new(
-                ErrorCode::IoError,
-                format!("解压翻译引擎失败：{e}"),
-                "重试下载。",
-            )
-        })?;
-        if !tar_out.status.success() {
-            let err_txt: String = String::from_utf8_lossy(&tar_out.stderr).chars().take(240).collect();
-            diag.record("translator", "error", "Sidecar 解压失败", Some(&err_txt));
-            return Err(RlaError::new(
-                ErrorCode::IoError,
-                format!("解压翻译引擎压缩包失败：{err_txt}"),
-                "压缩包可能不完整，请重新下载。",
-            ));
-        }
 
         if scan_dir_for_sidecar(&extracted, 0).is_none() {
             return Err(RlaError::new(
@@ -1141,6 +1093,15 @@ pub fn install_translator_sidecar(
     if method == "pypi-venv" {
         return install_sidecar_via_pypi_venv(app_config_dir, source_mode, cancel_mgr, on_progress);
     }
+    if !cfg!(target_os = "windows")
+        && (method == "github-lite" || method == "github-with-assets")
+    {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "GitHub 便携包仅提供 Windows (win64) 构建，macOS / Linux 请改用「隔离 Python 安装 pdf2zh-next（推荐）」或导入本平台 ZIP",
+            "点击上方「隔离 Python 安装 pdf2zh-next（推荐）」按钮即可跨平台安装。",
+        ));
+    }
     let (version, default_url) = match method {
         "github-lite" => ("v1.9.11-lite", PDF2ZH_V1_9_11_LITE_URL),
         _ => ("v1.9.11-with-assets", PDF2ZH_V1_9_11_WITH_ASSETS_URL),
@@ -1155,6 +1116,158 @@ pub fn install_translator_sidecar(
         cancel_mgr,
         on_progress,
     )
+}
+
+#[cfg(unix)]
+fn ensure_sidecar_executable_bits(dir: &Path, depth: usize) {
+    use std::os::unix::fs::PermissionsExt;
+    if !dir.is_dir() || depth > 3 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            ensure_sidecar_executable_bits(&path, depth + 1);
+        } else if path.is_file() {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_target = matches!(
+                name.as_str(),
+                "rla-pdf-translator" | "pdf2zh_next" | "pdf2zh" | "babeldoc"
+            ) || name.ends_with(".sh");
+            if is_target {
+                if let Ok(meta) = fs::metadata(&path) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(perms.mode() | 0o111);
+                    let _ = fs::set_permissions(&path, perms);
+                }
+            }
+        }
+    }
+}
+
+fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), RlaError> {
+    #[cfg(target_os = "windows")]
+    {
+        let tar = resolve_executable("tar").ok_or_else(|| {
+            RlaError::new(
+                ErrorCode::NotFound,
+                "未找到系统解压工具 tar，无法解压 Sidecar 压缩包",
+                "请手动解压至应用侧边目录并在设置填写路径。",
+            )
+        })?;
+        let tar_out = build_background_command(
+            &tar,
+            &[
+                "-xf".to_string(),
+                zip_path.display().to_string(),
+                "-C".to_string(),
+                dest_dir.display().to_string(),
+            ],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| {
+            RlaError::new(
+                ErrorCode::IoError,
+                format!("解压翻译引擎失败：{e}"),
+                "重试下载。",
+            )
+        })?;
+        if !tar_out.status.success() {
+            let err_txt: String = String::from_utf8_lossy(&tar_out.stderr)
+                .chars()
+                .take(240)
+                .collect();
+            return Err(RlaError::new(
+                ErrorCode::IoError,
+                format!("解压翻译引擎压缩包失败：{err_txt}"),
+                "压缩包可能不完整，请重新下载。",
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let zip_s = zip_path.display().to_string();
+        let dest_s = dest_dir.display().to_string();
+        let attempts: Vec<(&str, Vec<String>)> = vec![
+            (
+                "unzip",
+                vec!["-oq".to_string(), zip_s.clone(), "-d".to_string(), dest_s.clone()],
+            ),
+            (
+                "python3",
+                vec![
+                    "-m".to_string(),
+                    "zipfile".to_string(),
+                    "-e".to_string(),
+                    zip_s.clone(),
+                    dest_s.clone(),
+                ],
+            ),
+            (
+                "python",
+                vec![
+                    "-m".to_string(),
+                    "zipfile".to_string(),
+                    "-e".to_string(),
+                    zip_s.clone(),
+                    dest_s.clone(),
+                ],
+            ),
+            ("ditto", vec!["-xk".to_string(), zip_s.clone(), dest_s.clone()]),
+            (
+                "bsdtar",
+                vec!["-xf".to_string(), zip_s, "-C".to_string(), dest_s],
+            ),
+        ];
+        let mut last_err = String::new();
+        for (tool, args) in attempts {
+            let Some(bin) = resolve_executable(tool) else {
+                continue;
+            };
+            match build_background_command(&bin, &args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+            {
+                Ok(out) if out.status.success() => {
+                    #[cfg(unix)]
+                    ensure_sidecar_executable_bits(dest_dir, 0);
+                    return Ok(());
+                }
+                Ok(out) => {
+                    let msg: String = String::from_utf8_lossy(&out.stderr)
+                        .chars()
+                        .take(200)
+                        .collect();
+                    last_err = format!("{tool} 失败：{msg}");
+                }
+                Err(e) => {
+                    last_err = format!("调用 {tool} 失败：{e}");
+                }
+            }
+        }
+        Err(RlaError::new(
+            ErrorCode::NotFound,
+            if last_err.is_empty() {
+                "未找到可用的 ZIP 解压工具（unzip / python3 / ditto / bsdtar）".to_string()
+            } else {
+                format!("解压翻译引擎压缩包失败：{last_err}")
+            },
+            "请安装 unzip 或 python3 后重试，或手动解压并填写二进制路径。",
+        ))
+    }
 }
 
 pub fn find_sibling_translated_pdf(orig_pdf: &Path) -> Option<PathBuf> {
@@ -1854,39 +1967,90 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-1.4"));
     }
 
+    fn crc32_ieee(data: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg() & 0xEDB8_8320;
+                crc = (crc >> 1) ^ mask;
+            }
+        }
+        !crc
+    }
+
+    fn write_single_file_stored_zip(zip_path: &Path, entry_name: &str, content: &[u8]) {
+        let name = entry_name.as_bytes();
+        let name_len = name.len() as u16;
+        let data_len = content.len() as u32;
+        let crc = crc32_ieee(content);
+        let mut buf = Vec::new();
+
+        // Local file header (30 bytes + name + content)
+        buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+        buf.extend_from_slice(&0u16.to_le_bytes()); // store
+        buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        buf.extend_from_slice(&crc.to_le_bytes());
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        buf.extend_from_slice(&name_len.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        buf.extend_from_slice(name);
+        buf.extend_from_slice(content);
+
+        let cd_offset = buf.len() as u32;
+
+        // Central directory header (46 bytes + name)
+        buf.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        buf.extend_from_slice(&0x0314u16.to_le_bytes()); // made by Unix v2.0
+        buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+        buf.extend_from_slice(&0u16.to_le_bytes()); // store
+        buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        buf.extend_from_slice(&crc.to_le_bytes());
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        buf.extend_from_slice(&name_len.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        buf.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        buf.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+        buf.extend_from_slice(&(0o100755u32 << 16).to_le_bytes()); // external attr
+        buf.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        buf.extend_from_slice(name);
+
+        let cd_size = (buf.len() as u32) - cd_offset;
+
+        // End of central directory (22 bytes)
+        buf.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // disk num
+        buf.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+        buf.extend_from_slice(&1u16.to_le_bytes()); // entries on disk
+        buf.extend_from_slice(&1u16.to_le_bytes()); // total entries
+        buf.extend_from_slice(&cd_size.to_le_bytes());
+        buf.extend_from_slice(&cd_offset.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
+
+        fs::write(zip_path, buf).unwrap();
+    }
+
     #[test]
     fn install_sidecar_from_local_zip_verifies_sha256_and_detects_binary() {
-        let Some(tar) = resolve_executable("tar") else {
-            return;
-        };
         let dir = TempDir::new().unwrap();
-        let src_dir = dir.path().join("pkg-src");
         let cfg_dir = dir.path().join("app-cfg");
-        fs::create_dir_all(&src_dir).unwrap();
         fs::create_dir_all(&cfg_dir).unwrap();
 
-        let bin_name = if cfg!(target_os = "windows") {
-            "pdf2zh.cmd"
+        let (bin_name, body): (&str, &[u8]) = if cfg!(target_os = "windows") {
+            ("pdf2zh.cmd", b"@echo off\r\n")
         } else {
-            "pdf2zh"
+            ("pdf2zh", b"#!/bin/sh\necho ok\n")
         };
-        fs::write(src_dir.join(bin_name), "@echo off\r\n").unwrap();
-
         let zip_file = dir.path().join("fake-sidecar.zip");
-        let tar_status = build_background_command(
-            &tar,
-            &[
-                "-a".to_string(),
-                "-cf".to_string(),
-                zip_file.display().to_string(),
-                "-C".to_string(),
-                src_dir.display().to_string(),
-                bin_name.to_string(),
-            ],
-        )
-        .output()
-        .unwrap();
-        assert!(tar_status.status.success(), "tar archive creation failed");
+        write_single_file_stored_zip(&zip_file, bin_name, body);
 
         let receipt = install_sidecar_from_zip_source(
             "github-with-assets",

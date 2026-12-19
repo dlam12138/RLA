@@ -16,7 +16,15 @@ const ICON_MAXIMIZE =
 const ICON_RESTORE =
   '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.8" y="3.4" width="6.8" height="6.8" rx="0.8"/><path d="M3.6 3.4V2.1c0-.2.1-.3.3-.3h6c.2 0 .3.1.3.3v6c0 .2-.1.3-.3.3H8.6"/></svg>';
 
+function detectHostPlatform(): "macos" | "linux" | "windows" {
+  const hint = `${navigator.platform || ""} ${navigator.userAgent || ""}`;
+  if (/Mac|iPhone|iPad|iPod/i.test(hint)) return "macos";
+  if (/Linux|X11/i.test(hint) && !/Android/i.test(hint)) return "linux";
+  return "windows";
+}
+
 export async function initWindowChrome(): Promise<void> {
+  document.documentElement.dataset.platform = detectHostPlatform();
   const dragEl = document.getElementById("window-drag-region");
   const minBtn = document.getElementById("win-min-btn");
   const maxBtn = document.getElementById("win-max-btn");
