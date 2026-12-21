@@ -66,6 +66,7 @@ export interface AgentChatMessage {
   appliedOpId?: string;
   thoughtSummary?: string;
   fallbackQuestion?: string;
+  fallbackInboxPlan?: boolean;
   turnId?: string;
   streaming?: boolean;
   statusText?: string;

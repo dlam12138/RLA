@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege desktop capabilities for RLA Workbench",
+  "description": "Least-privilege desktop capabilities for RLA",
   "windows": ["main"],
   "permissions": [
     "core:default",

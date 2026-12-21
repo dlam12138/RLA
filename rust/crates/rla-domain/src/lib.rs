@@ -437,6 +437,20 @@ pub struct Paper {
     pub evidence: Vec<EvidenceAnchor>,
 }
 
+/// Safe bibliographic patch for offline/user-initiated metadata enrichment.
+/// Explicitly excludes `handwritten_note`, `pdf_path`, `categories`, and reading state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperMetadataPatch {
+    pub title: Option<String>,
+    pub title_zh: Option<String>,
+    pub authors: Option<String>,
+    pub venue: Option<String>,
+    pub year: Option<u16>,
+    pub doi: Option<String>,
+    pub abstract_text: Option<String>,
+    pub keywords: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProposalKind {
     AssignCategories {

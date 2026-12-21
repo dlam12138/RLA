@@ -28,6 +28,7 @@ import {
   pdfViewerState,
   type MountedPdfHandle,
 } from "../pdf_viewer";
+import { enrichPaperMetadataOffline } from "../pdf_metadata";
 import {
   applyWorkspaceSnapshot,
   getState,
@@ -626,7 +627,14 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
         <section class="rs-section">
           <div class="rs-section-head">
             <span class="rs-section-title">文献信息</span>
-            <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(p.id.toUpperCase())}</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              ${
+                p.pdf_path
+                  ? `<button type="button" class="btn sm ghost" id="reading-extract-meta-btn" data-action="extract-paper-metadata" title="离线从本地 PDF 提取标题、作者、DOI 与摘要（不改动笔记）">提取题录</button>`
+                  : ""
+              }
+              <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(p.id.toUpperCase())}</span>
+            </div>
           </div>
           <div style="font-size:calc(13.5px * var(--ui-scale, 1)); font-weight:600; line-height:1.42;">${escapeHtml(p.title)}</div>
           ${p.title_zh ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.45;">${escapeHtml(p.title_zh)}</div>` : ""}
@@ -1579,6 +1587,26 @@ export function bindStaticReadingEvents(): void {
         break;
       case "pdf-fit-width":
         void fitActivePdfWidth();
+        break;
+      case "extract-paper-metadata":
+        if (p && p.pdf_path) {
+          showToast("正在离线提取 PDF 题录与摘要…");
+          void (async () => {
+            try {
+              const updated = await enrichPaperMetadataOffline(p);
+              if (updated) {
+                replacePaperInStore(updated);
+                updateGlobalBadges();
+                refreshHighlightLayersAndSidebar(updated);
+                showToast(`已更新题录信息：${updated.title.slice(0, 32)}`);
+              } else {
+                showToast("未发现新的可补充题录字段（可能是扫描版 PDF 或信息已完整）");
+              }
+            } catch (err) {
+              showToast(`提取题录失败：${parseIpcError(err).message}`);
+            }
+          })();
+        }
         break;
       case "attach-pdf":
         if (p) {

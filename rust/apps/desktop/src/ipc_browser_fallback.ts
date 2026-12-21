@@ -7,6 +7,7 @@ import type {
   AcpSessionStatusDto,
   AcpStreamEventDto,
   AiAnswer,
+  AiInboxPlanDto,
   AppPreferences,
   Category,
   CustomMediaMeta,
@@ -21,6 +22,7 @@ import type {
   ExportReceipt,
   OpLogEntry,
   Paper,
+  PaperMetadataPatch,
   PdfHighlight,
   Proposal,
   ReadingActivityEntry,
@@ -32,6 +34,7 @@ import type {
   SidecarInstallResultDto,
   TranslatePaperResultDto,
   TranslationProgressDto,
+  TranslatorServiceProbeDto,
   TranslatorSidecarProbeDto,
   WorkspaceSnapshot,
   ZoteroImportReceiptDto,
@@ -702,6 +705,23 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       p.handwritten_note = String(args.note ?? "");
       return structuredClone(p) as T;
     }
+    case "update_paper_metadata": {
+      const pid = String(args.paperId ?? "");
+      const p = memStore.papers.find((x) => x.id === pid);
+      if (!p) throw new Error(`paper ${pid} not found`);
+      const patch = (args.patch ?? {}) as PaperMetadataPatch;
+      if (patch.title?.trim()) p.title = patch.title.trim();
+      if (patch.title_zh?.trim()) p.title_zh = patch.title_zh.trim();
+      if (patch.authors?.trim()) p.authors = patch.authors.trim();
+      if (patch.venue?.trim()) p.venue = patch.venue.trim();
+      if (typeof patch.year === "number" && patch.year >= 1900 && patch.year <= 2100) p.year = patch.year;
+      if (patch.doi?.trim()) p.doi = patch.doi.trim();
+      if (patch.abstract_text?.trim()) p.abstract_text = patch.abstract_text.trim();
+      if (Array.isArray(patch.keywords) && patch.keywords.length > 0) {
+        p.keywords = patch.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 16);
+      }
+      return structuredClone(p) as T;
+    }
     case "import_local_paper": {
       const pdfPath = String(args.pdfPath ?? "local-sample.pdf");
       const stem = pdfPath.split(/[/\\]/).pop()?.replace(/\.pdf$/i, "") || "本地导入文献";
@@ -1330,6 +1350,39 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         source: String(args.baseUrl ?? ""),
         models,
         message: `浏览器预览：返回 ${models.length} 个模型目录`,
+      };
+      return res as T;
+    }
+    case "ai_plan_inbox_classification": {
+      const inbox = memStore.papers.filter((p) => p.categories.includes("inbox"));
+      const props = await fallbackInvoke<Proposal[]>("plan_inbox_classification");
+      const res: AiInboxPlanDto = {
+        proposals: props,
+        explanation:
+          inbox.length === 0
+            ? "待整理区当前没有需要归类的文献。"
+            : `浏览器预览模式：已基于当前 ${inbox.length} 篇待整理文献生成模拟 AI 归类提议。`,
+        engine: "browser-preview",
+        model_id: "preview",
+        thought_summary: "",
+        cancelled: false,
+        acp_status: buildPreviewAcpSessionStatus(),
+      };
+      return res as T;
+    }
+    case "probe_translator_service": {
+      const svc = String(args.service ?? memStore.preferences.translator_config.service ?? "ollama");
+      const res: TranslatorServiceProbeDto = {
+        available: svc !== "google" && svc !== "siliconflowfree",
+        service: svc,
+        http_status: svc === "siliconflowfree" ? 429 : 200,
+        latency_ms: 42,
+        message:
+          svc === "siliconflowfree"
+            ? "浏览器预览：硅基免费公共池模拟限流 (HTTP 429)"
+            : `浏览器预览：${svc} 通道探测模拟完成`,
+        recommendation:
+          svc === "siliconflowfree" ? "建议改用 ACP 订阅桥或 Ollama 本地模型。" : "",
       };
       return res as T;
     }

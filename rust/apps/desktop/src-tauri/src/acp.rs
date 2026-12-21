@@ -120,6 +120,19 @@ pub struct AcpStreamEventDto {
     pub stop_reason: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct AcpRawPromptResult {
+    pub raw_text: String,
+    pub thought_summary: String,
+    pub agent_name: String,
+    pub model_id: String,
+    pub cancelled: bool,
+    pub session_id: String,
+    pub turn_count: u32,
+    pub config_options: Vec<AcpConfigOptionDto>,
+    pub status: AcpSessionStatusDto,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcpAdapterStatusDto {
     pub id: String,
@@ -1272,6 +1285,7 @@ impl AcpSessionManager {
         config_id: &str,
         value: &str,
     ) -> Result<AcpSessionStatusDto, RlaError> {
+        let diag = SessionDiagnostics::global();
         let Ok(mut slot_guard) = self.slot.lock() else {
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
@@ -1295,19 +1309,349 @@ impl AcpSessionManager {
             ));
         }
 
-        let res = m.session.call_method(
-            "session/set_config_option",
+        let trimmed_cfg = config_id.trim();
+        let trimmed_val = value.trim();
+        if let Some(opt) = m.config_options.iter().find(|o| o.id == trimmed_cfg).cloned() {
+            let Some(valid_val) = resolve_config_option_value(&opt, trimmed_val) else {
+                let msg = format!(
+                    "ACP 会话选项 '{trimmed_cfg}' 不支持值 '{trimmed_val}'，已跳过以避免 Invalid params"
+                );
+                diag.record("acp", "warn", &msg, None);
+                return Err(RlaError::new(
+                    ErrorCode::InvalidInput,
+                    msg,
+                    "请先同步 ACP 会话提供的合法选项列表。",
+                ));
+            };
+            if opt.current_value.as_deref() == Some(valid_val.as_str()) {
+                m.last_used = Instant::now();
+                return Ok(m.to_status());
+            }
+            let res = m.session.call_method(
+                "session/set_config_option",
+                json!({
+                    "sessionId": m.session_id,
+                    "configId": trimmed_cfg,
+                    "value": valid_val,
+                }),
+                Duration::from_secs(8),
+                &mut |_| {},
+            )?;
+            apply_config_option_update(
+                &mut m.config_options,
+                &mut m.current_model_id,
+                trimmed_cfg,
+                &valid_val,
+                &res,
+            );
+            m.last_used = Instant::now();
+            return Ok(m.to_status());
+        }
+
+        if trimmed_cfg == "model" && m.models.iter().any(|item| item.id == trimmed_val) {
+            if m.current_model_id.as_deref() == Some(trimmed_val) {
+                m.last_used = Instant::now();
+                return Ok(m.to_status());
+            }
+            m.session.call_method(
+                "session/set_model",
+                json!({ "sessionId": m.session_id, "modelId": trimmed_val }),
+                Duration::from_secs(8),
+                &mut |_| {},
+            )?;
+            m.current_model_id = Some(trimmed_val.to_string());
+            m.last_used = Instant::now();
+            return Ok(m.to_status());
+        }
+
+        let msg = format!(
+            "当前 ACP 会话未声明配置项 '{trimmed_cfg}'（或模型 '{trimmed_val}' 不在可选列表中）"
+        );
+        diag.record("acp", "warn", &msg, None);
+        Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            msg,
+            "请先刷新 ACP 模型与配置选项列表。",
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_raw_prompt(
+        &self,
+        command_str: &str,
+        workspace_dir: &Path,
+        app_config_dir: Option<&Path>,
+        model_id: &str,
+        thinking_effort: u32,
+        approval_mode: &str,
+        prompt_text: &str,
+        timeout: Duration,
+        turn_id: &str,
+        on_stream: &mut dyn FnMut(AcpStreamEventDto),
+    ) -> Result<AcpRawPromptResult, RlaError> {
+        let diag = SessionDiagnostics::global();
+        let Ok(mut slot_guard) = self.slot.lock() else {
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                "ACP 会话管理器锁异常",
+                "请重试对话。",
+            ));
+        };
+
+        on_stream(AcpStreamEventDto {
+            turn_id: turn_id.to_string(),
+            session_id: String::new(),
+            kind: "status".to_string(),
+            text: "正在连接 ACP 会话…".to_string(),
+            stop_reason: None,
+        });
+
+        let (reused, _) = match self.ensure_session_locked(
+            &mut slot_guard,
+            command_str,
+            workspace_dir,
+            app_config_dir,
+            false,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                on_stream(AcpStreamEventDto {
+                    turn_id: turn_id.to_string(),
+                    session_id: String::new(),
+                    kind: "error".to_string(),
+                    text: e.message.clone(),
+                    stop_reason: None,
+                });
+                return Err(e);
+            }
+        };
+
+        let Some(m) = slot_guard.as_mut() else {
+            unreachable!("ensure_session_locked succeeded");
+        };
+
+        on_stream(AcpStreamEventDto {
+            turn_id: turn_id.to_string(),
+            session_id: m.session_id.clone(),
+            kind: "status".to_string(),
+            text: if reused {
+                format!("已复用 {} 常驻会话（第 {} 轮）", m.agent_name, m.turn_count + 1)
+            } else {
+                format!("已完成 {} ACP 握手（新建常驻会话）", m.agent_name)
+            },
+            stop_reason: None,
+        });
+
+        let trimmed_model = model_id.trim();
+        apply_negotiated_session_options(
+            &mut m.session,
+            &m.session_id,
+            &m.models,
+            &mut m.config_options,
+            &mut m.current_model_id,
+            trimmed_model,
+            thinking_effort,
+            approval_mode,
+        );
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut cg) = self.cancel_slot.lock() {
+            *cg = Some(ActiveTurnCancelHandle {
+                stdin: m.session.stdin.clone(),
+                session_id: m.session_id.clone(),
+                cancel_requested: cancel_flag.clone(),
+            });
+        }
+        let _cancel_guard = CancelSlotGuard {
+            cancel_slot: &self.cancel_slot,
+        };
+
+        let mut answer_chunks = String::new();
+        let mut thought_chunks = String::new();
+        let turn_id_owned = turn_id.to_string();
+        let session_id_owned = m.session_id.clone();
+
+        let prompt_call = m.session.call_method_with_cancel(
+            "session/prompt",
             json!({
                 "sessionId": m.session_id,
-                "configId": config_id,
-                "value": value,
+                "prompt": [{ "type": "text", "text": prompt_text }]
             }),
-            Duration::from_secs(8),
-            &mut |_| {},
-        )?;
-        apply_config_option_update(&mut m.config_options, &mut m.current_model_id, config_id, value, &res);
-        m.last_used = Instant::now();
-        Ok(m.to_status())
+            timeout,
+            Some(&cancel_flag),
+            &mut |params| {
+                let upd = params.get("update").unwrap_or(params);
+                let kind = upd
+                    .get("sessionUpdate")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                match kind {
+                    "agent_message_chunk" => {
+                        for txt in extract_update_text_fragments(upd) {
+                            answer_chunks.push_str(&txt);
+                            on_stream(AcpStreamEventDto {
+                                turn_id: turn_id_owned.clone(),
+                                session_id: session_id_owned.clone(),
+                                kind: "text_delta".to_string(),
+                                text: txt,
+                                stop_reason: None,
+                            });
+                        }
+                    }
+                    "agent_thought_chunk" => {
+                        for txt in extract_update_text_fragments(upd) {
+                            thought_chunks.push_str(&txt);
+                            on_stream(AcpStreamEventDto {
+                                turn_id: turn_id_owned.clone(),
+                                session_id: session_id_owned.clone(),
+                                kind: "thought_delta".to_string(),
+                                text: txt,
+                                stop_reason: None,
+                            });
+                        }
+                    }
+                    "tool_call" | "tool_call_update" => {
+                        let label = upd
+                            .get("title")
+                            .or_else(|| upd.get("toolName"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("工具调用");
+                        let st = upd
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let summary = if st.is_empty() {
+                            label.to_string()
+                        } else {
+                            format!("{label} ({st})")
+                        };
+                        on_stream(AcpStreamEventDto {
+                            turn_id: turn_id_owned.clone(),
+                            session_id: session_id_owned.clone(),
+                            kind: "tool_call".to_string(),
+                            text: summary,
+                            stop_reason: None,
+                        });
+                    }
+                    "config_option_update" => {
+                        on_stream(AcpStreamEventDto {
+                            turn_id: turn_id_owned.clone(),
+                            session_id: session_id_owned.clone(),
+                            kind: "config_update".to_string(),
+                            text: "配置已更新".to_string(),
+                            stop_reason: None,
+                        });
+                    }
+                    _ => {}
+                }
+            },
+        );
+
+        drop(_cancel_guard);
+
+        match prompt_call {
+            Ok(CallOutcome::Completed(prompt_res)) => {
+                let stop_reason = prompt_res
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let was_cancelled = stop_reason.as_deref() == Some("cancelled")
+                    || cancel_flag.load(Ordering::Relaxed);
+                m.turn_count += 1;
+                m.last_used = Instant::now();
+                let effective_model = m
+                    .current_model_id
+                    .clone()
+                    .unwrap_or_else(|| {
+                        if trimmed_model.is_empty() {
+                            "default".to_string()
+                        } else {
+                            trimmed_model.to_string()
+                        }
+                    });
+                let status = m.to_status();
+
+                diag.record(
+                    "acp",
+                    "info",
+                    format!(
+                        "ACP 结构化请求{}（{} · 第 {} 轮）",
+                        if was_cancelled { "已中断" } else { "完成" },
+                        m.agent_name,
+                        m.turn_count
+                    ),
+                    Some(&m.session.collect_stderr()),
+                );
+
+                on_stream(AcpStreamEventDto {
+                    turn_id: turn_id.to_string(),
+                    session_id: m.session_id.clone(),
+                    kind: if was_cancelled {
+                        "cancelled".to_string()
+                    } else {
+                        "done".to_string()
+                    },
+                    text: String::new(),
+                    stop_reason,
+                });
+
+                Ok(AcpRawPromptResult {
+                    raw_text: answer_chunks.trim().to_string(),
+                    thought_summary: thought_chunks.trim().chars().take(1200).collect(),
+                    agent_name: m.agent_name.clone(),
+                    model_id: effective_model,
+                    cancelled: was_cancelled,
+                    session_id: m.session_id.clone(),
+                    turn_count: m.turn_count,
+                    config_options: m.config_options.clone(),
+                    status,
+                })
+            }
+            Ok(CallOutcome::CancelledByStop) => {
+                let agent_name = m.agent_name.clone();
+                let sess_id = m.session_id.clone();
+                let turn_no = m.turn_count + 1;
+                let config_snapshot = m.config_options.clone();
+                if let Some(tainted) = slot_guard.take() {
+                    tainted.close_gracefully();
+                }
+                on_stream(AcpStreamEventDto {
+                    turn_id: turn_id.to_string(),
+                    session_id: sess_id.clone(),
+                    kind: "cancelled".to_string(),
+                    text: String::new(),
+                    stop_reason: Some("cancelled".to_string()),
+                });
+                Ok(AcpRawPromptResult {
+                    raw_text: answer_chunks.trim().to_string(),
+                    thought_summary: thought_chunks.trim().chars().take(1200).collect(),
+                    agent_name,
+                    model_id: if trimmed_model.is_empty() {
+                        "default".to_string()
+                    } else {
+                        trimmed_model.to_string()
+                    },
+                    cancelled: true,
+                    session_id: sess_id,
+                    turn_count: turn_no,
+                    config_options: config_snapshot,
+                    status: AcpSessionStatusDto::inactive(),
+                })
+            }
+            Err(err) => {
+                if let Some(dead) = slot_guard.take() {
+                    dead.close_gracefully();
+                }
+                on_stream(AcpStreamEventDto {
+                    turn_id: turn_id.to_string(),
+                    session_id: session_id_owned,
+                    kind: "error".to_string(),
+                    text: err.message.clone(),
+                    stop_reason: None,
+                });
+                Err(err)
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1377,99 +1721,18 @@ impl AcpSessionManager {
             stop_reason: None,
         });
 
-        // 1. Apply model selection when changed
+        // 1-3. Safely apply negotiated model, thinking_effort, and approval_mode
         let trimmed_model = model_id.trim();
-        if !trimmed_model.is_empty() {
-            let model_cfg_id = find_model_config_id(&m.config_options).map(ToString::to_string);
-            let model_known =
-                m.models.is_empty() || m.models.iter().any(|item| item.id == trimmed_model);
-            let model_differs = m.current_model_id.as_deref() != Some(trimmed_model);
-            if model_known && model_differs {
-                if let Some(cfg_id) = model_cfg_id {
-                    if let Ok(res) = m.session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": m.session_id,
-                            "configId": cfg_id,
-                            "value": trimmed_model,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    ) {
-                        apply_config_option_update(
-                            &mut m.config_options,
-                            &mut m.current_model_id,
-                            &cfg_id,
-                            trimmed_model,
-                            &res,
-                        );
-                    }
-                } else if m
-                    .session
-                    .call_method(
-                        "session/set_model",
-                        json!({ "sessionId": m.session_id, "modelId": trimmed_model }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    )
-                    .is_ok()
-                {
-                    m.current_model_id = Some(trimmed_model.to_string());
-                }
-            }
-        }
-
-        // 2. Apply thinking_effort via negotiated thought_level configOption if present
-        if let Some(thought_opt) = find_thought_level_option(&m.config_options).cloned() {
-            if let Some(mapped_val) = map_effort_to_acp_option(thinking_effort, &thought_opt) {
-                if thought_opt.current_value.as_deref() != Some(mapped_val.as_str()) {
-                    if let Ok(res) = m.session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": m.session_id,
-                            "configId": thought_opt.id,
-                            "value": mapped_val,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    ) {
-                        apply_config_option_update(
-                            &mut m.config_options,
-                            &mut m.current_model_id,
-                            &thought_opt.id,
-                            &mapped_val,
-                            &res,
-                        );
-                    }
-                }
-            }
-        }
-
-        // 3. Apply safe approval_mode via negotiated mode configOption if present
-        if let Some(mode_opt) = find_mode_option(&m.config_options).cloned() {
-            if let Some(mapped_mode) = map_approval_to_acp_option(approval_mode, &mode_opt) {
-                if mode_opt.current_value.as_deref() != Some(mapped_mode.as_str()) {
-                    if let Ok(res) = m.session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": m.session_id,
-                            "configId": mode_opt.id,
-                            "value": mapped_mode,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    ) {
-                        apply_config_option_update(
-                            &mut m.config_options,
-                            &mut m.current_model_id,
-                            &mode_opt.id,
-                            &mapped_mode,
-                            &res,
-                        );
-                    }
-                }
-            }
-        }
+        apply_negotiated_session_options(
+            &mut m.session,
+            &m.session_id,
+            &m.models,
+            &mut m.config_options,
+            &mut m.current_model_id,
+            trimmed_model,
+            thinking_effort,
+            approval_mode,
+        );
 
         // 4. Build full or follow-up prompt (always excluding handwritten_note and raw PDF paths)
         let paper_digest = compute_safe_papers_digest(safe_papers);
@@ -1838,6 +2101,212 @@ fn apply_config_option_update(
     }
 }
 
+fn strip_effort_bracket_suffix(model_id: &str) -> &str {
+    let trimmed = model_id.trim();
+    if trimmed.ends_with(']') {
+        if let Some(idx) = trimmed.rfind('[') {
+            let base = trimmed[..idx].trim();
+            if !base.is_empty() {
+                return base;
+            }
+        }
+    }
+    trimmed
+}
+
+fn resolve_config_option_value(opt: &AcpConfigOptionDto, requested: &str) -> Option<String> {
+    let trimmed = requested.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if opt.options.is_empty() {
+        return Some(trimmed.to_string());
+    }
+    if let Some(hit) = opt.options.iter().find(|v| v.value == trimmed) {
+        return Some(hit.value.clone());
+    }
+    if let Some(hit) = opt
+        .options
+        .iter()
+        .find(|v| v.value.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(hit.value.clone());
+    }
+    if opt.category == "model" || opt.id == "model" {
+        let base = strip_effort_bracket_suffix(trimmed);
+        if base != trimmed {
+            if let Some(hit) = opt
+                .options
+                .iter()
+                .find(|v| v.value == base || v.value.eq_ignore_ascii_case(base))
+            {
+                return Some(hit.value.clone());
+            }
+        }
+    }
+    None
+}
+
+fn apply_session_model_selection(
+    session: &mut AcpSession,
+    session_id: &str,
+    models: &[AcpModelDto],
+    config_options: &mut Vec<AcpConfigOptionDto>,
+    current_model_id: &mut Option<String>,
+    requested_model: &str,
+) {
+    let trimmed_model = requested_model.trim();
+    if trimmed_model.is_empty() {
+        return;
+    }
+    if let Some(model_opt) = config_options
+        .iter()
+        .find(|o| o.category == "model" || o.id == "model")
+        .cloned()
+    {
+        if let Some(valid_val) = resolve_config_option_value(&model_opt, trimmed_model) {
+            if model_opt.current_value.as_deref() != Some(valid_val.as_str()) {
+                match session.call_method(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": session_id,
+                        "configId": model_opt.id,
+                        "value": valid_val,
+                    }),
+                    Duration::from_secs(8),
+                    &mut |_| {},
+                ) {
+                    Ok(res) => apply_config_option_update(
+                        config_options,
+                        current_model_id,
+                        &model_opt.id,
+                        &valid_val,
+                        &res,
+                    ),
+                    Err(err) => SessionDiagnostics::global().record(
+                        "acp",
+                        "warn",
+                        format!(
+                            "ACP 设置模型选项 '{}' = '{}' 失败：{}",
+                            model_opt.id, valid_val, err.message
+                        ),
+                        None,
+                    ),
+                }
+            }
+            return;
+        }
+        if !model_opt.options.is_empty() {
+            // Do not send unsupported static catalog IDs or mismatched bracketed IDs to configOptions agents.
+            return;
+        }
+    }
+
+    let model_known = models.is_empty() || models.iter().any(|item| item.id == trimmed_model);
+    if model_known
+        && current_model_id.as_deref() != Some(trimmed_model)
+        && session
+            .call_method(
+                "session/set_model",
+                json!({ "sessionId": session_id, "modelId": trimmed_model }),
+                Duration::from_secs(8),
+                &mut |_| {},
+            )
+            .is_ok()
+    {
+        *current_model_id = Some(trimmed_model.to_string());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_negotiated_session_options(
+    session: &mut AcpSession,
+    session_id: &str,
+    models: &[AcpModelDto],
+    config_options: &mut Vec<AcpConfigOptionDto>,
+    current_model_id: &mut Option<String>,
+    model_id: &str,
+    thinking_effort: u32,
+    approval_mode: &str,
+) {
+    apply_session_model_selection(
+        session,
+        session_id,
+        models,
+        config_options,
+        current_model_id,
+        model_id,
+    );
+
+    if let Some(thought_opt) = find_thought_level_option(config_options).cloned() {
+        if let Some(mapped_val) = map_effort_to_acp_option(thinking_effort, &thought_opt) {
+            if thought_opt.current_value.as_deref() != Some(mapped_val.as_str()) {
+                match session.call_method(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": session_id,
+                        "configId": thought_opt.id,
+                        "value": mapped_val,
+                    }),
+                    Duration::from_secs(8),
+                    &mut |_| {},
+                ) {
+                    Ok(res) => apply_config_option_update(
+                        config_options,
+                        current_model_id,
+                        &thought_opt.id,
+                        &mapped_val,
+                        &res,
+                    ),
+                    Err(err) => SessionDiagnostics::global().record(
+                        "acp",
+                        "warn",
+                        format!(
+                            "ACP 设置思考强度选项 '{}' = '{}' 失败：{}",
+                            thought_opt.id, mapped_val, err.message
+                        ),
+                        None,
+                    ),
+                }
+            }
+        }
+    }
+
+    if let Some(mode_opt) = find_mode_option(config_options).cloned() {
+        if let Some(mapped_mode) = map_approval_to_acp_option(approval_mode, &mode_opt) {
+            if mode_opt.current_value.as_deref() != Some(mapped_mode.as_str()) {
+                match session.call_method(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": session_id,
+                        "configId": mode_opt.id,
+                        "value": mapped_mode,
+                    }),
+                    Duration::from_secs(8),
+                    &mut |_| {},
+                ) {
+                    Ok(res) => apply_config_option_update(
+                        config_options,
+                        current_model_id,
+                        &mode_opt.id,
+                        &mapped_mode,
+                        &res,
+                    ),
+                    Err(err) => SessionDiagnostics::global().record(
+                        "acp",
+                        "warn",
+                        format!(
+                            "ACP 设置权限模式选项 '{}' = '{}' 失败：{}",
+                            mode_opt.id, mapped_mode, err.message
+                        ),
+                        None,
+                    ),
+                }
+            }
+        }
+    }
+}
+
 fn extract_session_capabilities(
     result: &Value,
 ) -> (
@@ -1846,6 +2315,28 @@ fn extract_session_capabilities(
     Option<String>,
     Vec<AcpConfigOptionDto>,
 ) {
+    let config_options = extract_config_options_from_session_result(result);
+
+    // Prefer canonical `configOptions[category="model"|"id=model"]` whenever it exposes options
+    // (codex-acp 2.16+ returns bracketed `[effort]` IDs in legacy `models.availableModels` that
+    // fail validation when passed to `session/set_config_option`).
+    if let Some(m_opt) = config_options
+        .iter()
+        .find(|o| (o.category == "model" || o.id == "model") && !o.options.is_empty())
+    {
+        let models: Vec<AcpModelDto> = m_opt
+            .options
+            .iter()
+            .map(|v| AcpModelDto {
+                id: v.value.clone(),
+                name: v.name.clone(),
+                description: v.description.clone(),
+            })
+            .collect();
+        let current_id = m_opt.current_value.clone();
+        return (models, current_id, Some(m_opt.id.clone()), config_options);
+    }
+
     let mut models = Vec::new();
     let mut current_id = None;
 
@@ -1886,7 +2377,6 @@ fn extract_session_capabilities(
         }
     }
 
-    let config_options = extract_config_options_from_session_result(result);
     let mut model_config_id = None;
     for opt in &config_options {
         let is_model = opt.category == "model" || opt.id == "model";
@@ -1899,13 +2389,6 @@ fn extract_session_capabilities(
         if current_id.is_none() {
             current_id = opt.current_value.clone();
         }
-        if models.is_empty() {
-            models.extend(opt.options.iter().map(|v| AcpModelDto {
-                id: v.value.clone(),
-                name: v.name.clone(),
-                description: v.description.clone(),
-            }));
-        }
     }
 
     (models, current_id, model_config_id, config_options)
@@ -1917,12 +2400,6 @@ fn extract_models_from_session_result(
 ) -> (Vec<AcpModelDto>, Option<String>, Option<String>) {
     let (models, current_id, model_config_id, _) = extract_session_capabilities(result);
     (models, current_id, model_config_id)
-}
-
-pub fn find_model_config_id(opts: &[AcpConfigOptionDto]) -> Option<&str> {
-    opts.iter()
-        .find(|o| o.category == "model" || o.id == "model")
-        .map(|o| o.id.as_str())
 }
 
 pub fn find_thought_level_option(opts: &[AcpConfigOptionDto]) -> Option<&AcpConfigOptionDto> {
@@ -2083,88 +2560,16 @@ impl AcpBridgeSession {
         let (models, mut current_model_id, _, mut config_options) =
             extract_session_capabilities(&sess_val);
 
-        let trimmed_model = preferred_model.trim();
-        if !trimmed_model.is_empty() {
-            let model_known =
-                models.is_empty() || models.iter().any(|item| item.id == trimmed_model);
-            let model_differs = current_model_id.as_deref() != Some(trimmed_model);
-            if model_known && model_differs {
-                if let Some(cfg_id) = find_model_config_id(&config_options).map(ToString::to_string) {
-                    if let Ok(res) = session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": session_id,
-                            "configId": cfg_id,
-                            "value": trimmed_model,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    ) {
-                        apply_config_option_update(
-                            &mut config_options,
-                            &mut current_model_id,
-                            &cfg_id,
-                            trimmed_model,
-                            &res,
-                        );
-                    }
-                } else if session
-                    .call_method(
-                        "session/set_model",
-                        json!({ "sessionId": session_id, "modelId": trimmed_model }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    )
-                    .is_ok()
-                {
-                    current_model_id = Some(trimmed_model.to_string());
-                }
-            }
-        }
-
-        // Disable or minimize reasoning effort during translation to conserve subscription quota
-        if let Some(thought_opt) = find_thought_level_option(&config_options).cloned() {
-            if let Some(mapped_val) = map_effort_to_acp_option(0, &thought_opt) {
-                if thought_opt.current_value.as_deref() != Some(mapped_val.as_str()) {
-                    if let Ok(res) = session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": session_id,
-                            "configId": thought_opt.id,
-                            "value": mapped_val,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    ) {
-                        apply_config_option_update(
-                            &mut config_options,
-                            &mut current_model_id,
-                            &thought_opt.id,
-                            &mapped_val,
-                            &res,
-                        );
-                    }
-                }
-            }
-        }
-
-        // Lock mode to readonly/plan if exposed by agent
-        if let Some(mode_opt) = find_mode_option(&config_options).cloned() {
-            if let Some(mapped_mode) = map_approval_to_acp_option("readonly", &mode_opt) {
-                if mode_opt.current_value.as_deref() != Some(mapped_mode.as_str()) {
-                    let _ = session.call_method(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": session_id,
-                            "configId": mode_opt.id,
-                            "value": mapped_mode,
-                        }),
-                        Duration::from_secs(8),
-                        &mut |_| {},
-                    );
-                }
-            }
-        }
+        apply_negotiated_session_options(
+            session,
+            &session_id,
+            &models,
+            &mut config_options,
+            &mut current_model_id,
+            preferred_model.trim(),
+            0,
+            "readonly",
+        );
 
         Ok(session_id)
     }
@@ -3042,5 +3447,135 @@ for raw in sys.stdin:
         assert!(prompt.contains("MAE: 0.33 kcal/mol"));
         assert!(prompt.contains(&long_abs));
         assert!(!prompt.contains("SECRET_HANDWRITTEN_DO_NOT_SEND"));
+    }
+
+    #[test]
+    fn codex_acp_config_options_override_bracketed_available_models_and_skip_invalid() {
+        let payload = json!({
+            "sessionId": "codex-sess-1",
+            "models": {
+                "currentModelId": "gpt-6.2-sol[high]",
+                "availableModels": [
+                    { "modelId": "gpt-6-luna[low]", "name": "6 Luna (low)" },
+                    { "modelId": "gpt-6-luna[medium]", "name": "6 Luna (medium)" }
+                ]
+            },
+            "configOptions": [
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "gpt-6.2-sol",
+                    "options": [
+                        { "value": "gpt-6.2-sol", "name": "6.2 Sol" },
+                        { "value": "gpt-6-luna", "name": "6 Luna" }
+                    ]
+                }
+            ]
+        });
+
+        let (models, cur_id, cfg_id, opts) = extract_session_capabilities(&payload);
+        assert_eq!(cfg_id.as_deref(), Some("model"));
+        assert_eq!(cur_id.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gpt-6.2-sol");
+        assert_eq!(models[1].id, "gpt-6-luna");
+
+        let model_opt = &opts[0];
+        assert_eq!(
+            resolve_config_option_value(model_opt, "gpt-6-luna[low]").as_deref(),
+            Some("gpt-6-luna")
+        );
+        assert_eq!(resolve_config_option_value(model_opt, "gpt-5.4"), None);
+        assert_eq!(strip_effort_bracket_suffix("gpt-6.2-sol[high]"), "gpt-6.2-sol");
+
+        let Some(py) = find_python_for_test() else {
+            return;
+        };
+        let dir = TempDir::new().unwrap();
+        let script = dir.path().join("mock_codex_acp.py");
+        let log_file = dir.path().join("cfg_calls.log");
+        fs::write(
+            &script,
+            r#"import json, pathlib, sys
+log_path = pathlib.Path(sys.argv[1])
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    m = msg.get("method")
+    if m == "initialize":
+        resp = {"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"2.16.1"}}}
+    elif m == "session/new":
+        resp = {
+            "jsonrpc":"2.0","id":mid,
+            "result":{
+                "sessionId":"codex-s1",
+                "models":{"currentModelId":"gpt-6.2-sol[high]","availableModels":[{"modelId":"gpt-6-luna[low]","name":"6 Luna (low)"}]},
+                "configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"gpt-6.2-sol","options":[{"value":"gpt-6.2-sol","name":"6.2 Sol"},{"value":"gpt-6-luna","name":"6 Luna"}]}]
+            }
+        }
+    elif m == "session/set_config_option":
+        val = msg["params"]["value"]
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(val + "\n")
+        if val not in ("gpt-6.2-sol", "gpt-6-luna"):
+            resp = {"jsonrpc":"2.0","id":mid,"error":{"code":-32602,"message":"Invalid params"}}
+        else:
+            resp = {"jsonrpc":"2.0","id":mid,"result":{"configOptions":[{"id":"model","name":"Model","category":"model","currentValue":val,"options":[{"value":"gpt-6.2-sol","name":"6.2 Sol"},{"value":"gpt-6-luna","name":"6 Luna"}]}]}}
+    elif m == "session/prompt":
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"codex-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}), flush=True)
+        resp = {"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}}
+    else:
+        resp = {"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"unknown"}}
+    print(json.dumps(resp), flush=True)
+"#,
+        )
+        .unwrap();
+
+        let cmd = format!(
+            "\"{}\" -u \"{}\" \"{}\"",
+            py.display(),
+            script.display(),
+            log_file.display()
+        );
+        let mgr = AcpSessionManager::new();
+        // Unknown static catalog ID should be skipped without triggering Invalid params
+        let _ = mgr
+            .send_grounded_prompt(
+                &cmd,
+                dir.path(),
+                None,
+                "gpt-5.4",
+                2,
+                "readonly",
+                "hi",
+                &[],
+                "t1",
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(!log_file.exists() || fs::read_to_string(&log_file).unwrap().trim().is_empty());
+
+        // Bracketed ID should normalize cleanly to base ID `gpt-6-luna`
+        let _ = mgr
+            .send_grounded_prompt(
+                &cmd,
+                dir.path(),
+                None,
+                "gpt-6-luna[low]",
+                2,
+                "readonly",
+                "hi again",
+                &[],
+                "t2",
+                &mut |_| {},
+            )
+            .unwrap();
+        let logged = fs::read_to_string(&log_file).unwrap();
+        assert_eq!(logged.trim(), "gpt-6-luna");
+        mgr.reset_session();
     }
 }

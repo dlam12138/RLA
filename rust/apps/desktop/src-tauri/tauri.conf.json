@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RLA Workbench",
+  "productName": "RLA",
   "version": "0.1.0",
   "identifier": "io.rla.workbench",
   "build": {

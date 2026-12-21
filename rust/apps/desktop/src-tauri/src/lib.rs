@@ -4,6 +4,7 @@
 
 mod acp;
 mod acp_bridge;
+mod ai_http;
 mod diagnostics;
 mod models;
 mod proc_util;
@@ -17,14 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rla_app::{
-    read_bounded_pdf_bytes, seed_demo_library, write_sample_demo_pdf, AppCommand, AppEvent,
-    WorkbenchApp,
+    extract_pdf_metadata, read_bounded_pdf_bytes, seed_demo_library, write_sample_demo_pdf,
+    AppCommand, AppEvent, WorkbenchApp,
 };
 use rla_domain::{
     compute_sha256_hex, AppPreferences, Category, CategoryId, CustomMediaMeta,
     DoctorStorageStatus, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper,
-    PaperId, PdfHighlight, Proposal, ReadingActivityEntry, ReadingStatus, RlaError,
-    TranslationJob, TranslationJobStatus,
+    PaperId, PaperMetadataPatch, PdfHighlight, Proposal, ReadingActivityEntry, ReadingStatus,
+    RlaError, TaxonomyPolicy, TranslationJob, TranslationJobStatus,
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
@@ -598,14 +599,37 @@ impl DesktopController {
             suffix += 1;
         }
 
+        let extracted = extract_pdf_metadata(&bytes);
+        let title = if !extracted.title.is_empty() {
+            extracted.title.clone()
+        } else {
+            title
+        };
+        let authors = if !extracted.authors.is_empty() {
+            extracted.authors
+        } else {
+            "本地导入 · 待提取作者".to_string()
+        };
+        let venue = if !extracted.venue.is_empty() {
+            extracted.venue
+        } else {
+            "Local PDF".to_string()
+        };
+        let year = extracted.year.unwrap_or_else(current_utc_year);
+        let abstract_text = if !extracted.abstract_text.is_empty() {
+            extracted.abstract_text
+        } else {
+            "通过本机 PDF 对话框导入到「待整理」列表。".to_string()
+        };
+
         let paper = Paper {
             id: PaperId(paper_id),
             title: title.clone(),
             title_zh: title,
-            authors: "本地导入 · 待提取作者".to_string(),
-            venue: "Local PDF".to_string(),
-            year: current_utc_year(),
-            doi: String::new(),
+            authors,
+            venue,
+            year,
+            doi: extracted.doi,
             categories: vec![CategoryId("inbox".to_string())],
             tags: vec!["待分类".to_string()],
             reading: ReadingStatus::Unread,
@@ -615,8 +639,8 @@ impl DesktopController {
             in_deep_read: false,
             pdf_path: Some(dest_pdf.to_string_lossy().into_owned()),
             translated_pdf_path: None,
-            abstract_text: "通过本机 PDF 对话框导入到「待整理」列表。".to_string(),
-            keywords: Vec::new(),
+            abstract_text,
+            keywords: extracted.keywords,
             handwritten_note: String::new(),
             evidence: Vec::new(),
         };
@@ -625,6 +649,26 @@ impl DesktopController {
             paper: Box::new(paper),
         })?;
         self.app.storage.get_paper(&created_id)
+    }
+
+    pub fn update_paper_metadata(
+        &mut self,
+        paper_id: PaperId,
+        patch: PaperMetadataPatch,
+    ) -> Result<Paper, RlaError> {
+        match self
+            .app
+            .dispatch(AppCommand::UpdatePaperMetadata { paper_id, patch })?
+            .into_iter()
+            .next()
+        {
+            Some(AppEvent::PaperUpdated(p)) => Ok(p),
+            _ => Err(RlaError::new(
+                ErrorCode::StorageIntegrityError,
+                "unexpected response from update_paper_metadata",
+                "Retry saving metadata.",
+            )),
+        }
     }
 
     pub fn upsert_highlight(&mut self, highlight: PdfHighlight) -> Result<PdfHighlight, RlaError> {
@@ -1347,6 +1391,222 @@ fn update_handwritten_note(
 }
 
 #[tauri::command]
+fn update_paper_metadata(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+    patch: PaperMetadataPatch,
+) -> Result<Paper, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.update_paper_metadata(PaperId(paper_id), patch)
+        .map_err(err_str)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AiInboxPlanDto {
+    proposals: Vec<Proposal>,
+    explanation: String,
+    engine: String,
+    model_id: String,
+    thought_summary: String,
+    cancelled: bool,
+    acp_status: Option<acp::AcpSessionStatusDto>,
+}
+
+#[tauri::command]
+async fn ai_plan_inbox_classification(
+    app: tauri::AppHandle,
+    state: State<'_, ManagedWorkbench>,
+    acp_state: State<'_, ManagedAcp>,
+    instruction: String,
+    turn_id: Option<String>,
+    ephemeral_api_key: Option<String>,
+) -> Result<AiInboxPlanDto, String> {
+    let (ws_dir, cfg_dir, ag_cfg, categories, safe_existing, safe_inbox) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        let categories = ctrl.app.storage.list_categories().map_err(err_str)?;
+        let raw_papers = ctrl.app.storage.list_papers().map_err(err_str)?;
+        let inbox_id = CategoryId("inbox".to_string());
+        // Enforce OutboundAllowlist: strip private handwritten notes & raw PDF paths before leaving storage lock
+        let sanitized: Vec<Paper> = raw_papers
+            .into_iter()
+            .map(|mut p| {
+                p.handwritten_note.clear();
+                p.pdf_path = None;
+                p.translated_pdf_path = None;
+                p
+            })
+            .collect();
+        let (safe_inbox, safe_existing): (Vec<_>, Vec<_>) = sanitized
+            .into_iter()
+            .partition(|p| p.categories.contains(&inbox_id));
+        (
+            ctrl.workspace_dir.clone(),
+            ctrl.config_dir.clone(),
+            prefs.agent_config,
+            categories,
+            safe_existing,
+            safe_inbox,
+        )
+    };
+
+    if safe_inbox.is_empty() {
+        return Ok(AiInboxPlanDto {
+            proposals: Vec::new(),
+            explanation: "待整理区当前没有需要归类的文献。".to_string(),
+            engine: ag_cfg.mode,
+            model_id: String::new(),
+            thought_summary: String::new(),
+            cancelled: false,
+            acp_status: None,
+        });
+    }
+
+    let policy = TaxonomyPolicy {
+        min_cluster_for_new_category: ag_cfg.min_cluster.max(2) as usize,
+        max_categories_per_paper: ag_cfg.max_categories.clamp(1, 3) as usize,
+        allow_free_tags: true,
+    };
+    let batch_input = rla_ai::ClassificationBatchInput {
+        existing_categories: categories,
+        existing_papers: safe_existing,
+        inbox_papers: safe_inbox,
+        policy,
+    };
+    let prompt =
+        rla_ai::build_ai_classification_prompt(&batch_input, &instruction, ag_cfg.anti_fragment);
+
+    let custom_key = if ag_cfg.mode == "custom" {
+        let explicit = ephemeral_api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if explicit.is_some() {
+            explicit
+        } else {
+            let resolved_cfg = cfg_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None));
+            secrets::load_secret(&resolved_cfg, "agent:custom").ok().flatten()
+        }
+    } else {
+        None
+    };
+
+    let acp_mgr = acp_state.0.clone();
+    let tid = turn_id.unwrap_or_else(|| format!("triage-{}", now_epoch_millis()));
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<AiInboxPlanDto, RlaError> {
+        let (raw_text, engine_label, model_used, thought_summary, cancelled, acp_status) =
+            match ag_cfg.mode.as_str() {
+                "acp" => {
+                    let res = acp_mgr.send_raw_prompt(
+                        &ag_cfg.acp_command,
+                        &ws_dir,
+                        cfg_dir.as_deref(),
+                        &ag_cfg.acp_model,
+                        ag_cfg.thinking_effort,
+                        &ag_cfg.approval_mode,
+                        &prompt,
+                        std::time::Duration::from_secs(120),
+                        &tid,
+                        &mut |ev| {
+                            let _ = app.emit("acp://stream", ev);
+                        },
+                    )?;
+                    (
+                        res.raw_text,
+                        format!("ACP · {}", res.agent_name),
+                        res.model_id,
+                        res.thought_summary,
+                        res.cancelled,
+                        Some(res.status),
+                    )
+                }
+                "local" => {
+                    let res = ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
+                        mode: "local",
+                        local_engine: &ag_cfg.local_engine,
+                        protocol: "openai",
+                        base_url: &ag_cfg.local_endpoint_url,
+                        model_id: &ag_cfg.local_model,
+                        api_key: None,
+                        system_prompt: "你是科研文献分类助手，严禁调用工具，仅按要求的 JSON Schema 输出归类方案。",
+                        user_prompt: &prompt,
+                    })?;
+                    (
+                        res.text,
+                        format!("本地模型 · {}", ag_cfg.local_engine),
+                        res.model_id,
+                        String::new(),
+                        false,
+                        None,
+                    )
+                }
+                _ => {
+                    let res = ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
+                        mode: "custom",
+                        local_engine: "",
+                        protocol: &ag_cfg.custom_protocol,
+                        base_url: &ag_cfg.custom_base_url,
+                        model_id: &ag_cfg.custom_model,
+                        api_key: custom_key.as_deref(),
+                        system_prompt: "你是科研文献分类助手，严禁调用工具，仅按要求的 JSON Schema 输出归类方案。",
+                        user_prompt: &prompt,
+                    })?;
+                    (
+                        res.text,
+                        format!("API · {}", ag_cfg.custom_protocol),
+                        res.model_id,
+                        String::new(),
+                        false,
+                        None,
+                    )
+                }
+            };
+
+        if cancelled {
+            return Ok(AiInboxPlanDto {
+                proposals: Vec::new(),
+                explanation: "已手动停止本次 AI 整理请求。".to_string(),
+                engine: engine_label,
+                model_id: model_used,
+                thought_summary,
+                cancelled: true,
+                acp_status,
+            });
+        }
+
+        let (proposals, explanation) = rla_ai::TaxonomyOrganizer::parse_ai_plan_to_proposals(
+            &batch_input,
+            &raw_text,
+            ag_cfg.anti_fragment,
+        )?;
+        diagnostics::SessionDiagnostics::global().record(
+            "acp",
+            "info",
+            format!(
+                "AI 整理待整理文献完成：engine={engine_label} model={model_used} proposals={}",
+                proposals.len()
+            ),
+            None,
+        );
+
+        Ok(AiInboxPlanDto {
+            proposals,
+            explanation,
+            engine: engine_label,
+            model_id: model_used,
+            thought_summary,
+            cancelled: false,
+            acp_status,
+        })
+    })
+    .await
+    .map_err(|e| format!("AI 归类线程异常：{e}"))?
+    .map_err(err_str)
+}
+
+#[tauri::command]
 fn attach_local_pdf(
     state: State<'_, ManagedWorkbench>,
     paper_id: String,
@@ -1495,6 +1755,32 @@ async fn detect_translator_sidecar(
     })
     .await
     .map_err(|e| format!("Sidecar 探测线程异常：{e}"))
+}
+
+#[tauri::command]
+async fn probe_translator_service(
+    state: State<'_, ManagedWorkbench>,
+    service: Option<String>,
+) -> Result<translator::TranslatorServiceProbeDto, String> {
+    let (svc, cli_path, cfg_dir) = {
+        let ctrl = lock_ctrl(&state)?;
+        let tr = ctrl
+            .app
+            .storage
+            .get_preferences()
+            .map_err(err_str)?
+            .translator_config;
+        (
+            service.unwrap_or(tr.service),
+            tr.custom_cli_path,
+            ctrl.config_dir.clone(),
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        translator::probe_translator_service(&svc, &cli_path, cfg_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("翻译通道实测线程异常：{e}"))
 }
 
 #[tauri::command]
@@ -2273,6 +2559,7 @@ pub fn run() {
             toggle_in_deep_read,
             toggle_starred,
             update_handwritten_note,
+            update_paper_metadata,
             attach_local_pdf,
             attach_translated_pdf,
             import_local_paper,
@@ -2285,6 +2572,7 @@ pub fn run() {
             import_custom_media,
             read_custom_media_bytes,
             plan_inbox_classification,
+            ai_plan_inbox_classification,
             apply_proposal,
             undo_operation,
             ask_ai_grounded,
@@ -2296,6 +2584,7 @@ pub fn run() {
             save_secret_key,
             clear_secret_key,
             detect_translator_sidecar,
+            probe_translator_service,
             install_translator_sidecar,
             cancel_sidecar_install,
             fetch_remote_models,
@@ -2604,5 +2893,170 @@ mod tests {
         assert_eq!(prefs.agent_config.thinking_effort, 4);
         assert_eq!(prefs.agent_config.min_cluster, 2);
         assert_eq!(prefs.agent_config.max_categories, 3);
+    }
+
+    #[test]
+    fn import_local_paper_extracts_xmp_and_metadata_patch_preserves_notes() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("meta-ws");
+        let mut ctrl = DesktopController::open_or_init_dir(ws).unwrap();
+
+        let pdf_path = dir.path().join("fallback_name.pdf");
+        let xmp_pdf = br#"%PDF-1.7
+1 0 obj << /Type /Metadata /Subtype /XML /Length 420 >> stream
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+      <dc:title><rdf:Alt><rdf:li>Isolated Rh-Co Sites for Alkene Hydroformylation</rdf:li></rdf:Alt></dc:title>
+      <dc:creator><rdf:Seq><rdf:li>C. Li</rdf:li><rdf:li>M. Zhang</rdf:li></rdf:Seq></dc:creator>
+      <prism:doi>10.1021/jacs.5c09999</prism:doi>
+      <prism:coverDate>2025-11-02</prism:coverDate>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+endstream endobj
+%%EOF"#;
+        fs::write(&pdf_path, xmp_pdf).unwrap();
+
+        let imported = ctrl.import_local_paper(pdf_path).unwrap();
+        assert_eq!(imported.title, "Isolated Rh-Co Sites for Alkene Hydroformylation");
+        assert_eq!(imported.authors, "C. Li, M. Zhang");
+        assert_eq!(imported.doi, "10.1021/jacs.5c09999");
+        assert_eq!(imported.venue, "J. Am. Chem. Soc.");
+        assert_eq!(imported.year, 2025);
+
+        ctrl.update_handwritten_note(imported.id.clone(), "MY_PRIVATE_NOTE_KEEP".to_string())
+            .unwrap();
+        let updated = ctrl
+            .update_paper_metadata(
+                imported.id.clone(),
+                PaperMetadataPatch {
+                    abstract_text: Some("EnrichedUniqueAbstractPhrase for FTS5 indexing.".to_string()),
+                    keywords: Some(vec!["Rh-Co".to_string(), "Hydroformylation".to_string()]),
+                    ..PaperMetadataPatch::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.handwritten_note, "MY_PRIVATE_NOTE_KEEP");
+        assert_eq!(updated.keywords, vec!["Rh-Co", "Hydroformylation"]);
+        let hits = ctrl
+            .search_papers("EnrichedUniqueAbstractPhrase".to_string())
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, imported.id);
+    }
+
+    #[test]
+    fn real_ai_acp_inbox_plan_applies_via_gateway_and_undoes_cleanly() {
+        let py = crate::proc_util::resolve_executable("python")
+            .or_else(|| {
+                let p = PathBuf::from(r"D:\anaconda\python.exe");
+                p.is_file().then_some(p)
+            });
+        let Some(py) = py else {
+            return;
+        };
+
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("ai-triage-ws");
+        let mut ctrl = DesktopController::open_or_init_dir(ws.clone()).unwrap();
+        ctrl.load_demo_data().unwrap();
+        ctrl.update_handwritten_note(
+            PaperId("p05".to_string()),
+            "PRIVATE_NOTE_MUST_NOT_LEAK".to_string(),
+        )
+        .unwrap();
+
+        let script = dir.path().join("mock_ai_triage_acp.py");
+        fs::write(
+            &script,
+            r#"import json, sys
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    m = msg.get("method")
+    if m == "initialize":
+        resp = {"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentInfo":{"name":"mock-ai-triage","version":"1.0"}}}
+    elif m == "session/new":
+        resp = {"jsonrpc":"2.0","id":mid,"result":{"sessionId":"triage-s1"}}
+    elif m == "session/prompt":
+        prompt_text = msg["params"]["prompt"][0]["text"]
+        assert "PRIVATE_NOTE_MUST_NOT_LEAK" not in prompt_text
+        plan = 'AI 建议归入已有专题。\n```json\n{"summary":"归类 3 篇待整理文献","new_categories":[],"assignments":[{"paper_id":"p05","categories":["sac"],"tags":["ORR"],"reason":"双原子电催化"},{"paper_id":"p06","categories":["dft"],"tags":["MLIP"],"reason":"机器学习势"},{"paper_id":"p08","categories":["interface"],"tags":["Raman"],"reason":"原位拉曼界面"}]}\n```'
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"triage-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":plan}}}}), flush=True)
+        resp = {"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}}
+    else:
+        resp = {"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"unknown"}}
+    print(json.dumps(resp), flush=True)
+"#,
+        )
+        .unwrap();
+
+        let categories = ctrl.app.storage.list_categories().unwrap();
+        let all_papers: Vec<Paper> = ctrl
+            .app
+            .storage
+            .list_papers()
+            .unwrap()
+            .into_iter()
+            .map(|mut p| {
+                p.handwritten_note.clear();
+                p.pdf_path = None;
+                p.translated_pdf_path = None;
+                p
+            })
+            .collect();
+        let inbox_id = CategoryId("inbox".to_string());
+        let (safe_inbox, safe_existing): (Vec<_>, Vec<_>) = all_papers
+            .into_iter()
+            .partition(|p| p.categories.contains(&inbox_id));
+        assert_eq!(safe_inbox.len(), 3);
+
+        let batch = rla_ai::ClassificationBatchInput {
+            existing_categories: categories,
+            existing_papers: safe_existing,
+            inbox_papers: safe_inbox,
+            policy: TaxonomyPolicy::default(),
+        };
+        let prompt = rla_ai::build_ai_classification_prompt(&batch, "按主题归类", true);
+        let cmd = format!("\"{}\" -u \"{}\"", py.display(), script.display());
+        let mgr = acp::AcpSessionManager::new();
+        let ai_res = mgr
+            .send_raw_prompt(
+                &cmd,
+                &ws,
+                None,
+                "",
+                2,
+                "readonly",
+                &prompt,
+                std::time::Duration::from_secs(15),
+                "triage-test-1",
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(ai_res.turn_count, 1);
+
+        let (proposals, explanation) =
+            rla_ai::TaxonomyOrganizer::parse_ai_plan_to_proposals(&batch, &ai_res.raw_text, true)
+                .unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert!(explanation.contains("归类 3 篇待整理文献"));
+
+        let receipt = ctrl.apply_proposal(proposals[0].clone(), false).unwrap();
+        assert!(receipt.verified);
+        assert_eq!(ctrl.search_papers("$in:inbox".to_string()).unwrap().len(), 0);
+        // Ensure private note was preserved untouched
+        assert_eq!(
+            ctrl.app.storage.get_paper(&PaperId("p05".to_string())).unwrap().handwritten_note,
+            "PRIVATE_NOTE_MUST_NOT_LEAK"
+        );
+
+        ctrl.undo_operation(receipt.op_id).unwrap();
+        assert_eq!(ctrl.search_papers("$in:inbox".to_string()).unwrap().len(), 3);
+        mgr.reset_session();
     }
 }

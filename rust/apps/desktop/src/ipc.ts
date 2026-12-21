@@ -423,6 +423,36 @@ export interface AcpAdapterInstallResultDto {
   message: string;
 }
 
+export interface PaperMetadataPatch {
+  title?: string | null;
+  title_zh?: string | null;
+  authors?: string | null;
+  venue?: string | null;
+  year?: number | null;
+  doi?: string | null;
+  abstract_text?: string | null;
+  keywords?: string[] | null;
+}
+
+export interface AiInboxPlanDto {
+  proposals: Proposal[];
+  explanation: string;
+  engine: string;
+  model_id: string;
+  thought_summary: string;
+  cancelled: boolean;
+  acp_status?: AcpSessionStatusDto | null;
+}
+
+export interface TranslatorServiceProbeDto {
+  available: boolean;
+  service: string;
+  http_status: number | null;
+  latency_ms: number;
+  message: string;
+  recommendation: string;
+}
+
 export interface TranslatorSidecarProbeDto {
   available: boolean;
   resolved_path: string | null;
@@ -589,6 +619,13 @@ export async function updateHandwrittenNote(paperId: string, note: string): Prom
   return callCmd("update_handwritten_note", { paperId, note });
 }
 
+export async function updatePaperMetadata(
+  paperId: string,
+  patch: PaperMetadataPatch,
+): Promise<Paper> {
+  return callCmd("update_paper_metadata", { paperId, patch });
+}
+
 export async function attachLocalPdf(paperId: string, pdfPath: string): Promise<Paper> {
   return callCmd("attach_local_pdf", { paperId, pdfPath });
 }
@@ -632,6 +669,18 @@ export async function readCustomMediaBytes(mediaHash: string): Promise<ArrayBuff
 
 export async function planInboxClassification(): Promise<Proposal[]> {
   return callCmd("plan_inbox_classification");
+}
+
+export async function aiPlanInboxClassification(
+  instruction: string,
+  turnId?: string | null,
+  ephemeralApiKey?: string | null,
+): Promise<AiInboxPlanDto> {
+  return callCmd("ai_plan_inbox_classification", {
+    instruction,
+    turnId: turnId ?? null,
+    ephemeralApiKey: ephemeralApiKey ?? null,
+  });
 }
 
 export async function applyProposal(
@@ -694,6 +743,12 @@ export async function detectTranslatorSidecar(
   customCliPath?: string,
 ): Promise<TranslatorSidecarProbeDto> {
   return callCmd("detect_translator_sidecar", { customCliPath });
+}
+
+export async function probeTranslatorService(
+  service?: string | null,
+): Promise<TranslatorServiceProbeDto> {
+  return callCmd("probe_translator_service", { service: service ?? null });
 }
 
 export async function getSavedSecrets(): Promise<SavedSecretsDto> {

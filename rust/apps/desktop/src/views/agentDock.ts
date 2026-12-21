@@ -2,6 +2,7 @@ import {
   acpAskGrounded,
   acpCancelTurn,
   acpResetSession,
+  aiPlanInboxClassification,
   applyProposal,
   askAiGrounded,
   getWorkspaceSnapshot,
@@ -10,6 +11,7 @@ import {
   subscribeAcpStream,
   undoOperation,
 } from "../ipc";
+import { enrichPaperMetadataOffline, paperNeedsMetadataExtraction } from "../pdf_metadata";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
 import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml } from "../utils/html";
@@ -449,6 +451,9 @@ export function renderChat(): void {
       if (m.fallbackQuestion) {
         extra += `<div style="margin-top:8px;"><button type="button" class="btn sm" data-chat-action="fallback-local-qa" data-msg-idx="${idx}">改用离线本地检索回答</button></div>`;
       }
+      if (m.fallbackInboxPlan) {
+        extra += `<div style="margin-top:8px;"><button type="button" class="btn sm" data-chat-action="fallback-local-inbox-plan" data-msg-idx="${idx}">改用离线本地规则生成提议</button></div>`;
+      }
       if (m.citedPapers && m.citedPapers.length > 0) {
         extra += `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">${m.citedPapers
           .map((cid) => {
@@ -534,19 +539,132 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
       lower.includes("整理文献"));
   try {
     if (isExplicitInboxTriage) {
-      const proposals = await planInboxClassification();
-      if (proposals.length === 0) {
+      const inboxList = s.papers.filter((p) => p.categories.includes("inbox"));
+      if (inboxList.length === 0) {
         s.messages.push({
           role: "assistant",
           text: "待整理区当前没有需要归类的文献，保持现有专题树结构。",
         });
       } else {
-        for (const prop of proposals) {
-          s.messages.push({
-            role: "assistant",
-            text: `已对照全库专题体系与防碎片化规则生成可执行归类方案：`,
-            proposal: prop,
-          });
+        const turnId = `triage-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        s.acpStreamingTurnId = turnId;
+        const placeholderIdx = s.messages.length;
+        const startedAtMs = Date.now();
+        s.messages.push({
+          role: "assistant",
+          text: "",
+          thoughtSummary: "",
+          statusText: "正在检查待整理文献题录…",
+          turnId,
+          streaming: true,
+          startedAtMs,
+          elapsedSecs: 0,
+          loaderPhase: "thinking",
+          toolSteps: [],
+        });
+        ensureStreamPace(turnId).reset("");
+        ensureElapsedTick();
+        renderChat();
+        syncAgentStreamingControls();
+
+        try {
+          // Enrich placeholder local PDFs offline before asking AI to classify them
+          const pendingMeta = inboxList.filter(paperNeedsMetadataExtraction);
+          if (pendingMeta.length > 0) {
+            const targetMsg = s.messages[placeholderIdx];
+            if (targetMsg) {
+              targetMsg.statusText = `正在离线提取 ${pendingMeta.length} 篇待整理 PDF 题录与摘要…`;
+              renderChat();
+            }
+            let enrichedCount = 0;
+            for (const p of pendingMeta) {
+              try {
+                const updated = await enrichPaperMetadataOffline(p);
+                if (updated) {
+                  const idx = s.papers.findIndex((item) => item.id === updated.id);
+                  if (idx >= 0) s.papers[idx] = updated;
+                  enrichedCount += 1;
+                }
+              } catch {
+                // Keep existing metadata when PDF has no readable text layer
+              }
+            }
+            if (enrichedCount > 0 && s.view === "studio") {
+              renderFieldStageOnly();
+            }
+          }
+
+          const targetBeforeAi = s.messages[placeholderIdx];
+          if (targetBeforeAi) {
+            targetBeforeAi.statusText =
+              s.preferences.agent_config.mode === "acp"
+                ? "正在调用常驻 ACP Agent 分析待整理文献…"
+                : "正在调用真实 AI 模型分析待整理文献…";
+            renderChat();
+          }
+
+          const planRes = await aiPlanInboxClassification(
+            query,
+            turnId,
+            s.sessionCustomApiKey || null,
+          );
+          activeStreamPace?.flushNow();
+          stopElapsedTick();
+
+          if (planRes.acp_status) {
+            s.acpSessionStatus = planRes.acp_status;
+            if (s.acpLiveProbe && planRes.acp_status.active) {
+              s.acpLiveProbe.config_options = planRes.acp_status.config_options;
+              s.acpLiveProbe.turn_count = planRes.acp_status.turn_count;
+              s.acpLiveProbe.session_id = planRes.acp_status.session_id;
+            }
+          }
+
+          const targetMsg = s.messages[placeholderIdx];
+          const headerTag = `已由 **${planRes.engine}**（\`${planRes.model_id}\`）生成归类方案：`;
+          const explanationText = planRes.explanation?.trim()
+            ? `${headerTag}\n\n${planRes.explanation.trim()}`
+            : headerTag;
+          if (targetMsg && targetMsg.turnId === turnId) {
+            targetMsg.text = planRes.cancelled
+              ? "已手动停止本次 AI 整理请求。"
+              : explanationText;
+            targetMsg.thoughtSummary =
+              planRes.thought_summary || targetMsg.thoughtSummary || undefined;
+            targetMsg.streaming = false;
+            targetMsg.cancelled = planRes.cancelled;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = planRes.cancelled ? "error" : "waiting";
+            targetMsg.statusText = planRes.cancelled ? "已手动停止（常驻会话保留）" : undefined;
+            targetMsg.proposal = planRes.proposals[0];
+          }
+          for (const extraProp of planRes.proposals.slice(1)) {
+            s.messages.push({
+              role: "assistant",
+              text: "配套可执行提议（按顺序批准并应用，均自动留存写前快照）：",
+              proposal: extraProp,
+            });
+          }
+        } catch (aiErr) {
+          activeStreamPace?.stop();
+          stopElapsedTick();
+          const targetMsg = s.messages[placeholderIdx];
+          if (targetMsg && targetMsg.turnId === turnId) {
+            targetMsg.text = `真实 AI 整理失败：${parseIpcError(aiErr).message}\n\n为避免误导，未自动切换为本地规则。可检查 Agent 连接后重试，或点击下方按钮显式改用离线本地规则。`;
+            targetMsg.streaming = false;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = "error";
+            targetMsg.statusText = "AI 整理失败";
+            targetMsg.fallbackInboxPlan = true;
+          }
+        } finally {
+          activeStreamPace?.stop();
+          stopElapsedTick();
+          if (s.acpStreamingTurnId === turnId) {
+            s.acpStreamingTurnId = null;
+          }
+          syncAgentStreamingControls();
+          refreshAgentConfigPopoverUi();
         }
       }
     } else {
@@ -851,6 +969,37 @@ export function bindAgentDockEvents(): void {
           s.messages.push({
             role: "assistant",
             text: `离线本地检索出错：${parseIpcError(err).message}`,
+          });
+        }
+        renderChat();
+      })();
+    } else if (act === "fallback-local-inbox-plan") {
+      const idx = Number(btn.dataset.msgIdx || "-1");
+      const s = getState();
+      const msg = s.messages[idx];
+      if (!msg?.fallbackInboxPlan) return;
+      msg.fallbackInboxPlan = false;
+      void (async () => {
+        try {
+          const proposals = await planInboxClassification();
+          if (proposals.length === 0) {
+            s.messages.push({
+              role: "assistant",
+              text: "待整理区当前没有需要归类的文献。",
+            });
+          } else {
+            for (const prop of proposals) {
+              s.messages.push({
+                role: "assistant",
+                text: "以下由离线本地规则生成（非 AI 模型推理）：",
+                proposal: prop,
+              });
+            }
+          }
+        } catch (err) {
+          s.messages.push({
+            role: "assistant",
+            text: `离线本地规则生成提议失败：${parseIpcError(err).message}`,
           });
         }
         renderChat();

@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use rla_domain::{
     compute_sha256_hex, AppPreferences, Category, CustomMediaMeta, ErrorCode, OpId, Paper,
-    PaperId, PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError, TranslationJob,
+    PaperId, PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError,
+    TranslationJob,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use tracing::debug;
 
 use crate::{
-    matches_query_tokens, OpLogEntry, OpStatus, StoragePort, WorkspaceSnapshot,
-    EXPECTED_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION_V1,
+    apply_paper_metadata_patch, matches_query_tokens, OpLogEntry, OpStatus, StoragePort,
+    WorkspaceSnapshot, EXPECTED_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION_V1,
 };
 
 const REQUIRED_TABLES_V1: &[&str] = &[
@@ -794,6 +795,17 @@ impl StoragePort for SqliteStorage {
     ) -> Result<Paper, RlaError> {
         let mut paper = self.get_paper(paper_id)?;
         paper.handwritten_note = note.to_string();
+        self.save_single_paper(&paper)?;
+        Ok(paper)
+    }
+
+    fn update_paper_metadata(
+        &mut self,
+        paper_id: &PaperId,
+        patch: &PaperMetadataPatch,
+    ) -> Result<Paper, RlaError> {
+        let mut paper = self.get_paper(paper_id)?;
+        apply_paper_metadata_patch(&mut paper, patch);
         self.save_single_paper(&paper)?;
         Ok(paper)
     }

@@ -250,6 +250,18 @@ function mapApprovalToNegotiatedValue(approvalMode: string, opt: AcpConfigOption
   return null;
 }
 
+function stripEffortBracketSuffix(modelId: string): string {
+  const trimmed = modelId.trim();
+  if (trimmed.endsWith("]")) {
+    const idx = trimmed.lastIndexOf("[");
+    if (idx > 0) {
+      const base = trimmed.slice(0, idx).trim();
+      if (base) return base;
+    }
+  }
+  return trimmed;
+}
+
 export function pushActiveAcpConfigOption(
   kind: "model" | "effort" | "mode",
   rawVal: string | number,
@@ -261,27 +273,44 @@ export function pushActiveAcpConfigOption(
 
   let cfgId: string | null = null;
   let valueToSend: string | null = null;
+  let currentValue: string | null = null;
   if (kind === "model") {
     const mOpt = opts.find((o) => o.category === "model" || o.id === "model");
     if (mOpt) {
+      const req = String(rawVal).trim();
+      if (!req) return;
+      if (mOpt.options.length > 0) {
+        const base = stripEffortBracketSuffix(req);
+        const match =
+          mOpt.options.find((v) => v.value === req) ??
+          mOpt.options.find((v) => v.value.toLowerCase() === req.toLowerCase()) ??
+          mOpt.options.find((v) => v.value === base) ??
+          mOpt.options.find((v) => v.value.toLowerCase() === base.toLowerCase());
+        if (!match) return;
+        valueToSend = match.value;
+      } else {
+        valueToSend = req;
+      }
       cfgId = mOpt.id;
-      valueToSend = String(rawVal);
+      currentValue = mOpt.current_value;
     }
   } else if (kind === "effort") {
     const tOpt = findNegotiatedThoughtOption(opts);
     if (tOpt) {
       cfgId = tOpt.id;
       valueToSend = mapEffortToNegotiatedValue(Number(rawVal), tOpt);
+      currentValue = tOpt.current_value;
     }
   } else {
     const pOpt = findNegotiatedModeOption(opts);
     if (pOpt) {
       cfgId = pOpt.id;
       valueToSend = mapApprovalToNegotiatedValue(String(rawVal), pOpt);
+      currentValue = pOpt.current_value;
     }
   }
 
-  if (!cfgId || !valueToSend) return;
+  if (!cfgId || !valueToSend || currentValue === valueToSend) return;
   void acpSetConfigOption(cfgId, valueToSend)
     .then((nextStatus) => {
       getState().acpSessionStatus = nextStatus;

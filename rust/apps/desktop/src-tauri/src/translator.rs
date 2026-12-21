@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -196,6 +197,521 @@ pub struct TranslatorSidecarProbeDto {
     pub resolved_path: Option<String>,
     pub engine_kind: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranslatorServiceProbeDto {
+    pub available: bool,
+    pub service: String,
+    pub http_status: Option<u16>,
+    pub latency_ms: u64,
+    pub message: String,
+    pub recommendation: String,
+}
+
+fn is_free_public_service(service: &str) -> bool {
+    matches!(service, "google" | "bing" | "siliconflowfree")
+}
+
+/// Strip ANSI CSI / OSC escape sequences emitted by rich/tqdm loggers.
+pub fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if ch != '\x00' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Extract a concise high-signal error summary from sanitized sidecar stdout/stderr tail.
+pub fn extract_sidecar_error_summary(raw_log: &str) -> String {
+    let clean = scrub_sensitive_text(&strip_ansi_codes(raw_log));
+    let lines: Vec<&str> = clean
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let priority_keywords = [
+        "rpm limit",
+        "ratelimiterror",
+        "rate limit",
+        "429",
+        "403",
+        "sorry",
+        "too many requests",
+        "unauthorized",
+        "401",
+        "timeout",
+        "timed out",
+        "connectionerror",
+        "connection refused",
+        "indexerror",
+        "traceback",
+        "exception",
+        "babeldocerror",
+        "error",
+        "failed",
+    ];
+    for kw in priority_keywords {
+        if let Some(hit) = lines
+            .iter()
+            .rev()
+            .find(|l| l.to_ascii_lowercase().contains(kw))
+        {
+            return hit.chars().take(220).collect();
+        }
+    }
+    lines
+        .last()
+        .map(|l| l.chars().take(220).collect())
+        .unwrap_or_default()
+}
+
+fn spawn_line_stream_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    tx: mpsc::Sender<String>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let Some(mut reader) = pipe else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let mut pending = Vec::<u8>::new();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    for &b in &buf[..n] {
+                        if b == b'\n' || b == b'\r' {
+                            if !pending.is_empty() {
+                                let line = String::from_utf8_lossy(&pending).into_owned();
+                                pending.clear();
+                                let clean = strip_ansi_codes(&line).trim().to_string();
+                                if !clean.is_empty() {
+                                    let _ = tx.send(clean);
+                                }
+                            }
+                        } else {
+                            pending.push(b);
+                            if pending.len() >= 16_384 {
+                                let line = String::from_utf8_lossy(&pending).into_owned();
+                                pending.clear();
+                                let clean = strip_ansi_codes(&line).trim().to_string();
+                                if !clean.is_empty() {
+                                    let _ = tx.send(clean);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        if !pending.is_empty() {
+            let line = String::from_utf8_lossy(&pending).into_owned();
+            let clean = strip_ansi_codes(&line).trim().to_string();
+            if !clean.is_empty() {
+                let _ = tx.send(clean);
+            }
+        }
+    })
+}
+
+fn append_tail_line(tail: &mut String, line: &str, max_bytes: usize) {
+    if !tail.is_empty() {
+        tail.push('\n');
+    }
+    tail.push_str(line);
+    if tail.len() > max_bytes {
+        let mut cut = tail.len() - max_bytes;
+        while cut < tail.len() && !tail.is_char_boundary(cut) {
+            cut += 1;
+        }
+        tail.drain(..cut);
+    }
+}
+
+fn parse_progress_fraction(line: &str) -> Option<(u32, Option<u32>)> {
+    let bytes = line.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'/' {
+            let mut l = i;
+            while l > 0 && bytes[l - 1].is_ascii_digit() {
+                l -= 1;
+            }
+            let mut r = i + 1;
+            while r < bytes.len() && bytes[r].is_ascii_digit() {
+                r += 1;
+            }
+            if l < i && i + 1 < r {
+                if let (Ok(done), Ok(total)) = (
+                    line[l..i].parse::<u32>(),
+                    line[i + 1..r].parse::<u32>(),
+                ) {
+                    if total > 0 && done <= total && total <= 50_000 {
+                        return Some((done, Some(total)));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn line_looks_rate_limited(low: &str) -> bool {
+    low.contains("429")
+        || low.contains("ratelimiterror")
+        || low.contains("rate limit")
+        || low.contains("rpm limit exceeded")
+        || low.contains("too many requests")
+        || low.contains("403 forbidden")
+        || low.contains("status code: 403")
+        || low.contains("google.com/sorry")
+}
+
+struct SidecarStreamState {
+    tail: String,
+    stage: String,
+    translated_chunks: u32,
+    rate_limit_hits: u32,
+    last_msg: String,
+    last_progress_advance: Instant,
+    progress_dirty: bool,
+}
+
+fn drain_sidecar_lines(rx: &Receiver<String>, state: &mut SidecarStreamState) {
+    while let Ok(line) = rx.try_recv() {
+        append_tail_line(&mut state.tail, &line, 8192);
+        let low = line.to_ascii_lowercase();
+
+        if line_looks_rate_limited(&low)
+            || (low.contains("retrying")
+                && (low.contains("google")
+                    || low.contains("bing")
+                    || low.contains("siliconflow")
+                    || low.contains("http")))
+        {
+            state.rate_limit_hits += 1;
+            state.stage = "retrying".to_string();
+            let short: String = scrub_sensitive_text(&line).chars().take(140).collect();
+            state.last_msg = format!(
+                "公共接口限流或重试中（第 {} 次）：{short}",
+                state.rate_limit_hits
+            );
+            state.progress_dirty = true;
+            continue;
+        }
+        if low.contains("typesetting")
+            || low.contains("saving")
+            || low.contains("writing")
+            || low.contains("output file")
+            || low.contains("generate pdf")
+        {
+            state.stage = "typesetting".to_string();
+            state.last_msg = "正在回填版面并生成译文 PDF…".to_string();
+            state.last_progress_advance = Instant::now();
+            state.progress_dirty = true;
+            continue;
+        }
+        if low.contains("warmup")
+            || low.contains("doclayout")
+            || low.contains("parse")
+            || low.contains("layout")
+        {
+            if state.stage == "layout" {
+                state.last_msg = line.chars().take(120).collect();
+                state.progress_dirty = true;
+            }
+            continue;
+        }
+        if let Some((done, total_opt)) = parse_progress_fraction(&line) {
+            if done > state.translated_chunks {
+                state.translated_chunks = done;
+                state.last_progress_advance = Instant::now();
+            }
+            state.stage = "translating".to_string();
+            state.last_msg = match total_opt {
+                Some(total) => format!("正在分段翻译（{done} / {total}）…"),
+                None => format!("正在分段翻译（已完成 {done} 段）…"),
+            };
+            state.progress_dirty = true;
+            continue;
+        }
+        if low.contains("translat") || low.contains('%') {
+            let short: String = line.chars().take(120).collect();
+            if state.stage != "retrying" || low.contains('%') {
+                state.stage = "translating".to_string();
+                state.last_msg = short;
+                state.progress_dirty = true;
+            }
+        }
+    }
+}
+
+fn curl_probe_request(
+    url: &str,
+    post_json: Option<&str>,
+) -> Result<(Option<u16>, String, u64), String> {
+    let curl = resolve_executable("curl").ok_or_else(|| "未检测到系统 curl".to_string())?;
+    let started = Instant::now();
+    let mut cfg = vec![
+        format!("url = \"{}\"", url.replace('"', "")),
+        "user-agent = \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36\"".to_string(),
+    ];
+    if let Some(proxy) = detect_system_proxy() {
+        cfg.push(format!("proxy = \"{}\"", proxy.replace('"', "")));
+        cfg.push("noproxy = \"127.0.0.1,localhost,::1\"".to_string());
+    }
+    let mut args = vec![
+        "-sS".to_string(),
+        "--max-time".to_string(),
+        "8".to_string(),
+        "-w".to_string(),
+        "\n__RLA_HTTP_CODE__:%{http_code}".to_string(),
+        "-K".to_string(),
+        "-".to_string(),
+    ];
+    let temp_body = if let Some(body) = post_json {
+        cfg.push("request = \"POST\"".to_string());
+        cfg.push("header = \"Content-Type: application/json\"".to_string());
+        let p = std::env::temp_dir().join(format!(
+            "rla-probe-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::write(&p, body.as_bytes()).map_err(|e| e.to_string())?;
+        args.push("--data-binary".to_string());
+        args.push(format!("@{}", p.display()));
+        Some(p)
+    } else {
+        None
+    };
+
+    let res = (|| {
+        let mut cmd = build_background_command(&curl, &args);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let blob = cfg.join("\n") + "\n";
+            let _ = stdin.write_all(blob.as_bytes());
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let latency_ms = started.elapsed().as_millis() as u64;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if let Some((body_part, code_part)) = stdout.rsplit_once("\n__RLA_HTTP_CODE__:") {
+            let code = code_part.trim().parse::<u16>().ok().filter(|c| *c > 0);
+            if code.is_none() && !stderr.is_empty() {
+                return Err(stderr);
+            }
+            Ok((code, body_part.to_string(), latency_ms))
+        } else if !out.status.success() {
+            Err(if stderr.is_empty() { stdout } else { stderr })
+        } else {
+            Ok((None, stdout, latency_ms))
+        }
+    })();
+
+    if let Some(p) = temp_body {
+        let _ = std::fs::remove_file(p);
+    }
+    res
+}
+
+/// Real lightweight connectivity probe for translation backends (especially free keyless channels).
+pub fn probe_translator_service(
+    service: &str,
+    custom_cli_path: &str,
+    app_config_dir: Option<&Path>,
+) -> TranslatorServiceProbeDto {
+    let svc = service.trim().to_ascii_lowercase();
+    let diag = SessionDiagnostics::global();
+    let sidecar = detect_translator_sidecar(custom_cli_path, app_config_dir);
+
+    if svc == "siliconflowfree" && sidecar.available && sidecar.engine_kind == "pdf2zh" {
+        let dto = TranslatorServiceProbeDto {
+            available: false,
+            service: svc,
+            http_status: None,
+            latency_ms: 0,
+            message: "旧版 pdf2zh (v1.9.11) 不支持硅基免费通道".to_string(),
+            recommendation: "请在下方安装 pdf2zh-next，或切换至 ACP 订阅桥 / Ollama 本地模型。".to_string(),
+        };
+        diag.record("translator", "warn", &dto.message, None);
+        return dto;
+    }
+
+    let dto = match svc.as_str() {
+        "google" => match curl_probe_request(
+            "https://translate.google.com/m?sl=en&tl=zh-CN&q=Single+atom+catalyst",
+            None,
+        ) {
+            Ok((Some(200), body, ms))
+                if body.contains("result-container") || body.contains("class=\"t0\"") =>
+            {
+                TranslatorServiceProbeDto {
+                    available: true,
+                    service: svc,
+                    http_status: Some(200),
+                    latency_ms: ms,
+                    message: format!("Google 网页翻译通道当前可达（{ms}ms）"),
+                    recommendation: "公共通道仍可能在长论文翻页时触发 429 限流，已自动限制为 QPS 1。".to_string(),
+                }
+            }
+            Ok((status, body, ms)) => {
+                let reason = if status == Some(429)
+                    || status == Some(302)
+                    || body.to_ascii_lowercase().contains("/sorry")
+                {
+                    "当前 IP 被 Google 限流或触发验证码拦截"
+                } else {
+                    "返回页面未包含预期译文结构"
+                };
+                TranslatorServiceProbeDto {
+                    available: false,
+                    service: svc,
+                    http_status: status,
+                    latency_ms: ms,
+                    message: format!("Google 免费通道不可用：{reason}（HTTP {:?}）", status),
+                    recommendation: "建议改用 ACP 订阅桥、Ollama 本地模型或 DeepSeek/OpenAI API。".to_string(),
+                }
+            }
+            Err(err) => TranslatorServiceProbeDto {
+                available: false,
+                service: svc,
+                http_status: None,
+                latency_ms: 0,
+                message: format!("Google 免费通道连接失败：{}", scrub_sensitive_text(&err)),
+                recommendation: "请检查系统代理，或改用 ACP 订阅桥 / Ollama 本地模型。".to_string(),
+            },
+        },
+        "siliconflowfree" => {
+            let payload = serde_json::json!({
+                "text": "You are a professional,authentic machine translation engine.\n\n;; Treat next line as plain text input and translate it into zh, output translation ONLY. Input:\n\nSingle-atom catalysis enables high selectivity."
+            })
+            .to_string();
+            match curl_probe_request("https://api1.pdf2zh-next.com/chatproxy", Some(&payload)) {
+                Ok((Some(200), body, ms)) if body.contains("\"content\"") => {
+                    TranslatorServiceProbeDto {
+                        available: true,
+                        service: svc,
+                        http_status: Some(200),
+                        latency_ms: ms,
+                        message: format!("硅基免费公共池当前可用（{ms}ms）"),
+                        recommendation: "公共池易拥挤限流，已自动限制为 QPS 1。".to_string(),
+                    }
+                }
+                Ok((status, body, ms)) => {
+                    let snippet: String = scrub_sensitive_text(&body).chars().take(120).collect();
+                    let note = if status == Some(429) || body.to_ascii_lowercase().contains("rpm") {
+                        "公共免费池当前拥挤限流（RPM limit exceeded）"
+                    } else {
+                        snippet.as_str()
+                    };
+                    TranslatorServiceProbeDto {
+                        available: false,
+                        service: svc,
+                        http_status: status,
+                        latency_ms: ms,
+                        message: format!("硅基免费通道暂不可用：{note}（HTTP {:?}）", status),
+                        recommendation: "建议改用 ACP 订阅桥、Ollama 本地模型或自有 API Key。".to_string(),
+                    }
+                }
+                Err(err) => TranslatorServiceProbeDto {
+                    available: false,
+                    service: svc,
+                    http_status: None,
+                    latency_ms: 0,
+                    message: format!("硅基免费通道连接失败：{}", scrub_sensitive_text(&err)),
+                    recommendation: "建议改用 ACP 订阅桥或 Ollama 本地模型。".to_string(),
+                },
+            }
+        }
+        "bing" => match curl_probe_request("https://www.bing.com/translator", None) {
+            Ok((Some(200), body, ms))
+                if body.contains("\"ig\":") && body.contains("params_AbusePreventionHelper") =>
+            {
+                TranslatorServiceProbeDto {
+                    available: true,
+                    service: svc,
+                    http_status: Some(200),
+                    latency_ms: ms,
+                    message: format!("Bing 网页入口可达（{ms}ms）；注：实际翻译 POST 仍可能返回 403"),
+                    recommendation: "若实际翻译报 403，请切换至 ACP 订阅桥、Ollama 或自有 API Key。".to_string(),
+                }
+            }
+            Ok((status, _, ms)) => TranslatorServiceProbeDto {
+                available: false,
+                service: svc,
+                http_status: status,
+                latency_ms: ms,
+                message: format!("Bing 免费通道异常（HTTP {:?}）", status),
+                recommendation: "微软网页端常拒绝无头请求，建议改用 ACP 订阅桥 / Ollama / DeepSeek。".to_string(),
+            },
+            Err(err) => TranslatorServiceProbeDto {
+                available: false,
+                service: svc,
+                http_status: None,
+                latency_ms: 0,
+                message: format!("Bing 免费通道连接失败：{}", scrub_sensitive_text(&err)),
+                recommendation: "请检查网络或改用 ACP 订阅桥 / Ollama 本地模型。".to_string(),
+            },
+        },
+        other => TranslatorServiceProbeDto {
+            available: sidecar.available,
+            service: other.to_string(),
+            http_status: None,
+            latency_ms: 0,
+            message: if sidecar.available {
+                format!("Sidecar 已就绪（{}）", sidecar.engine_kind)
+            } else {
+                sidecar.message
+            },
+            recommendation: String::new(),
+        },
+    };
+
+    diag.record(
+        "translator",
+        if dto.available { "info" } else { "warn" },
+        &dto.message,
+        Some(&dto.recommendation),
+    );
+    dto
 }
 
 fn classify_engine_kind(path: &Path) -> String {
@@ -1282,37 +1798,6 @@ pub fn find_sibling_translated_pdf(orig_pdf: &Path) -> Option<PathBuf> {
     None
 }
 
-fn spawn_tail_reader<R: Read + Send + 'static>(
-    pipe: Option<R>,
-    max_tail_bytes: usize,
-) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let Some(mut reader) = pipe else {
-            return String::new();
-        };
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            match reader.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    buf.extend_from_slice(&chunk[..n]);
-                    if buf.len() > max_tail_bytes.saturating_mul(2) {
-                        let keep_from = buf.len().saturating_sub(max_tail_bytes);
-                        buf.drain(..keep_from);
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        if buf.len() > max_tail_bytes {
-            let keep_from = buf.len().saturating_sub(max_tail_bytes);
-            buf.drain(..keep_from);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    })
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranslationProgressDto {
     pub paper_id: String,
@@ -1438,6 +1923,8 @@ fn build_sidecar_args(
                 "--disable-config-auto-save".to_string(),
                 "--watermark-output-mode".to_string(),
                 "no_watermark".to_string(),
+                "--report-interval".to_string(),
+                "1".to_string(),
                 if config.output_layout == "dual" {
                     "--no-mono".to_string()
                 } else {
@@ -1529,12 +2016,24 @@ fn build_sidecar_args(
                 }
                 "siliconflowfree" => {
                     args.push("--siliconflowfree".to_string());
+                    args.push("--qps".to_string());
+                    args.push("1".to_string());
+                    args.push("--pool-max-workers".to_string());
+                    args.push("1".to_string());
                 }
                 "google" => {
                     args.push("--google".to_string());
+                    args.push("--qps".to_string());
+                    args.push("1".to_string());
+                    args.push("--pool-max-workers".to_string());
+                    args.push("1".to_string());
                 }
                 "bing" => {
                     args.push("--bing".to_string());
+                    args.push("--qps".to_string());
+                    args.push("1".to_string());
+                    args.push("--pool-max-workers".to_string());
+                    args.push("1".to_string());
                 }
                 _ => {
                     args.push("--deepl".to_string());
@@ -1747,8 +2246,9 @@ pub fn run_sidecar_translation(
     }
     let _pid_guard = TranslationPidGuard { mgr: cancel_mgr };
 
-    let stdout_handle = spawn_tail_reader(child.stdout.take(), 4096);
-    let stderr_handle = spawn_tail_reader(child.stderr.take(), 4096);
+    let (line_tx, line_rx) = mpsc::channel::<String>();
+    let stdout_handle = spawn_line_stream_reader(child.stdout.take(), line_tx.clone());
+    let stderr_handle = spawn_line_stream_reader(child.stderr.take(), line_tx);
 
     let start = Instant::now();
     let timeout = if config.service == "acp" {
@@ -1756,7 +2256,34 @@ pub fn run_sidecar_translation(
     } else {
         Duration::from_secs(600)
     };
+    let is_free_svc = is_free_public_service(&config.service);
+    let mut stream_state = SidecarStreamState {
+        tail: String::new(),
+        stage: "layout".to_string(),
+        translated_chunks: 0,
+        rate_limit_hits: 0,
+        last_msg: "正在识别 PDF 版面、图表与公式…".to_string(),
+        last_progress_advance: Instant::now(),
+        progress_dirty: false,
+    };
+    let mut last_emit = Instant::now();
+
     let exit_status = loop {
+        drain_sidecar_lines(&line_rx, &mut stream_state);
+
+        if stream_state.progress_dirty || last_emit.elapsed() >= Duration::from_secs(1) {
+            stream_state.progress_dirty = false;
+            last_emit = Instant::now();
+            on_progress(TranslationProgressDto {
+                paper_id: paper_id.to_string(),
+                stage: stream_state.stage.clone(),
+                service: config.service.clone(),
+                translated_chunks: stream_state.translated_chunks,
+                elapsed_secs: start.elapsed().as_secs(),
+                message: stream_state.last_msg.clone(),
+            });
+        }
+
         if cancel_mgr.is_some_and(TranslationRunManager::is_cancelled) {
             let pid = child.id();
             kill_process_tree(pid);
@@ -1768,7 +2295,7 @@ pub fn run_sidecar_translation(
                 paper_id: paper_id.to_string(),
                 stage: "cancelled".to_string(),
                 service: config.service.clone(),
-                translated_chunks: 0,
+                translated_chunks: stream_state.translated_chunks,
                 elapsed_secs: start.elapsed().as_secs(),
                 message: "已取消翻译任务".to_string(),
             });
@@ -1778,6 +2305,41 @@ pub fn run_sidecar_translation(
                 "可随时重新发起翻译或切换后端。",
             ));
         }
+
+        if is_free_svc
+            && stream_state.rate_limit_hits >= 4
+            && stream_state.last_progress_advance.elapsed() > Duration::from_secs(45)
+        {
+            let pid = child.id();
+            kill_process_tree(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            drain_sidecar_lines(&line_rx, &mut stream_state);
+            let detail = extract_sidecar_error_summary(&stream_state.tail);
+            let log_clip: String = scrub_sensitive_text(&stream_state.tail)
+                .chars()
+                .take(800)
+                .collect();
+            let msg = format!(
+                "免费公共通道（{}）持续返回限流或拒绝响应（累计 {} 次），已提前终止避免空等{}",
+                config.service,
+                stream_state.rate_limit_hits,
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!("：{detail}")
+                }
+            );
+            diag.record("translator", "error", &msg, Some(&log_clip));
+            return Err(RlaError::new(
+                ErrorCode::ExternalConnectorOffline,
+                msg,
+                "建议切换至 ACP 订阅桥、Ollama 本地模型或自有 API Key（如 DeepSeek）。",
+            ));
+        }
+
         if let Some(st) = child.try_wait().map_err(|e| {
             RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
@@ -1794,11 +2356,16 @@ pub fn run_sidecar_translation(
             let _ = child.wait();
             let _ = stdout_handle.join();
             let _ = stderr_handle.join();
+            drain_sidecar_lines(&line_rx, &mut stream_state);
+            let log_clip: String = scrub_sensitive_text(&stream_state.tail)
+                .chars()
+                .take(800)
+                .collect();
             diag.record(
                 "translator",
                 "error",
                 format!("Sidecar 翻译进程超时终止 (>{}s)", timeout.as_secs()),
-                Some(paper_id),
+                Some(&log_clip),
             );
             return Err(RlaError::new(
                 ErrorCode::ExternalConnectorOffline,
@@ -1809,27 +2376,16 @@ pub fn run_sidecar_translation(
         thread::sleep(Duration::from_millis(120));
     };
 
-    let out_tail = stdout_handle.join().unwrap_or_default();
-    let err_tail = stderr_handle.join().unwrap_or_default();
+    let _ = stdout_handle.join();
+    let _ = stderr_handle.join();
+    drain_sidecar_lines(&line_rx, &mut stream_state);
+    let combined_tail = stream_state.tail;
 
     if !exit_status.success() {
         let base_msg = format!("Sidecar 翻译进程异常退出（退出码 {:?}）", exit_status.code());
-        let raw_detail = if !err_tail.trim().is_empty() {
-            err_tail.trim()
-        } else {
-            out_tail.trim()
-        };
-        let sanitized = scrub_sensitive_text(raw_detail);
-        let log_clip: String = sanitized.chars().take(480).collect();
-        let ui_clip: String = sanitized
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or(&sanitized)
-            .trim()
-            .chars()
-            .take(160)
-            .collect();
+        let sanitized = scrub_sensitive_text(&combined_tail);
+        let log_clip: String = sanitized.chars().take(800).collect();
+        let ui_clip = extract_sidecar_error_summary(&combined_tail);
         diag.record("translator", "error", &base_msg, Some(&log_clip));
         let user_msg = if ui_clip.is_empty() {
             base_msg
@@ -1869,10 +2425,30 @@ pub fn run_sidecar_translation(
         .or_else(|| after_pdfs.first())
         .cloned()
         .ok_or_else(|| {
+            // pdf2zh_next uses `ignore_error=True` and returns exit code 0 even on fatal failures.
+            // Always capture & surface the scrubbed stdout/stderr error summary here.
+            let sanitized = scrub_sensitive_text(&combined_tail);
+            let log_clip: String = sanitized.chars().take(800).collect();
+            let ui_clip = extract_sidecar_error_summary(&combined_tail);
+            let msg = if ui_clip.is_empty() {
+                "Sidecar 进程退出（码 0）但未在暂存目录生成输出 PDF".to_string()
+            } else {
+                format!("Sidecar 退出（码 0）但未生成译文 PDF：{ui_clip}")
+            };
+            diag.record(
+                "translator",
+                "error",
+                &msg,
+                Some(if log_clip.is_empty() { paper_id } else { &log_clip }),
+            );
             RlaError::new(
                 ErrorCode::NotFound,
-                "Sidecar 进程结束但未在暂存目录发现输出 PDF",
-                "确认 Sidecar 命令支持将译文输出到指定目录。",
+                msg,
+                if is_free_svc {
+                    "免费公共通道常因 429/403 失败；建议切换至 ACP 订阅桥、Ollama 本地模型或自有 API Key。"
+                } else {
+                    "请查看「设置 · 工作区体检」中的诊断日志详情后重试。"
+                },
             )
         })?;
 
@@ -2141,7 +2717,7 @@ Content-Length: 52428800\r\n\r\n";
         assert!(next_acp.contains(&"--pool-max-workers".to_string()));
         assert!(!next_acp.iter().any(|a| a.contains("SECRET_EPHEMERAL_TOKEN")));
 
-        // Free backends
+        // Free backends emit report intervals and throttle concurrency to avoid instant 429 bans
         for (svc, flag) in [
             ("siliconflowfree", "--siliconflowfree"),
             ("google", "--google"),
@@ -2153,6 +2729,9 @@ Content-Length: 52428800\r\n\r\n";
             };
             let f_args = build_sidecar_args("pdf2zh_next", &f_cfg, in_pdf, out_dir, None).unwrap();
             assert!(f_args.contains(&flag.to_string()), "{svc} missing {flag}");
+            assert!(f_args.contains(&"--report-interval".to_string()), "{svc} missing --report-interval");
+            assert!(f_args.contains(&"--qps".to_string()), "{svc} missing --qps");
+            assert!(f_args.contains(&"--pool-max-workers".to_string()), "{svc} missing --pool-max-workers");
         }
 
         let oa_cfg = TranslatorConfig {
@@ -2227,5 +2806,134 @@ Content-Length: 52428800\r\n\r\n";
         assert!(legacy.deepseek_disable_thinking);
         assert_eq!(legacy.acp_bridge_agent, "inherit");
         assert_eq!(legacy.acp_bridge_qps, 1);
+    }
+
+    #[test]
+    fn strip_ansi_and_extract_error_summary_handle_noisy_logs() {
+        let noisy = "\x1b[32mINFO\x1b[0m starting\n\x1b[31mWARNING: 429 Too Many Requests - RPM limit exceeded\x1b[0m\nINFO done";
+        assert_eq!(strip_ansi_codes("\x1b[32mOK\x1b[0m"), "OK");
+        let summary = extract_sidecar_error_summary(noisy);
+        assert!(summary.contains("429") || summary.contains("RPM limit exceeded"), "got: {summary}");
+    }
+
+    #[test]
+    fn zero_exit_without_output_pdf_surfaces_error_and_logs_diagnostics() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("ws-zero-exit");
+        fs::create_dir_all(&ws).unwrap();
+        let orig_pdf = ws.join("orig.pdf");
+        write_sample_demo_pdf(&orig_pdf).unwrap();
+
+        let fake_cli = if cfg!(target_os = "windows") {
+            let p = dir.path().join("fake_zero_err.cmd");
+            fs::write(
+                &p,
+                "@echo off\r\necho Translating 1/10...\r\necho HTTP 429 Too Many Requests: RPM limit exceeded 1>&2\r\nexit /b 0\r\n",
+            )
+            .unwrap();
+            p
+        } else {
+            let p = dir.path().join("fake_zero_err.sh");
+            fs::write(
+                &p,
+                "#!/bin/sh\necho 'Translating 1/10...'\necho 'HTTP 429 Too Many Requests: RPM limit exceeded' >&2\nexit 0\n",
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = fs::metadata(&p).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&p, perms).unwrap();
+            }
+            p
+        };
+
+        let probe = detect_translator_sidecar(&fake_cli.display().to_string(), None);
+        let cfg = TranslatorConfig {
+            service: "siliconflowfree".to_string(),
+            ..TranslatorConfig::default()
+        };
+        let mut events = Vec::new();
+        let err = run_sidecar_translation(
+            &probe,
+            &cfg,
+            &orig_pdf,
+            &ws,
+            "p-zero",
+            None,
+            None,
+            None,
+            &mut |ev| events.push(ev),
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("429") || err.message.contains("RPM"),
+            "expected 429 in zero-exit error message, got: {}",
+            err.message
+        );
+        let diag = SessionDiagnostics::global().summary(40);
+        assert!(
+            diag.recent_entries
+                .iter()
+                .any(|e| e.module == "translator" && e.level == "error" && (e.message.contains("429") || e.detail.contains("429"))),
+            "expected translator error diagnostic entry"
+        );
+    }
+
+    #[test]
+    fn streaming_progress_parses_chunk_fraction_and_produces_pdf() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("ws-stream-ok");
+        fs::create_dir_all(&ws).unwrap();
+        let orig_pdf = ws.join("orig.pdf");
+        write_sample_demo_pdf(&orig_pdf).unwrap();
+
+        let fake_cli = if cfg!(target_os = "windows") {
+            let p = dir.path().join("fake_stream_ok.cmd");
+            fs::write(
+                &p,
+                "@echo off\r\necho Translating 3/6\r\ncopy /Y \"%~2\" \"%~4\\orig-mono.pdf\" >nul\r\n",
+            )
+            .unwrap();
+            p
+        } else {
+            let p = dir.path().join("fake_stream_ok.sh");
+            fs::write(
+                &p,
+                "#!/bin/sh\necho 'Translating 3/6'\ncp \"$2\" \"$4/orig-mono.pdf\"\n",
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = fs::metadata(&p).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&p, perms).unwrap();
+            }
+            p
+        };
+
+        let probe = detect_translator_sidecar(&fake_cli.display().to_string(), None);
+        let cfg = TranslatorConfig::default();
+        let mut events = Vec::new();
+        let out = run_sidecar_translation(
+            &probe,
+            &cfg,
+            &orig_pdf,
+            &ws,
+            "p-stream",
+            None,
+            None,
+            None,
+            &mut |ev| events.push(ev),
+        )
+        .unwrap();
+        assert!(out.exists());
+        assert!(
+            events.iter().any(|e| e.stage == "translating" && e.translated_chunks == 3),
+            "expected translating progress event with chunk 3, got: {:?}",
+            events
+        );
     }
 }

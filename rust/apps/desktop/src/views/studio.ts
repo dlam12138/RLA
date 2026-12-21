@@ -13,6 +13,7 @@ import {
   type Paper,
   type ReadingStatus,
 } from "../ipc";
+import { enrichPaperMetadataOffline } from "../pdf_metadata";
 import { syncPreviewAscii } from "../renderers/livingAscii";
 import { syncAllThemeEngines } from "../renderers/themeManager";
 import {
@@ -362,13 +363,25 @@ export async function handleImportPaperClick(): Promise<void> {
     const picked = await pickLocalPdfDialog();
     const pathToUse = picked ?? (!("__TAURI_INTERNALS__" in window) ? "local-imported-sample.pdf" : null);
     if (!pathToUse) return;
-    await importLocalPaper(pathToUse);
+    const imported = await importLocalPaper(pathToUse);
+    let enriched: Paper | null = null;
+    try {
+      enriched = await enrichPaperMetadataOffline(imported);
+    } catch {
+      // Scanned or textless PDFs still import cleanly with filename/Rust metadata
+    }
     const snap = await getWorkspaceSnapshot();
     applyWorkspaceSnapshot(snap);
     updateGlobalBadges();
     s.fieldMode = "inbox";
     renderStudioField();
-    showToast("已导入 1 篇本地 PDF 至待整理");
+    if (enriched) {
+      showToast(`已导入并自动提取题录：${enriched.title.slice(0, 36)}`);
+    } else if (imported.authors !== "本地导入 · 待提取作者" && imported.venue !== "Local PDF") {
+      showToast(`已导入并解析内嵌元数据：${imported.title.slice(0, 36)}`);
+    } else {
+      showToast("已导入 1 篇本地 PDF 至待整理");
+    }
   } catch (err) {
     showToast(parseIpcError(err).message);
   }

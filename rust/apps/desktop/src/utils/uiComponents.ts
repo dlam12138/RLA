@@ -277,10 +277,15 @@ export function renderTranslationStageCardHtml(opts: {
     bridge: "连接 ACP 回环会话",
     layout: "版面与公式解析",
     translating: "分段翻译正文",
+    retrying: "公共接口限流重试中",
+    typesetting: "回填排版生成译文 PDF",
     cancelled: "正在取消翻译",
     done: "翻译完成",
   };
-  const phase = opts.stage === "bridge" || opts.stage === "layout" ? "thinking" : "working";
+  const phase =
+    opts.stage === "bridge" || opts.stage === "layout" || opts.stage === "retrying"
+      ? "thinking"
+      : "working";
   const stageTitle = stageLabels[opts.stage] ?? "正在调用翻译引擎";
   const metaParts: string[] = [opts.service.toUpperCase(), opts.outputLayout === "dual" ? "双语混排" : "纯中文对照"];
   if (opts.translatedChunks > 0) metaParts.push(`已完成 ${opts.translatedChunks} 段`);

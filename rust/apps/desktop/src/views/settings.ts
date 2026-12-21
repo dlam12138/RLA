@@ -21,6 +21,7 @@ import {
   pickSaveDiagnosticDialog,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
+  probeTranslatorService,
   probeZoteroLocal,
   readCustomMediaBytes,
   runDoctor,
@@ -1028,16 +1029,20 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                         <div class="setting-label">${tr.service === "siliconflowfree" ? "硅基流动免费接口（SiliconFlow Free）" : tr.service === "google" ? "Google 翻译（免 Key）" : "Bing 翻译（免 Key）"}</div>
                         <div class="setting-desc">${
                           tr.service === "siliconflowfree"
-                            ? "由 pdf2zh-next 内置免费通道驱动，无需 API Key；仅适用于 pdf2zh-next Sidecar，注意公共接口限流。"
+                            ? "由 pdf2zh-next 公共免费代理池驱动，无需 API Key；高峰期极易返回 429 限流（建议优先使用 ACP 订阅桥或 Ollama 本地）。"
                             : tr.service === "google"
-                              ? "使用公共免 Key 网页翻译通道，速度较快但可能受网络环境或代理影响，且专业术语一致性略弱于大模型。"
-                              : "使用 Bing 公共免 Key 翻译通道，国内网络直连通常较稳定，适合初筛与快速浏览。"
+                              ? "使用公共免 Key 网页翻译通道，易受 IP 限流/验证码拦截且术语一致性较弱（建议优先使用 ACP 订阅桥或 Ollama 本地）。"
+                              : "使用微软公共免 Key 网页通道，部分网络环境可能返回 403 拒绝（建议优先使用 ACP 订阅桥或 Ollama 本地）。"
                         }</div>
                       </div>
                       <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
-                        <span class="pill sage">免 API Key</span>
-                        ${s.testStatusTranslator ? `<span class="pill sage">${escapeHtml(s.testStatusTranslator)}</span>` : ""}
-                        <button type="button" class="btn sm" data-action="test-translator-service">检查配置</button>
+                        <span class="pill">免 Key 公共池</span>
+                        ${
+                          s.testStatusTranslator
+                            ? `<span class="pill ${s.testStatusTranslator.includes("可达") || s.testStatusTranslator.includes("可用") ? "sage" : "accent"}">${escapeHtml(s.testStatusTranslator)}</span>`
+                            : ""
+                        }
+                        <button type="button" class="btn sm" data-action="test-translator-service">实测可用性</button>
                       </div>
                     </div>`
                   : tr.service === "deepseek"
@@ -2032,7 +2037,19 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             tr.service === "google" ||
             tr.service === "bing"
           ) {
-            s.testStatusTranslator = `免 Key 后端已就绪（${tr.service}）`;
+            s.testStatusTranslator = "正在实测通道可用性…";
+            rerenderStage();
+            try {
+              const probe = await probeTranslatorService(tr.service);
+              s.testStatusTranslator = probe.message;
+              rerenderStage();
+              showToast(
+                probe.recommendation ? `${probe.message} · ${probe.recommendation}` : probe.message,
+              );
+              return;
+            } catch (err) {
+              s.testStatusTranslator = `探测失败：${parseIpcError(err).message}`;
+            }
           } else if (tr.service === "ollama") {
             const base = tr.ollama_url.trim().replace(/\/$/, "");
             let ok = false;

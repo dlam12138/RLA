@@ -149,16 +149,16 @@ jobs:
             fi
             shopt -s nullglob
             dmgs=("${BUNDLE_DIR}/dmg/"*.dmg)
-            if [ "${#dmgs[@]}" -eq 0 ] && [ -d "${BUNDLE_DIR}/macos/RLA Workbench.app" ]; then
+            if [ "${#dmgs[@]}" -eq 0 ] && [ -d "${BUNDLE_DIR}/macos/RLA.app" ]; then
               VERSION="$(node -p "require('./rust/apps/desktop/src-tauri/tauri.conf.json').version")"
               mkdir -p "${BUNDLE_DIR}/dmg"
               STAGING="$(mktemp -d)"
-              ditto "${BUNDLE_DIR}/macos/RLA Workbench.app" "${STAGING}/RLA Workbench.app"
+              ditto "${BUNDLE_DIR}/macos/RLA.app" "${STAGING}/RLA.app"
               ln -s /Applications "${STAGING}/Applications"
-              hdiutil create -volname "RLA Workbench ${VERSION}" \
+              hdiutil create -volname "RLA ${VERSION}" \
                 -srcfolder "${STAGING}" \
                 -ov -format UDZO \
-                "${BUNDLE_DIR}/dmg/RLA-Workbench-${VERSION}-${{ matrix.label }}.dmg"
+                "${BUNDLE_DIR}/dmg/RLA-${VERSION}-${{ matrix.label }}.dmg"
               rm -rf "${STAGING}"
             fi
           else
@@ -192,16 +192,16 @@ jobs:
 
           case "${{ matrix.label }}" in
             windows-x64)
-              copy_one "release-assets/RLA-Workbench-${VERSION}-windows-x64-setup.exe" "${BUNDLE_DIR}/nsis/"*.exe
-              copy_one "release-assets/RLA-Workbench-${VERSION}-windows-x64.msi" "${BUNDLE_DIR}/msi/"*.msi
+              copy_one "release-assets/RLA-${VERSION}-windows-x64-setup.exe" "${BUNDLE_DIR}/nsis/"*.exe
+              copy_one "release-assets/RLA-${VERSION}-windows-x64.msi" "${BUNDLE_DIR}/msi/"*.msi
               ;;
             macos-arm64|macos-x64)
-              copy_one "release-assets/RLA-Workbench-${VERSION}-${{ matrix.label }}.dmg" "${BUNDLE_DIR}/dmg/"*.dmg
+              copy_one "release-assets/RLA-${VERSION}-${{ matrix.label }}.dmg" "${BUNDLE_DIR}/dmg/"*.dmg
               ;;
             linux-x64)
-              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.AppImage" "${BUNDLE_DIR}/appimage/"*.AppImage
-              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.deb" "${BUNDLE_DIR}/deb/"*.deb
-              copy_one "release-assets/RLA-Workbench-${VERSION}-linux-x64.rpm" "${BUNDLE_DIR}/rpm/"*.rpm
+              copy_one "release-assets/RLA-${VERSION}-linux-x64.AppImage" "${BUNDLE_DIR}/appimage/"*.AppImage
+              copy_one "release-assets/RLA-${VERSION}-linux-x64.deb" "${BUNDLE_DIR}/deb/"*.deb
+              copy_one "release-assets/RLA-${VERSION}-linux-x64.rpm" "${BUNDLE_DIR}/rpm/"*.rpm
               ;;
             *)
               echo "Unknown matrix label: ${{ matrix.label }}"
@@ -241,13 +241,13 @@ jobs:
           set -euo pipefail
           VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
           expected=(
-            "RLA-Workbench-${VERSION}-windows-x64-setup.exe"
-            "RLA-Workbench-${VERSION}-windows-x64.msi"
-            "RLA-Workbench-${VERSION}-macos-arm64.dmg"
-            "RLA-Workbench-${VERSION}-macos-x64.dmg"
-            "RLA-Workbench-${VERSION}-linux-x64.AppImage"
-            "RLA-Workbench-${VERSION}-linux-x64.deb"
-            "RLA-Workbench-${VERSION}-linux-x64.rpm"
+            "RLA-${VERSION}-windows-x64-setup.exe"
+            "RLA-${VERSION}-windows-x64.msi"
+            "RLA-${VERSION}-macos-arm64.dmg"
+            "RLA-${VERSION}-macos-x64.dmg"
+            "RLA-${VERSION}-linux-x64.AppImage"
+            "RLA-${VERSION}-linux-x64.deb"
+            "RLA-${VERSION}-linux-x64.rpm"
           )
           for f in "${expected[@]}"; do
             test -s "release-assets/${f}" || { echo "Missing or empty asset: ${f}"; exit 1; }
@@ -282,23 +282,23 @@ jobs:
 
           | 平台 / Platform | 文件 / Asset | 说明 / Notes |
           | --- | --- | --- |
-          | Windows (x64) | \`RLA-Workbench-${VERSION}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |
-          | Windows (x64) | \`RLA-Workbench-${VERSION}-windows-x64.msi\` | MSI 安装包 / Installer |
-          | macOS (Apple Silicon) | \`RLA-Workbench-${VERSION}-macos-arm64.dmg\` | M1/M2/M3/M4+ |
-          | macOS (Intel) | \`RLA-Workbench-${VERSION}-macos-x64.dmg\` | Intel x86_64 |
-          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.AppImage\` | 免安装可执行包 / Portable |
-          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.deb\` | Debian / Ubuntu |
-          | Linux (x64) | \`RLA-Workbench-${VERSION}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |
+          | Windows (x64) | \`RLA-${VERSION}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |
+          | Windows (x64) | \`RLA-${VERSION}-windows-x64.msi\` | MSI 安装包 / Installer |
+          | macOS (Apple Silicon) | \`RLA-${VERSION}-macos-arm64.dmg\` | M1/M2/M3/M4+ |
+          | macOS (Intel) | \`RLA-${VERSION}-macos-x64.dmg\` | Intel x86_64 |
+          | Linux (x64) | \`RLA-${VERSION}-linux-x64.AppImage\` | 免安装可执行包 / Portable |
+          | Linux (x64) | \`RLA-${VERSION}-linux-x64.deb\` | Debian / Ubuntu |
+          | Linux (x64) | \`RLA-${VERSION}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |
           | Checksums | \`SHA256SUMS.txt\` | SHA-256 校验值 |
 
           ### 首次打开说明（未签名构建） / First-Launch Notice (Unsigned Builds)
 
           当前版本为未进行商业代码签名的社区构建 / These builds are currently unsigned:
 
-          - **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 \`xattr -cr "/Applications/RLA Workbench.app"\`。
-            / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run \`xattr -cr "/Applications/RLA Workbench.app"\` after moving it to Applications).
-          - **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
-            / If Windows SmartScreen warns, click **More info → Run anyway**.
+          - **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 \`xattr -cr "/Applications/RLA.app"\`。
+            / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run \`xattr -cr "/Applications/RLA.app"\` after moving it to Applications).
+          - **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 \`RLA Workbench\` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 \`io.rla.workbench\` 不变）。
+            / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older \`RLA Workbench\` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under \`io.rla.workbench\`).
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

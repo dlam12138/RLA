@@ -4,7 +4,8 @@ pub mod sqlite;
 
 use rla_domain::{
     compute_sha256_hex, AppPreferences, Category, CustomMediaMeta, ErrorCode, OpId, Paper, PaperId,
-    PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError, TranslationJob,
+    PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError,
+    TranslationJob,
 };
 use serde::{Deserialize, Serialize};
 pub use sqlite::SqliteStorage;
@@ -137,6 +138,11 @@ pub trait StoragePort {
         paper_id: &PaperId,
         note: &str,
     ) -> Result<Paper, RlaError>;
+    fn update_paper_metadata(
+        &mut self,
+        paper_id: &PaperId,
+        patch: &PaperMetadataPatch,
+    ) -> Result<Paper, RlaError>;
     fn toggle_starred(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
     fn toggle_in_reading(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
     fn toggle_in_deep_read(&mut self, paper_id: &PaperId) -> Result<Paper, RlaError>;
@@ -177,6 +183,70 @@ pub trait StoragePort {
     fn upsert_translation_job(&mut self, job: TranslationJob) -> Result<TranslationJob, RlaError>;
     fn upsert_media_asset(&mut self, meta: &CustomMediaMeta) -> Result<(), RlaError>;
     fn get_media_asset(&self, sha256: &str) -> Result<Option<CustomMediaMeta>, RlaError>;
+}
+
+/// Apply non-empty bibliographic fields from `patch` without touching private notes,
+/// categories, reading state, highlights, evidence, or PDF attachment paths.
+pub(crate) fn apply_paper_metadata_patch(paper: &mut Paper, patch: &PaperMetadataPatch) {
+    if let Some(ref title) = patch.title {
+        let clean = title.trim();
+        if !clean.is_empty() {
+            paper.title = clean.to_string();
+        }
+    }
+    if let Some(ref title_zh) = patch.title_zh {
+        let clean = title_zh.trim();
+        if !clean.is_empty() {
+            paper.title_zh = clean.to_string();
+        }
+    }
+    if let Some(ref authors) = patch.authors {
+        let clean = authors.trim();
+        if !clean.is_empty() {
+            paper.authors = clean.to_string();
+        }
+    }
+    if let Some(ref venue) = patch.venue {
+        let clean = venue.trim();
+        if !clean.is_empty() {
+            paper.venue = clean.to_string();
+        }
+    }
+    if let Some(yr) = patch.year {
+        if (1900..=2100).contains(&yr) {
+            paper.year = yr;
+        }
+    }
+    if let Some(ref doi) = patch.doi {
+        let clean = doi.trim();
+        if !clean.is_empty() {
+            paper.doi = clean.to_string();
+        }
+    }
+    if let Some(ref abs) = patch.abstract_text {
+        let clean = abs.trim();
+        if !clean.is_empty() {
+            paper.abstract_text = clean.to_string();
+        }
+    }
+    if let Some(ref kws) = patch.keywords {
+        let mut deduped: Vec<String> = Vec::new();
+        for kw in kws {
+            let clean = kw.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|e| e.eq_ignore_ascii_case(clean)) {
+                deduped.push(clean.to_string());
+                if deduped.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        if !deduped.is_empty() {
+            paper.keywords = deduped;
+        }
+    }
 }
 
 /// Deterministic token filter shared across in-memory and FTS5 SQLite backends.
@@ -336,6 +406,26 @@ impl StoragePort for InMemoryStorage {
                 )
             })?;
         paper.handwritten_note = note.to_string();
+        Ok(paper.clone())
+    }
+
+    fn update_paper_metadata(
+        &mut self,
+        paper_id: &PaperId,
+        patch: &PaperMetadataPatch,
+    ) -> Result<Paper, RlaError> {
+        let paper = self
+            .papers
+            .iter_mut()
+            .find(|p| &p.id == paper_id)
+            .ok_or_else(|| {
+                RlaError::new(
+                    ErrorCode::NotFound,
+                    format!("paper {} not found", paper_id.0),
+                    "Verify the paper identifier before updating metadata.",
+                )
+            })?;
+        apply_paper_metadata_patch(paper, patch);
         Ok(paper.clone())
     }
 

@@ -13,11 +13,12 @@ use rla_connectors::NoteExporter;
 use rla_domain::{
     compute_sha256_hex, AppPreferences, Category, CategoryId, DoctorStorageStatus, ErrorCode,
     EvidenceAnchor, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper, PaperId,
-    PdfHighlight, Proposal, ProposalKind, ReadingActivityEntry, ReadingStatus, RiskLevel, RlaError,
-    TaxonomyPolicy, TranslationJob,
+    PaperMetadataPatch, PdfHighlight, Proposal, ProposalKind, ReadingActivityEntry, ReadingStatus,
+    RiskLevel, RlaError, TaxonomyPolicy, TranslationJob,
 };
 use rla_gateway::{ExecutionReceipt, WriteGateway};
 use rla_pdf::{classify_page_blocks, LayoutClass, TextBlock};
+pub use rla_pdf::{extract_pdf_metadata, ExtractedPdfMetadata};
 use rla_storage::{InMemoryStorage, OpLogEntry, StoragePort};
 use tracing::info_span;
 
@@ -45,6 +46,10 @@ pub enum AppCommand {
     UpdateHandwrittenNote {
         paper_id: PaperId,
         note: String,
+    },
+    UpdatePaperMetadata {
+        paper_id: PaperId,
+        patch: PaperMetadataPatch,
     },
     ToggleStarred {
         paper_id: PaperId,
@@ -177,6 +182,7 @@ impl<S: StoragePort> WorkbenchApp<S> {
             AppCommand::ToggleInReading { .. } => "toggle_in_reading",
             AppCommand::ToggleInDeepRead { .. } => "toggle_in_deep_read",
             AppCommand::UpdateHandwrittenNote { .. } => "update_handwritten_note",
+            AppCommand::UpdatePaperMetadata { .. } => "update_paper_metadata",
             AppCommand::ToggleStarred { .. } => "toggle_starred",
             AppCommand::AttachLocalPdf { .. } => "attach_local_pdf",
             AppCommand::AttachTranslatedPdf { .. } => "attach_translated_pdf",
@@ -280,6 +286,10 @@ impl<S: StoragePort> WorkbenchApp<S> {
             }
             AppCommand::UpdateHandwrittenNote { paper_id, note } => {
                 let paper = self.storage.update_handwritten_note(&paper_id, &note)?;
+                Ok(vec![AppEvent::PaperUpdated(paper)])
+            }
+            AppCommand::UpdatePaperMetadata { paper_id, patch } => {
+                let paper = self.storage.update_paper_metadata(&paper_id, &patch)?;
                 Ok(vec![AppEvent::PaperUpdated(paper)])
             }
             AppCommand::ToggleStarred { paper_id } => {

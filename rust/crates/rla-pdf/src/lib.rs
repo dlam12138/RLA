@@ -4,6 +4,18 @@
 
 use rla_domain::RlaError;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtractedPdfMetadata {
+    pub title: String,
+    pub authors: String,
+    pub venue: String,
+    pub year: Option<u16>,
+    pub doi: String,
+    pub abstract_text: String,
+    pub keywords: Vec<String>,
+    pub source_method: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundingBox {
     pub x0: i32,
@@ -93,6 +105,741 @@ pub fn classify_page_blocks(page_width: i32, blocks: &[TextBlock]) -> LayoutClas
     }
 }
 
+/// Pure-Rust offline PDF metadata and fallback excerpt extractor (zero external crates).
+///
+/// Parses uncompressed XMP XML packets, PDF Info dictionaries (literal escapes, octal escapes,
+/// UTF-16BE BOM, hex strings), DOI patterns with journal prefix inference, and uncompressed
+/// `Tj`/`TJ` content stream text as fallback excerpt. Compressed `/ObjStm` or CIDFont PDFs are
+/// further enriched by the desktop frontend's bundled `pdfjs-dist` worker.
+pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
+    let mut meta = ExtractedPdfMetadata::default();
+    if bytes.is_empty() {
+        return meta;
+    }
+
+    let mut sources: Vec<&'static str> = Vec::new();
+    let latin = bytes_to_latin1(bytes);
+
+    // 1. Parse uncompressed XMP metadata packet (`<x:xmpmeta>...</x:xmpmeta>`)
+    if let Some(xmp_xml) = extract_xmp_slice(&latin) {
+        let mut hit_xmp = false;
+        if let Some(t) = extract_xml_tag_text(xmp_xml, "dc:title") {
+            let clean = clean_meta_text(&t);
+            if is_useful_title(&clean) {
+                meta.title = clean;
+                hit_xmp = true;
+            }
+        }
+        if let Some(authors) = extract_xml_list_text(xmp_xml, "dc:creator") {
+            let clean = clean_meta_text(&authors.join(", "));
+            if !clean.is_empty() {
+                meta.authors = clean;
+                hit_xmp = true;
+            }
+        }
+        if let Some(venue) = extract_xml_tag_text(xmp_xml, "prism:publicationName") {
+            let clean = clean_meta_text(&venue);
+            if !clean.is_empty() {
+                meta.venue = clean;
+                hit_xmp = true;
+            }
+        }
+        for doi_tag in ["prism:doi", "pdfx:doi", "pdfx:DOI", "dc:identifier"] {
+            if meta.doi.is_empty() {
+                if let Some(raw_id) = extract_xml_tag_text(xmp_xml, doi_tag) {
+                    if let Some(doi) = find_doi(&raw_id) {
+                        meta.doi = doi;
+                        hit_xmp = true;
+                    }
+                }
+            }
+        }
+        for date_tag in ["prism:coverDate", "xmp:CreateDate", "dc:date", "xmp:ModifyDate"] {
+            if meta.year.is_none() {
+                if let Some(raw_date) = extract_xml_tag_text(xmp_xml, date_tag) {
+                    if let Some(yr) = extract_valid_year(&raw_date) {
+                        meta.year = Some(yr);
+                        hit_xmp = true;
+                    }
+                }
+            }
+        }
+        if let Some(desc) = extract_xml_tag_text(xmp_xml, "dc:description") {
+            let clean = clean_meta_text(&desc);
+            if clean.len() >= 20 {
+                meta.abstract_text = truncate_chars(&clean, 1200);
+                hit_xmp = true;
+            }
+        }
+        if let Some(kw_list) = extract_xml_list_text(xmp_xml, "dc:subject") {
+            push_keywords(&mut meta.keywords, &kw_list.join(", "));
+            if !meta.keywords.is_empty() {
+                hit_xmp = true;
+            }
+        }
+        if meta.keywords.is_empty() {
+            if let Some(raw_kw) = extract_xml_tag_text(xmp_xml, "pdf:Keywords") {
+                push_keywords(&mut meta.keywords, &raw_kw);
+                if !meta.keywords.is_empty() {
+                    hit_xmp = true;
+                }
+            }
+        }
+        if hit_xmp {
+            sources.push("xmp");
+        }
+    }
+
+    // 2. Parse classic PDF Info dictionary entries
+    let mut hit_info = false;
+    if meta.title.is_empty() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Title") {
+            let clean = clean_meta_text(&val);
+            if is_useful_title(&clean) {
+                meta.title = clean;
+                hit_info = true;
+            }
+        }
+    }
+    if meta.authors.is_empty() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Author") {
+            let clean = clean_meta_text(&val);
+            if is_useful_author(&clean) {
+                meta.authors = clean;
+                hit_info = true;
+            }
+        }
+    }
+    if meta.abstract_text.is_empty() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Subject") {
+            let clean = clean_meta_text(&val);
+            if meta.doi.is_empty() {
+                if let Some(doi) = find_doi(&clean) {
+                    meta.doi = doi;
+                    hit_info = true;
+                }
+            }
+            if clean.len() >= 24 {
+                let without_doi_prefix = if clean.to_ascii_lowercase().starts_with("doi:") {
+                    if let Some(pos) = find_doi(&clean).and_then(|d| {
+                        clean.find(&d).map(|idx| idx + d.len())
+                    }) {
+                        clean[pos..].trim_start_matches(['.', ',', ';', ':', ' '])
+                    } else {
+                        ""
+                    }
+                } else {
+                    clean.as_str()
+                };
+                if without_doi_prefix.len() >= 24 {
+                    meta.abstract_text = truncate_chars(without_doi_prefix, 1200);
+                    hit_info = true;
+                }
+            }
+        }
+    }
+    if meta.keywords.is_empty() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Keywords") {
+            push_keywords(&mut meta.keywords, &val);
+            if !meta.keywords.is_empty() {
+                hit_info = true;
+            }
+        }
+    }
+    if meta.year.is_none() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "CreationDate") {
+            if let Some(yr) = extract_valid_year(&val) {
+                meta.year = Some(yr);
+                hit_info = true;
+            }
+        }
+    }
+    if meta.year.is_none() {
+        if let Some(val) = extract_pdf_info_field(bytes, &latin, "ModDate") {
+            if let Some(yr) = extract_valid_year(&val) {
+                meta.year = Some(yr);
+                hit_info = true;
+            }
+        }
+    }
+    if hit_info {
+        sources.push("info");
+    }
+
+    // 3. Scan uncompressed content streams for DOI / fallback abstract excerpt
+    let stream_text = extract_uncompressed_stream_text(bytes, &latin);
+    if meta.doi.is_empty() {
+        if let Some(doi) = find_doi(&stream_text).or_else(|| find_doi(&latin)) {
+            meta.doi = doi;
+            sources.push("doi-scan");
+        }
+    }
+    if meta.venue.is_empty() && !meta.doi.is_empty() {
+        if let Some(inferred) = infer_venue_from_doi(&meta.doi) {
+            meta.venue = inferred.to_string();
+        }
+    }
+    if meta.abstract_text.is_empty() && !stream_text.trim().is_empty() {
+        let excerpt = extract_abstract_or_excerpt(&stream_text);
+        if excerpt.len() >= 20 {
+            meta.abstract_text = truncate_chars(&excerpt, 1000);
+            sources.push("stream-text");
+        }
+    }
+
+    meta.source_method = if sources.is_empty() {
+        "none".to_string()
+    } else {
+        sources.join("+")
+    };
+    meta
+}
+
+/// Infer a concise journal/publisher name from a normalized DOI string.
+pub fn infer_venue_from_doi(doi: &str) -> Option<&'static str> {
+    let low = doi.trim().to_ascii_lowercase();
+    if low.starts_with("10.1021/jacs") {
+        Some("J. Am. Chem. Soc.")
+    } else if low.starts_with("10.1021/acscatal") {
+        Some("ACS Catal.")
+    } else if low.starts_with("10.1021/acsnano") {
+        Some("ACS Nano")
+    } else if low.starts_with("10.1021/acs.") {
+        Some("ACS Journals")
+    } else if low.starts_with("10.1002/anie") {
+        Some("Angew. Chem. Int. Ed.")
+    } else if low.starts_with("10.1002/adma") {
+        Some("Adv. Mater.")
+    } else if low.starts_with("10.1038/s41929") {
+        Some("Nat. Catal.")
+    } else if low.starts_with("10.1038/s41467") {
+        Some("Nat. Commun.")
+    } else if low.starts_with("10.1038/") {
+        Some("Nature Portfolio")
+    } else if low.starts_with("10.1016/j.cej") {
+        Some("Chem. Eng. J.")
+    } else if low.starts_with("10.1016/j.apcatb") {
+        Some("Appl. Catal. B")
+    } else if low.starts_with("10.1016/j.jcat") {
+        Some("J. Catal.")
+    } else if low.starts_with("10.1016/") {
+        Some("Elsevier")
+    } else if low.starts_with("10.1039/") {
+        Some("RSC")
+    } else if low.starts_with("10.1126/science") {
+        Some("Science")
+    } else if low.starts_with("10.1126/sciadv") {
+        Some("Sci. Adv.")
+    } else if low.starts_with("10.48550/arxiv") {
+        Some("arXiv")
+    } else {
+        None
+    }
+}
+
+fn bytes_to_latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+fn extract_xmp_slice(latin: &str) -> Option<&str> {
+    let start = latin.find("<x:xmpmeta").or_else(|| latin.find("<xmpmeta"))?;
+    let rest = &latin[start..];
+    let end = rest
+        .find("</x:xmpmeta>")
+        .map(|i| i + "</x:xmpmeta>".len())
+        .or_else(|| rest.find("</xmpmeta>").map(|i| i + "</xmpmeta>".len()))?;
+    Some(&rest[..end])
+}
+
+fn extract_xml_tag_body<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open_pat = format!("<{tag}");
+    let close_pat = format!("</{tag}>");
+    let mut search_from = 0usize;
+    while let Some(rel) = xml[search_from..].find(&open_pat) {
+        let start = search_from + rel;
+        let after_name = start + open_pat.len();
+        let next_ch = xml[after_name..].chars().next()?;
+        if !matches!(next_ch, '>' | ' ' | '\t' | '\r' | '\n' | '/') {
+            search_from = after_name;
+            continue;
+        }
+        let open_end_rel = xml[after_name..].find('>')?;
+        let open_end = after_name + open_end_rel;
+        if xml[..open_end].trim_end().ends_with('/') {
+            search_from = open_end + 1;
+            continue;
+        }
+        let body_start = open_end + 1;
+        let body_end_rel = xml[body_start..].find(&close_pat)?;
+        return Some(&xml[body_start..body_start + body_end_rel]);
+    }
+    // Also check attribute form: `prism:doi="10.xxxx/..."`
+    let attr_pat = format!("{tag}=\"");
+    if let Some(pos) = xml.find(&attr_pat) {
+        let v_start = pos + attr_pat.len();
+        if let Some(v_end_rel) = xml[v_start..].find('"') {
+            return Some(&xml[v_start..v_start + v_end_rel]);
+        }
+    }
+    None
+}
+
+fn extract_xml_list_text(xml: &str, tag: &str) -> Option<Vec<String>> {
+    let body = extract_xml_tag_body(xml, tag)?;
+    let mut items = Vec::new();
+    let mut rest = body;
+    while let Some(li_pos) = rest.find("<rdf:li") {
+        let after_name = &rest[li_pos + "<rdf:li".len()..];
+        let Some(gt) = after_name.find('>') else {
+            break;
+        };
+        let inner_start = &after_name[gt + 1..];
+        let Some(close) = inner_start.find("</rdf:li>") else {
+            break;
+        };
+        let decoded = decode_xml_entities(&strip_xml_tags(&inner_start[..close]));
+        let trimmed = decoded.trim();
+        if !trimmed.is_empty() {
+            items.push(trimmed.to_string());
+        }
+        rest = &inner_start[close + "</rdf:li>".len()..];
+    }
+    if items.is_empty() {
+        let plain = decode_xml_entities(&strip_xml_tags(body));
+        let trimmed = plain.trim();
+        if !trimmed.is_empty() {
+            items.push(trimmed.to_string());
+        }
+    }
+    if items.is_empty() {
+        None
+    } else {
+        Some(items)
+    }
+}
+
+fn extract_xml_tag_text(xml: &str, tag: &str) -> Option<String> {
+    let items = extract_xml_list_text(xml, tag)?;
+    Some(items.join(" "))
+}
+
+fn strip_xml_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        if ch == '<' {
+            in_tag = true;
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn decode_xml_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.find(';') {
+            let ent = &after[..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
+                }
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn extract_pdf_info_field(bytes: &[u8], latin: &str, key: &str) -> Option<String> {
+    let needle = format!("/{key}");
+    let mut search_from = 0usize;
+    while let Some(rel) = latin[search_from..].find(&needle) {
+        let start = search_from + rel;
+        let after = start + needle.len();
+        if let Some(next_b) = bytes.get(after) {
+            // Ensure we matched the exact key name, not `/TitleFoo`
+            if !matches!(*next_b, b' ' | b'\t' | b'\r' | b'\n' | b'(' | b'<') {
+                search_from = after;
+                continue;
+            }
+        }
+        let mut idx = after;
+        while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t' | b'\r' | b'\n') {
+            idx += 1;
+        }
+        if idx >= bytes.len() {
+            return None;
+        }
+        let decoded = if bytes[idx] == b'(' {
+            let (raw, _) = parse_pdf_literal_string(bytes, idx)?;
+            decode_pdf_string_bytes(&raw)
+        } else if bytes[idx] == b'<' && bytes.get(idx + 1) != Some(&b'<') {
+            let (raw, _) = parse_pdf_hex_string(bytes, idx)?;
+            decode_pdf_string_bytes(&raw)
+        } else {
+            search_from = after;
+            continue;
+        };
+        if !decoded.trim().is_empty() {
+            return Some(decoded);
+        }
+        search_from = after;
+    }
+    None
+}
+
+fn parse_pdf_literal_string(bytes: &[u8], start: usize) -> Option<(Vec<u8>, usize)> {
+    if bytes.get(start) != Some(&b'(') {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut depth = 1usize;
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            match bytes[i] {
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                b'b' => out.push(0x08),
+                b'f' => out.push(0x0c),
+                b'(' => out.push(b'('),
+                b')' => out.push(b')'),
+                b'\\' => out.push(b'\\'),
+                b'\r' => {
+                    if bytes.get(i + 1) == Some(&b'\n') {
+                        i += 1;
+                    }
+                }
+                b'\n' => {}
+                d @ b'0'..=b'7' => {
+                    let mut val = (d - b'0') as u16;
+                    for _ in 0..2 {
+                        if let Some(nd @ b'0'..=b'7') = bytes.get(i + 1).copied() {
+                            val = val * 8 + (nd - b'0') as u16;
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    out.push((val & 0xff) as u8);
+                }
+                other => out.push(other),
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+            out.push(b);
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some((out, i + 1));
+            }
+            out.push(b);
+        } else {
+            out.push(b);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_pdf_hex_string(bytes: &[u8], start: usize) -> Option<(Vec<u8>, usize)> {
+    if bytes.get(start) != Some(&b'<') {
+        return None;
+    }
+    let mut hex_digits = Vec::new();
+    let mut i = start + 1;
+    while i < bytes.len() && bytes[i] != b'>' {
+        let b = bytes[i];
+        if !matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            if b.is_ascii_hexdigit() {
+                hex_digits.push(b);
+            } else {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    if hex_digits.len() % 2 == 1 {
+        hex_digits.push(b'0');
+    }
+    let mut out = Vec::with_capacity(hex_digits.len() / 2);
+    for pair in hex_digits.as_chunks::<2>().0 {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some((out, i + 1))
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_pdf_string_bytes(raw: &[u8]) -> String {
+    if raw.len() >= 2 && raw[0] == 0xfe && raw[1] == 0xff {
+        let u16s: Vec<u16> = raw[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if raw.len() >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf {
+        return String::from_utf8_lossy(&raw[3..]).into_owned();
+    }
+    if let Ok(s) = std::str::from_utf8(raw) {
+        return s.to_string();
+    }
+    // PDFDocEncoding fallback: map bytes directly via Latin-1
+    bytes_to_latin1(raw)
+}
+
+fn extract_uncompressed_stream_text(bytes: &[u8], latin: &str) -> String {
+    let mut out = String::new();
+    let mut pos = 0usize;
+    let mut streams_scanned = 0usize;
+    while streams_scanned < 12 && out.len() < 8000 {
+        let Some(rel) = latin[pos..].find("stream") else {
+            break;
+        };
+        let kw = pos + rel;
+        // Skip false matches like `endstream`
+        if kw >= 3 && &latin[kw - 3..kw] == "end" {
+            pos = kw + 6;
+            continue;
+        }
+        let dict_head = &latin[kw.saturating_sub(260)..kw];
+        let mut s_start = kw + 6;
+        if bytes.get(s_start) == Some(&b'\r') && bytes.get(s_start + 1) == Some(&b'\n') {
+            s_start += 2;
+        } else if bytes.get(s_start) == Some(&b'\n') || bytes.get(s_start) == Some(&b'\r') {
+            s_start += 1;
+        } else {
+            pos = kw + 6;
+            continue;
+        }
+        let Some(end_rel) = latin[s_start..].find("endstream") else {
+            break;
+        };
+        let s_end = s_start + end_rel;
+        pos = s_end + 9;
+        streams_scanned += 1;
+        if dict_head.contains("/FlateDecode")
+            || dict_head.contains("/DCTDecode")
+            || dict_head.contains("/JPXDecode")
+        {
+            continue;
+        }
+        let slice = &bytes[s_start..s_end];
+        let mut i = 0usize;
+        while i < slice.len() && out.len() < 8000 {
+            if slice[i] == b'(' {
+                if let Some((raw, next_i)) = parse_pdf_literal_string(slice, i) {
+                    let mut j = next_i;
+                    while j < slice.len() && matches!(slice[j], b' ' | b'\t' | b'\r' | b'\n') {
+                        j += 1;
+                    }
+                    if slice.get(j..j + 2) == Some(b"Tj")
+                        || slice.get(j..j + 2) == Some(b"TJ")
+                        || slice.get(j) == Some(&b'\'')
+                    {
+                        let decoded = decode_pdf_string_bytes(&raw);
+                        if !decoded.trim().is_empty() {
+                            out.push_str(decoded.trim());
+                            out.push('\n');
+                        }
+                    }
+                    i = next_i;
+                    continue;
+                }
+            }
+            if slice[i] == b'[' {
+                let mut arr_text = String::new();
+                let mut j = i + 1;
+                while j < slice.len() && slice[j] != b']' {
+                    if slice[j] == b'(' {
+                        if let Some((raw, next_j)) = parse_pdf_literal_string(slice, j) {
+                            arr_text.push_str(&decode_pdf_string_bytes(&raw));
+                            j = next_j;
+                            continue;
+                        }
+                    }
+                    j += 1;
+                }
+                if j < slice.len() && slice[j] == b']' {
+                    let mut k = j + 1;
+                    while k < slice.len() && matches!(slice[k], b' ' | b'\t' | b'\r' | b'\n') {
+                        k += 1;
+                    }
+                    if slice.get(k..k + 2) == Some(b"TJ") && !arr_text.trim().is_empty() {
+                        out.push_str(arr_text.trim());
+                        out.push('\n');
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+fn extract_abstract_or_excerpt(text: &str) -> String {
+    let low = text.to_ascii_lowercase();
+    if let Some(pos) = low.find("abstract") {
+        let after = text[pos + "abstract".len()..].trim_start_matches([':', '.', ' ', '\n', '\r', '\t']);
+        let cleaned = clean_meta_text(after);
+        if cleaned.len() >= 20 {
+            return cleaned;
+        }
+    }
+    clean_meta_text(text)
+}
+
+fn find_doi(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i + 8 < bytes.len() {
+        if bytes[i] == b'1' && bytes[i + 1] == b'0' && bytes[i + 2] == b'.' {
+            let mut j = i + 3;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let reg_len = j - (i + 3);
+            if (4..=9).contains(&reg_len) && bytes.get(j) == Some(&b'/') {
+                let mut k = j + 1;
+                while k < bytes.len() {
+                    let b = bytes[k];
+                    if b.is_ascii_whitespace()
+                        || matches!(b, b'<' | b'>' | b'"' | b'\'' | b'(' | b')' | b'[' | b']' | b'{' | b'}')
+                    {
+                        break;
+                    }
+                    k += 1;
+                }
+                let raw = text[i..k].trim_end_matches(['.', ',', ';', ':', '!', '?', '/']);
+                if raw.len() > (j + 1 - i) + 2 {
+                    return Some(raw.to_string());
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_valid_year(raw: &str) -> Option<u16> {
+    let bytes = raw.as_bytes();
+    for i in 0..bytes.len().saturating_sub(3) {
+        let slice = &bytes[i..i + 4];
+        if slice.iter().all(u8::is_ascii_digit) {
+            if let Ok(s) = std::str::from_utf8(slice) {
+                if let Ok(yr) = s.parse::<u16>() {
+                    if (1900..=2100).contains(&yr) {
+                        return Some(yr);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn clean_meta_text(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter(|tok| !tok.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+fn push_keywords(target: &mut Vec<String>, raw: &str) {
+    for part in raw.split([',', ';', '，', '；', '\n']) {
+        let clean = clean_meta_text(part);
+        if clean.is_empty() || clean.len() > 64 {
+            continue;
+        }
+        if !target.iter().any(|existing| existing.eq_ignore_ascii_case(&clean)) {
+            target.push(clean);
+            if target.len() >= 16 {
+                break;
+            }
+        }
+    }
+}
+
+fn is_useful_title(t: &str) -> bool {
+    let trimmed = t.trim();
+    if trimmed.len() < 4 {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "untitled" | "document" | "pdf" | "arxiv" | "microsoft word" | "presentation" | "slide 1"
+    ) {
+        return false;
+    }
+    if low.starts_with("microsoft word -") || low.ends_with(".doc") || low.ends_with(".docx") {
+        return false;
+    }
+    true
+}
+
+fn is_useful_author(a: &str) -> bool {
+    let trimmed = a.trim();
+    if trimmed.len() < 2 {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    !matches!(low.as_str(), "unknown" | "author" | "admin" | "administrator" | "user")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +875,75 @@ mod tests {
             classify_page_blocks(600, &overlapping),
             LayoutClass::MixedTextImageGap
         );
+    }
+
+    #[test]
+    fn extracts_xmp_metadata_with_doi_venue_and_keywords() {
+        let pdf = br#"%PDF-1.7
+1 0 obj << /Type /Metadata /Subtype /XML /Length 500 >> stream
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Single-Atom Rh &amp; Co Hydroformylation</rdf:li></rdf:Alt></dc:title>
+      <dc:creator><rdf:Seq><rdf:li>Alice Chen</rdf:li><rdf:li>Bob Wang</rdf:li></rdf:Seq></dc:creator>
+      <prism:publicationName>Journal of the American Chemical Society</prism:publicationName>
+      <prism:doi>10.1021/jacs.5c07586</prism:doi>
+      <prism:coverDate>2025-07-14</prism:coverDate>
+      <dc:description><rdf:Alt><rdf:li>We demonstrate isolated Rh-Co dual-atom sites with remarkable selectivity for olefin hydroformylation.</rdf:li></rdf:Alt></dc:description>
+      <pdf:Keywords>hydroformylation; single-atom, Rh-Co</pdf:Keywords>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+endstream endobj
+%%EOF"#;
+
+        let meta = extract_pdf_metadata(pdf);
+        assert_eq!(meta.title, "Single-Atom Rh & Co Hydroformylation");
+        assert_eq!(meta.authors, "Alice Chen, Bob Wang");
+        assert_eq!(meta.venue, "Journal of the American Chemical Society");
+        assert_eq!(meta.doi, "10.1021/jacs.5c07586");
+        assert_eq!(meta.year, Some(2025));
+        assert!(meta.abstract_text.contains("isolated Rh-Co dual-atom"));
+        assert_eq!(meta.keywords, vec!["hydroformylation", "single-atom", "Rh-Co"]);
+        assert!(meta.source_method.contains("xmp"));
+    }
+
+    #[test]
+    fn extracts_info_dict_utf16be_and_infers_venue_from_doi() {
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.5\n1 0 obj << ");
+        // UTF-16BE for "Catalysis\nReview"
+        pdf.extend_from_slice(b"/Title <FEFF0043006100740061006C00790073006900730020005200650076006900650077> ");
+        pdf.extend_from_slice(b"/Author (L. Chen\\054 Y. Wang) ");
+        pdf.extend_from_slice(b"/Subject (DOI: 10.1002/anie.202601234. Study of cobalt catalysts in hydroformylation.) ");
+        pdf.extend_from_slice(b"/CreationDate (D:20260301120000Z) >> endobj\n%%EOF");
+
+        let meta = extract_pdf_metadata(&pdf);
+        assert_eq!(meta.title, "Catalysis Review");
+        assert_eq!(meta.authors, "L. Chen, Y. Wang");
+        assert_eq!(meta.doi, "10.1002/anie.202601234");
+        assert_eq!(meta.venue, "Angew. Chem. Int. Ed.");
+        assert_eq!(meta.year, Some(2026));
+        assert!(meta.abstract_text.contains("Study of cobalt catalysts"));
+    }
+
+    #[test]
+    fn falls_back_to_uncompressed_stream_text_and_handles_empty_pdf() {
+        let pdf = br#"%PDF-1.4
+1 0 obj << /Title (Untitled) >> endobj
+2 0 obj << /Length 120 >>
+stream
+BT (Abstract) Tj (This paper investigates heterogeneous rhodium catalysis for selective alkene conversion.) Tj ET
+endstream
+endobj
+%%EOF"#;
+        let meta = extract_pdf_metadata(pdf);
+        assert!(meta.title.is_empty(), "junk title Untitled should be filtered");
+        assert!(meta.abstract_text.contains("heterogeneous rhodium catalysis"));
+        assert!(meta.source_method.contains("stream-text"));
+
+        let empty = extract_pdf_metadata(b"");
+        assert_eq!(empty.title, "");
+        assert_eq!(empty.year, None);
     }
 }
