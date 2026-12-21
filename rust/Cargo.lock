@@ -394,7 +394,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rla-ai"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "rla-domain",
  "serde_json",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "rla-app"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "rla-ai",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "rla-cli"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "rla-app",
  "rla-domain",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "rla-connectors"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "rla-domain",
  "serde",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "rla-domain"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "serde",
  "sha2",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "rla-gateway"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "rla-connectors",
@@ -460,14 +460,14 @@ dependencies = [
 
 [[package]]
 name = "rla-pdf"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "rla-domain",
 ]
 
 [[package]]
 name = "rla-storage"
-version = "0.1.0-alpha.1"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "rla-domain",

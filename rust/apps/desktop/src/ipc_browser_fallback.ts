@@ -116,6 +116,7 @@ const DEFAULT_PREFS: AppPreferences = {
   obsidian_vault: "",
   onboarding_done: false,
   diagnostic_session_logging: true,
+  check_updates_on_startup: true,
 };
 
 const mockAcpState: {

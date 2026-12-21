@@ -47,5 +47,6 @@ flowchart TD
    - macOS 自动合并 `tauri.macos.conf.json`，启用原生圆角窗口、`Overlay` 透明标题栏与原生 AppKit 交通灯，前端在 `data-native-window-chrome="true"` 下隐藏重复控件并预留 `92px` 避让。
    - 全局界面字号由 `--ui-size`（`12–20 px`）与 `--ui-scale`（`uiSize / 14`）统一缩放，不影响原生交通灯与 PDF.js `.textLayer`。
 6. **凭据与诊断脱敏**：API Key 经系统加密保存（Windows DPAPI，Unix `0600` 凭据文件）；逐会话诊断日志在导出前自动剥离密钥与敏感字段。
+7. **签名应用内更新通道**：桌面宿主通过 Tauri 2 官方 `tauri-plugin-updater` + `tauri-plugin-process` 读取 `https://github.com/dlam12138/RLA/releases/latest/download/latest.json`，对安装包执行本地 Ed25519（minisign）验签后才允许安装与重启；该通道仅拉取公开清单与安装包，绝不外发 `handwritten_note`、原始 PDF 或 API Key，且可在「设置 · 关于」关闭 `check_updates_on_startup` 实现启动零更新联网。
 
 详见 [docs/RUST_WORKBENCH_DESIGN.md](docs/RUST_WORKBENCH_DESIGN.md) 与 [ADR-0021](docs/adr/0021-standalone-rust-workbench.md)。

@@ -187,5 +187,21 @@ export interface DesktopState {
   diagnosticExportModules: string[];
   lastDiagnosticExport: DiagnosticExportReceiptDto | null;
 
+  appVersion: string;
+  updaterStatus:
+    | "idle"
+    | "checking"
+    | "up-to-date"
+    | "available"
+    | "downloading"
+    | "installed"
+    | "error";
+  updaterMessage: string;
+  updaterVersion: string | null;
+  updaterDate: string | null;
+  updaterNotes: string | null;
+  updaterDownloadedBytes: number;
+  updaterTotalBytes: number | null;
+
   loadedSnapshot?: WorkspaceSnapshot;
 }

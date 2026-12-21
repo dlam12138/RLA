@@ -149,6 +149,7 @@ export interface AppPreferences {
   obsidian_vault: string;
   onboarding_done: boolean;
   diagnostic_session_logging: boolean;
+  check_updates_on_startup: boolean;
 }
 
 export interface Paper {

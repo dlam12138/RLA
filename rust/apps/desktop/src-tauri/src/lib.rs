@@ -2508,7 +2508,11 @@ async fn acp_ask_grounded(
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             let doc_dir = app.path().document_dir().ok();
             let app_data_dir = app.path().app_local_data_dir().ok();
             let default_ws = default_documents_workspace_dir(doc_dir);
@@ -2773,6 +2777,54 @@ mod tests {
     }
 
     #[test]
+    fn updater_config_embedded_with_valid_pubkey_and_safe_default_bundle() {
+        let ctx: tauri::Context<tauri::Wry> = build_tauri_context();
+        let conf_text = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"),
+        )
+        .unwrap();
+        let conf_json: serde_json::Value = serde_json::from_str(&conf_text).unwrap();
+        assert_eq!(
+            conf_json["bundle"]["createUpdaterArtifacts"],
+            serde_json::Value::Bool(false),
+            "default tauri.conf.json must keep createUpdaterArtifacts=false so unsigned local builds succeed"
+        );
+
+        let updater_cfg = ctx
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .expect("plugins.updater must be configured in tauri.conf.json");
+        let endpoints = updater_cfg["endpoints"]
+            .as_array()
+            .expect("plugins.updater.endpoints must be an array");
+        assert!(endpoints.iter().any(|v| {
+            v.as_str()
+                == Some("https://github.com/dlam12138/RLA/releases/latest/download/latest.json")
+        }));
+        let pubkey = updater_cfg["pubkey"]
+            .as_str()
+            .expect("plugins.updater.pubkey must be a string")
+            .trim();
+        assert!(
+            pubkey.starts_with("dW50cnVzdGVkIGNvbW1lbnQ6"),
+            "plugins.updater.pubkey must be a base64-encoded minisign public key"
+        );
+
+        let overlay_text = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tauri.updater.conf.json"),
+        )
+        .unwrap();
+        let overlay_json: serde_json::Value = serde_json::from_str(&overlay_text).unwrap();
+        assert_eq!(
+            overlay_json["bundle"]["createUpdaterArtifacts"],
+            serde_json::Value::Bool(true),
+            "tauri.updater.conf.json must enable createUpdaterArtifacts=true for signed release builds"
+        );
+    }
+
+    #[test]
     fn documents_workspace_defaults_cleanly_for_windows_and_mac_hints() {
         let win_ws = resolve_documents_workspace_from_hints(
             None,
@@ -2883,6 +2935,7 @@ mod tests {
         assert_eq!(prefs.agent_config.max_categories, 2);
         assert!(!prefs.pdf_warm_paper_in_dark);
         assert!(prefs.diagnostic_session_logging);
+        assert!(prefs.check_updates_on_startup);
 
         prefs.agent_config.custom_protocol = "invalid".to_string();
         prefs.agent_config.min_cluster = 0;

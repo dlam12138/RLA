@@ -1,6 +1,6 @@
 # RLA 独立 Rust 桌面端（`rust/apps/desktop`）— Tauri 2 + v3 工作台
 
-本模块采用 **Tauri 2（`tauri 2.13.1` + `tauri-plugin-dialog 2.9.0`）+ 模块化 TypeScript 前端 + 离线 `pdfjs-dist 6.5.438` + 内置 SIL OFL-1.1 可变字体包**，实现 [独立 Rust 架构设计](../../../docs/RUST_WORKBENCH_DESIGN.md#7-桌面端架构与-pdfjs-边界) 中定义的前后端分离架构。
+本模块采用 **Tauri 2（`tauri 2.13.1` + `tauri-plugin-dialog 2.9.0` + `tauri-plugin-process 2` + 桌面端 `tauri-plugin-updater 2`）+ 模块化 TypeScript 前端 + 离线 `pdfjs-dist 6.5.438` + 内置 SIL OFL-1.1 可变字体包**，实现 [独立 Rust 架构设计](../../../docs/RUST_WORKBENCH_DESIGN.md#7-桌面端架构与-pdfjs-边界) 中定义的前后端分离架构。
 
 ## 核心能力与边界
 
@@ -20,9 +20,10 @@
 5. **多页连续 PDF 阅读与双语对照 Sidecar**：
    - 打包 5 套 SIL OFL-1.1 离线可变字体（`220` 枚 `.woff2`）；`src/pdf_viewer.ts` 支持多页懒加载滚动、`pdfjsLib.TextLayer` 划词选区、归一化 `[0..1]` 4 色持久高亮、`适宽`缩放、`抓手`平移与 `Ctrl/Cmd + 滚轮` 缩放。
    - `双语对照`支持`双栏 | 仅译文 | 仅原文`切换与中线拖拽调宽；`src-tauri/src/translator.rs` 与 `src-tauri/src/acp_bridge.rs` 支持独立子进程接入 `pdf2zh_next` / `pdf2zh`（包括系统代理、加速镜像、本地 ZIP 导入与仅绑定 `127.0.0.1:0` 的一次性 Token ACP 回环桥）。
-6. **跨平台兼容层与手动 CI**：
+6. **跨平台兼容层、签名应用内更新与 CI**：
    - `src-tauri/src/proc_util.rs` 提供 Windows/Unix 进程树终止与系统代理探测（Windows HKCU、macOS `scutil --proxy`、Linux `gsettings`）；`translator.rs` 在非 Windows 环境禁用 `win64` 便携包下载并引导使用 `pypi-venv` 或导入本地 ZIP。
-   - 仓库提供手动触发（`workflow_dispatch`）的 [desktop-cross-platform.yml](../../../.github/workflows/desktop-cross-platform.yml)，覆盖 `windows-2025`、`macos-15` 与 `ubuntu-24.04`。
+   - 应用内更新（`src/updater.ts` + `tauri-plugin-updater` + `tauri-plugin-process`）指向 GitHub Releases `latest.json` 并执行本地 Ed25519 验签；默认开启 `check_updates_on_startup`（启动 2 秒后静默检查，仅在发现新版时弹出 toast 引导至「设置 · 关于」，不自动下载或重启；可随时关闭以保持启动阶段零更新联网）。`tauri.conf.json` 默认保持 `bundle.createUpdaterArtifacts: false` 以兼容无私钥本地构建，签名发版时叠加 `tauri.updater.conf.json`。
+   - 仓库提供手动触发（`workflow_dispatch`）的 [desktop-cross-platform.yml](../../../.github/workflows/desktop-cross-platform.yml)（覆盖 `windows-2025`、`macos-15`、`ubuntu-24.04`）与发版流水线 [release.yml](../../../.github/workflows/release.yml)（配置 `TAURI_SIGNING_PRIVATE_KEY` Secret 后自动生成 `.sig`、macOS `.app.tar.gz` 与 `latest.json`）。
 
 ## 构建与运行验证
 
@@ -41,6 +42,9 @@ cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D war
 cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
 cargo clippy --manifest-path rust/apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
-# 3. 构建原生桌面应用安装包
+# 3. 构建原生桌面应用安装包（默认无需签名私钥）
 npm --prefix rust/apps/desktop run tauri -- build
+
+# 4. 可选：构建带 Ed25519 更新签名的发版包（需先设置 TAURI_SIGNING_PRIVATE_KEY）
+npm --prefix rust/apps/desktop run tauri -- build --config src-tauri/tauri.updater.conf.json
 ```

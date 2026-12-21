@@ -149,6 +149,14 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     diagnosticsSummary: null,
     diagnosticExportModules: [],
     lastDiagnosticExport: null,
+    appVersion: "0.1.1",
+    updaterStatus: "idle",
+    updaterMessage: "",
+    updaterVersion: null,
+    updaterDate: null,
+    updaterNotes: null,
+    updaterDownloadedBytes: 0,
+    updaterTotalBytes: null,
     loadedSnapshot: snap,
   };
 }
@@ -318,7 +326,11 @@ function wireToastElement(el: HTMLElement): void {
   });
 }
 
-export function showToast(msg: string, undoCb: (() => void) | null = null): void {
+export function showToast(
+  msg: string,
+  actionCb: (() => void) | null = null,
+  actionLabel?: string,
+): void {
   const el = document.getElementById("toast");
   if (!el) return;
   wireToastElement(el);
@@ -326,16 +338,17 @@ export function showToast(msg: string, undoCb: (() => void) | null = null): void
   const myToken = toastToken;
   clearToastTimer();
   toastPaused = false;
-  toastActiveDurationMs = undoCb ? 5600 : 3400;
+  toastActiveDurationMs = actionCb ? 5600 : 3400;
+  const isCustomAction = Boolean(actionCb && actionLabel);
 
   el.classList.remove("is-paused", "is-action", "is-undone");
-  el.classList.toggle("is-action", Boolean(undoCb));
+  el.classList.toggle("is-action", Boolean(actionCb));
   el.style.setProperty("--toast-duration", `${toastActiveDurationMs}ms`);
   el.textContent = "";
 
   const iconTile = document.createElement("span");
   iconTile.className = "toast-icon";
-  iconTile.innerHTML = undoCb ? TOAST_ICON_UNDO : TOAST_ICON_CHECK;
+  iconTile.innerHTML = actionCb && !isCustomAction ? TOAST_ICON_UNDO : TOAST_ICON_CHECK;
   el.appendChild(iconTile);
 
   const textSpan = document.createElement("span");
@@ -343,14 +356,19 @@ export function showToast(msg: string, undoCb: (() => void) | null = null): void
   textSpan.textContent = msg;
   el.appendChild(textSpan);
 
-  if (undoCb) {
+  if (actionCb) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "toast-undo-btn";
-    btn.textContent = "撤销";
+    btn.textContent = actionLabel ?? "撤销";
     btn.addEventListener("click", () => {
       if (myToken !== toastToken) return;
-      undoCb();
+      if (isCustomAction) {
+        dismissToast(el);
+        actionCb();
+        return;
+      }
+      actionCb();
       // Transition in place to a short confirmation toast (Tip 016)
       iconTile.innerHTML = TOAST_ICON_CHECK;
       textSpan.textContent = "已撤销刚才的操作";
@@ -383,7 +401,7 @@ export function showToast(msg: string, undoCb: (() => void) | null = null): void
   sheen.setAttribute("aria-hidden", "true");
   el.appendChild(sheen);
 
-  if (undoCb) {
+  if (actionCb) {
     const bar = document.createElement("span");
     bar.className = "toast-progress";
     bar.setAttribute("aria-hidden", "true");

@@ -351,6 +351,8 @@ pub struct AppPreferences {
     pub onboarding_done: bool,
     #[serde(default = "default_true")]
     pub diagnostic_session_logging: bool,
+    #[serde(default = "default_true")]
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for AppPreferences {
@@ -375,6 +377,7 @@ impl Default for AppPreferences {
             obsidian_vault: String::new(),
             onboarding_done: false,
             diagnostic_session_logging: true,
+            check_updates_on_startup: true,
         }
     }
 }

@@ -129,22 +129,35 @@ jobs:
           CI: "true"
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           BUNDLE_DIR="rust/apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          UPDATER_CONFIG_ARGS=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            UPDATER_CONFIG_ARGS=(--config src-tauri/tauri.updater.conf.json)
+            echo "Updater artifact signing enabled."
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is unset; skipping signed updater artifacts (.sig / latest.json)."
+          fi
+
           if [ "${RUNNER_OS}" = "macOS" ]; then
             if ! npm --prefix rust/apps/desktop run tauri -- build \
               --target "${{ matrix.target }}" \
-              --bundles app,dmg; then
+              --bundles app,dmg \
+              ${UPDATER_CONFIG_ARGS[@]+"${UPDATER_CONFIG_ARGS[@]}"}; then
               echo "Initial macOS app,dmg build failed; retrying once after 5s..."
               sleep 5
               if ! npm --prefix rust/apps/desktop run tauri -- build \
                 --target "${{ matrix.target }}" \
-                --bundles app,dmg; then
+                --bundles app,dmg \
+                ${UPDATER_CONFIG_ARGS[@]+"${UPDATER_CONFIG_ARGS[@]}"}; then
                 echo "Falling back to app bundle + manual UDZO hdiutil DMG..."
                 npm --prefix rust/apps/desktop run tauri -- build \
                   --target "${{ matrix.target }}" \
-                  --bundles app
+                  --bundles app \
+                  ${UPDATER_CONFIG_ARGS[@]+"${UPDATER_CONFIG_ARGS[@]}"}
               fi
             fi
             shopt -s nullglob
@@ -164,11 +177,14 @@ jobs:
           else
             npm --prefix rust/apps/desktop run tauri -- build \
               --target "${{ matrix.target }}" \
-              --bundles "${{ matrix.bundles }}"
+              --bundles "${{ matrix.bundles }}" \
+              ${UPDATER_CONFIG_ARGS[@]+"${UPDATER_CONFIG_ARGS[@]}"}
           fi
 
       - name: Collect and normalize installer filenames
         shell: bash
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -190,18 +206,43 @@ jobs:
             test -s "${dest}"
           }
 
+          copy_updater_one() {
+            local dest="$1"
+            shift
+            local matches=( "$@" )
+            if [ "${#matches[@]}" -eq 0 ]; then
+              if [ "${HAS_SIGNING_KEY}" = "true" ]; then
+                echo "Expected signed updater artifact for '${dest}', found none."
+                exit 1
+              fi
+              return 0
+            fi
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "Expected at most 1 file for '${dest}', found ${#matches[@]}:"
+              printf '  %s\n' "${matches[@]}"
+              exit 1
+            fi
+            cp "${matches[0]}" "${dest}"
+            test -s "${dest}"
+          }
+
           case "${{ matrix.label }}" in
             windows-x64)
               copy_one "release-assets/RLA-${VERSION}-windows-x64-setup.exe" "${BUNDLE_DIR}/nsis/"*.exe
               copy_one "release-assets/RLA-${VERSION}-windows-x64.msi" "${BUNDLE_DIR}/msi/"*.msi
+              copy_updater_one "release-assets/RLA-${VERSION}-windows-x64-setup.exe.sig" "${BUNDLE_DIR}/nsis/"*.exe.sig
+              copy_updater_one "release-assets/RLA-${VERSION}-windows-x64.msi.sig" "${BUNDLE_DIR}/msi/"*.msi.sig
               ;;
             macos-arm64|macos-x64)
               copy_one "release-assets/RLA-${VERSION}-${{ matrix.label }}.dmg" "${BUNDLE_DIR}/dmg/"*.dmg
+              copy_updater_one "release-assets/RLA-${VERSION}-${{ matrix.label }}.app.tar.gz" "${BUNDLE_DIR}/macos/"*.app.tar.gz
+              copy_updater_one "release-assets/RLA-${VERSION}-${{ matrix.label }}.app.tar.gz.sig" "${BUNDLE_DIR}/macos/"*.app.tar.gz.sig
               ;;
             linux-x64)
               copy_one "release-assets/RLA-${VERSION}-linux-x64.AppImage" "${BUNDLE_DIR}/appimage/"*.AppImage
               copy_one "release-assets/RLA-${VERSION}-linux-x64.deb" "${BUNDLE_DIR}/deb/"*.deb
               copy_one "release-assets/RLA-${VERSION}-linux-x64.rpm" "${BUNDLE_DIR}/rpm/"*.rpm
+              copy_updater_one "release-assets/RLA-${VERSION}-linux-x64.AppImage.sig" "${BUNDLE_DIR}/appimage/"*.AppImage.sig
               ;;
             *)
               echo "Unknown matrix label: ${{ matrix.label }}"
@@ -235,11 +276,23 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      - name: Verify installers and generate SHA256SUMS.txt
+      - name: Verify installers, generate latest.json and SHA256SUMS.txt
         shell: bash
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="v${VERSION}"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          export VERSION TAG
+
           expected=(
             "RLA-${VERSION}-windows-x64-setup.exe"
             "RLA-${VERSION}-windows-x64.msi"
@@ -252,7 +305,61 @@ jobs:
           for f in "${expected[@]}"; do
             test -s "release-assets/${f}" || { echo "Missing or empty asset: ${f}"; exit 1; }
           done
-          (cd release-assets && sha256sum "${expected[@]}" > ../SHA256SUMS.txt)
+
+          checksum_files=("${expected[@]}")
+          for opt in \
+            "RLA-${VERSION}-macos-arm64.app.tar.gz" \
+            "RLA-${VERSION}-macos-x64.app.tar.gz"; do
+            if [ -s "release-assets/${opt}" ]; then
+              checksum_files+=("${opt}")
+            fi
+          done
+
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const dir = "release-assets";
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const repo = process.env.GITHUB_REPOSITORY;
+          const entries = [
+            ["windows-x86_64-nsis", `RLA-${version}-windows-x64-setup.exe`, `RLA-${version}-windows-x64-setup.exe.sig`],
+            ["windows-x86_64-msi", `RLA-${version}-windows-x64.msi`, `RLA-${version}-windows-x64.msi.sig`],
+            ["windows-x86_64", `RLA-${version}-windows-x64-setup.exe`, `RLA-${version}-windows-x64-setup.exe.sig`],
+            ["darwin-aarch64", `RLA-${version}-macos-arm64.app.tar.gz`, `RLA-${version}-macos-arm64.app.tar.gz.sig`],
+            ["darwin-x86_64", `RLA-${version}-macos-x64.app.tar.gz`, `RLA-${version}-macos-x64.app.tar.gz.sig`],
+            ["linux-x86_64", `RLA-${version}-linux-x64.AppImage`, `RLA-${version}-linux-x64.AppImage.sig`],
+          ];
+          const presentSigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
+          if (presentSigs.length === 0) {
+            console.log("No .sig files present; skipping latest.json generation.");
+            process.exit(0);
+          }
+          const base = `https://github.com/${repo}/releases/download/${tag}`;
+          const platforms = {};
+          for (const [key, asset, sigFile] of entries) {
+            const assetPath = path.join(dir, asset);
+            const sigPath = path.join(dir, sigFile);
+            if (!fs.existsSync(assetPath) || !fs.existsSync(sigPath)) {
+              throw new Error(`Incomplete updater artifact for ${key}: asset=${asset}, sig=${sigFile}`);
+            }
+            const signature = fs.readFileSync(sigPath, "utf8").trim();
+            if (!signature) {
+              throw new Error(`Empty signature file: ${sigFile}`);
+            }
+            platforms[key] = { signature, url: `${base}/${asset}` };
+          }
+          const manifest = {
+            version,
+            notes: `RLA ${tag} — 详见 https://github.com/${repo}/releases/tag/${tag}`,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+            platforms,
+          };
+          fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          console.log(`Generated latest.json with ${Object.keys(platforms).length} platform entries.`);
+          '
+
+          (cd release-assets && sha256sum "${checksum_files[@]}" > ../SHA256SUMS.txt)
           mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
           ls -lh release-assets/
           cat release-assets/SHA256SUMS.txt
@@ -273,10 +380,17 @@ jobs:
             TAG="${{ github.ref_name }}"
           fi
 
+          UPDATER_NOTE=""
+          if [ -s "release-assets/latest.json" ]; then
+            UPDATER_NOTE="- 已附带 Ed25519 签名更新清单 \`latest.json\` 与 \`.sig\`，支持应用内更新检查与验签安装（设置 → 关于）。 / Signed updater manifest \`latest.json\` and \`.sig\` assets are included for verified in-app updates (Settings → About)."
+          fi
+
           cat > release-notes.md <<EOF
           ## RLA ${TAG}
 
           **Keep what you read.** 本地优先的科研文献库与 PDF 精读工作台 / A local-first research library and PDF reading workbench built with Rust and Tauri 2.
+
+          ${UPDATER_NOTE}
 
           ### 下载安装包 / Downloads
 

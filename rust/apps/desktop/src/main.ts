@@ -7,6 +7,7 @@ import {
   getDiagnosticsSummary,
   getSavedSecrets,
   getWorkspaceSnapshot,
+  isTauriRuntime,
   parseIpcError,
   probeZoteroLocal,
   recordFrontendDiagnostic,
@@ -38,11 +39,13 @@ import {
 import {
   handleStudioBackdropClick,
   navigateStudioBack,
+  openSettingsDetail,
   registerViewCallbacks,
   renderAll,
   selectFieldMode,
   updateGlobalBadges,
 } from "./views/navigation";
+import { checkForAppUpdate, initAppVersion } from "./updater";
 import { refreshAppearancePreviewOnly } from "./views/settings";
 import {
   bindStaticOnboardingEvents,
@@ -313,6 +316,32 @@ async function bootstrap(): Promise<void> {
       }
     })
     .catch(() => {});
+
+  void initAppVersion().then(() => {
+    const st = getState();
+    if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "about") {
+      renderFieldStageOnly();
+    }
+  });
+
+  if (isTauriRuntime() && getState().preferences.check_updates_on_startup) {
+    window.setTimeout(() => {
+      const cur = getState();
+      if (!cur.preferences.check_updates_on_startup) return;
+      void checkForAppUpdate({
+        silent: true,
+        onStateChange: () => {
+          const st = getState();
+          if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "about") {
+            renderFieldStageOnly();
+          }
+        },
+        onOpenUpdater: () => {
+          openSettingsDetail("about");
+        },
+      });
+    }, 2000);
+  }
 
   if (startupError) {
     showToast(`工作区初始化提示：${startupError}`);

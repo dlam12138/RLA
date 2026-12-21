@@ -2,6 +2,17 @@
 
 本文件记录 RLA 的主要变更历史。
 
+## [0.1.1] - 2026-12-21
+
+### 新增
+
+- **Ed25519 签名应用内更新**：接入 Tauri 2 官方 `tauri-plugin-updater` 与 `tauri-plugin-process`，通过 GitHub Releases `latest.json` 分发并在本地执行 minisign 验签后安装重启；`AppPreferences.check_updates_on_startup` 默认开启（启动 2 秒后静默非阻塞检查，仅在发现新版时弹出「查看更新」提示，绝不自动下载或重启，可在「设置 · 关于」随时关闭）。发版流水线支持在配置 `TAURI_SIGNING_PRIVATE_KEY` Secret 时叠加 `tauri.updater.conf.json` 生成各平台 `.sig`、macOS `.app.tar.gz` 与 `latest.json`。
+
+### 修复与变更
+
+- **桌面端 5 项修复**：真实 AI 待整理区分类（ACP / HTTPS / Ollama + 显式离线规则回退）、纯 Rust 与离线 PDF.js 题录及正文提取（不覆盖手写笔记）、免费翻译后端真实探测与流式进度及 429/403 限流中止诊断、Codex ACP `session/set_config_option` 参数兼容，以及应用名称统一为 `RLA`。
+- **统一版本号至 `0.1.1`**：对齐 `rust/Cargo.toml`、`rust/apps/desktop/src-tauri/Cargo.toml`、`tauri.conf.json`、`package.json`、`package-lock.json` 与前端默认回退版本号至 `0.1.1`。
+
 ## Unreleased
 
 ### 新增

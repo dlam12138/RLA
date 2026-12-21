@@ -2,7 +2,7 @@
 
 [package]
 name = "rla-desktop"
-version = "0.1.0-alpha.2"
+version = "0.1.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -34,3 +35,6 @@ rla-app = { path = "../../../crates/rla-app" }
 
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"

@@ -51,6 +51,12 @@ import {
 } from "../state/store";
 import type { SettingsTab } from "../state/types";
 import { openZoteroImportModal } from "./zoteroImportModal";
+import {
+  checkForAppUpdate,
+  downloadAndInstallPendingUpdate,
+  formatUpdaterProgressText,
+  relaunchForUpdate,
+} from "../updater";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import { renderProgressBarHtml } from "../utils/uiComponents";
 import {
@@ -260,7 +266,7 @@ export function buildSettingsFieldHtml(): string {
         tab: "doctor",
         items: [
           { title: "存储体检与迁移", desc: "SQLite WAL + FTS5 + v1 备份升级至 v2" },
-          { title: "关于与开源致谢", desc: "字体许可、数据边界与技术致谢", targetTab: "about" },
+          { title: "关于与开源致谢", desc: "版本号、应用内更新、字体许可与数据边界", targetTab: "about" },
           { title: "使用引导", desc: "重新查看五步使用引导", isOnboarding: true },
         ],
       },
@@ -1491,7 +1497,97 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     `;
   }
 
+  const updaterPill = (() => {
+    switch (s.updaterStatus) {
+      case "checking":
+        return '<span class="pill">检查中…</span>';
+      case "up-to-date":
+        return '<span class="pill sage">已是最新</span>';
+      case "available":
+        return `<span class="pill accent">有新版本 v${escapeHtml(s.updaterVersion || "")}</span>`;
+      case "downloading":
+        return '<span class="pill accent">正在下载</span>';
+      case "installed":
+        return '<span class="pill sage">待重启生效</span>';
+      case "error":
+        return '<span class="pill">检查失败</span>';
+      default:
+        return `<span class="pill">v${escapeHtml(s.appVersion)}</span>`;
+    }
+  })();
+  const updaterPct =
+    s.updaterStatus === "installed"
+      ? 100
+      : s.updaterTotalBytes && s.updaterTotalBytes > 0
+        ? Math.min(99, Math.round((s.updaterDownloadedBytes / s.updaterTotalBytes) * 100))
+        : 18;
+  const updaterBusy = s.updaterStatus === "checking" || s.updaterStatus === "downloading";
+
   return `
+    <div class="card" id="about-updater-card">
+      <div class="card-head">
+        <div>
+          <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">应用更新</div>
+          <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">当前版本 <span style="font-family:var(--font-mono);">v${escapeHtml(s.appVersion)}</span> · 更新包经 Ed25519 签名校验</div>
+        </div>
+        ${updaterPill}
+      </div>
+      <div class="setting-row" style="padding-top:4px;">
+        <div>
+          <div class="setting-label">启动时自动检查更新</div>
+          <div class="setting-desc">开启后仅在启动 2 秒时静默请求公开的 latest.json，不会自动下载或重启；关闭后启动阶段零更新联网。</div>
+        </div>
+        <button type="button" class="switch ${s.preferences.check_updates_on_startup ? "on" : ""}" role="switch" aria-checked="${s.preferences.check_updates_on_startup}" aria-label="启动时自动检查更新" id="updater-auto-check-switch" data-action="updater-toggle-auto"></button>
+      </div>
+      <div class="setting-row">
+        <div style="min-width:0; flex:1;">
+          <div class="setting-label">检查 GitHub Releases 更新</div>
+          <div class="setting-desc" id="updater-status-desc">${escapeHtml(s.updaterMessage || "仅拉取公开版本清单与签名安装包，不上传任何本地文献、笔记或凭据。")}</div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
+          <button type="button" class="btn sm ${s.updaterStatus === "available" ? "ghost" : "primary"}" id="updater-check-btn" data-action="updater-check" ${updaterBusy ? "disabled" : ""}>${s.updaterStatus === "checking" ? "检查中…" : "检查更新"}</button>
+        </div>
+      </div>
+      ${
+        s.updaterStatus === "available" && s.updaterVersion
+          ? `<div class="dynamic-subpanel" id="updater-available-panel">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">新版本 v${escapeHtml(s.updaterVersion)}${s.updaterDate ? ` · ${escapeHtml(s.updaterDate.slice(0, 10))}` : ""}</span>
+                <button type="button" class="btn sm primary" id="updater-install-btn" data-action="updater-install">下载并安装 v${escapeHtml(s.updaterVersion)}</button>
+              </div>
+              ${
+                s.updaterNotes
+                  ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.6; white-space:pre-wrap; max-height:160px; overflow:auto; padding-top:4px;">${escapeHtml(s.updaterNotes)}</div>`
+                  : `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">下载完成后会自动校验 minisign 签名并提示重启应用。</div>`
+              }
+            </div>`
+          : ""
+      }
+      ${
+        s.updaterStatus === "downloading"
+          ? `<div class="sidecar-progress-box" id="updater-progress-box">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <span id="updater-progress-msg" style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink); font-family:var(--font-mono);">${escapeHtml(s.updaterMessage || formatUpdaterProgressText(s.updaterDownloadedBytes, s.updaterTotalBytes))}</span>
+              </div>
+              <div class="sidecar-progress-track">
+                <div class="sidecar-progress-fill" id="updater-progress-fill" style="width:${updaterPct}%;"></div>
+              </div>
+            </div>`
+          : ""
+      }
+      ${
+        s.updaterStatus === "installed"
+          ? `<div class="dynamic-subpanel" id="updater-installed-panel" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink);">更新已校验并安装完成，重启后生效。</span>
+              <button type="button" class="btn sm primary" id="updater-relaunch-btn" data-action="updater-relaunch">立即重启以完成更新</button>
+            </div>`
+          : ""
+      }
+      <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-faint); line-height:1.5; padding-top:4px;">
+        安全说明：更新器通过 Tauri 2 官方插件（<span style="font-family:var(--font-mono);">tauri-plugin-updater</span>）向 <span style="font-family:var(--font-mono);">github.com/dlam12138/RLA</span> 读取签名清单并执行本地验签，绝不外发 <span style="font-family:var(--font-mono);">handwritten_note</span>、PDF 或 API Key。
+      </div>
+    </div>
+
     <div class="card">
       <div style="font-size:calc(15px * var(--ui-scale, 1)); font-weight:600;">RLA — Keep what you read.</div>
       <div style="font-size:calc(13px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.7;">
@@ -2477,6 +2573,42 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.pendingMigrationDir = null;
         s.pendingMigrationError = "";
         rerenderStage();
+        break;
+      case "updater-toggle-auto":
+        s.preferences.check_updates_on_startup = !s.preferences.check_updates_on_startup;
+        void (async () => {
+          try {
+            s.preferences = await savePreferences(s.preferences);
+            rerenderStage();
+            showToast(
+              s.preferences.check_updates_on_startup
+                ? "已开启启动时自动检查更新"
+                : "已关闭启动时自动检查更新（保持启动阶段零更新联网）",
+            );
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "updater-check":
+        void checkForAppUpdate({
+          silent: false,
+          onStateChange: () => {
+            if (getState().view === "studio" && getState().fieldMode === "settings" && getState().settingsTab === "about") {
+              rerenderStage();
+            }
+          },
+        });
+        break;
+      case "updater-install":
+        void downloadAndInstallPendingUpdate(() => {
+          if (getState().view === "studio" && getState().fieldMode === "settings" && getState().settingsTab === "about") {
+            rerenderStage();
+          }
+        });
+        break;
+      case "updater-relaunch":
+        void relaunchForUpdate();
         break;
     }
   });
