@@ -605,6 +605,7 @@ function buildFallbackZoteroPreview(port: number): ZoteroPreviewDto {
     items: [
       {
         key: "ZITM0001",
+        item_type: "journalArticle",
         title: "Dynamic Axial Ligand Switching on Atomically Dispersed Ni-N4 Sites",
         authors: "L. Chen, Y. Wang*",
         venue: "Nat. Catal.",
@@ -614,9 +615,11 @@ function buildFallbackZoteroPreview(port: number): ZoteroPreviewDto {
         tags: ["Ni-N4", "CO2RR"],
         collection_keys: ["ZCOL0002"],
         pdf_attachments: [{ key: "ZATT0001", filename: "ni-n4-sample.pdf", link_mode: "imported_file" }],
+        non_paper_reason: null,
       },
       {
         key: "ZITM0002",
+        item_type: "journalArticle",
         title: "Explicit Water-Layer Dynamics Modulate PCET on Cu(100)",
         authors: "R. K. Patel, J. Liu*",
         venue: "J. Am. Chem. Soc.",
@@ -626,8 +629,10 @@ function buildFallbackZoteroPreview(port: number): ZoteroPreviewDto {
         tags: ["AIMD", "Cu(100)"],
         collection_keys: ["ZCOL0001"],
         pdf_attachments: [],
+        non_paper_reason: null,
       },
     ],
+    filtered_out_count: 0,
   };
 }
 

@@ -52,6 +52,7 @@ import {
 import {
   currentPaper,
   deskPapers,
+  formatPaperShortLabel,
   openPaperInReader,
   openSettingsDetail,
   openStudioFromReading,
@@ -791,7 +792,7 @@ export function renderReadingView(): void {
   const deskSwitcher = deskPapers()
     .map(
       (dp) =>
-        `<button type="button" class="btn sm ghost ${dp.id === p.id ? "toggled" : ""}" data-action="open-paper-switch" data-paper-id="${escapeAttr(dp.id)}">${escapeHtml(dp.id.toUpperCase())}</button>`,
+        `<button type="button" class="btn sm ghost ${dp.id === p.id ? "toggled" : ""}" title="${escapeAttr(dp.title || dp.id)}" data-action="open-paper-switch" data-paper-id="${escapeAttr(dp.id)}">${escapeHtml(formatPaperShortLabel(dp, 18))}</button>`,
     )
     .join("");
 

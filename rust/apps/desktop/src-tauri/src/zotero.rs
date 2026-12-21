@@ -50,6 +50,8 @@ pub struct ZoteroAttachmentDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZoteroItemPreviewDto {
     pub key: String,
+    #[serde(default)]
+    pub item_type: String,
     pub title: String,
     pub authors: String,
     pub venue: String,
@@ -59,6 +61,8 @@ pub struct ZoteroItemPreviewDto {
     pub tags: Vec<String>,
     pub collection_keys: Vec<String>,
     pub pdf_attachments: Vec<ZoteroAttachmentDto>,
+    #[serde(default)]
+    pub non_paper_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,6 +71,102 @@ pub struct ZoteroPreviewDto {
     pub port: u16,
     pub collections: Vec<ZoteroCollectionDto>,
     pub items: Vec<ZoteroItemPreviewDto>,
+    #[serde(default)]
+    pub filtered_out_count: usize,
+}
+
+struct ZoteroFilterInput<'a> {
+    item_type: &'a str,
+    title: &'a str,
+    authors: &'a str,
+    venue: &'a str,
+    doi: &'a str,
+    abstract_text: &'a str,
+    extra: &'a str,
+    tags: &'a [String],
+    pdf_count: usize,
+}
+
+fn classify_non_paper_zotero_item(input: &ZoteroFilterInput<'_>) -> Option<String> {
+    let title_l = input.title.trim().to_ascii_lowercase();
+    let extra_l = input.extra.trim().to_ascii_lowercase();
+    let has_tag = |candidates: &[&str]| {
+        input.tags.iter().any(|t| {
+            let norm = t.trim().to_ascii_lowercase();
+            candidates.iter().any(|c| norm == *c)
+        })
+    };
+
+    if title_l.contains("chartero")
+        || extra_l.contains("chartero")
+        || extra_l.contains("readinghistory")
+        || has_tag(&["chartero", "#chartero"])
+    {
+        return Some("Chartero 插件阅读历史记录".to_string());
+    }
+
+    if title_l.starts_with("[better notes]")
+        || title_l.starts_with("[template]")
+        || title_l.starts_with("better notes")
+        || has_tag(&["_better_notes", "zotero-plugin-data", "#better-notes"])
+    {
+        return Some("Zotero 插件配置或模板记录".to_string());
+    }
+
+    let bare_no_metadata = input.pdf_count == 0
+        && input.doi.trim().is_empty()
+        && input.authors.trim().is_empty()
+        && input.venue.trim().is_empty();
+
+    let trimmed_abs = input.abstract_text.trim();
+    let trimmed_title = input.title.trim();
+    let looks_json = |s: &str| s.starts_with('{') && s.ends_with('}');
+    if bare_no_metadata && (looks_json(trimmed_abs) || looks_json(trimmed_title)) {
+        return Some("插件 JSON 数据记录".to_string());
+    }
+
+    if input.pdf_count == 0 && input.doi.trim().is_empty() && input.venue.trim().is_empty() {
+        const NON_SCHOLARLY_TYPES: &[&str] = &[
+            "computerProgram",
+            "instantMessage",
+            "email",
+            "artwork",
+            "podcast",
+            "radioBroadcast",
+            "tvBroadcast",
+            "audioRecording",
+            "videoRecording",
+            "map",
+            "bill",
+            "statute",
+            "hearing",
+        ];
+        if NON_SCHOLARLY_TYPES.contains(&input.item_type) {
+            return Some(format!("非论文条目类型（{}）", input.item_type));
+        }
+    }
+
+    if bare_no_metadata {
+        const PLACEHOLDER_TITLES: &[&str] = &[
+            "未命名文献",
+            "untitled",
+            "new item",
+            "snapshot",
+            "full text",
+            "full text pdf",
+            "attachment",
+            "supplementary",
+            "supplementary material",
+        ];
+        if title_l.is_empty() || PLACEHOLDER_TITLES.contains(&title_l.as_str()) {
+            return Some("空标题或附件占位记录".to_string());
+        }
+        if trimmed_abs.is_empty() {
+            return Some("无作者/期刊/DOI/摘要且无 PDF 的占位记录".to_string());
+        }
+    }
+
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -979,6 +1079,12 @@ pub fn preview_zotero_library(port: u16) -> Result<ZoteroPreviewDto, RlaError> {
             .unwrap_or("")
             .trim()
             .to_string();
+        let extra = data
+            .get("extra")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let tags: Vec<String> = data
             .get("tags")
             .and_then(Value::as_array)
@@ -1004,32 +1110,59 @@ pub fn preview_zotero_library(port: u16) -> Result<ZoteroPreviewDto, RlaError> {
             })
             .unwrap_or_default();
 
-        for ck in &collection_keys {
-            if let Some(col) = collections_map.get_mut(ck) {
-                col.item_count += 1;
-            }
-        }
-
         regular_items.push((
             key.to_string(),
+            item_type.to_string(),
             title,
             authors,
             venue,
             year,
             doi,
             abstract_text,
+            extra,
             tags,
             collection_keys,
         ));
     }
 
-    let items = regular_items
+    let items: Vec<ZoteroItemPreviewDto> = regular_items
         .into_iter()
         .map(
-            |(key, title, authors, venue, year, doi, abstract_text, tags, collection_keys)| {
+            |(
+                key,
+                item_type,
+                title,
+                authors,
+                venue,
+                year,
+                doi,
+                abstract_text,
+                extra,
+                tags,
+                collection_keys,
+            )| {
                 let pdf_attachments = pdf_by_parent.remove(&key).unwrap_or_default();
+                let non_paper_reason = classify_non_paper_zotero_item(&ZoteroFilterInput {
+                    item_type: &item_type,
+                    title: &title,
+                    authors: &authors,
+                    venue: &venue,
+                    doi: &doi,
+                    abstract_text: &abstract_text,
+                    extra: &extra,
+                    tags: &tags,
+                    pdf_count: pdf_attachments.len(),
+                });
+                if non_paper_reason.is_none() {
+                    for ck in &collection_keys {
+                        if let Some(col) = collections_map.get_mut(ck) {
+                            col.item_count += 1;
+                        }
+                    }
+                }
                 ZoteroItemPreviewDto {
                     key,
+                    item_type,
                     title,
                     authors,
                     venue,
@@ -1039,16 +1172,19 @@ pub fn preview_zotero_library(port: u16) -> Result<ZoteroPreviewDto, RlaError> {
                     tags,
                     collection_keys,
                     pdf_attachments,
+                    non_paper_reason,
                 }
             },
         )
         .collect();
+    let filtered_out_count = items.iter().filter(|it| it.non_paper_reason.is_some()).count();
 
     Ok(ZoteroPreviewDto {
         server_id,
         port,
         collections: collections_map.into_values().collect(),
         items,
+        filtered_out_count,
     })
 }
 
@@ -1251,9 +1387,11 @@ pub fn prepare_zotero_batch_import(
             if !selected_item_set.is_empty() {
                 selected_item_set.contains(it.key.as_str())
             } else {
-                it.collection_keys
-                    .iter()
-                    .any(|ck| selected_col_set.contains(ck.as_str()))
+                it.non_paper_reason.is_none()
+                    && it
+                        .collection_keys
+                        .iter()
+                        .any(|ck| selected_col_set.contains(ck.as_str()))
             }
         })
         .collect();
@@ -1666,5 +1804,141 @@ LISTEN  0       128     [::1]:24503          [::]:*             users:((\"zotero
         assert_eq!(probe.status_kind, "local_api_disabled");
         assert!(probe.setup_hint.contains("允许此计算机上的其他应用与 Zotero 通信"));
         let _ = handle.join();
+    }
+
+    #[test]
+    fn non_paper_zotero_filter_skips_chartero_and_empty_placeholders_while_keeping_real_papers() {
+        let chartero = ZoteroFilterInput {
+            item_type: "journalArticle",
+            title: "Chartero",
+            authors: "",
+            venue: "",
+            doi: "",
+            abstract_text: "{\"history\":[]}",
+            extra: "",
+            tags: &[],
+            pdf_count: 0,
+        };
+        assert!(classify_non_paper_zotero_item(&chartero)
+            .is_some_and(|r| r.contains("Chartero")));
+
+        let better_notes = ZoteroFilterInput {
+            item_type: "note",
+            title: "[Better Notes] Default Template",
+            authors: "",
+            venue: "",
+            doi: "",
+            abstract_text: "",
+            extra: "",
+            tags: &[],
+            pdf_count: 0,
+        };
+        assert!(classify_non_paper_zotero_item(&better_notes).is_some());
+
+        let json_blob = ZoteroFilterInput {
+            item_type: "webpage",
+            title: "Plugin Data",
+            authors: "",
+            venue: "",
+            doi: "",
+            abstract_text: "{\"k\":1}",
+            extra: "",
+            tags: &[],
+            pdf_count: 0,
+        };
+        assert!(classify_non_paper_zotero_item(&json_blob)
+            .is_some_and(|r| r.contains("JSON")));
+
+        let stub = ZoteroFilterInput {
+            item_type: "journalArticle",
+            title: "Import Stub",
+            authors: "",
+            venue: "",
+            doi: "",
+            abstract_text: "",
+            extra: "",
+            tags: &[],
+            pdf_count: 0,
+        };
+        assert!(classify_non_paper_zotero_item(&stub).is_some());
+
+        let pdf_only = ZoteroFilterInput {
+            item_type: "journalArticle",
+            title: "Scanned Study",
+            authors: "",
+            venue: "",
+            doi: "",
+            abstract_text: "",
+            extra: "",
+            tags: &[],
+            pdf_count: 1,
+        };
+        assert_eq!(classify_non_paper_zotero_item(&pdf_only), None);
+
+        let meta_only = ZoteroFilterInput {
+            item_type: "journalArticle",
+            title: "Single-Atom Rh Catalysis",
+            authors: "A. Author",
+            venue: "JACS",
+            doi: "10.1021/jacs.0001",
+            abstract_text: "Real abstract.",
+            extra: "",
+            tags: &[],
+            pdf_count: 0,
+        };
+        assert_eq!(classify_non_paper_zotero_item(&meta_only), None);
+
+        let temp = TempDir::new().unwrap();
+        let preview = ZoteroPreviewDto {
+            server_id: "SID".to_string(),
+            port: 23119,
+            collections: vec![ZoteroCollectionDto {
+                key: "C1".to_string(),
+                name: "Col 1".to_string(),
+                parent_key: None,
+                item_count: 1,
+            }],
+            items: vec![
+                ZoteroItemPreviewDto {
+                    key: "REAL1".to_string(),
+                    item_type: "journalArticle".to_string(),
+                    title: "Real Paper".to_string(),
+                    authors: "A. Author".to_string(),
+                    venue: "Nat. Catal.".to_string(),
+                    year: 2026,
+                    doi: "10.1038/x".to_string(),
+                    abstract_text: "Abstract".to_string(),
+                    tags: vec![],
+                    collection_keys: vec!["C1".to_string()],
+                    pdf_attachments: vec![],
+                    non_paper_reason: None,
+                },
+                ZoteroItemPreviewDto {
+                    key: "STUB1".to_string(),
+                    item_type: "journalArticle".to_string(),
+                    title: "Chartero".to_string(),
+                    authors: String::new(),
+                    venue: String::new(),
+                    year: 2026,
+                    doi: String::new(),
+                    abstract_text: String::new(),
+                    tags: vec![],
+                    collection_keys: vec!["C1".to_string()],
+                    pdf_attachments: vec![],
+                    non_paper_reason: Some("Chartero 插件阅读历史记录".to_string()),
+                },
+            ],
+            filtered_out_count: 1,
+        };
+        let req = ZoteroImportRequestDto {
+            port: 23119,
+            server_id: "SID".to_string(),
+            selected_collection_keys: vec!["C1".to_string()],
+            selected_item_keys: vec![],
+            copy_pdf_attachments: false,
+        };
+        let batch = prepare_zotero_batch_import(&preview, &req, temp.path()).unwrap();
+        assert_eq!(batch.papers.len(), 1);
+        assert_eq!(batch.papers[0].id.0, "zot_REAL1");
     }
 }

@@ -219,6 +219,19 @@ function shortTitleForBadge(title: string, maxChars = 18): string {
   return `${compact.slice(0, maxChars - 1)}…`;
 }
 
+export function formatPaperShortLabel(
+  paper: { id: string; title: string; title_zh?: string },
+  maxChars = 22,
+): string {
+  const preferred = (paper.title_zh || paper.title || paper.id).trim();
+  return shortTitleForBadge(preferred, maxChars);
+}
+
+export function formatPaperShortLabelById(paperId: string, maxChars = 18): string {
+  const found = getState().papers.find((p) => p.id === paperId);
+  return found ? formatPaperShortLabel(found, maxChars) : paperId;
+}
+
 export function updateGlobalBadges(): void {
   const s = getState();
   const total = s.papers.length;

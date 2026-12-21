@@ -166,6 +166,7 @@ export interface DesktopState {
   zoteroSelectedCollections: string[];
   zoteroSelectedItems: string[];
   zoteroCopyPdfs: boolean;
+  zoteroShowFiltered: boolean;
   zoteroImporting: boolean;
   showAdvancedZoteroPort: boolean;
   sidecarProbe: TranslatorSidecarProbeDto | null;

@@ -68,6 +68,7 @@ import {
 } from "./agentControls";
 import {
   backToSettingsOverview,
+  formatPaperShortLabelById,
   getActiveAgentBucket,
   openOnboardingAt,
   openSettingsDetail,
@@ -284,7 +285,7 @@ export function buildSettingsFieldHtml(): string {
     return `
       <div class="field-toolbar">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+          ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(formatPaperShortLabelById(s.returnToReading.paperId, 16))})</button>` : ""}
           <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">共 ${visibleGroups.length} 类设置</span>
         </div>
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
@@ -324,7 +325,7 @@ export function buildSettingsFieldHtml(): string {
   return `
     <div class="field-toolbar settings-detail-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(formatPaperShortLabelById(s.returnToReading.paperId, 16))})</button>` : ""}
         <button type="button" class="btn sm ghost" data-action="back-overview">← 全部设置</button>
       </div>
       <nav class="settings-nav" id="settings-detail-nav" role="tablist" aria-label="设置分类">

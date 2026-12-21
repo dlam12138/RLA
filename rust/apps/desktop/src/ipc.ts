@@ -291,6 +291,7 @@ export interface ZoteroAttachmentDto {
 
 export interface ZoteroItemPreviewDto {
   key: string;
+  item_type?: string;
   title: string;
   authors: string;
   venue: string;
@@ -300,6 +301,7 @@ export interface ZoteroItemPreviewDto {
   tags: string[];
   collection_keys: string[];
   pdf_attachments: ZoteroAttachmentDto[];
+  non_paper_reason?: string | null;
 }
 
 export interface ZoteroPreviewDto {
@@ -307,6 +309,7 @@ export interface ZoteroPreviewDto {
   port: number;
   collections: ZoteroCollectionDto[];
   items: ZoteroItemPreviewDto[];
+  filtered_out_count?: number;
 }
 
 export interface ZoteroImportRequestDto {

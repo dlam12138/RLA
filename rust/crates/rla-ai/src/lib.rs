@@ -195,7 +195,7 @@ impl TaxonomyOrganizer {
                 })
                 .collect::<Vec<_>>()
                 .join("、");
-            diff_lines.push(format!("- [{}] 待整理 → {}", paper.id.0, cat_str));
+            diff_lines.push(format!("- {}：待整理 → {}", paper_display_label(paper), cat_str));
             assignments.push((paper.id.clone(), chosen_cats, kept_tags));
         }
 
@@ -352,10 +352,19 @@ impl TaxonomyOrganizer {
                 },
                 exemplars: member_paper_ids.iter().take(2).cloned().collect(),
             };
+            let member_labels: Vec<String> = members
+                .iter()
+                .map(|pid| {
+                    inbox_map
+                        .get(pid.as_str())
+                        .map(|p| paper_display_label(p))
+                        .unwrap_or_else(|| pid.clone())
+                })
+                .collect();
             let diff_preview = format!(
                 "+ 新建专题「{clean_name}」（纳入 {} 篇：{}）",
                 members.len(),
-                members.join("、")
+                member_labels.join("；")
             );
             let kind = ProposalKind::CreateCategoryCluster {
                 new_category: new_cat,
@@ -475,13 +484,14 @@ impl TaxonomyOrganizer {
                 .is_some_and(|cc| cc.len() == resolved_cats.len() && resolved_cats.iter().all(|c| cc.contains(c)));
             let tags_unchanged = merged_tags.len() == paper.tags.iter().filter(|t| t.as_str() != "待分类").count()
                 && merged_tags.iter().all(|t| paper.tags.contains(t));
+            let label = paper_display_label(paper);
             if !asgn.reason.trim().is_empty() {
                 let display_cats = resolved_cats
                     .iter()
                     .map(|cid| cat_names.get(cid).map(String::as_str).unwrap_or(cid.as_str()))
                     .collect::<Vec<_>>()
                     .join("、");
-                reason_lines.push(format!("- **[{}]** → {display_cats}：{}", pid, asgn.reason.trim()));
+                reason_lines.push(format!("- **{label}** → {display_cats}：{}", asgn.reason.trim()));
             }
             if only_cluster_cat && tags_unchanged {
                 continue;
@@ -497,7 +507,7 @@ impl TaxonomyOrganizer {
             } else {
                 format!("（标签：{}）", merged_tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "))
             };
-            diff_lines.push(format!("- [{pid}] 待整理 → {cat_display}{tag_suffix}"));
+            diff_lines.push(format!("- {label}：待整理 → {cat_display}{tag_suffix}"));
             assignments.push((
                 PaperId(pid.to_string()),
                 resolved_cats.into_iter().map(CategoryId).collect(),
@@ -711,6 +721,24 @@ fn choose_existing_category(paper: &Paper, categories: &[Category]) -> Option<Ca
     }
 
     best.map(|(_, cid)| cid.clone())
+}
+
+fn paper_display_label(paper: &Paper) -> String {
+    let raw = if !paper.title_zh.trim().is_empty() {
+        paper.title_zh.trim()
+    } else if !paper.title.trim().is_empty() {
+        paper.title.trim()
+    } else {
+        paper.id.0.as_str()
+    };
+    let compact = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let truncated: String = chars.by_ref().take(68).collect();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
 }
 
 fn sanitize_category_id(raw: &str) -> String {
@@ -1184,6 +1212,8 @@ mod tests {
         let props = TaxonomyOrganizer::plan_batch(&input).unwrap();
         assert_eq!(props.len(), 1);
         let diff = &props[0].diff_preview;
+        assert!(diff.contains("Function relay design of single Rh site catalyst"), "diff was: {diff}");
+        assert!(!diff.contains("[P10]"), "diff leaked raw paper id: {diff}");
         assert!(diff.contains("单原子 Rh 催化体系"), "diff was: {diff}");
         assert!(diff.contains("钴基与双金属体系"), "diff was: {diff}");
         assert!(!diff.contains("[cat_rh]"), "diff leaked raw id: {diff}");
@@ -1237,7 +1267,15 @@ mod tests {
         assert_eq!(props.len(), 1);
         assert!(matches!(props[0].kind, ProposalKind::AssignCategories { .. }));
         assert!(props[0].diff_preview.contains("单原子催化 · SAC"));
+        assert!(props[0].diff_preview.contains("Rh MOF hydroformylation"));
+        assert!(props[0].diff_preview.contains("Co-N/C domino reaction"));
+        assert!(!props[0].diff_preview.contains("[p10]"));
+        assert!(!props[0].diff_preview.contains("[p11]"));
         assert!(!props[0].diff_preview.contains("p99"));
+        assert!(expl.contains("Rh MOF hydroformylation"));
+        assert!(expl.contains("Co-N/C domino reaction"));
+        assert!(!expl.contains("[p10]"));
+        assert!(!expl.contains("[p11]"));
         assert!(expl.contains("降级为标签 #Rh-MOF 专题"));
 
         // 2) Cluster reaching threshold (>=3) produces CreateCategoryCluster
@@ -1259,6 +1297,7 @@ mod tests {
         assert!(cluster_props
             .iter()
             .any(|p| matches!(p.kind, ProposalKind::CreateCategoryCluster { .. })));
+        assert!(cluster_props[0].diff_preview.contains("Rh MOF hydroformylation"));
 
         // 3) Empty-taxonomy (inbox only) allows cold-start creation even for 1 paper
         let cold_input = ClassificationBatchInput {

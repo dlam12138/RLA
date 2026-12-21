@@ -129,6 +129,7 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     zoteroSelectedCollections: [],
     zoteroSelectedItems: [],
     zoteroCopyPdfs: true,
+    zoteroShowFiltered: false,
     zoteroImporting: false,
     showAdvancedZoteroPort: false,
     sidecarProbe: null,

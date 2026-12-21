@@ -31,6 +31,8 @@ import {
   closeToolsThemeBranch,
   currentPaper,
   deskPapers,
+  formatPaperShortLabel,
+  formatPaperShortLabelById,
   getCategoryPath,
   onToolsAsciiSubClick,
   openOnboardingAt,
@@ -523,7 +525,7 @@ export function buildToolsFieldHtml(): string {
     <div class="tools-stage-wrap">
       <div class="field-toolbar">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+          ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(formatPaperShortLabelById(s.returnToReading.paperId, 16))})</button>` : ""}
           <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">当前主题：${escapeHtml(THEME_TOKENS[prefs.visual_theme]?.label ?? prefs.visual_theme)}</span>
         </div>
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
@@ -645,7 +647,7 @@ export function buildStatsFieldHtml(): string {
   return `
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(formatPaperShortLabelById(s.returnToReading.paperId, 16))})</button>` : ""}
         <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
         <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读统计（仅存本地）</span>
       </div>
@@ -731,7 +733,7 @@ export function buildStatsFieldHtml(): string {
             ${selPapers
               .map(
                 (sp) =>
-                  `<button type="button" class="btn sm" data-action="open-paper" data-paper-id="${escapeAttr(sp.id)}">${escapeHtml(sp.id.toUpperCase())} · ${escapeHtml(sp.venue)}</button>`,
+                  `<button type="button" class="btn sm" title="${escapeAttr(sp.title || sp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(sp.id)}">${escapeHtml(formatPaperShortLabel(sp, 20))}${sp.venue ? ` · ${escapeHtml(sp.venue)}` : ""}</button>`,
               )
               .join("")}
           </div>
@@ -793,7 +795,7 @@ export function buildStatsFieldHtml(): string {
                     )
                     .join("")
             }
-            ${touchedList.length ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">${touchedList.slice(0, 4).map((tp) => `<button type="button" class="btn sm" data-action="open-paper" data-paper-id="${escapeAttr(tp.id)}">${escapeHtml(tp.id.toUpperCase())} · ${escapeHtml(readingStatusLabel(tp.reading))}</button>`).join("")}</div>` : ""}
+            ${touchedList.length ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">${touchedList.slice(0, 4).map((tp) => `<button type="button" class="btn sm" title="${escapeAttr(tp.title || tp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(tp.id)}">${escapeHtml(formatPaperShortLabel(tp, 20))} · ${escapeHtml(readingStatusLabel(tp.reading))}</button>`).join("")}</div>` : ""}
           </div>
         </div>
       </div>
@@ -932,7 +934,7 @@ export function buildExportFieldHtml(): string {
   return `
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(s.returnToReading.paperId.toUpperCase())})</button>` : ""}
+        ${s.returnToReading ? `<button type="button" class="btn sm primary" data-action="return-reading">← 返回文献 (${escapeHtml(formatPaperShortLabelById(s.returnToReading.paperId, 16))})</button>` : ""}
         <button type="button" class="btn sm ghost" data-action="goto-tools">← 工具箱</button>
         <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">仅新建文件，不覆盖已有文件</span>
       </div>
@@ -946,7 +948,7 @@ export function buildExportFieldHtml(): string {
         <div class="setting-row">
           <div class="setting-label">导出范围</div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            ${curP ? `<button type="button" class="btn sm ${s.exportPaperScope === "current" ? "primary" : ""}" data-action="exp-scope" data-val="current">当前文献 (${escapeHtml(curP.id.toUpperCase())})</button>` : ""}
+            ${curP ? `<button type="button" class="btn sm ${s.exportPaperScope === "current" ? "primary" : ""}" title="${escapeAttr(curP.title || curP.id)}" data-action="exp-scope" data-val="current">当前文献 (${escapeHtml(formatPaperShortLabel(curP, 16))})</button>` : ""}
             <button type="button" class="btn sm ${s.exportPaperScope === "tray" ? "primary" : ""}" data-action="exp-scope" data-val="tray">精读 (${trayPapers().length})</button>
             <button type="button" class="btn sm ${s.exportPaperScope === "desk" ? "primary" : ""}" data-action="exp-scope" data-val="desk">在读 (${deskPapers().length})</button>
             <button type="button" class="btn sm ${s.exportPaperScope === "all" ? "primary" : ""}" data-action="exp-scope" data-val="all">全库 (${s.papers.length})</button>

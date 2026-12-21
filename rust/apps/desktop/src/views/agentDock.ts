@@ -24,6 +24,7 @@ import {
   pushActiveAcpConfigOption,
 } from "./agentControls";
 import {
+  formatPaperShortLabel,
   getActiveAgentBucket,
   getActiveAgentModelId,
   notifyReadingAiToggled,
@@ -458,9 +459,11 @@ export function renderChat(): void {
         extra += `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">${m.citedPapers
           .map((cid) => {
             const cp = s.papers.find((p) => p.id === cid);
-            return cp
-              ? `<button type="button" class="btn sm" data-chat-action="open-cited" data-paper-id="${escapeAttr(cp.id)}">${escapeHtml(cp.id.toUpperCase())} · ${escapeHtml(cp.venue)}</button>`
-              : "";
+            if (!cp) return "";
+            const venue = cp.venue?.trim();
+            const venueSuffix =
+              venue && venue !== "本地导入" && venue !== "未知期刊" ? ` · ${venue}` : "";
+            return `<button type="button" class="btn sm" title="${escapeAttr(cp.title || cp.id)}" data-chat-action="open-cited" data-paper-id="${escapeAttr(cp.id)}">${escapeHtml(formatPaperShortLabel(cp, 26))}${escapeHtml(venueSuffix)}</button>`;
           })
           .join("")}</div>`;
       }
