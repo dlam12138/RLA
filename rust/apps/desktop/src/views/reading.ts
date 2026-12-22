@@ -91,6 +91,7 @@ let wheelZoomTimer: number | null = null;
 let pendingWheelZoomSteps = 0;
 let lastPrimaryMountedSide: HighlightSide = "Original";
 let staticReadingBound = false;
+let bilingualDisposeTimer: number | null = null;
 
 export function stopReadingTimer(): void {
   if (readingTimerId !== null) {
@@ -130,6 +131,41 @@ function syncSegmentedThumb(container: HTMLElement | null, animate = true): void
     void thumb.offsetWidth;
     thumb.style.transition = "";
   }
+}
+
+function syncAllReadingSegmentedThumbs(animate = false): void {
+  const root = document.getElementById("view-reading");
+  if (!root) return;
+  root.querySelectorAll<HTMLElement>(".segmented.has-thumb").forEach((seg) => {
+    syncSegmentedThumb(seg, animate);
+  });
+}
+
+function animateSegmentedThumbFrom(
+  seg: HTMLElement | null,
+  fromSelector: string,
+  toSelector: string,
+): void {
+  if (!seg) return;
+  const thumb = seg.querySelector<HTMLElement>(".seg-thumb");
+  const fromBtn = seg.querySelector<HTMLElement>(fromSelector);
+  const toBtn = seg.querySelector<HTMLElement>(toSelector);
+  if (!thumb || !toBtn) {
+    syncSegmentedThumb(seg, true);
+    return;
+  }
+  if (fromBtn && fromBtn !== toBtn) {
+    thumb.style.transition = "none";
+    thumb.style.width = `${fromBtn.offsetWidth}px`;
+    thumb.style.transform = `translate3d(${fromBtn.offsetLeft}px, 0, 0)`;
+    thumb.style.opacity = "1";
+    void thumb.offsetWidth;
+    thumb.style.transition = "";
+  }
+  seg.querySelectorAll<HTMLElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b === toBtn);
+  });
+  requestAnimationFrame(() => syncSegmentedThumb(seg, true));
 }
 
 function getPrimarySideForCurrentMode(p: Paper): HighlightSide {
@@ -227,6 +263,14 @@ export function syncReadingAiButtons(): void {
   document.getElementById("reading-ai-toggle-btn")?.classList.toggle("toggled", active);
   document.getElementById("reading-tab-notes")?.classList.toggle("active", !active);
   document.getElementById("reading-tab-ai")?.classList.toggle("active", active);
+  const sideTabs = document.getElementById("reading-side-tabs");
+  if (sideTabs) {
+    sideTabs.setAttribute("data-active-tab", active ? "ai" : "notes");
+  }
+  const sidebar = document.querySelector<HTMLElement>("#view-reading .reading-sidebar");
+  if (sidebar) {
+    sidebar.setAttribute("aria-hidden", active && s.readMode === "notes" ? "true" : "false");
+  }
 }
 
 export function resyncReadingPdfLayout(): void {
@@ -434,12 +478,13 @@ function attachScrollSync(origEl: HTMLElement, transEl: HTMLElement): void {
   transEl.addEventListener("scroll", () => sync(transEl, origEl), { passive: true });
 }
 
-function buildBilingualPaneToggleHtml(activeMode: BilingualPaneMode): string {
+function buildBilingualPaneToggleHtml(activeMode: BilingualPaneMode, idAttr = ""): string {
   return `
-    <div class="pane-mode-seg" role="group" aria-label="视图模式">
-      <button type="button" class="btn sm ghost ${activeMode === "split" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="split">双栏</button>
-      <button type="button" class="btn sm ghost ${activeMode === "translated" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="translated">仅译文</button>
-      <button type="button" class="btn sm ghost ${activeMode === "original" ? "toggled" : ""}" data-action="set-bilingual-pane" data-pane="original">仅原文</button>
+    <div class="segmented segmented-compact has-thumb bilingual-pane-seg"${idAttr ? ` id="${idAttr}"` : ""} role="group" aria-label="视图模式">
+      <span class="seg-thumb" aria-hidden="true"></span>
+      <button type="button" class="seg-btn ${activeMode === "split" ? "active" : ""}" data-action="set-bilingual-pane" data-pane="split">双栏</button>
+      <button type="button" class="seg-btn ${activeMode === "translated" ? "active" : ""}" data-action="set-bilingual-pane" data-pane="translated">仅译文</button>
+      <button type="button" class="seg-btn ${activeMode === "original" ? "active" : ""}" data-action="set-bilingual-pane" data-pane="original">仅原文</button>
     </div>
   `;
 }
@@ -458,11 +503,12 @@ function buildOrigPdfToolbarHtml(p: Paper): string {
       <div class="pdf-toolbar-group">
         ${
           showOrigPaneToggle
-            ? buildBilingualPaneToggleHtml("original")
+            ? buildBilingualPaneToggleHtml("original", "bilingual-pane-seg-orig")
             : showSideToggle
-              ? `<div class="pane-mode-seg" role="group" aria-label="显示版本">
-                   <button type="button" class="btn sm ghost ${activeSide === "Original" ? "toggled" : ""}" data-action="set-primary-side" data-side="Original">原文</button>
-                   <button type="button" class="btn sm ghost ${activeSide === "Translated" ? "toggled" : ""}" data-action="set-primary-side" data-side="Translated">译文</button>
+              ? `<div class="segmented segmented-compact has-thumb" id="primary-side-seg" role="group" aria-label="显示版本">
+                   <span class="seg-thumb" aria-hidden="true"></span>
+                   <button type="button" class="seg-btn ${activeSide === "Original" ? "active" : ""}" data-action="set-primary-side" data-side="Original">原文</button>
+                   <button type="button" class="seg-btn ${activeSide === "Translated" ? "active" : ""}" data-action="set-primary-side" data-side="Translated">译文</button>
                  </div>`
               : ""
         }
@@ -515,36 +561,42 @@ function buildOrigPdfStageHtml(p: Paper): string {
   `;
 }
 
-function buildBilingualToolbarHtml(p: Paper): string {
+function buildBilingualToolbarDynamicHtml(p: Paper): string {
   const s = getState();
   const sidecarAvailable = Boolean(s.sidecarProbe?.available);
-  const translating = s.translatingPaperId === p.id;
   const transTotal = pdfViewerState.transNumPages || 1;
   const transZoomPct = Math.round((transHandle?.getScale() ?? pdfViewerState.scale) * 100);
   const isTranslatedOnly = s.bilingualPaneMode === "translated";
 
+  return isTranslatedOnly
+    ? `<button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
+       <span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>
+       <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
+       <span class="topbar-divider" aria-hidden="true"></span>
+       <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
+       <button type="button" class="btn sm ghost pdf-zoom-ind" id="rla-trans-zoom-ind" data-action="pdf-zoom-reset" title="重置为 125%">${transZoomPct}%</button>
+       <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
+       <button type="button" class="btn sm ghost" data-action="pdf-fit-width" title="按当前栏宽自适应缩放">适宽</button>
+       <button type="button" class="btn sm ghost ${s.pdfPanMode ? "toggled" : ""}" data-action="toggle-pdf-pan" title="抓手拖拽平移（也可按住空格或鼠标中键拖动）">抓手</button>`
+    : `${
+        p.translated_pdf_path
+          ? `<span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>`
+          : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
+      }
+      <button type="button" class="btn sm ghost ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步</button>`;
+}
+
+function buildBilingualToolbarHtml(p: Paper): string {
+  const s = getState();
+  const translating = s.translatingPaperId === p.id;
+
   return `
     <div class="pdf-toolbar" id="bilingual-pdf-toolbar">
       <div class="pdf-toolbar-group">
-        ${buildBilingualPaneToggleHtml(s.bilingualPaneMode)}
-        ${
-          isTranslatedOnly
-            ? `<button type="button" class="btn sm ghost" data-action="pdf-prev" title="上一页">${SVG_LEFT}</button>
-               <span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>
-               <button type="button" class="btn sm ghost" data-action="pdf-next" title="下一页">${SVG_RIGHT}</button>
-               <span class="topbar-divider" aria-hidden="true"></span>
-               <button type="button" class="btn sm ghost" data-action="pdf-zoom-out" title="缩小">-</button>
-               <button type="button" class="btn sm ghost pdf-zoom-ind" id="rla-trans-zoom-ind" data-action="pdf-zoom-reset" title="重置为 125%">${transZoomPct}%</button>
-               <button type="button" class="btn sm ghost" data-action="pdf-zoom-in" title="放大">+</button>
-               <button type="button" class="btn sm ghost" data-action="pdf-fit-width" title="按当前栏宽自适应缩放">适宽</button>
-               <button type="button" class="btn sm ghost ${s.pdfPanMode ? "toggled" : ""}" data-action="toggle-pdf-pan" title="抓手拖拽平移（也可按住空格或鼠标中键拖动）">抓手</button>`
-            : `${
-                p.translated_pdf_path
-                  ? `<span id="rla-trans-page-ind" class="pdf-num-ind">${pdfViewerState.transPageNum} / ${transTotal}</span>`
-                  : `<span class="pill ${sidecarAvailable ? "sage" : ""}">${sidecarAvailable ? "Sidecar 就绪" : "未关联译文"}</span>`
-              }
-              <button type="button" class="btn sm ghost ${s.bilingualSyncScroll ? "toggled" : ""}" data-action="toggle-sync-scroll" title="双栏同步滚动与翻页">同步</button>`
-        }
+        ${buildBilingualPaneToggleHtml(s.bilingualPaneMode, "bilingual-pane-seg-trans")}
+        <div class="pdf-toolbar-group bilingual-toolbar-dynamic" id="bilingual-toolbar-dynamic">
+          ${buildBilingualToolbarDynamicHtml(p)}
+        </div>
       </div>
       <div class="pdf-toolbar-group shrink-right">
         <button type="button" class="btn sm ghost" data-action="open-translator-settings" title="翻译引擎设置">设置</button>
@@ -617,14 +669,17 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
     Rose: "#e06c8e",
   };
   const verifiedEvidenceCount = p.evidence.filter((ev) => ev.verified_by_human).length;
+  const totalChecksAndHls = p.evidence.length + pHighlights.length;
+  const hlCollapsed = Boolean(s.readingHighlightsCollapsed);
 
   return `
     <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
-      <div class="reading-side-tabs" role="tablist">
+      <div class="reading-side-tabs" id="reading-side-tabs" data-active-tab="${s.readingAiOpen ? "ai" : "notes"}" role="tablist">
+        <span class="reading-side-tab-thumb" aria-hidden="true"></span>
         <button type="button" class="reading-side-tab ${!s.readingAiOpen ? "active" : ""}" id="reading-tab-notes" data-action="reading-side-tab" data-tab="notes">笔记与摘要</button>
         <button type="button" class="reading-side-tab ${s.readingAiOpen ? "active" : ""}" id="reading-tab-ai" data-action="reading-side-tab" data-tab="ai">AI 伴读</button>
       </div>
-      <aside class="reading-sidebar reading-sidebar-surface">
+      <aside class="reading-sidebar reading-sidebar-surface" aria-hidden="${s.readingAiOpen && s.readMode === "notes" ? "true" : "false"}">
         <section class="rs-section">
           <div class="rs-section-head">
             <span class="rs-section-title">文献信息</span>
@@ -656,50 +711,58 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
         </section>
 
         <section class="rs-section">
-          <div class="rs-section-head">
-            <span class="rs-section-title">核验指标与高亮 (${p.evidence.length + pHighlights.length})</span>
+          <button type="button" class="rs-collapse-toggle" id="rs-highlights-toggle" data-action="toggle-reading-highlights" aria-expanded="${!hlCollapsed}" aria-controls="rs-highlights-body">
+            <span class="rs-section-title">核验指标与高亮 (${totalChecksAndHls})</span>
+            <span class="rs-collapse-meta">
+              <span class="rs-collapse-hint" id="rs-highlights-hint">${hlCollapsed && totalChecksAndHls > 0 ? "已折叠" : ""}</span>
+              <svg class="rs-collapse-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
+          </button>
+          <div class="rs-collapse-wrap ${hlCollapsed ? "collapsed" : ""}" id="rs-highlights-body" aria-hidden="${hlCollapsed}">
+            <div class="rs-collapse-inner">
+              ${
+                p.evidence.length > 0
+                  ? renderProgressBarHtml({
+                      label: "人工核验进度",
+                      value: verifiedEvidenceCount,
+                      max: p.evidence.length,
+                      displayText: `${verifiedEvidenceCount} / ${p.evidence.length} 已核验`,
+                      tone: "sage",
+                      compact: true,
+                    })
+                  : ""
+              }
+              ${
+                p.evidence.length === 0 && pHighlights.length === 0
+                  ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
+                  : `${p.evidence
+                      .map(
+                        (ev) => `
+                      <div class="rs-evidence-item">
+                        <div style="display:flex; justify-content:space-between; gap:6px; font-size:calc(11.5px * var(--ui-scale, 1)); align-items:center;">
+                          <strong>${escapeHtml(ev.label)}</strong>
+                          <span class="pill ${ev.verified_by_human ? "sage" : ""}">P${ev.page} · ${ev.verified_by_human ? "已人工核验" : "待核验"}</span>
+                        </div>
+                        <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.5;">${escapeHtml(ev.value)}</div>
+                      </div>`,
+                      )
+                      .join("")}
+                    ${pHighlights
+                      .map(
+                        (hl) => `
+                      <div class="rs-hl-item" style="--hl-bar:${dotColor[hl.color] || "#f5c242"};" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                          <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
+                          <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}" title="删除高亮">${SVG_CLOSE}</button>
+                        </div>
+                        <div style="font-size:calc(12px * var(--ui-scale, 1)); line-height:1.5;">${escapeHtml(hl.quote)}</div>
+                        ${hl.comment ? `<div class="paper-item-quote">${escapeHtml(hl.comment)}</div>` : ""}
+                      </div>`,
+                      )
+                      .join("")}`
+              }
+            </div>
           </div>
-          ${
-            p.evidence.length > 0
-              ? renderProgressBarHtml({
-                  label: "人工核验进度",
-                  value: verifiedEvidenceCount,
-                  max: p.evidence.length,
-                  displayText: `${verifiedEvidenceCount} / ${p.evidence.length} 已核验`,
-                  tone: "sage",
-                  compact: true,
-                })
-              : ""
-          }
-          ${
-            p.evidence.length === 0 && pHighlights.length === 0
-              ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">在左侧 PDF 中划选文本即可添加 4 色持久高亮与批注</div>`
-              : `${p.evidence
-                  .map(
-                    (ev) => `
-                  <div class="rs-evidence-item">
-                    <div style="display:flex; justify-content:space-between; gap:6px; font-size:calc(11.5px * var(--ui-scale, 1)); align-items:center;">
-                      <strong>${escapeHtml(ev.label)}</strong>
-                      <span class="pill ${ev.verified_by_human ? "sage" : ""}">P${ev.page} · ${ev.verified_by_human ? "已人工核验" : "待核验"}</span>
-                    </div>
-                    <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.5;">${escapeHtml(ev.value)}</div>
-                  </div>`,
-                  )
-                  .join("")}
-                ${pHighlights
-                  .map(
-                    (hl) => `
-                  <div class="rs-hl-item" style="--hl-bar:${dotColor[hl.color] || "#f5c242"};" data-action="jump-hl" data-hl-id="${escapeAttr(hl.id)}" data-hl-page="${hl.page}" data-hl-side="${hl.side}">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                      <span style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono);">${hl.side === "Translated" ? "译" : "原"} · P${hl.page}</span>
-                      <button type="button" class="icon-btn" style="width:20px;height:20px;" data-action="del-hl" data-hl-id="${escapeAttr(hl.id)}" title="删除高亮">${SVG_CLOSE}</button>
-                    </div>
-                    <div style="font-size:calc(12px * var(--ui-scale, 1)); line-height:1.5;">${escapeHtml(hl.quote)}</div>
-                    ${hl.comment ? `<div class="paper-item-quote">${escapeHtml(hl.comment)}</div>` : ""}
-                  </div>`,
-                  )
-                  .join("")}`
-          }
         </section>
 
         <section class="rs-section">
@@ -840,10 +903,8 @@ export function renderReadingView(): void {
     </div>
   `;
 
-  syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false);
-  requestAnimationFrame(() =>
-    syncSegmentedThumb(document.getElementById("reading-mode-segmented"), false),
-  );
+  syncAllReadingSegmentedThumbs(false);
+  requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
   syncReadingAiButtons();
 
   const shouldMountOrig = !(s.readMode === "bilingual" && s.bilingualPaneMode === "translated");
@@ -1244,6 +1305,7 @@ export function bindStaticReadingEvents(): void {
           }
           if (mode === "bilingual") {
             slot.innerHTML = buildBilingualSecondaryHtml(p);
+            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
             if (needPrimaryRemount && s.bilingualPaneMode !== "translated") {
               void mountSidePdfs(p, true, s.bilingualPaneMode !== "original" && Boolean(p.translated_pdf_path));
             } else {
@@ -1269,6 +1331,7 @@ export function bindStaticReadingEvents(): void {
                 if (getState().readMode === "focus") slot.innerHTML = "";
               }, 320);
             }
+            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
           }
           toggleReadingAiViaHost(s.readingAiOpen);
         } else {
@@ -1279,37 +1342,84 @@ export function bindStaticReadingEvents(): void {
       case "set-bilingual-pane": {
         const nextPane = (target.dataset.pane || "split") as BilingualPaneMode;
         if (!p || s.bilingualPaneMode === nextPane) return;
+        const prevPane = s.bilingualPaneMode;
         clearFloatingOverlays();
+        if (bilingualDisposeTimer !== null) {
+          window.clearTimeout(bilingualDisposeTimer);
+          bilingualDisposeTimer = null;
+        }
         s.bilingualPaneMode = nextPane;
         const ws = document.getElementById("reading-workspace");
         const slot = document.getElementById("reading-secondary-slot");
         if (ws && slot) {
           ws.setAttribute("data-bilingual-pane", nextPane);
-          const origToolbarEl = document.getElementById("orig-pdf-toolbar");
-          if (origToolbarEl) origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
-          const transToolbarEl = document.getElementById("bilingual-pdf-toolbar");
-          if (transToolbarEl) {
-            transToolbarEl.outerHTML = buildBilingualToolbarHtml(p);
+
+          const origMoved = prevPane === "original" || nextPane === "original";
+          const transSeg = document.getElementById("bilingual-pane-seg-trans");
+          const transDyn = document.getElementById("bilingual-toolbar-dynamic");
+
+          if (!origMoved && transSeg && transDyn) {
+            // Keep #bilingual-pane-seg-trans mounted so the thumb glides smoothly (Tip 015 g)
+            transSeg.querySelectorAll<HTMLElement>(".seg-btn[data-pane]").forEach((b) => {
+              b.classList.toggle("active", b.getAttribute("data-pane") === nextPane);
+            });
+            syncSegmentedThumb(transSeg, true);
+            transDyn.innerHTML = buildBilingualToolbarDynamicHtml(p);
           } else {
-            slot.innerHTML = buildBilingualSecondaryHtml(p);
+            const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+            if (origToolbarEl) origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+            const transToolbarEl = document.getElementById("bilingual-pdf-toolbar");
+            if (transToolbarEl) {
+              const curDyn = document.getElementById("bilingual-toolbar-dynamic");
+              const curSeg = document.getElementById("bilingual-pane-seg-trans");
+              if (curSeg && curDyn) {
+                curDyn.innerHTML = buildBilingualToolbarDynamicHtml(p);
+                curSeg.querySelectorAll<HTMLElement>(".seg-btn[data-pane]").forEach((b) => {
+                  b.classList.toggle("active", b.getAttribute("data-pane") === nextPane);
+                });
+              } else {
+                transToolbarEl.outerHTML = buildBilingualToolbarHtml(p);
+              }
+            } else {
+              slot.innerHTML = buildBilingualSecondaryHtml(p);
+            }
+            const destSeg =
+              nextPane === "original"
+                ? document.getElementById("bilingual-pane-seg-orig")
+                : document.getElementById("bilingual-pane-seg-trans");
+            animateSegmentedThumbFrom(
+              destSeg,
+              `[data-pane="${prevPane}"]`,
+              `[data-pane="${nextPane}"]`,
+            );
           }
 
           if (nextPane === "original") {
-            transHandle?.dispose();
-            transHandle = null;
             if (!origHandle) {
               void mountSidePdfs(p, true, false);
             } else {
               void origHandle.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
             }
+            bilingualDisposeTimer = window.setTimeout(() => {
+              bilingualDisposeTimer = null;
+              if (getState().bilingualPaneMode === "original") {
+                transHandle?.dispose();
+                transHandle = null;
+              }
+            }, 320);
           } else if (nextPane === "translated") {
-            origHandle?.dispose();
-            origHandle = null;
             if (!transHandle && p.translated_pdf_path) {
               void mountSidePdfs(p, false, true);
             } else {
               void transHandle?.setScale(computeDisplayScaleForMode("bilingual"), false).then(() => syncPdfStatusBadge());
             }
+            bilingualDisposeTimer = window.setTimeout(() => {
+              bilingualDisposeTimer = null;
+              if (getState().bilingualPaneMode === "translated") {
+                origHandle?.dispose();
+                origHandle = null;
+              }
+            }, 320);
           } else {
             const needOrig = !origHandle;
             const needTrans = !transHandle && Boolean(p.translated_pdf_path);
@@ -1333,13 +1443,36 @@ export function bindStaticReadingEvents(): void {
         if (!p || s.primaryPdfSide === sideChoice) return;
         clearFloatingOverlays();
         s.primaryPdfSide = sideChoice;
-        const origToolbarEl = document.getElementById("orig-pdf-toolbar");
-        if (origToolbarEl) {
-          origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+        const sideSeg = document.getElementById("primary-side-seg");
+        if (sideSeg) {
+          sideSeg.querySelectorAll<HTMLElement>(".seg-btn[data-side]").forEach((b) => {
+            b.classList.toggle("active", b.getAttribute("data-side") === sideChoice);
+          });
+          syncSegmentedThumb(sideSeg, true);
           void mountSidePdfs(p, true, false);
         } else {
-          renderReadingView();
+          const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+          if (origToolbarEl) {
+            origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+            void mountSidePdfs(p, true, false);
+          } else {
+            renderReadingView();
+          }
         }
+        break;
+      }
+      case "toggle-reading-highlights": {
+        s.readingHighlightsCollapsed = !s.readingHighlightsCollapsed;
+        const collapsed = s.readingHighlightsCollapsed;
+        const btn = document.getElementById("rs-highlights-toggle");
+        const body = document.getElementById("rs-highlights-body");
+        const hint = document.getElementById("rs-highlights-hint");
+        const count = p ? p.evidence.length + s.highlights.filter((h) => h.paper_id === p.id).length : 0;
+        btn?.setAttribute("aria-expanded", String(!collapsed));
+        body?.classList.toggle("collapsed", collapsed);
+        body?.setAttribute("aria-hidden", String(collapsed));
+        if (hint) hint.textContent = collapsed && count > 0 ? "已折叠" : "";
         break;
       }
       case "toggle-pdf-pan":

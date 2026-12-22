@@ -87,6 +87,8 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     agentScope: "tray",
     readingAgentScope: "current",
     readingAiOpen: false,
+    readingHighlightsCollapsed: false,
+    shareReportModalOpen: false,
     agentLayoutMode: "bottom",
     messages: [],
     toolsOpenBranch: null,
@@ -150,7 +152,7 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     diagnosticsSummary: null,
     diagnosticExportModules: [],
     lastDiagnosticExport: null,
-    appVersion: "0.1.2",
+    appVersion: "0.1.21",
     updaterStatus: "idle",
     updaterMessage: "",
     updaterVersion: null,
@@ -158,6 +160,7 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     updaterNotes: null,
     updaterDownloadedBytes: 0,
     updaterTotalBytes: null,
+    aboutChangelogHistoryOpen: false,
     loadedSnapshot: snap,
   };
 }

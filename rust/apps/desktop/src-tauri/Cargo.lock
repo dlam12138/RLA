@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "rla-ai"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "rla-domain",
  "serde_json",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "rla-app"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "chrono",
  "rla-ai",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "rla-connectors"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "rla-domain",
  "serde",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "rla-desktop"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "rla-ai",
  "rla-app",
@@ -2705,7 +2705,7 @@ dependencies = [
 
 [[package]]
 name = "rla-domain"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "serde",
  "sha2 0.10.9",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "rla-gateway"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "chrono",
  "rla-connectors",
@@ -2725,14 +2725,14 @@ dependencies = [
 
 [[package]]
 name = "rla-pdf"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "rla-domain",
 ]
 
 [[package]]
 name = "rla-storage"
-version = "0.1.2"
+version = "0.1.21"
 dependencies = [
  "chrono",
  "rla-domain",

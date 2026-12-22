@@ -1696,6 +1696,108 @@ fn export_notes_to_file(
     .map_err(err_str)
 }
 
+const MAX_EXPORT_PNG_BYTES: usize = 16 * 1024 * 1024;
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+fn write_png_exclusively(output_path: &Path, png_bytes: &[u8]) -> Result<ExportReceipt, RlaError> {
+    if output_path.as_os_str().is_empty() {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "PNG 导出路径不能为空",
+            "请选择新建的 PNG 文件路径。",
+        ));
+    }
+    if png_bytes.is_empty() || png_bytes.len() > MAX_EXPORT_PNG_BYTES {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            format!("PNG 文件大小超出允许范围（{} 字节）", png_bytes.len()),
+            "请重新生成阅读简报后再保存。",
+        ));
+    }
+    if png_bytes.len() < PNG_SIGNATURE.len() || png_bytes[..8] != PNG_SIGNATURE {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "待写入字节不是有效的 PNG 图片格式",
+            "请重新生成阅读简报后再保存。",
+        ));
+    }
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent).map_err(|e| {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("创建导出目录失败：{e}"),
+                    "检查目标目录权限。",
+                )
+            })?;
+        }
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output_path)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                RlaError::new(
+                    ErrorCode::TargetAlreadyExists,
+                    format!("目标文件已存在，拒绝覆盖：{}", output_path.display()),
+                    "请更换新的文件名保存简报 PNG。",
+                )
+            } else {
+                RlaError::new(
+                    ErrorCode::IoError,
+                    format!("创建 PNG 文件失败：{e}"),
+                    "检查目标目录写入权限。",
+                )
+            }
+        })?;
+    file.write_all(png_bytes).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("写入 PNG 字节失败：{e}"),
+            "检查磁盘空间。",
+        )
+    })?;
+    file.sync_all().map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("同步 PNG 文件到磁盘失败：{e}"),
+            "检查存储状态。",
+        )
+    })?;
+    let sha256_hex = compute_sha256_hex(png_bytes);
+    diagnostics::SessionDiagnostics::global().record(
+        "app",
+        "info",
+        format!(
+            "已导出阅读简报 PNG：{} 字节",
+            png_bytes.len()
+        ),
+        Some(&sha256_hex[..12]),
+    );
+    Ok(ExportReceipt {
+        format: ExportFormat::PrintHtml,
+        ownership: ExportOwnership::GeneratedOnly,
+        paper_count: 0,
+        byte_len: png_bytes.len(),
+        sha256_hex,
+        output_path: Some(output_path.to_string_lossy().into_owned()),
+    })
+}
+
+#[tauri::command]
+fn export_png_to_file(output_path: String, png_bytes: Vec<u8>) -> Result<ExportReceipt, String> {
+    let trimmed = output_path.trim();
+    if trimmed.is_empty() {
+        return Err(err_str(RlaError::new(
+            ErrorCode::InvalidInput,
+            "PNG 导出路径不能为空",
+            "请选择新建的 PNG 文件路径。",
+        )));
+    }
+    write_png_exclusively(Path::new(trimmed), &png_bytes).map_err(err_str)
+}
+
 #[tauri::command]
 fn run_doctor(state: State<'_, ManagedWorkbench>) -> Result<DoctorStorageStatus, String> {
     let mut ctrl = lock_ctrl(&state)?;
@@ -2582,6 +2684,7 @@ pub fn run() {
             ask_ai_grounded,
             preview_export,
             export_notes_to_file,
+            export_png_to_file,
             run_doctor,
             load_demo_data,
             get_saved_secrets,
@@ -2822,6 +2925,29 @@ mod tests {
             serde_json::Value::Bool(true),
             "tauri.updater.conf.json must enable createUpdaterArtifacts=true for signed release builds"
         );
+    }
+
+    #[test]
+    fn export_png_to_file_validates_signature_writes_exclusively_and_returns_sha256() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("brief.png");
+
+        let bad_err = write_png_exclusively(&target, b"not-a-png").unwrap_err();
+        assert_eq!(bad_err.code, ErrorCode::InvalidInput);
+        assert!(!target.exists());
+
+        let fake_png: Vec<u8> = [
+            PNG_SIGNATURE.as_slice(),
+            b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00",
+        ]
+        .concat();
+        let receipt = write_png_exclusively(&target, &fake_png).unwrap();
+        assert_eq!(receipt.byte_len, fake_png.len());
+        assert_eq!(receipt.sha256_hex.len(), 64);
+        assert_eq!(fs::read(&target).unwrap(), fake_png);
+
+        let dup_err = write_png_exclusively(&target, &fake_png).unwrap_err();
+        assert_eq!(dup_err.code, ErrorCode::TargetAlreadyExists);
     }
 
     #[test]

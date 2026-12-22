@@ -14,8 +14,8 @@
 - **Global UI Font-Size Scaling (12–20 px)**: Adjust interface typography across the app with a `12–20 px` slider, five quick presets (`12 / 14 / 16 / 18 / 20`), live preview card scaling, and global shortcuts `Cmd/Ctrl +` / `Cmd/Ctrl -` / `Cmd/Ctrl 0` (leaving native window controls and PDF text layers untouched).
 - **Native Window Feel**: Native rounded corners, transparent `Overlay` titlebar, and AppKit traffic lights on macOS; lightweight borderless chrome with 8-direction resize handles on Windows and Linux.
 - **Offline PDF Reading & Bilingual Side-by-Side**: Bundled offline `pdfjs-dist` with continuous multi-page scroll, 4-color anchored highlights & notes, fit-width zoom, and hand panning. Optional isolated sidecar subprocesses enable bilingual PDF translation (`Side-by-side | Translation | Original`) with synchronized scrolling.
-- **Local-First & Separate Ownership**: Library data, SQLite WAL/FTS5 indexes, notes, and highlights stay inside your local workspace (default `~/Documents/RLA`) with zero external font CDN calls. Handwritten notes (`Handwritten/`) stay isolated from generated output (`Generated/`), with exports to Markdown, print-ready HTML/PDF, BibTeX, and CSL JSON.
-- **Optional Zotero 10 Connector & Capability-Safe AI**: Works 100% standalone without Zotero; optionally previews and copies PDFs from Zotero's read-only `127.0.0.1` Local API. Supports ACP local agents (`dsh`, `claude`, `codex`, `gemini`), local models, and OpenAI-compatible endpoints. `rla-ai` depends **only** on `rla-domain` at compile time, emitting `Proposal` values executed through a snapshot-and-undo write gateway.
+- **Local-First & Separate Ownership**: Library data, SQLite WAL/FTS5 indexes, notes, and highlights stay inside your local workspace (default `~/Documents/RLA`) with zero external font CDN calls. Handwritten notes (`Handwritten/`) stay isolated from generated output (`Generated/`), with exports to Markdown, print-ready HTML/PDF, BibTeX, CSL JSON, and themed high-DPI PNG reading briefs (with the RLA icon and name).
+- **Optional Zotero 10 Connector, Signed Updates & Capability-Safe AI**: Works 100% standalone without Zotero; optionally previews (default-filtering plugin/placeholder records) and copies PDFs from Zotero's read-only `127.0.0.1` Local API. Includes Ed25519-verified in-app updates via `tauri-plugin-updater`. Supports ACP local agents (`dsh`, `claude`, `codex`, `gemini`), local models, and OpenAI-compatible endpoints. `rla-ai` depends **only** on `rla-domain` at compile time, emitting `Proposal` values executed through a snapshot-and-undo write gateway.
 
 #### Screenshots
 
@@ -63,6 +63,14 @@ cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
 cargo clippy --manifest-path rust/apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 npm --prefix rust/apps/desktop run tauri -- build
 ```
+
+#### Plugins & Integrations
+
+- **Tauri 2 Official Plugins**: `tauri-plugin-dialog` / `@tauri-apps/plugin-dialog` (native file/directory pickers and exclusive save dialogs), desktop `tauri-plugin-updater` / `@tauri-apps/plugin-updater` (Ed25519/minisign-verified in-app updates via GitHub Releases `latest.json`), and `tauri-plugin-process` / `@tauri-apps/plugin-process` (clean relaunch after update installation).
+- **Frontend Core Libraries**: `pdfjs-dist` (offline continuous multi-page PDF rendering and selectable text layer) and `@fontsource-variable/*` (5 locally bundled SIL OFL-1.1 variable font families).
+- **Rust Storage Engine**: `rusqlite` (bundled SQLite WAL + FTS5 full-text search).
+- **Optional External Isolated Subprocesses & Protocols**: `PDFMathTranslate` (`pdf2zh` / `pdf2zh-next` sidecar subprocess for bilingual translation), ACP agent adapters (`@deepseek-ai/dsh`, `@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`, `@google/gemini-cli`), and Zotero 7/10 read-only loopback Local API v3.
+- **Motion & Interaction Craft Reference**: `kubai-design-tips` ([vibedesign.tips](https://vibedesign.tips) / [kubai087/vibedesign-skills](https://github.com/kubai087/vibedesign-skills)).
 
 #### Inspiration & Credits
 

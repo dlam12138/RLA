@@ -43,6 +43,7 @@ function initGradientWebGL(canvas: HTMLCanvasElement): boolean {
     antialias: false,
     depth: false,
     stencil: false,
+    preserveDrawingBuffer: true,
     powerPreference: "low-power",
   });
   if (!gl) {

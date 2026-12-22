@@ -117,6 +117,8 @@ export interface DesktopState {
   agentScope: "tray" | "all";
   readingAgentScope: "current" | "tray" | "all";
   readingAiOpen: boolean;
+  readingHighlightsCollapsed: boolean;
+  shareReportModalOpen: boolean;
   agentLayoutMode: "bottom" | "side";
   messages: AgentChatMessage[];
 
@@ -203,6 +205,7 @@ export interface DesktopState {
   updaterNotes: string | null;
   updaterDownloadedBytes: number;
   updaterTotalBytes: number | null;
+  aboutChangelogHistoryOpen: boolean;
 
   loadedSnapshot?: WorkspaceSnapshot;
 }

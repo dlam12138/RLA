@@ -68,6 +68,7 @@ import {
   renderStudioField,
 } from "./views/studio";
 import { initWindowChrome } from "./views/windowChrome";
+import { bindStaticShareReportModalEvents, closeShareReportModal } from "./views/tools";
 import { bindStaticZoteroModalEvents, closeZoteroImportModal } from "./views/zoteroImportModal";
 
 registerViewCallbacks({
@@ -126,6 +127,13 @@ function bindGlobalStaticEvents(): void {
 
   document.addEventListener("keydown", (e) => {
     const s = getState();
+    if (s.shareReportModalOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeShareReportModal();
+      }
+      return;
+    }
     if (s.zoteroModalOpen) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -263,6 +271,7 @@ async function bootstrap(): Promise<void> {
   bindAgentDockEvents();
   bindStaticOnboardingEvents();
   bindStaticZoteroModalEvents();
+  bindStaticShareReportModalEvents();
 
   window.addEventListener("error", (ev) => {
     void recordFrontendDiagnostic(

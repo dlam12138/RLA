@@ -200,6 +200,7 @@ function initMeadowWebGL(canvas: HTMLCanvasElement): boolean {
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     antialias: false,
+    preserveDrawingBuffer: true,
     powerPreference: "low-power",
   });
   if (!gl) {

@@ -349,9 +349,26 @@ jobs:
             }
             platforms[key] = { signature, url: `${base}/${asset}` };
           }
+          const extractChangelogSection = (raw, ver) => {
+            const normalized = raw.replace(/\r\n/g, "\n");
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const headingRe = new RegExp(`^##\\s+\\[${escaped}\\](?:\\s*-\\s*[^\\n]*)?$`, "m");
+            const match = headingRe.exec(normalized);
+            if (!match) return "";
+            const after = normalized.slice(match.index + match[0].length);
+            const nextHeading = /^##\s+/m.exec(after);
+            return (nextHeading ? after.slice(0, nextHeading.index) : after).trim();
+          };
+          const changelogRaw = fs.existsSync("CHANGELOG.md")
+            ? fs.readFileSync("CHANGELOG.md", "utf8")
+            : "";
+          const changelogSection = extractChangelogSection(changelogRaw, version);
+          const notes = changelogSection
+            ? `${changelogSection}\n\n完整发布页：https://github.com/${repo}/releases/tag/${tag}`
+            : `RLA ${tag} — 详见 https://github.com/${repo}/releases/tag/${tag}`;
           const manifest = {
             version,
-            notes: `RLA ${tag} — 详见 https://github.com/${repo}/releases/tag/${tag}`,
+            notes,
             pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
             platforms,
           };
@@ -368,6 +385,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
@@ -379,41 +397,75 @@ jobs:
           else
             TAG="${{ github.ref_name }}"
           fi
+          export VERSION TAG
 
-          UPDATER_NOTE=""
-          if [ -s "release-assets/latest.json" ]; then
-            UPDATER_NOTE="- 已附带 Ed25519 签名更新清单 \`latest.json\` 与 \`.sig\`，支持应用内更新检查与验签安装（设置 → 关于）。 / Signed updater manifest \`latest.json\` and \`.sig\` assets are included for verified in-app updates (Settings → About)."
-          fi
+          node -e '
+          const fs = require("fs");
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const repo = process.env.GITHUB_REPOSITORY;
 
-          cat > release-notes.md <<EOF
-          ## RLA ${TAG}
+          const extractChangelogSection = (raw, ver) => {
+            const normalized = raw.replace(/\r\n/g, "\n");
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const headingRe = new RegExp(`^##\\s+\\[${escaped}\\](?:\\s*-\\s*[^\\n]*)?$`, "m");
+            const match = headingRe.exec(normalized);
+            if (!match) return "";
+            const after = normalized.slice(match.index + match[0].length);
+            const nextHeading = /^##\s+/m.exec(after);
+            return (nextHeading ? after.slice(0, nextHeading.index) : after).trim();
+          };
 
-          **Keep what you read.** 本地优先的科研文献库与 PDF 精读工作台 / A local-first research library and PDF reading workbench built with Rust and Tauri 2.
+          const hasLatestJson =
+            fs.existsSync("release-assets/latest.json") &&
+            fs.statSync("release-assets/latest.json").size > 0;
+          const updaterNote = hasLatestJson
+            ? "- 已附带 Ed25519 签名更新清单 `latest.json` 与 `.sig`，支持应用内更新检查与验签安装（设置 → 关于）。 / Signed updater manifest `latest.json` and `.sig` assets are included for verified in-app updates (Settings → About).\n\n"
+            : "";
 
-          ${UPDATER_NOTE}
+          const changelogRaw = fs.existsSync("CHANGELOG.md")
+            ? fs.readFileSync("CHANGELOG.md", "utf8")
+            : "";
+          const rawSection = extractChangelogSection(changelogRaw, version);
+          const whatsChanged = rawSection
+            ? rawSection.replace(/^###\s+/gm, "#### ")
+            : `- 详见 [CHANGELOG.md](https://github.com/${repo}/blob/${tag}/CHANGELOG.md) 与提交历史。`;
 
-          ### 下载安装包 / Downloads
+          const body = [
+            `## RLA ${tag}`,
+            "",
+            "**Keep what you read.** 本地优先的科研文献库与 PDF 精读工作台 / A local-first research library and PDF reading workbench built with Rust and Tauri 2.",
+            "",
+            `${updaterNote}### 本次更新内容 / What'\''s Changed`,
+            "",
+            whatsChanged,
+            "",
+            "### 下载安装包 / Downloads",
+            "",
+            "| 平台 / Platform | 文件 / Asset | 说明 / Notes |",
+            "| --- | --- | --- |",
+            `| Windows (x64) | \`RLA-${version}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |`,
+            `| Windows (x64) | \`RLA-${version}-windows-x64.msi\` | MSI 安装包 / Installer |`,
+            `| macOS (Apple Silicon) | \`RLA-${version}-macos-arm64.dmg\` | M1/M2/M3/M4+ |`,
+            `| macOS (Intel) | \`RLA-${version}-macos-x64.dmg\` | Intel x86_64 |`,
+            `| Linux (x64) | \`RLA-${version}-linux-x64.AppImage\` | 免安装可执行包 / Portable |`,
+            `| Linux (x64) | \`RLA-${version}-linux-x64.deb\` | Debian / Ubuntu |`,
+            `| Linux (x64) | \`RLA-${version}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |`,
+            "| Checksums | `SHA256SUMS.txt` | SHA-256 校验值 |",
+            "",
+            "### 首次打开说明（未签名构建） / First-Launch Notice (Unsigned Builds)",
+            "",
+            "当前版本为未进行商业代码签名的社区构建 / These builds are currently unsigned:",
+            "",
+            "- **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 `xattr -cr \"/Applications/RLA.app\"`。",
+            "  / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run `xattr -cr \"/Applications/RLA.app\"` after moving it to Applications).",
+            "- **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 `RLA Workbench` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 `io.rla.workbench` 不变）。",
+            "  / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older `RLA Workbench` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under `io.rla.workbench`).",
+            "",
+          ].join("\n");
 
-          | 平台 / Platform | 文件 / Asset | 说明 / Notes |
-          | --- | --- | --- |
-          | Windows (x64) | \`RLA-${VERSION}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |
-          | Windows (x64) | \`RLA-${VERSION}-windows-x64.msi\` | MSI 安装包 / Installer |
-          | macOS (Apple Silicon) | \`RLA-${VERSION}-macos-arm64.dmg\` | M1/M2/M3/M4+ |
-          | macOS (Intel) | \`RLA-${VERSION}-macos-x64.dmg\` | Intel x86_64 |
-          | Linux (x64) | \`RLA-${VERSION}-linux-x64.AppImage\` | 免安装可执行包 / Portable |
-          | Linux (x64) | \`RLA-${VERSION}-linux-x64.deb\` | Debian / Ubuntu |
-          | Linux (x64) | \`RLA-${VERSION}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |
-          | Checksums | \`SHA256SUMS.txt\` | SHA-256 校验值 |
-
-          ### 首次打开说明（未签名构建） / First-Launch Notice (Unsigned Builds)
-
-          当前版本为未进行商业代码签名的社区构建 / These builds are currently unsigned:
-
-          - **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 \`xattr -cr "/Applications/RLA.app"\`。
-            / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run \`xattr -cr "/Applications/RLA.app"\` after moving it to Applications).
-          - **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 \`RLA Workbench\` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 \`io.rla.workbench\` 不变）。
-            / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older \`RLA Workbench\` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under \`io.rla.workbench\`).
-          EOF
+          fs.writeFileSync("release-notes.md", body, "utf8");
+          '
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber

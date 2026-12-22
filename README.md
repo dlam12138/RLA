@@ -14,8 +14,8 @@
 - **全局界面字号缩放（12–20 px）**：设置中提供 `12–20 px` 连续滑块、`紧凑 12 / 标准 14 / 舒适 16 / 大字 18 / 特大 20` 五档快捷预设与即时效果预览，同时支持全局快捷键 `Cmd/Ctrl +` / `Cmd/Ctrl -` / `Cmd/Ctrl 0`（不缩放原生交通灯与 PDF 正文文本层）。
 - **原生窗口质感**：macOS 采用原生圆角窗口、透明 `Overlay` 标题栏与原生 AppKit 交通灯；Windows / Linux 保留轻量无边框窗口栏与 8 向缩放边框。
 - **离线 PDF 精读与双语对照**：内置离线 `pdfjs-dist` 多页连续滚动阅读、划词 4 色高亮与注释、适宽缩放、抓手平移；可选通过独立子进程 Sidecar 接入双语对照翻译，支持 `双栏 | 仅译文 | 仅原文` 与双向同步滚动。
-- **本地优先与双所有权**：全部文献、SQLite WAL/FTS5 索引、笔记与高亮保存在本地工作区（默认 `~/Documents/RLA`），离线可用且零外部字体 CDN 请求；严格隔离用户手写笔记（`Handwritten/`）与系统派生内容（`Generated/`），并支持导出 Markdown、打印版 HTML/PDF、BibTeX 与 CSL JSON。
-- **可选 Zotero 10 只读连接与防越权 AI**：未安装 Zotero 也可完整使用；按需通过回环 `127.0.0.1` Local API 只读预览并复制导入 PDF。AI 侧支持 ACP 本机代理（`dsh`、`claude`、`codex`、`gemini`）、本地模型或自定义兼容端点；`rla-ai` 在编译期仅依赖 `rla-domain`，所有变更只能产出 `Proposal` 并经写前快照网关执行，支持一键撤销。
+- **本地优先与双所有权**：全部文献、SQLite WAL/FTS5 索引、笔记与高亮保存在本地工作区（默认 `~/Documents/RLA`），离线可用且零外部字体 CDN 请求；严格隔离用户手写笔记（`Handwritten/`）与系统派生内容（`Generated/`），支持导出 Markdown、打印版 HTML/PDF、BibTeX、CSL JSON 及当前主题背景的高清 PNG 阅读简报（含软件图标与名称）。
+- **可选 Zotero 10 只读连接、签名应用内更新与防越权 AI**：未安装 Zotero 也可完整使用；按需通过回环 `127.0.0.1` Local API 只读预览（默认过滤插件/占位记录）并复制导入 PDF。桌面端内置 `tauri-plugin-updater` + Ed25519（minisign）验签更新通道。AI 侧支持 ACP 本机代理（`dsh`、`claude`、`codex`、`gemini`）、本地模型或自定义兼容端点；`rla-ai` 在编译期仅依赖 `rla-domain`，所有变更只能产出 `Proposal` 并经写前快照网关执行，支持一键撤销。
 
 #### 界面预览
 
@@ -63,6 +63,14 @@ cargo test --manifest-path rust/apps/desktop/src-tauri/Cargo.toml
 cargo clippy --manifest-path rust/apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 npm --prefix rust/apps/desktop run tauri -- build
 ```
+
+#### 已使用的插件与生态组件
+
+- **Tauri 2 官方插件**：`tauri-plugin-dialog` / `@tauri-apps/plugin-dialog`（本地文件/目录选择与排他保存对话框）、桌面端 `tauri-plugin-updater` / `@tauri-apps/plugin-updater`（基于 GitHub Releases `latest.json` 与 Ed25519 验签的应用内更新）、`tauri-plugin-process` / `@tauri-apps/plugin-process`（更新安装后安全重启）。
+- **前端核心库**：`pdfjs-dist`（离线多页连续 PDF 渲染与文本选区层）、`@fontsource-variable/*`（本地打包 5 套 SIL OFL-1.1 可变字体包）。
+- **Rust 存储引擎**：`rusqlite`（内嵌编译 SQLite WAL + FTS5 全文检索）。
+- **可选外部独立子进程与协议**：`PDFMathTranslate`（`pdf2zh` / `pdf2zh-next` 独立 Sidecar 双语翻译进程）、ACP 适配器生态（`@deepseek-ai/dsh`、`@agentclientprotocol/claude-agent-acp`、`@agentclientprotocol/codex-acp`、`@google/gemini-cli`）、Zotero 7/10 只读回环 Local API v3。
+- **交互与动效参考规范**：`kubai-design-tips`（[vibedesign.tips](https://vibedesign.tips) / [kubai087/vibedesign-skills](https://github.com/kubai087/vibedesign-skills)）。
 
 #### 灵感与致谢
 

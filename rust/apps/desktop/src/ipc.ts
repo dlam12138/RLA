@@ -727,6 +727,16 @@ export async function exportNotesToFile(
   });
 }
 
+export async function exportPngToFile(
+  outputPath: string,
+  pngBytes: Uint8Array,
+): Promise<ExportReceipt> {
+  return callCmd("export_png_to_file", {
+    outputPath,
+    pngBytes: Array.from(pngBytes),
+  });
+}
+
 export async function runDoctor(): Promise<DoctorStorageStatus> {
   return callCmd("run_doctor");
 }

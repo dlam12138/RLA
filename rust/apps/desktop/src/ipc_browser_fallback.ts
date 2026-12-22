@@ -1434,6 +1434,17 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       mockSessionDiag.entries = [];
       return undefined as T;
     }
+    case "export_png_to_file": {
+      const pngBytes = (args.pngBytes as number[]) ?? [];
+      return {
+        format: "PrintHtml",
+        ownership: "GeneratedOnly",
+        paper_count: 0,
+        byte_len: pngBytes.length,
+        sha256_hex: "f".repeat(64),
+        output_path: String(args.outputPath ?? "rla-brief.png"),
+      } as T;
+    }
     case "export_diagnostic_log": {
       const mods = (args.modules as string[]) ?? [];
       const filtered =

@@ -1,5 +1,6 @@
 import {
   exportNotesToFile,
+  exportPngToFile,
   getWorkspaceSnapshot,
   parseIpcError,
   pickSaveExportDialog,
@@ -18,6 +19,7 @@ import {
   getState,
   showToast,
   SVG_CHEVRON_SM,
+  SVG_CLOSE,
   SVG_MOON,
   SVG_SKETCH_BRANCH,
   SVG_SKETCH_BRANCH_3,
@@ -26,6 +28,7 @@ import {
 } from "../state/store";
 import type { ExportUiFormat } from "../state/types";
 import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../utils/html";
+import { generateShareReportPng, type GeneratedShareReport } from "../utils/shareReportPng";
 import { renderProgressBarHtml, renderStackedBarHtml } from "../utils/uiComponents";
 import {
   closeToolsThemeBranch,
@@ -539,6 +542,363 @@ export function buildToolsFieldHtml(): string {
   `;
 }
 
+let statsCountRafId: number | null = null;
+let currentShareReport: GeneratedShareReport | null = null;
+
+export function syncStatsPeriodThumb(animate = true): void {
+  const seg = document.getElementById("stats-period-segmented");
+  if (!seg) return;
+  const thumb = seg.querySelector<HTMLElement>(".seg-thumb");
+  const activeBtn = seg.querySelector<HTMLElement>(".seg-btn.active");
+  if (!thumb || !activeBtn) {
+    if (thumb) thumb.style.opacity = "0";
+    return;
+  }
+  if (!animate) thumb.style.transition = "none";
+  thumb.style.width = `${activeBtn.offsetWidth}px`;
+  thumb.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+  thumb.style.opacity = "1";
+  if (!animate) {
+    void thumb.offsetWidth;
+    thumb.style.transition = "";
+  }
+}
+
+function animateStatsCountUps(root: HTMLElement): void {
+  if (statsCountRafId !== null) {
+    cancelAnimationFrame(statsCountRafId);
+    statsCountRafId = null;
+  }
+  const nodes = Array.from(root.querySelectorAll<HTMLElement | SVGTextElement>("[data-count-target]"));
+  if (nodes.length === 0) return;
+
+  const reduceMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const targets = nodes.map((el) => ({
+    el,
+    end: Number(el.getAttribute("data-count-target") || "0"),
+    decimals: Number(el.getAttribute("data-count-decimals") || "0"),
+  }));
+  if (reduceMotion) {
+    targets.forEach(({ el, end, decimals }) => {
+      el.textContent = decimals > 0 ? end.toFixed(decimals) : String(Math.round(end));
+    });
+    return;
+  }
+
+  // Tip 035 Count up: expo-out (1 - 2^-10t), snappy desktop duration (480ms)
+  const durationMs = 480;
+  const startMs = performance.now();
+  const tick = (now: number) => {
+    const t = Math.min(1, (now - startMs) / durationMs);
+    const eased = t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+    for (const { el, end, decimals } of targets) {
+      const val = end * eased;
+      el.textContent = decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
+    }
+    if (t < 1) {
+      statsCountRafId = requestAnimationFrame(tick);
+    } else {
+      statsCountRafId = null;
+    }
+  };
+  statsCountRafId = requestAnimationFrame(tick);
+}
+
+function formatInsightWithCountTargets(
+  period: "week" | "month" | "year",
+  rep: ReturnType<typeof getStatsPeriodData>,
+): string {
+  const periodLabel = period === "week" ? "周" : period === "month" ? "月" : "年";
+  const topTopic = rep.topics[0] ? rep.topics[0][0] : "催化与表面化学";
+  return `本${periodLabel}累计阅读 <span class="stats-num" data-count-target="${rep.hoursStr}" data-count-decimals="1">${escapeHtml(rep.hoursStr)}</span> 小时（<span class="stats-num" data-count-target="${rep.activeDays}" data-count-decimals="0">${rep.activeDays}</span> 天活跃），阅读 <span class="stats-num" data-count-target="${rep.paperCount}" data-count-decimals="0">${rep.paperCount}</span> 篇文献并记录 <span class="stats-num" data-count-target="${rep.totalAnnotations}" data-count-decimals="0">${rep.totalAnnotations}</span> 条高亮/注释，主要集中在「${escapeHtml(topTopic)}」。`;
+}
+
+function buildStatsPeriodBodyHtml(
+  period: "week" | "month" | "year",
+  rep: ReturnType<typeof getStatsPeriodData>,
+): string {
+  const s = getState();
+  const maxBarMin = Math.max(15, ...rep.bars.map((b) => b.minutes));
+  const svgW = 540;
+  const svgH = 164;
+  const slotW = svgW / Math.max(1, rep.bars.length);
+  const barW = Math.min(28, Math.max(12, slotW * 0.56));
+  const barChartSvg = `
+    <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:172px; overflow:visible;" aria-label="阅读时长分布图">
+      ${[0.25, 0.5, 0.75, 1.0]
+        .map((frac) => {
+          const y = 128 - frac * 102;
+          return `<line x1="0" y1="${y}" x2="${svgW}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="1"/>`;
+        })
+        .join("")}
+      ${rep.bars
+        .map((b, idx) => {
+          const h = Math.max(b.minutes > 0 ? 4 : 1.5, (b.minutes / maxBarMin) * 102);
+          const x = idx * slotW + (slotW - barW) * 0.5;
+          const y = 128 - h;
+          return `
+            <g>
+              <rect class="stats-bar-rect" style="--bar-idx:${idx};" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${b.minutes > 0 ? "var(--accent)" : "var(--border)"}" opacity="${b.minutes > 0 ? "0.88" : "0.45"}"/>
+              ${b.minutes > 0 ? `<text class="stats-bar-val" data-count-target="${b.minutes}" data-count-decimals="0" x="${(x + barW * 0.5).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="var(--ink-muted)" font-family="var(--font-mono)">${b.minutes}</text>` : ""}
+              <text x="${(x + barW * 0.5).toFixed(1)}" y="148" text-anchor="middle" font-size="10.5" fill="var(--ink-faint)">${escapeHtml(b.label)}</text>
+            </g>`;
+        })
+        .join("")}
+    </svg>
+  `;
+
+  const touchedList = rep.paperIds
+    .map((pid) => s.papers.find((p) => p.id === pid))
+    .filter((x): x is Paper => Boolean(x));
+  const maxTopicCnt = Math.max(1, ...rep.topics.map((t) => t[1]));
+
+  return `
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读时长分布（分钟）</div>
+      ${barChartSvg}
+    </div>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div class="callout-soft">
+        ${formatInsightWithCountTargets(period, rep)}
+      </div>
+      <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600;">专题阅读比重</div>
+      ${
+        rep.topics.length === 0
+          ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">该周期暂无专题阅读记录</div>`
+          : rep.topics
+              .slice(0, 4)
+              .map(
+                ([topic, cnt], idx) => `
+            <div style="display:flex; flex-direction:column; gap:3px;">
+              <div style="display:flex; justify-content:space-between; font-size:calc(11.5px * var(--ui-scale, 1));">
+                <span>${escapeHtml(topic)}</span>
+                <span style="color:var(--ink-muted); font-family:var(--font-mono);"><span class="stats-num" data-count-target="${cnt}" data-count-decimals="0">${cnt}</span> 篇</span>
+              </div>
+              <div class="stats-topic-track"><div class="stats-topic-fill" style="--topic-idx:${idx}; width:${Math.round((cnt / maxTopicCnt) * 100)}%;"></div></div>
+            </div>`,
+              )
+              .join("")
+      }
+      ${touchedList.length ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">${touchedList.slice(0, 4).map((tp) => `<button type="button" class="btn sm" title="${escapeAttr(tp.title || tp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(tp.id)}">${escapeHtml(formatPaperShortLabel(tp, 20))} · ${escapeHtml(readingStatusLabel(tp.reading))}</button>`).join("")}</div>` : ""}
+    </div>
+  `;
+}
+
+function buildHeatmapSelectedInfoHtml(ymd: string): string {
+  const s = getState();
+  const map = activityMap();
+  const selRec = map.get(ymd) ?? {
+    date_ymd: ymd,
+    minutes: 0,
+    paper_ids: [],
+    annotations: 0,
+  };
+  const selPapers = selRec.paper_ids
+    .map((pid) => s.papers.find((p) => p.id === pid))
+    .filter((x): x is Paper => Boolean(x));
+  return `
+    <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(ymd)}</span>
+    <span>阅读 <strong>${selRec.minutes}</strong> 分钟 · 批注 <strong>${selRec.annotations}</strong> 条</span>
+    ${selPapers
+      .map(
+        (sp) =>
+          `<button type="button" class="btn sm" title="${escapeAttr(sp.title || sp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(sp.id)}">${escapeHtml(formatPaperShortLabel(sp, 20))}${sp.venue ? ` · ${escapeHtml(sp.venue)}` : ""}</button>`,
+      )
+      .join("")}
+  `;
+}
+
+export function closeShareReportModal(): void {
+  const s = getState();
+  s.shareReportModalOpen = false;
+  const el = document.getElementById("share-report-modal");
+  if (el) {
+    el.classList.remove("open");
+    el.setAttribute("aria-hidden", "true");
+  }
+}
+
+function renderShareReportModal(loading = false, errMsg = ""): void {
+  const el = document.getElementById("share-report-modal");
+  if (!el) return;
+  const s = getState();
+  if (!s.shareReportModalOpen) {
+    el.classList.remove("open");
+    el.setAttribute("aria-hidden", "true");
+    return;
+  }
+
+  const themeLabel = THEME_TOKENS[s.preferences.visual_theme]?.label ?? s.preferences.visual_theme;
+  const polarityLabel = s.preferences.theme === "dark" ? "暗夜" : "日间";
+
+  el.innerHTML = `
+    <div class="onboarding-card share-report-card">
+      <div class="onboarding-head">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">分享阅读简报</span>
+          <span class="pill sage">${escapeHtml(themeLabel)} · ${polarityLabel}</span>
+        </div>
+        <button type="button" class="icon-btn" id="share-report-close-btn" data-sr-action="close" aria-label="关闭">${SVG_CLOSE}</button>
+      </div>
+      <div class="onboarding-body" style="gap:10px;">
+        <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">
+          已按当前所选视觉主题渲染高清 PNG 简报（含 RLA 图标与名称），仅在本地生成，不上传任何数据。
+        </div>
+        <div class="share-report-preview-wrap">
+          ${
+            loading
+              ? `<div style="padding:48px 16px; font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">正在合成主题背景与 PNG 简报……</div>`
+              : errMsg
+                ? `<div style="padding:36px 16px; font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--accent);">${escapeHtml(errMsg)}</div>`
+                : currentShareReport
+                  ? `<img class="share-report-preview-img" src="${escapeAttr(currentShareReport.dataUrl)}" alt="RLA 阅读简报预览" />`
+                  : ""
+          }
+        </div>
+      </div>
+      <div class="onboarding-foot">
+        <button type="button" class="btn sm ghost" data-sr-action="copy-md">复制文字版 (.md)</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn sm" data-sr-action="close">关闭</button>
+          <button type="button" class="btn sm primary" id="share-report-save-btn" data-sr-action="save-png" ${loading || !currentShareReport ? "disabled" : ""}>保存 PNG 简报</button>
+        </div>
+      </div>
+    </div>
+  `;
+  el.classList.add("open");
+  el.setAttribute("aria-hidden", "false");
+}
+
+async function openShareReportModal(): Promise<void> {
+  const s = getState();
+  s.shareReportModalOpen = true;
+  currentShareReport = null;
+  renderShareReportModal(true);
+
+  try {
+    const map = activityMap();
+    const streaks = computeReadingStreaks();
+    const rep = getStatsPeriodData(s.statsPeriod, s.statsOffset);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const heatmapLevels: number[] = [];
+    for (let back = 181; back >= 0; back--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - back);
+      const rec = map.get(formatLocalYmd(d));
+      heatmapLevels.push(getActivityLevel(rec ? rec.minutes : 0));
+    }
+    const report = await generateShareReportPng({
+      periodTitle: rep.title,
+      insight: rep.insight,
+      bars: rep.bars,
+      topics: rep.topics,
+      totalMinutes: streaks.totalMinutes,
+      totalDays: streaks.totalDays,
+      currentStreak: streaks.current,
+      longestStreak: streaks.longest,
+      completedPapers: streaks.completedPapers,
+      intensivePapers: streaks.intensivePapers,
+      totalAnnotations: streaks.totalAnnotations,
+      heatmapLevels,
+      generatedDateYmd: formatLocalYmd(today),
+    });
+    currentShareReport = report;
+    if (getState().shareReportModalOpen) {
+      renderShareReportModal(false);
+    }
+  } catch (err) {
+    renderShareReportModal(false, `生成 PNG 简报失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export function bindStaticShareReportModalEvents(): void {
+  const el = document.getElementById("share-report-modal");
+  if (!el) return;
+  el.addEventListener("click", (e) => {
+    if (e.target === el) {
+      closeShareReportModal();
+      return;
+    }
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-sr-action]");
+    if (!btn) return;
+    const act = btn.dataset.srAction;
+    const s = getState();
+    if (act === "close") {
+      closeShareReportModal();
+    } else if (act === "copy-md") {
+      const streaks = computeReadingStreaks();
+      const rep = getStatsPeriodData(s.statsPeriod, s.statsOffset);
+      const md = `# RLA 阅读足迹统计报告 (${rep.title})\n\n- 累计阅读：${(streaks.totalMinutes / 60).toFixed(1)} 小时（近 365 天活跃 ${streaks.totalDays} 天）\n- 连读记录：当前 ${streaks.current} 天 / 历史最长 ${streaks.longest} 天\n- 周期摘要：${rep.insight}\n`;
+      navigator.clipboard?.writeText(md).catch(() => {});
+      showToast("已复制文字版阅读简报至剪贴板");
+    } else if (act === "save-png" && currentShareReport) {
+      const report = currentShareReport;
+      void (async () => {
+        try {
+          const outPath = await pickSaveExportDialog(report.filename, "png");
+          if (outPath) {
+            const receipt = await exportPngToFile(outPath, report.bytes);
+            showToast(`已保存 PNG 简报（${Math.round(receipt.byte_len / 1024)} KB）`);
+            closeShareReportModal();
+            return;
+          }
+          if (!("__TAURI_INTERNALS__" in window)) {
+            const url = URL.createObjectURL(report.blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = report.filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast(`已下载 ${report.filename}`);
+            closeShareReportModal();
+          }
+        } catch (err) {
+          showToast(parseIpcError(err).message);
+        }
+      })();
+    }
+  });
+}
+
+function updateStatsPeriodInPlace(swapDir: "left" | "right"): void {
+  const s = getState();
+  const rep = getStatsPeriodData(s.statsPeriod, s.statsOffset);
+  const seg = document.getElementById("stats-period-segmented");
+  if (seg) {
+    seg.querySelectorAll<HTMLElement>(".seg-btn[data-period]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-period") === s.statsPeriod);
+    });
+    syncStatsPeriodThumb(true);
+  }
+  const titleEl = document.getElementById("stats-period-title");
+  if (titleEl) {
+    titleEl.textContent = rep.title;
+    titleEl.classList.remove("stats-swap-left", "stats-swap-right");
+    void titleEl.offsetWidth;
+    titleEl.classList.add(swapDir === "left" ? "stats-swap-left" : "stats-swap-right");
+  }
+  const nextBtn = document.getElementById("stats-period-next-btn") as HTMLButtonElement | null;
+  if (nextBtn) {
+    const disabled = s.statsOffset >= 0;
+    nextBtn.disabled = disabled;
+    nextBtn.style.opacity = disabled ? "0.4" : "";
+    nextBtn.style.cursor = disabled ? "not-allowed" : "";
+  }
+  const gridEl = document.getElementById("stats-report-grid");
+  if (gridEl) {
+    gridEl.innerHTML = buildStatsPeriodBodyHtml(s.statsPeriod, rep);
+    gridEl.classList.remove("is-updating");
+    void gridEl.offsetWidth;
+    gridEl.classList.add("is-updating");
+    animateStatsCountUps(gridEl);
+  }
+}
+
 export function buildStatsFieldHtml(): string {
   const s = getState();
   const map = activityMap();
@@ -595,50 +955,6 @@ export function buildStatsFieldHtml(): string {
   }
 
   const selYmd = s.selectedHeatmapDay ?? formatLocalYmd(today);
-  const selRec = map.get(selYmd) ?? {
-    date_ymd: selYmd,
-    minutes: 0,
-    paper_ids: [],
-    annotations: 0,
-  };
-  const selPapers = selRec.paper_ids
-    .map((pid) => s.papers.find((p) => p.id === pid))
-    .filter((x): x is Paper => Boolean(x));
-
-  const maxBarMin = Math.max(15, ...rep.bars.map((b) => b.minutes));
-  const svgW = 540;
-  const svgH = 164;
-  const slotW = svgW / Math.max(1, rep.bars.length);
-  const barW = Math.min(28, Math.max(12, slotW * 0.56));
-  const barChartSvg = `
-    <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:172px; overflow:visible;" aria-label="阅读时长分布图">
-      ${[0.25, 0.5, 0.75, 1.0]
-        .map((frac) => {
-          const y = 128 - frac * 102;
-          return `<line x1="0" y1="${y}" x2="${svgW}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="1"/>`;
-        })
-        .join("")}
-      ${rep.bars
-        .map((b, idx) => {
-          const h = Math.max(b.minutes > 0 ? 4 : 1.5, (b.minutes / maxBarMin) * 102);
-          const x = idx * slotW + (slotW - barW) * 0.5;
-          const y = 128 - h;
-          return `
-            <g>
-              <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${b.minutes > 0 ? "var(--accent)" : "var(--border)"}" opacity="${b.minutes > 0 ? "0.88" : "0.45"}"/>
-              ${b.minutes > 0 ? `<text x="${(x + barW * 0.5).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="var(--ink-muted)" font-family="var(--font-mono)">${b.minutes}</text>` : ""}
-              <text x="${(x + barW * 0.5).toFixed(1)}" y="148" text-anchor="middle" font-size="10.5" fill="var(--ink-faint)">${escapeHtml(b.label)}</text>
-            </g>`;
-        })
-        .join("")}
-    </svg>
-  `;
-
-  const touchedList = rep.paperIds
-    .map((pid) => s.papers.find((p) => p.id === pid))
-    .filter((x): x is Paper => Boolean(x));
-  const maxTopicCnt = Math.max(1, ...rep.topics.map((t) => t[1]));
-
   const thisWeekRep = getStatsPeriodData("week", 0);
   const unreadCnt = s.papers.filter((p) => p.reading === "Unread").length;
   const readOnlyCnt = s.papers.filter((p) => p.reading === "Read").length;
@@ -652,7 +968,7 @@ export function buildStatsFieldHtml(): string {
         <span style="font-size:calc(12.5px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读统计（仅存本地）</span>
       </div>
       <div style="display:flex; gap:6px;">
-        <button type="button" class="btn sm ghost" data-action="export-stats-md">复制统计简报 (.md)</button>
+        <button type="button" class="btn sm primary" id="stats-share-brief-btn" data-action="share-stats-brief">分享简报</button>
         <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
       </div>
     </div>
@@ -727,15 +1043,8 @@ export function buildStatsFieldHtml(): string {
           </div>
         </div>
         <div class="heatmap-legend">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(selYmd)}</span>
-            <span>阅读 <strong>${selRec.minutes}</strong> 分钟 · 批注 <strong>${selRec.annotations}</strong> 条</span>
-            ${selPapers
-              .map(
-                (sp) =>
-                  `<button type="button" class="btn sm" title="${escapeAttr(sp.title || sp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(sp.id)}">${escapeHtml(formatPaperShortLabel(sp, 20))}${sp.venue ? ` · ${escapeHtml(sp.venue)}` : ""}</button>`,
-              )
-              .join("")}
+          <div id="stats-heatmap-selected-info" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${buildHeatmapSelectedInfoHtml(selYmd)}
           </div>
           <div style="display:flex; align-items:center; gap:4px;">
             <span>少</span>
@@ -747,7 +1056,8 @@ export function buildStatsFieldHtml(): string {
 
       <div class="card">
         <div class="card-head" style="flex-wrap:wrap; gap:8px;">
-          <div class="segmented" role="tablist">
+          <div class="segmented has-thumb" id="stats-period-segmented" role="tablist">
+            <span class="seg-thumb" aria-hidden="true"></span>
             ${(
               [
                 ["week", "周总结"],
@@ -763,40 +1073,13 @@ export function buildStatsFieldHtml(): string {
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <button type="button" class="btn sm ghost" data-action="stats-offset" data-delta="-1">‹ 上一期</button>
-            <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600; min-width:160px; text-align:center;">${escapeHtml(rep.title)}</span>
-            <button type="button" class="btn sm ghost" ${s.statsOffset >= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed;"' : ""} data-action="stats-offset" data-delta="1">下一期 ›</button>
+            <span class="stats-period-title" id="stats-period-title">${escapeHtml(rep.title)}</span>
+            <button type="button" class="btn sm ghost" id="stats-period-next-btn" ${s.statsOffset >= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed;"' : ""} data-action="stats-offset" data-delta="1">下一期 ›</button>
           </div>
         </div>
 
-        <div class="stats-report-grid">
-          <div style="display:flex; flex-direction:column; gap:8px;">
-            <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">阅读时长分布（分钟）</div>
-            ${barChartSvg}
-          </div>
-          <div style="display:flex; flex-direction:column; gap:10px;">
-            <div class="callout-soft">
-              ${escapeHtml(rep.insight)}
-            </div>
-            <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600;">专题阅读比重</div>
-            ${
-              rep.topics.length === 0
-                ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">该周期暂无专题阅读记录</div>`
-                : rep.topics
-                    .slice(0, 4)
-                    .map(
-                      ([topic, cnt]) => `
-                  <div style="display:flex; flex-direction:column; gap:3px;">
-                    <div style="display:flex; justify-content:space-between; font-size:calc(11.5px * var(--ui-scale, 1));">
-                      <span>${escapeHtml(topic)}</span>
-                      <span style="color:var(--ink-muted); font-family:var(--font-mono);">${cnt} 篇</span>
-                    </div>
-                    <div class="stats-topic-track"><div class="stats-topic-fill" style="width:${Math.round((cnt / maxTopicCnt) * 100)}%;"></div></div>
-                  </div>`,
-                    )
-                    .join("")
-            }
-            ${touchedList.length ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">${touchedList.slice(0, 4).map((tp) => `<button type="button" class="btn sm" title="${escapeAttr(tp.title || tp.id)}" data-action="open-paper" data-paper-id="${escapeAttr(tp.id)}">${escapeHtml(formatPaperShortLabel(tp, 20))} · ${escapeHtml(readingStatusLabel(tp.reading))}</button>`).join("")}</div>` : ""}
-          </div>
+        <div class="stats-report-grid" id="stats-report-grid">
+          ${buildStatsPeriodBodyHtml(s.statsPeriod, rep)}
         </div>
       </div>
     </div>
@@ -1140,7 +1423,16 @@ export function bindToolsEvents(root: HTMLElement, rerenderStage: () => void): v
         const ymd = target.dataset.ymd;
         if (ymd) {
           s.selectedHeatmapDay = ymd;
-          rerenderStage();
+          const hmGrid = document.getElementById("reading-heatmap-grid");
+          if (hmGrid) {
+            hmGrid.querySelectorAll<HTMLElement>(".hm-cell[data-ymd]").forEach((cell) => {
+              cell.classList.toggle("selected", cell.getAttribute("data-ymd") === ymd);
+            });
+            const infoEl = document.getElementById("stats-heatmap-selected-info");
+            if (infoEl) infoEl.innerHTML = buildHeatmapSelectedInfoHtml(ymd);
+          } else {
+            rerenderStage();
+          }
         }
         break;
       }
@@ -1151,27 +1443,36 @@ export function bindToolsEvents(root: HTMLElement, rerenderStage: () => void): v
       }
       case "stats-period": {
         const p = target.dataset.period as "week" | "month" | "year" | undefined;
-        if (p) {
+        if (p && p !== s.statsPeriod) {
+          const order = ["week", "month", "year"] as const;
+          const oldIdx = order.indexOf(s.statsPeriod);
+          const newIdx = order.indexOf(p);
           s.statsPeriod = p;
           s.statsOffset = 0;
-          rerenderStage();
+          if (document.getElementById("stats-report-grid")) {
+            updateStatsPeriodInPlace(newIdx >= oldIdx ? "left" : "right");
+          } else {
+            rerenderStage();
+          }
         }
         break;
       }
       case "stats-offset": {
         const delta = Number(target.dataset.delta || "0");
-        s.statsOffset = Math.min(0, s.statsOffset + delta);
-        rerenderStage();
+        const nextOffset = Math.min(0, s.statsOffset + delta);
+        if (nextOffset !== s.statsOffset) {
+          s.statsOffset = nextOffset;
+          if (document.getElementById("stats-report-grid")) {
+            updateStatsPeriodInPlace(delta < 0 ? "right" : "left");
+          } else {
+            rerenderStage();
+          }
+        }
         break;
       }
-      case "export-stats-md": {
-        const streaks = computeReadingStreaks();
-        const rep = getStatsPeriodData(s.statsPeriod, s.statsOffset);
-        const md = `# RLA 阅读足迹统计报告 (${rep.title})\n\n- 累计阅读：${(streaks.totalMinutes / 60).toFixed(1)} 小时（近 365 天活跃 ${streaks.totalDays} 天）\n- 连读记录：当前 ${streaks.current} 天 / 历史最长 ${streaks.longest} 天\n- 周期摘要：${rep.insight}\n`;
-        navigator.clipboard?.writeText(md).catch(() => {});
-        showToast("已复制阅读统计 Markdown 报告至剪贴板");
+      case "share-stats-brief":
+        void openShareReportModal();
         break;
-      }
       case "exp-scope":
         s.exportPaperScope = (target.dataset.val || "tray") as typeof s.exportPaperScope;
         rerenderStage();

@@ -52,7 +52,14 @@ import {
   updateGlobalBadges,
 } from "./navigation";
 import { bindSettingsEvents, buildSettingsFieldHtml, syncSettingsNavThumb } from "./settings";
-import { bindToolsEvents, buildExportFieldHtml, buildHistoryFieldHtml, buildStatsFieldHtml, buildToolsFieldHtml } from "./tools";
+import {
+  bindToolsEvents,
+  buildExportFieldHtml,
+  buildHistoryFieldHtml,
+  buildStatsFieldHtml,
+  buildToolsFieldHtml,
+  syncStatsPeriodThumb,
+} from "./tools";
 import { openZoteroImportModal } from "./zoteroImportModal";
 
 let lastFieldPaneKey = "";
@@ -698,6 +705,10 @@ export function renderFieldStageOnly(searchResultPool?: Paper[]): void {
       scrollEl.scrollTop = prevScrollTop;
       syncSettingsNavThumb(false);
       requestAnimationFrame(() => syncSettingsNavThumb(false));
+    }
+    if (s.fieldMode === "stats") {
+      syncStatsPeriodThumb(false);
+      requestAnimationFrame(() => syncStatsPeriodThumb(false));
     }
     syncPreviewAscii();
   }

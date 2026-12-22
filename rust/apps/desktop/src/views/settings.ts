@@ -58,6 +58,7 @@ import {
   relaunchForUpdate,
 } from "../updater";
 import { escapeAttr, escapeHtml } from "../utils/html";
+import { getBundledChangelogEntries, renderReleaseNotesHtml } from "../utils/releaseNotes";
 import { renderProgressBarHtml } from "../utils/uiComponents";
 import {
   alignModelToBucket,
@@ -1523,6 +1524,51 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         ? Math.min(99, Math.round((s.updaterDownloadedBytes / s.updaterTotalBytes) * 100))
         : 18;
   const updaterBusy = s.updaterStatus === "checking" || s.updaterStatus === "downloading";
+  const bundledChangelog = getBundledChangelogEntries();
+  const currentChangelog =
+    bundledChangelog.find((entry) => entry.version === s.appVersion) ?? bundledChangelog[0] ?? null;
+  const olderChangelogEntries = currentChangelog
+    ? bundledChangelog.filter((entry) => entry.version !== currentChangelog.version)
+    : [];
+  const changelogCardHtml = currentChangelog
+    ? `<div class="card" id="about-changelog-card">
+      <div class="card-head">
+        <div>
+          <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">更新日志</div>
+          <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">当前版本更新内容（内置离线可读）</div>
+        </div>
+        <span class="pill">v${escapeHtml(currentChangelog.version)}${currentChangelog.date ? ` · ${escapeHtml(currentChangelog.date)}` : ""}</span>
+      </div>
+      <div class="updater-notes-box">${renderReleaseNotesHtml(currentChangelog.body)}</div>
+      ${
+        olderChangelogEntries.length > 0
+          ? `<button type="button" class="rs-collapse-toggle about-changelog-toggle" id="about-changelog-history-toggle" data-action="toggle-about-changelog-history" aria-expanded="${s.aboutChangelogHistoryOpen}" aria-controls="about-changelog-history-body">
+              <span>历史版本更新记录（${olderChangelogEntries.length}）</span>
+              <span class="rs-collapse-meta">
+                <span class="rs-collapse-hint">${s.aboutChangelogHistoryOpen ? "收起" : "展开"}</span>
+                <span class="rs-collapse-chevron" aria-hidden="true">${SVG_CHEVRON_SM}</span>
+              </span>
+            </button>
+            <div class="rs-collapse-wrap ${s.aboutChangelogHistoryOpen ? "" : "collapsed"}" id="about-changelog-history-body">
+              <div class="rs-collapse-inner">
+                <div class="about-changelog-history-list">
+                  ${olderChangelogEntries
+                    .map(
+                      (entry) => `<div class="about-changelog-entry">
+                        <div class="about-changelog-entry-head">
+                          <span class="pill">v${escapeHtml(entry.version)}${entry.date ? ` · ${escapeHtml(entry.date)}` : ""}</span>
+                        </div>
+                        <div class="updater-notes-box">${renderReleaseNotesHtml(entry.body)}</div>
+                      </div>`,
+                    )
+                    .join("")}
+                </div>
+              </div>
+            </div>`
+          : ""
+      }
+    </div>`
+    : "";
 
   return `
     <div class="card" id="about-updater-card">
@@ -1558,7 +1604,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               </div>
               ${
                 s.updaterNotes
-                  ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); line-height:1.6; white-space:pre-wrap; max-height:160px; overflow:auto; padding-top:4px;">${escapeHtml(s.updaterNotes)}</div>`
+                  ? `<div class="updater-notes-label">更新内容</div>
+                     <div class="updater-notes-box" id="updater-available-notes">${renderReleaseNotesHtml(s.updaterNotes)}</div>`
                   : `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted);">下载完成后会自动校验 minisign 签名并提示重启应用。</div>`
               }
             </div>`
@@ -1588,6 +1635,8 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         安全说明：更新器通过 Tauri 2 官方插件（<span style="font-family:var(--font-mono);">tauri-plugin-updater</span>）向 <span style="font-family:var(--font-mono);">github.com/dlam12138/RLA</span> 读取签名清单并执行本地验签，绝不外发 <span style="font-family:var(--font-mono);">handwritten_note</span>、PDF 或 API Key。
       </div>
     </div>
+
+    ${changelogCardHtml}
 
     <div class="card">
       <div style="font-size:calc(15px * var(--ui-scale, 1)); font-weight:600;">RLA — Keep what you read.</div>
@@ -2611,6 +2660,22 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       case "updater-relaunch":
         void relaunchForUpdate();
         break;
+      case "toggle-about-changelog-history": {
+        s.aboutChangelogHistoryOpen = !s.aboutChangelogHistoryOpen;
+        const btn = document.getElementById("about-changelog-history-toggle");
+        const wrap = document.getElementById("about-changelog-history-body");
+        if (btn) {
+          btn.setAttribute("aria-expanded", String(s.aboutChangelogHistoryOpen));
+          const hint = btn.querySelector(".rs-collapse-hint");
+          if (hint) {
+            hint.textContent = s.aboutChangelogHistoryOpen ? "收起" : "展开";
+          }
+        }
+        if (wrap) {
+          wrap.classList.toggle("collapsed", !s.aboutChangelogHistoryOpen);
+        }
+        break;
+      }
     }
   });
 
