@@ -12,9 +12,19 @@ import {
   probeZoteroLocal,
   recordFrontendDiagnostic,
   savePreferences,
+  takeHibernatedUiState,
 } from "./ipc";
 import { fallbackInvoke } from "./ipc_browser_fallback";
-import { applyGlobalAppearanceVars, initThemeRuntimeListeners } from "./renderers/themeManager";
+import { enableWebGLBackgrounds } from "./renderers/renderPower";
+import {
+  applyGlobalAppearanceVars,
+  initThemeRuntimeListeners,
+  syncAllThemeEngines,
+} from "./renderers/themeManager";
+import {
+  applyRestoredUiSessionSnapshot,
+  scheduleSaveUiSessionState,
+} from "./state/sessionSync";
 import {
   applyWorkspaceSnapshot,
   createInitialState,
@@ -32,6 +42,7 @@ import {
   collapseAgentDock,
   expandAgentDock,
   renderAgentConfigPopover,
+  renderChat,
   setReadingAiOpen,
   syncAgentLayout,
   triggerPrompt,
@@ -55,6 +66,7 @@ import {
 } from "./views/onboarding";
 import {
   bindStaticReadingEvents,
+  disposeReadingViewPdfs,
   renderReadingView,
   resyncReadingPdfLayout,
   stopReadingTimer,
@@ -75,6 +87,7 @@ registerViewCallbacks({
   renderStudioField,
   renderFieldStageOnly,
   renderReadingView,
+  disposeReadingViewPdfs,
   renderAgentConfigPopover,
   renderOnboardingOverlay,
   collapseAgentDock,
@@ -251,6 +264,9 @@ async function bootstrap(): Promise<void> {
   }
 
   await hydrateStoredCustomMedia();
+  const restoredHints = applyRestoredUiSessionSnapshot(
+    await takeHibernatedUiState().catch(() => null),
+  );
   syncDraftFromApplied();
   applyGlobalAppearanceVars(() => {
     applyGlobalAppearanceVars();
@@ -287,6 +303,38 @@ async function bootstrap(): Promise<void> {
   });
 
   renderAll();
+
+  if (restoredHints) {
+    const searchEl = document.getElementById("field-search-input") as HTMLInputElement | null;
+    if (searchEl && getState().search) searchEl.value = getState().search;
+    const agentInp = document.getElementById("agent-input") as HTMLInputElement | null;
+    if (agentInp && restoredHints.agentDraftInput) agentInp.value = restoredHints.agentDraftInput;
+    if (restoredHints.hasMessages) renderChat();
+    syncAgentLayout();
+    const scrollEl = document.getElementById("studio-scroll");
+    if (scrollEl && restoredHints.studioScrollTop > 0) {
+      scrollEl.scrollTop = restoredHints.studioScrollTop;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) scheduleSaveUiSessionState(true);
+  });
+  window.addEventListener("blur", () => {
+    scheduleSaveUiSessionState(true);
+  });
+  window.addEventListener("pagehide", () => {
+    scheduleSaveUiSessionState(true);
+  });
+
+  // Render static first frame immediately, then initialize WebGL2 backgrounds after 250ms
+  // so cold start and Stage 2 tray wake never block on shader compilation on low-end PCs.
+  requestAnimationFrame(() => {
+    window.setTimeout(() => {
+      enableWebGLBackgrounds();
+      syncAllThemeEngines();
+    }, 250);
+  });
 
   void getDiagnosticsSummary()
     .then((sum) => {

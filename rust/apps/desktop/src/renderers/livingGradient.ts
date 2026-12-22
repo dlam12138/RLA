@@ -1,5 +1,14 @@
 import { getState } from "../state/store";
 import { GRADIENT_OPTICAL_FRAG, GRADIENT_QUAD_VERT } from "./gradientShaders";
+import {
+  canAnimateBackground,
+  getBgFrameIntervalMs,
+  isReducedMotion,
+  isWebGLDeferred,
+  isWindowFocused,
+  isWindowVisible,
+  releaseWebGLCanvas,
+} from "./renderPower";
 
 export const GRADIENT_THEME_KEYS = [
   "grad-blue-leak",
@@ -15,13 +24,27 @@ declare global {
   }
 }
 
+type GradientUniformMap = {
+  u_res: WebGLUniformLocation | null;
+  u_ptrUv: WebGLUniformLocation | null;
+  u_timeSec: WebGLUniformLocation | null;
+  u_dark: WebGLUniformLocation | null;
+  u_calm: WebGLUniformLocation | null;
+  u_ptrActive: WebGLUniformLocation | null;
+  u_mode: WebGLUniformLocation | null;
+};
+
 const gradientRuntime = {
   gl: null as WebGL2RenderingContext | null,
   mode: "pending" as "pending" | "webgl2" | "canvas2d",
   prog: null as WebGLProgram | null,
+  quadBuf: null as WebGLBuffer | null,
   quadVao: null as WebGLVertexArrayObject | null,
+  u: {} as Partial<GradientUniformMap>,
   rafId: null as number | null,
   lastTimeSec: null as number | null,
+  lastFrameMs: 0,
+  lastStaticKey: "",
   clockSec: 0,
   calmCur: 0,
   ptrNorm: { x: 0.5, y: 0.5, active: 0 },
@@ -93,10 +116,40 @@ function initGradientWebGL(canvas: HTMLCanvasElement): boolean {
 
   gradientRuntime.gl = gl;
   gradientRuntime.prog = prog;
+  gradientRuntime.quadBuf = quadBuf;
   gradientRuntime.quadVao = quadVao;
+  gradientRuntime.u = {
+    u_res: gl.getUniformLocation(prog, "u_res"),
+    u_ptrUv: gl.getUniformLocation(prog, "u_ptrUv"),
+    u_timeSec: gl.getUniformLocation(prog, "u_timeSec"),
+    u_dark: gl.getUniformLocation(prog, "u_dark"),
+    u_calm: gl.getUniformLocation(prog, "u_calm"),
+    u_ptrActive: gl.getUniformLocation(prog, "u_ptrActive"),
+    u_mode: gl.getUniformLocation(prog, "u_mode"),
+  };
   gradientRuntime.mode = "webgl2";
   window.__gradientMode = "webgl2";
   return true;
+}
+
+function disposeGradientWebGL(canvas: HTMLCanvasElement): void {
+  const gl = gradientRuntime.gl;
+  if (gl) {
+    if (gradientRuntime.quadBuf) gl.deleteBuffer(gradientRuntime.quadBuf);
+    if (gradientRuntime.quadVao) gl.deleteVertexArray(gradientRuntime.quadVao);
+    if (gradientRuntime.prog) gl.deleteProgram(gradientRuntime.prog);
+  }
+  releaseWebGLCanvas(canvas, gl);
+  gradientRuntime.gl = null;
+  gradientRuntime.prog = null;
+  gradientRuntime.quadBuf = null;
+  gradientRuntime.quadVao = null;
+  gradientRuntime.u = {};
+  gradientRuntime.mode = "pending";
+  gradientRuntime.lastTimeSec = null;
+  gradientRuntime.lastFrameMs = 0;
+  gradientRuntime.lastStaticKey = "";
+  window.__gradientMode = undefined;
 }
 
 export function drawGradientTheme2D(
@@ -265,7 +318,7 @@ export function drawGradientTheme2D(
 function tickGlobalGradient(ts: number): void {
   const s = getState();
   const vt = s.preferences.visual_theme;
-  if (!GRADIENT_THEME_KEYS.includes(vt) || document.hidden) {
+  if (!GRADIENT_THEME_KEYS.includes(vt) || !isWindowVisible()) {
     gradientRuntime.rafId = null;
     return;
   }
@@ -275,9 +328,31 @@ function tickGlobalGradient(ts: number): void {
     return;
   }
 
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    Math.abs(gradientRuntime.calmCur - targetCalm) > 0.015;
+
+  if (continuous || settling) {
+    const intervalMs = getBgFrameIntervalMs("gradient", {
+      isHome,
+      pointerActive: gradientRuntime.ptrNorm.active > 0.15,
+    });
+    if (gradientRuntime.lastFrameMs > 0 && ts - gradientRuntime.lastFrameMs < intervalMs) {
+      gradientRuntime.rafId = requestAnimationFrame(tickGlobalGradient);
+      return;
+    }
+    gradientRuntime.lastFrameMs = ts;
+  }
+
   const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
   const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
   const cw = Math.max(1, Math.floor(viewW * dpr));
   const ch = Math.max(1, Math.floor(viewH * dpr));
 
@@ -287,15 +362,18 @@ function tickGlobalGradient(ts: number): void {
       ? 0.016
       : Math.min(0.06, Math.max(0.0, nowSec - gradientRuntime.lastTimeSec));
   gradientRuntime.lastTimeSec = nowSec;
-  gradientRuntime.clockSec += fdt;
+  if (continuous || settling) {
+    gradientRuntime.clockSec += fdt;
+    const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.14);
+    gradientRuntime.calmCur += (targetCalm - gradientRuntime.calmCur) * uiLerp;
+    if (Math.abs(gradientRuntime.calmCur - targetCalm) < 0.01) gradientRuntime.calmCur = targetCalm;
+    gradientRuntime.ptrNorm.active *= Math.exp(-fdt / 0.65);
+  } else {
+    gradientRuntime.calmCur = targetCalm;
+  }
 
-  const isField = s.view === "studio" && (s.fieldMode !== "home" || Boolean(s.search.trim()));
-  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
-  const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.14);
-  gradientRuntime.calmCur += (targetCalm - gradientRuntime.calmCur) * uiLerp;
-  if (Math.abs(gradientRuntime.calmCur - targetCalm) < 0.01) gradientRuntime.calmCur = targetCalm;
-
-  gradientRuntime.ptrNorm.active *= Math.exp(-fdt / 0.65);
+  const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `${vt}:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
 
   if (initGradientWebGL(canvas) && gradientRuntime.gl && gradientRuntime.prog) {
     const gl = gradientRuntime.gl;
@@ -308,51 +386,88 @@ function tickGlobalGradient(ts: number): void {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, cw, ch);
     const p = gradientRuntime.prog;
+    const U = gradientRuntime.u;
     gl.useProgram(p);
-    gl.uniform2f(gl.getUniformLocation(p, "u_res"), cw, ch);
+    gl.uniform2f(U.u_res ?? null, cw, ch);
     gl.uniform2f(
-      gl.getUniformLocation(p, "u_ptrUv"),
+      U.u_ptrUv ?? null,
       gradientRuntime.ptrNorm.x,
       gradientRuntime.ptrNorm.y,
     );
-    gl.uniform1f(gl.getUniformLocation(p, "u_timeSec"), gradientRuntime.clockSec);
-    gl.uniform1f(gl.getUniformLocation(p, "u_dark"), s.preferences.theme === "dark" ? 1.0 : 0.0);
-    gl.uniform1f(gl.getUniformLocation(p, "u_calm"), gradientRuntime.calmCur);
-    gl.uniform1f(gl.getUniformLocation(p, "u_ptrActive"), gradientRuntime.ptrNorm.active);
+    gl.uniform1f(U.u_timeSec ?? null, gradientRuntime.clockSec);
+    gl.uniform1f(U.u_dark ?? null, polarity === "dark" ? 1.0 : 0.0);
+    gl.uniform1f(U.u_calm ?? null, gradientRuntime.calmCur);
+    gl.uniform1f(U.u_ptrActive ?? null, gradientRuntime.ptrNorm.active);
     const modeIdx = vt === "grad-fractal-glass" ? 1 : vt === "grad-amber-satin" ? 2 : 0;
-    gl.uniform1i(gl.getUniformLocation(p, "u_mode"), modeIdx);
+    gl.uniform1i(U.u_mode ?? null, modeIdx);
     gl.bindVertexArray(gradientRuntime.quadVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
   } else {
     window.__gradientMode = "canvas2d";
-    drawGradientTheme2D(
-      canvas,
-      vt,
-      s.preferences.theme === "dark" ? "dark" : "light",
-      ts,
-      false,
-    );
+    drawGradientTheme2D(canvas, vt, polarity, ts, false);
   }
-  gradientRuntime.rafId = requestAnimationFrame(tickGlobalGradient);
+  gradientRuntime.lastStaticKey = staticKey;
+
+  if (continuous || settling) {
+    gradientRuntime.rafId = requestAnimationFrame(tickGlobalGradient);
+  } else {
+    gradientRuntime.rafId = null;
+  }
 }
 
 export function syncLivingGradient(): void {
   const canvas = document.getElementById("living-gradient-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
   const s = getState();
-  const shouldRun = GRADIENT_THEME_KEYS.includes(s.preferences.visual_theme) && !document.hidden;
-  if (!shouldRun) {
+  const vt = s.preferences.visual_theme;
+  if (!GRADIENT_THEME_KEYS.includes(vt)) {
     if (gradientRuntime.rafId !== null) {
       cancelAnimationFrame(gradientRuntime.rafId);
       gradientRuntime.rafId = null;
     }
-    canvas.style.opacity = "0";
+    disposeGradientWebGL(canvas);
+    return;
+  }
+  if (!isWindowVisible() || isWebGLDeferred()) {
+    if (gradientRuntime.rafId !== null) {
+      cancelAnimationFrame(gradientRuntime.rafId);
+      gradientRuntime.rafId = null;
+    }
     return;
   }
   canvas.style.opacity = "1";
-  if (gradientRuntime.rafId === null) {
-    gradientRuntime.lastTimeSec = null;
-    gradientRuntime.rafId = requestAnimationFrame(tickGlobalGradient);
+
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    Math.abs(gradientRuntime.calmCur - targetCalm) > 0.015;
+
+  if (continuous || settling) {
+    if (gradientRuntime.rafId === null) {
+      gradientRuntime.lastTimeSec = null;
+      gradientRuntime.rafId = requestAnimationFrame(tickGlobalGradient);
+    }
+    return;
+  }
+
+  if (gradientRuntime.rafId !== null) {
+    cancelAnimationFrame(gradientRuntime.rafId);
+    gradientRuntime.rafId = null;
+  }
+  const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+  const cw = Math.max(1, Math.floor(viewW * dpr));
+  const ch = Math.max(1, Math.floor(viewH * dpr));
+  const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `${vt}:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
+  if (gradientRuntime.lastStaticKey !== staticKey) {
+    tickGlobalGradient(performance.now());
   }
 }

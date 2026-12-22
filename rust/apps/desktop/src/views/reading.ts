@@ -29,6 +29,7 @@ import {
   type MountedPdfHandle,
 } from "../pdf_viewer";
 import { enrichPaperMetadataOffline } from "../pdf_metadata";
+import { scheduleSaveUiSessionState } from "../state/sessionSync";
 import {
   applyWorkspaceSnapshot,
   getState,
@@ -209,6 +210,7 @@ function syncPdfStatusBadge(): void {
       statusEl.textContent = "";
     }
   }
+  scheduleSaveUiSessionState();
 }
 
 function replacePaperInStore(updated: Paper): void {
@@ -835,11 +837,24 @@ async function mountSidePdfs(p: Paper, mountOriginal: boolean, mountTranslated: 
   syncPdfStatusBadge();
 }
 
+export function disposeReadingViewPdfs(clearDom = false): void {
+  origHandle?.dispose();
+  origHandle = null;
+  transHandle?.dispose();
+  transHandle = null;
+  pendingSel = null;
+  if (clearDom) {
+    const el = document.getElementById("view-reading");
+    if (el) el.innerHTML = "";
+  }
+}
+
 export function renderReadingView(): void {
   const s = getState();
   const el = document.getElementById("view-reading");
   const p = currentPaper();
   if (!el) return;
+  disposeReadingViewPdfs(false);
   document.body.dataset.readMode = s.readMode;
   if (!p) {
     el.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:12px;"><span class="pill">当前文献库为空</span><button type="button" class="btn sm primary" data-action="back-studio">返回工作台</button></div>`;
@@ -1489,8 +1504,10 @@ export function bindStaticReadingEvents(): void {
         toggleReadingAiViaHost(!s.readingAiOpen);
         break;
       case "reading-side-tab": {
-        const tab = target.dataset.tab;
-        toggleReadingAiViaHost(tab === "ai");
+        const wantAi = target.dataset.tab === "ai";
+        if (s.readingAiOpen !== wantAi) {
+          toggleReadingAiViaHost(wantAi);
+        }
         break;
       }
       case "toggle-sync-scroll":

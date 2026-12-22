@@ -644,15 +644,18 @@ input[type="range"] {
   inset: 0;
   z-index: 1;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transform: translateY(8px);
-  transition: opacity 280ms ease, transform 360ms var(--ease-spring);
+  transition: opacity 280ms ease, transform 360ms var(--ease-spring), visibility 0s linear 280ms;
 }
 
 .view.active {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
+  transition: opacity 280ms ease, transform 360ms var(--ease-spring), visibility 0s;
 }
 
 /* ================= HOME VIEW ================= */
@@ -719,10 +722,7 @@ html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-v
 
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .card,
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .overview-card,
-html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .paper-item,
-html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .reading-sidebar-surface,
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .stats-kpi-strip,
-html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .paper-card,
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .apply-bar,
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .agent-dock,
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .agent-flap,
@@ -730,6 +730,13 @@ html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-v
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .corner-toggle-btn {
   background: color-mix(in srgb, var(--bg-paper) 90%, transparent);
   backdrop-filter: blur(14px);
+}
+
+html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .paper-item,
+html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .paper-card,
+html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .reading-sidebar-surface {
+  background: color-mix(in srgb, var(--bg-paper) 94%, transparent);
+  backdrop-filter: none;
 }
 
 html[data-theme="dark"] .reading-sidebar .card,
@@ -2392,8 +2399,8 @@ html[data-visual-theme="custom"][data-theme="dark"]:not([data-custom-surface="li
   min-height: 204px;
   max-height: 252px;
   padding: 14px 15px;
-  background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
-  backdrop-filter: blur(18px);
+  background: color-mix(in srgb, var(--bg-paper) 95%, transparent);
+  backdrop-filter: none;
   border: 1px solid var(--border);
   color: var(--ink-muted);
   box-shadow: 0 12px 32px -12px rgba(24, 24, 20, 0.16);
@@ -2440,6 +2447,8 @@ body.field-active:not(.field-search-centered) .edge-rail.right .edge-card {
 .edge-rail.right .edge-slot:focus-visible .edge-card {
   transform: translateX(0);
   opacity: 1;
+  background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
+  backdrop-filter: blur(14px);
   border-color: var(--border-strong);
   color: var(--ink);
   box-shadow: 0 22px 48px -14px rgba(18, 28, 22, 0.26);
@@ -3300,8 +3309,8 @@ html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-v
 }
 
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .reading-topbar {
-  background: color-mix(in srgb, var(--bg-paper) 91%, transparent);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--bg-paper) 95%, transparent);
+  backdrop-filter: none;
 }
 
 html[data-visual-theme="meadow"] .reading-topbar {
@@ -3317,8 +3326,8 @@ html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-v
 }
 
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .pdf-toolbar {
-  background: color-mix(in srgb, var(--bg-paper) 92%, transparent);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg-paper) 95%, transparent);
+  backdrop-filter: none;
 }
 
 html:is([data-visual-theme="meadow"], [data-visual-theme="ascii-grass"], [data-visual-theme="ascii-ocean"], [data-visual-theme="ascii-koi"], [data-visual-theme="grad-blue-leak"], [data-visual-theme="grad-fractal-glass"], [data-visual-theme="grad-amber-satin"], [data-visual-theme="custom"]) .pdf-viewport-wrap,
@@ -3938,6 +3947,7 @@ body.pdf-space-pan .pdf-scroll .textLayer,
 }
 
 .reading-side-tab-thumb {
+  box-sizing: border-box;
   position: absolute;
   top: 3px;
   bottom: 3px;
@@ -3948,7 +3958,7 @@ body.pdf-space-pan .pdf-scroll .textLayer,
   border: 1px solid var(--tab-active-bd);
   pointer-events: none;
   z-index: 0;
-  transition: transform 240ms var(--ease-in-out);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .reading-side-tabs[data-active-tab="ai"] .reading-side-tab-thumb {
@@ -3996,7 +4006,7 @@ body.pdf-space-pan .pdf-scroll .textLayer,
   opacity: 1;
   transform: translateX(0);
   visibility: visible;
-  transition: transform 220ms var(--ease-spring), opacity 180ms var(--ease-out), visibility 0ms linear 0ms;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s;
 }
 
 .reading-sidebar-surface {
@@ -4496,19 +4506,27 @@ body.agent-dock-open .agent-flap {
 .agent-panel-tray {
   width: 100%;
   pointer-events: none;
+  visibility: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
   margin-bottom: 18px;
   transform: translateY(calc(100% + 24px));
   opacity: 0;
-  transition: transform 420ms var(--ease-spring), opacity 240ms ease;
+  transition: transform 420ms var(--ease-spring), opacity 240ms ease, visibility 0s linear 240ms;
+}
+
+body:not(.agent-dock-open) .agent-dock,
+body:not(.agent-dock-open) .agent-config-popover {
+  backdrop-filter: none;
 }
 
 body.agent-dock-open .agent-panel-tray {
   pointer-events: auto;
+  visibility: visible;
   transform: translateY(0);
   opacity: 1;
+  transition: transform 420ms var(--ease-spring), opacity 240ms ease, visibility 0s;
 }
 
 .agent-sheet {
@@ -4875,15 +4893,19 @@ body.agent-dock-open .agent-panel-tray {
   justify-content: center;
   padding: 20px;
   background: rgba(18, 22, 18, 0.22);
-  backdrop-filter: blur(7px);
+  backdrop-filter: none;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 240ms ease;
+  transition: opacity 240ms ease, visibility 0s linear 240ms;
 }
 
 .onboarding-backdrop.open {
   opacity: 1;
+  visibility: visible;
+  backdrop-filter: blur(7px);
   pointer-events: auto;
+  transition: opacity 240ms ease, visibility 0s;
 }
 
 .onboarding-card {
@@ -5489,24 +5511,7 @@ body.agent-dock-open .agent-panel-tray {
   background: var(--tab-active-bg);
 }
 
-body.view-reading .agent-flap-wrap {
-  left: auto;
-  right: 12px;
-  top: 62px;
-  bottom: 12px;
-  width: 430px;
-  transform: translateX(8px);
-  align-items: stretch;
-  transition: transform 220ms var(--ease-spring), opacity 180ms var(--ease-out);
-}
-
-body.view-reading.agent-hidden .agent-flap-wrap {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(8px);
-}
-
-/* Right-docked Agent Panel (Reading view & Studio side layout) */
+/* Right-docked Agent Panel (Studio side layout & Reading view) */
 body.agent-side-docked .agent-flap {
   display: none;
 }
@@ -5525,34 +5530,6 @@ body.agent-side-docked .agent-flap-wrap {
 body.agent-side-docked:not(.view-reading) .studio-scroll {
   padding-left: 118px;
   padding-right: 468px;
-}
-
-body.view-reading.reading-ai-open[data-read-mode="notes"] .agent-flap-wrap {
-  top: 106px;
-  right: 12px;
-  bottom: 12px;
-  width: 430px;
-  transform: none;
-  opacity: 1;
-}
-
-body.view-reading.reading-ai-open[data-read-mode="notes"] .reading-sidebar {
-  opacity: 0;
-  transform: translateX(8px);
-  pointer-events: none;
-  visibility: hidden;
-  transition: transform 220ms var(--ease-spring), opacity 180ms var(--ease-out), visibility 0ms linear 220ms;
-}
-
-body.view-reading.reading-ai-open:not([data-read-mode="notes"]) .agent-flap-wrap {
-  top: 62px;
-  right: 12px;
-  bottom: 12px;
-  width: 430px;
-}
-
-body.view-reading.reading-ai-open:not([data-read-mode="notes"]) .reading-workspace {
-  padding-right: 454px;
 }
 
 body.agent-side-docked .agent-panel-tray {
@@ -5576,24 +5553,29 @@ body.agent-side-docked .agent-sheet.open {
   pointer-events: auto;
 }
 
-body.agent-side-docked .agent-dock {
+body.agent-side-docked .agent-dock,
+body.view-reading .agent-dock {
   flex-shrink: 0;
 }
 
-body.agent-side-docked .dock-meta {
+body.agent-side-docked .dock-meta,
+body.view-reading .dock-meta {
   grid-template-columns: 1fr;
   gap: 6px;
 }
 
-body.agent-side-docked .dock-meta-center {
+body.agent-side-docked .dock-meta-center,
+body.view-reading .dock-meta-center {
   display: none;
 }
 
-body.agent-side-docked .dock-meta-right {
+body.agent-side-docked .dock-meta-right,
+body.view-reading .dock-meta-right {
   justify-content: flex-start;
 }
 
-body.agent-side-docked .agent-config-popover {
+body.agent-side-docked .agent-config-popover,
+body.view-reading .agent-config-popover {
   left: auto;
   right: 0;
   transform-origin: bottom right;
@@ -5602,7 +5584,85 @@ body.agent-side-docked .agent-config-popover {
   overflow-y: auto;
 }
 
-body.view-reading.agent-side-docked .msg-agent {
+/* Reading View Agent Panel: fixed side slot, pure horizontal slide-fade */
+body.view-reading .agent-flap {
+  display: none;
+}
+
+body.view-reading .agent-flap-wrap,
+body.view-reading.agent-hidden .agent-flap-wrap,
+body.view-reading.agent-side-docked .agent-flap-wrap {
+  left: auto;
+  right: 12px;
+  top: 62px;
+  bottom: 12px;
+  width: min(430px, calc(100vw - 24px));
+  z-index: 48;
+  align-items: stretch;
+  opacity: 1;
+  pointer-events: none;
+  transform: none;
+  transition: none;
+}
+
+body.view-reading[data-read-mode="notes"] .agent-flap-wrap,
+body.view-reading.agent-hidden[data-read-mode="notes"] .agent-flap-wrap,
+body.view-reading.agent-side-docked[data-read-mode="notes"] .agent-flap-wrap {
+  top: 106px;
+}
+
+body.view-reading .agent-panel-tray,
+body.view-reading.agent-dock-open .agent-panel-tray,
+body.view-reading.agent-side-docked .agent-panel-tray {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  margin-bottom: 0;
+  gap: 8px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(22px);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s linear 240ms;
+}
+
+body.view-reading[data-read-mode="notes"]:not(.reading-ai-open) .agent-panel-tray {
+  transform: translateX(16px);
+}
+
+body.view-reading.reading-ai-open .agent-panel-tray,
+body.view-reading.agent-side-docked.reading-ai-open .agent-panel-tray {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s;
+}
+
+body.view-reading .agent-sheet,
+body.view-reading .agent-sheet.open {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  opacity: 1;
+  transform: none;
+  pointer-events: inherit;
+  transition: none;
+}
+
+body.view-reading.reading-ai-open[data-read-mode="notes"] .reading-sidebar {
+  opacity: 0;
+  transform: translateX(-16px);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s linear 240ms;
+}
+
+body.view-reading.reading-ai-open:not([data-read-mode="notes"]) .reading-workspace {
+  padding-right: 454px;
+}
+
+body.view-reading .msg-agent {
   max-width: 100%;
 }
 
@@ -6142,7 +6202,7 @@ body.view-reading.agent-side-docked .msg-agent {
 
   .reading-sidebar,
   .rs-collapse-inner,
-  body.view-reading .agent-flap-wrap {
+  body.view-reading .agent-panel-tray {
     transform: none !important;
   }
 }

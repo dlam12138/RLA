@@ -1,4 +1,6 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { resolveCjkFontStack, resolveLatinFontStack } from "../fonts";
+import { isTauriRuntime } from "../ipc";
 import { getState } from "../state/store";
 import { syncCustomThemeBg } from "./customTheme";
 import {
@@ -10,7 +12,14 @@ import {
 } from "./livingAscii";
 import { GRADIENT_THEME_KEYS, syncLivingGradient, updateGradientPtr } from "./livingGradient";
 import { syncMeadowHero, updateMeadowPtr } from "./meadow";
+import {
+  canAnimateBackground,
+  setReducedMotion,
+  setWindowFocused,
+} from "./renderPower";
 import { getCustomSurfaceState, getSystemPolarity, getThemePalette } from "./themeTokens";
+
+let resizeSyncRafId: number | null = null;
 
 export function applyGlobalAppearanceVars(onCustomColorDetected?: () => void): void {
   const s = getState();
@@ -78,6 +87,11 @@ export function applyGlobalAppearanceVars(onCustomColorDetected?: () => void): v
 }
 
 export function syncAllThemeEngines(onCustomColorDetected?: () => void): void {
+  const s = getState();
+  document.documentElement.classList.toggle(
+    "rla-bg-paused",
+    !canAnimateBackground(s.preferences.bg_motion, s.view),
+  );
   syncLivingAscii();
   syncLivingGradient();
   syncMeadowHero();
@@ -113,8 +127,38 @@ export function initThemeRuntimeListeners(onSystemChange: () => void): void {
     syncAllThemeEngines();
   });
 
+  window.addEventListener("focus", () => {
+    if (setWindowFocused(true)) {
+      resetAsciiSmoothing();
+      syncAllThemeEngines();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (setWindowFocused(false)) {
+      syncAllThemeEngines();
+    }
+  });
+
+  if (isTauriRuntime()) {
+    void getCurrentWindow()
+      .onFocusChanged(({ payload }) => {
+        if (setWindowFocused(payload)) {
+          if (payload) resetAsciiSmoothing();
+          syncAllThemeEngines();
+        }
+      })
+      .catch(() => {
+        // Ignore listener errors in restricted WebViews
+      });
+  }
+
   window.addEventListener("resize", () => {
-    syncAllThemeEngines();
+    if (resizeSyncRafId !== null) return;
+    resizeSyncRafId = requestAnimationFrame(() => {
+      resizeSyncRafId = null;
+      syncAllThemeEngines();
+    });
   });
 
   try {
@@ -125,6 +169,18 @@ export function initThemeRuntimeListeners(onSystemChange: () => void): void {
         s.preferences.theme = getSystemPolarity();
         applyGlobalAppearanceVars();
         onSystemChange();
+      }
+    });
+  } catch {
+    // Ignore matchMedia listener errors in restricted WebViews
+  }
+
+  try {
+    const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(motionMq.matches);
+    motionMq.addEventListener("change", () => {
+      if (setReducedMotion(motionMq.matches)) {
+        syncAllThemeEngines();
       }
     });
   } catch {

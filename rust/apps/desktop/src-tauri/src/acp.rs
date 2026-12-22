@@ -1039,6 +1039,13 @@ impl AcpSessionManager {
         }
     }
 
+    pub fn has_active_turn(&self) -> bool {
+        self.cancel_slot
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
     pub fn cancel_active_turn(&self) -> bool {
         let handle = {
             let Ok(guard) = self.cancel_slot.lock() else {

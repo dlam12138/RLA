@@ -1,12 +1,20 @@
 import type { CustomThemeConfig } from "../ipc";
 import { getState } from "../state/store";
+import {
+  canAnimateBackground,
+  getBgFrameIntervalMs,
+  isWebGLDeferred,
+  isWindowVisible,
+} from "./renderPower";
 import { CUSTOM_GRADIENT_PRESETS, getCustomSurfaceState } from "./themeTokens";
 
 let customGrainPatternCanvas: HTMLCanvasElement | null = null;
 let customLoadedMediaEl: HTMLImageElement | HTMLVideoElement | null = null;
 let customLoadedMediaUrl = "";
 let customSrcOffscreen: HTMLCanvasElement | null = null;
+let customAsciiSampleCanvas: HTMLCanvasElement | null = null;
 let customBgRafId: number | null = null;
+let customLastFrameMs = 0;
 
 function createCustomGrainCanvas(): HTMLCanvasElement {
   if (customGrainPatternCanvas) return customGrainPatternCanvas;
@@ -142,7 +150,7 @@ export function drawCustomSceneToCtx(
   isPreview = false,
   onColorDetected?: () => void,
 ): void {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
   const w = canvas.clientWidth || (isPreview ? 320 : window.innerWidth);
   const h = canvas.clientHeight || (isPreview ? 180 : window.innerHeight);
   if (w <= 0 || h <= 0) return;
@@ -231,10 +239,12 @@ export function drawCustomSceneToCtx(
     const cell = isPreview ? 9 : 12;
     const cols = Math.max(1, Math.ceil(w / cell));
     const rows = Math.max(1, Math.ceil(h / cell));
-    const offCv = document.createElement("canvas");
-    offCv.width = cols;
-    offCv.height = rows;
-    const octx = offCv.getContext("2d");
+    if (!customAsciiSampleCanvas) customAsciiSampleCanvas = document.createElement("canvas");
+    if (customAsciiSampleCanvas.width !== cols || customAsciiSampleCanvas.height !== rows) {
+      customAsciiSampleCanvas.width = cols;
+      customAsciiSampleCanvas.height = rows;
+    }
+    const octx = customAsciiSampleCanvas.getContext("2d");
     let pxData: Uint8ClampedArray | null = null;
     if (octx && sctx) {
       octx.drawImage(customSrcOffscreen, 0, 0, cols, rows);
@@ -352,12 +362,39 @@ export function syncCustomThemeBg(onColorDetected?: () => void): void {
   const wrap = document.getElementById("custom-theme-bg");
   if (!wrap) return;
   const s = getState();
-  const active = s.preferences.visual_theme === "custom" && !document.hidden;
-  wrap.classList.toggle("active", active);
+  const isCustomTheme = s.preferences.visual_theme === "custom";
+  const active = isCustomTheme && isWindowVisible();
+  wrap.classList.toggle("active", isCustomTheme);
   const imgEl = document.getElementById("custom-theme-img") as HTMLImageElement | null;
   const vidEl = document.getElementById("custom-theme-video") as HTMLVideoElement | null;
   const cvEl = document.getElementById("custom-theme-ascii-canvas") as HTMLCanvasElement | null;
   const veilEl = document.getElementById("custom-theme-veil") as HTMLElement | null;
+
+  if (!isCustomTheme) {
+    if (customBgRafId !== null) {
+      cancelAnimationFrame(customBgRafId);
+      customBgRafId = null;
+    }
+    customLastFrameMs = 0;
+    if (vidEl && !vidEl.paused) vidEl.pause();
+    customLoadedMediaEl = null;
+    customLoadedMediaUrl = "";
+    if (cvEl) {
+      cvEl.width = 0;
+      cvEl.height = 0;
+    }
+    if (customSrcOffscreen) {
+      customSrcOffscreen.width = 0;
+      customSrcOffscreen.height = 0;
+      customSrcOffscreen = null;
+    }
+    if (customAsciiSampleCanvas) {
+      customAsciiSampleCanvas.width = 0;
+      customAsciiSampleCanvas.height = 0;
+      customAsciiSampleCanvas = null;
+    }
+    return;
+  }
 
   if (!active) {
     if (customBgRafId !== null) {
@@ -379,7 +416,11 @@ export function syncCustomThemeBg(onColorDetected?: () => void): void {
     !hasGrain &&
     cfg.media_type !== "gradient" &&
     Boolean(mediaUrl);
-  const needAnimLoop = !useRawMediaTag && (cfg.media_type === "gradient" || cfg.media_type === "video" || isAscii);
+  const canAnimate = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const needAnimLoop =
+    canAnimate &&
+    !useRawMediaTag &&
+    (cfg.media_type === "gradient" || cfg.media_type === "video" || isAscii);
 
   if (imgEl) {
     imgEl.style.display = useRawMediaTag && cfg.media_type === "image" ? "block" : "none";
@@ -391,11 +432,14 @@ export function syncCustomThemeBg(onColorDetected?: () => void): void {
   }
   if (vidEl) {
     vidEl.style.display = useRawMediaTag && cfg.media_type === "video" ? "block" : "none";
-    if (useRawMediaTag && cfg.media_type === "video") {
+    if (cfg.media_type === "video" && mediaUrl) {
       if (vidEl.src !== mediaUrl) vidEl.src = mediaUrl;
-      vidEl.style.filter = cfg.blur_px > 0 ? `blur(${cfg.blur_px}px)` : "none";
-      vidEl.style.transform = cfg.blur_px > 0 ? "scale(1.04)" : "none";
-      vidEl.play().catch(() => {});
+      if (useRawMediaTag) {
+        vidEl.style.filter = cfg.blur_px > 0 ? `blur(${cfg.blur_px}px)` : "none";
+        vidEl.style.transform = cfg.blur_px > 0 ? "scale(1.04)" : "none";
+      }
+      if (canAnimate) vidEl.play().catch(() => {});
+      else if (!vidEl.paused) vidEl.pause();
     } else if (!vidEl.paused) {
       vidEl.pause();
     }
@@ -411,6 +455,14 @@ export function syncCustomThemeBg(onColorDetected?: () => void): void {
       : `rgba(250, 246, 240, ${vAlpha.toFixed(2)})`;
   }
 
+  if (!useRawMediaTag && isWebGLDeferred()) {
+    if (customBgRafId !== null) {
+      cancelAnimationFrame(customBgRafId);
+      customBgRafId = null;
+    }
+    return;
+  }
+
   if (!useRawMediaTag && cvEl) {
     drawCustomSceneToCtx(cvEl, cfg, polarity, performance.now(), false, onColorDetected);
   }
@@ -418,10 +470,23 @@ export function syncCustomThemeBg(onColorDetected?: () => void): void {
   if (needAnimLoop && customBgRafId === null) {
     const loop = (ts: number) => {
       const cur = getState();
-      if (cur.preferences.visual_theme !== "custom" || document.hidden) {
+      if (
+        cur.preferences.visual_theme !== "custom" ||
+        !canAnimateBackground(cur.preferences.bg_motion, cur.view)
+      ) {
         customBgRafId = null;
+        const v = document.getElementById("custom-theme-video") as HTMLVideoElement | null;
+        if (v && !v.paused) v.pause();
         return;
       }
+      const isHome = cur.view === "studio" && cur.fieldMode === "home" && !cur.search.trim();
+      const kind = cur.preferences.custom_theme.media_type === "video" ? "custom-video" : "custom-static";
+      const intervalMs = getBgFrameIntervalMs(kind, { isHome, pointerActive: false });
+      if (customLastFrameMs > 0 && ts - customLastFrameMs < intervalMs) {
+        customBgRafId = requestAnimationFrame(loop);
+        return;
+      }
+      customLastFrameMs = ts;
       const c = document.getElementById("custom-theme-ascii-canvas") as HTMLCanvasElement | null;
       if (c && c.style.display !== "none") {
         drawCustomSceneToCtx(

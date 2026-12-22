@@ -10,6 +10,7 @@ mod models;
 mod proc_util;
 mod secrets;
 mod translator;
+mod tray_hibernation;
 mod zotero;
 
 use std::fs::{self, OpenOptions};
@@ -1184,6 +1185,8 @@ pub struct ManagedWorkbench(pub Mutex<DesktopController>);
 pub struct ManagedAcp(pub Arc<acp::AcpSessionManager>);
 pub struct ManagedSidecarInstaller(pub Arc<translator::SidecarInstallManager>);
 pub struct ManagedTranslator(pub Arc<translator::TranslationRunManager>);
+pub struct ManagedTrayHibernation(pub Arc<tray_hibernation::TrayHibernationController>);
+pub struct ManagedUiSession(pub Arc<tray_hibernation::UiSessionStore>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
@@ -1948,6 +1951,7 @@ async fn install_translator_sidecar(
             .unwrap_or_else(|| default_app_config_dir(None))
     };
     let installer = sidecar_state.0.clone();
+    let _sidecar_guard = installer.begin_run();
     let src_mode = source_mode.unwrap_or_else(|| "auto".to_string());
     let local_zip = local_zip_path
         .map(|s| s.trim().to_string())
@@ -2093,6 +2097,7 @@ async fn translate_paper_pdf(
     };
 
     let tr_mgr = tr_state.0.clone();
+    let _tr_guard = tr_mgr.begin_run();
     tr_mgr.reset_before_start();
     let cancel_flag = tr_mgr.cancel_flag_arc();
     let app_for_worker = app.clone();
@@ -2606,6 +2611,57 @@ async fn acp_ask_grounded(
     .map_err(err_str)
 }
 
+#[tauri::command]
+fn save_ui_session_state(
+    ui_state: State<'_, ManagedUiSession>,
+    state: serde_json::Value,
+) -> Result<(), String> {
+    ui_state.0.save(state)
+}
+
+#[tauri::command]
+fn take_hibernated_ui_state(
+    ui_state: State<'_, ManagedUiSession>,
+) -> Result<Option<serde_json::Value>, String> {
+    Ok(ui_state.0.take())
+}
+
+fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let app = window.app_handle();
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if window.label() != tray_hibernation::MAIN_WINDOW_LABEL {
+                return;
+            }
+            let quitting = app
+                .try_state::<ManagedTrayHibernation>()
+                .map(|s| s.0.is_quitting())
+                .unwrap_or(false);
+            if !quitting {
+                api.prevent_close();
+                if let Some(wv) = app.get_webview_window(window.label()) {
+                    tray_hibernation::enter_tray_stage1(app, &wv);
+                }
+            }
+        }
+        tauri::WindowEvent::Focused(_focused) => {
+            #[cfg(target_os = "windows")]
+            {
+                let is_active = app
+                    .try_state::<ManagedTrayHibernation>()
+                    .map(|s| s.0.phase() == tray_hibernation::TrayPhase::Active)
+                    .unwrap_or(true);
+                if is_active {
+                    if let Some(wv) = app.get_webview_window(window.label()) {
+                        tray_hibernation::set_windows_webview_memory_level(&wv, !*_focused);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -2652,8 +2708,16 @@ pub fn run() {
             app.manage(ManagedTranslator(Arc::new(
                 translator::TranslationRunManager::new(),
             )));
+            app.manage(ManagedTrayHibernation(Arc::new(
+                tray_hibernation::TrayHibernationController::new(),
+            )));
+            app.manage(ManagedUiSession(Arc::new(
+                tray_hibernation::UiSessionStore::new(),
+            )));
+            tray_hibernation::setup_system_tray(app)?;
             Ok(())
         })
+        .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
             get_workspace_snapshot,
             preview_workspace_target,
@@ -2712,21 +2776,46 @@ pub fn run() {
             record_frontend_diagnostic,
             clear_session_diagnostics,
             export_diagnostic_log,
+            save_ui_session_state,
+            take_hibernated_ui_state,
         ])
         .build(build_tauri_context())
         .expect("error while building RLA desktop workbench");
 
     app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            if let Some(acp_state) = app_handle.try_state::<ManagedAcp>() {
-                acp_state.0.reset_session();
+        match event {
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
+                if code.is_none() {
+                    let keep_alive = app_handle
+                        .try_state::<ManagedTrayHibernation>()
+                        .map(|s| s.0.consume_hibernation_exit_guard())
+                        .unwrap_or(false);
+                    if keep_alive {
+                        api.prevent_exit();
+                    }
+                }
             }
-            if let Some(sc_state) = app_handle.try_state::<ManagedSidecarInstaller>() {
-                sc_state.0.cancel();
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    tray_hibernation::restore_or_recreate_main_window(app_handle);
+                }
             }
-            if let Some(tr_state) = app_handle.try_state::<ManagedTranslator>() {
-                tr_state.0.cancel();
+            tauri::RunEvent::Exit => {
+                if let Some(acp_state) = app_handle.try_state::<ManagedAcp>() {
+                    acp_state.0.reset_session();
+                }
+                if let Some(sc_state) = app_handle.try_state::<ManagedSidecarInstaller>() {
+                    sc_state.0.cancel();
+                }
+                if let Some(tr_state) = app_handle.try_state::<ManagedTranslator>() {
+                    tr_state.0.cancel();
+                }
             }
+            _ => {}
         }
     });
 }

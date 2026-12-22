@@ -957,6 +957,14 @@ export async function exportDiagnosticLog(
   return callCmd("export_diagnostic_log", { modules, outputPath });
 }
 
+export async function saveUiSessionState(state: Record<string, unknown>): Promise<void> {
+  return callCmd("save_ui_session_state", { state });
+}
+
+export async function takeHibernatedUiState(): Promise<Record<string, unknown> | null> {
+  return callCmd("take_hibernated_ui_state");
+}
+
 export async function pickLocalPdfDialog(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({

@@ -16,6 +16,7 @@ import {
   showToast,
   syncDraftFromApplied,
 } from "../state/store";
+import { scheduleSaveUiSessionState } from "../state/sessionSync";
 import type { FieldMode, ReadMode, SettingsTab, ViewKind } from "../state/types";
 import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../utils/html";
 
@@ -23,6 +24,7 @@ export interface ViewCallbacks {
   renderStudioField: () => void;
   renderFieldStageOnly: () => void;
   renderReadingView: () => void;
+  disposeReadingViewPdfs: (clearDom?: boolean) => void;
   renderAgentConfigPopover: () => void;
   renderOnboardingOverlay: (animateStep?: boolean) => void;
   collapseAgentDock: () => void;
@@ -492,11 +494,15 @@ export function switchView(next: ViewKind | FieldMode): void {
   }
   if (s.view === "reading" && targetView !== "reading") {
     callbacks.stopReadingTimer?.();
+    callbacks.disposeReadingViewPdfs?.(true);
     if (s.readingAiOpen) {
       s.readingAiOpen = false;
       s.agentExpanded = false;
       s.agentChatOpen = false;
       s.agentConfigOpen = false;
+      document.body.classList.remove("agent-dock-open", "agent-chat-open", "agent-side-docked", "reading-ai-open");
+      document.getElementById("agent-sheet")?.classList.remove("open");
+      document.getElementById("agent-config-popover")?.classList.remove("open");
     }
   }
   s.view = targetView;
@@ -512,6 +518,7 @@ export function switchView(next: ViewKind | FieldMode): void {
   updateGlobalBadges();
   syncAgentVisibility();
   syncAllThemeEngines();
+  scheduleSaveUiSessionState();
 }
 
 export function selectFieldMode(mode: FieldMode): void {
@@ -548,6 +555,7 @@ export function selectFieldMode(mode: FieldMode): void {
     switchView("studio");
   } else {
     callbacks.renderStudioField?.();
+    scheduleSaveUiSessionState();
   }
 }
 

@@ -42,11 +42,38 @@ pub struct SidecarInstallProgressDto {
 pub struct SidecarInstallManager {
     cancel_flag: Arc<AtomicBool>,
     active_pid: Arc<Mutex<Option<u32>>>,
+    in_progress: Arc<AtomicBool>,
+}
+
+pub struct SidecarRunGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for SidecarRunGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
 }
 
 impl SidecarInstallManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn begin_run(&self) -> SidecarRunGuard {
+        self.in_progress.store(true, Ordering::SeqCst);
+        SidecarRunGuard {
+            flag: self.in_progress.clone(),
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.in_progress.load(Ordering::SeqCst)
+            || self
+                .active_pid
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false)
     }
 
     pub fn reset_before_start(&self) {
@@ -1812,11 +1839,38 @@ pub struct TranslationProgressDto {
 pub struct TranslationRunManager {
     cancel_flag: Arc<AtomicBool>,
     active_pid: Arc<Mutex<Option<u32>>>,
+    in_progress: Arc<AtomicBool>,
+}
+
+pub struct TranslationRunGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for TranslationRunGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
 }
 
 impl TranslationRunManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn begin_run(&self) -> TranslationRunGuard {
+        self.in_progress.store(true, Ordering::SeqCst);
+        TranslationRunGuard {
+            flag: self.in_progress.clone(),
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.in_progress.load(Ordering::SeqCst)
+            || self
+                .active_pid
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false)
     }
 
     pub fn reset_before_start(&self) {

@@ -1,15 +1,40 @@
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import type * as PdfJsType from "pdfjs-dist";
 import { readPdfBytes, readTranslatedPdfBytes, type HighlightSide, type PdfHighlight } from "./ipc";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+type PdfJsModule = typeof PdfJsType;
+
+let pdfJsPromise: Promise<PdfJsModule> | null = null;
+
+export async function loadPdfJs(): Promise<PdfJsModule> {
+  if (!pdfJsPromise) {
+    pdfJsPromise = Promise.all([
+      import("pdfjs-dist"),
+      import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+    ])
+      .then(([lib, workerMod]) => {
+        lib.GlobalWorkerOptions.workerSrc = workerMod.default;
+        return lib;
+      })
+      .catch((err) => {
+        pdfJsPromise = null;
+        throw err;
+      });
+  }
+  return pdfJsPromise;
+}
+
+const MAX_CACHED_DOCS = 3;
+const MAX_RENDERED_PAGES = 6;
+const EVICT_PAGE_DISTANCE = 3;
 
 interface DocCacheEntry {
   key: string;
-  doc: pdfjsLib.PDFDocumentProxy;
+  doc: PdfJsType.PDFDocumentProxy;
+  pendingDestroy: boolean;
 }
 
 const docCache = new Map<string, DocCacheEntry>();
+const docRefCounts = new Map<string, number>();
 
 export const pdfViewerState = {
   paperId: "",
@@ -28,29 +53,95 @@ function cacheKey(paperId: string, side: HighlightSide): string {
   return `${paperId}::${side}`;
 }
 
-export function invalidatePdfCache(paperId?: string, side?: HighlightSide): void {
-  if (!paperId) {
-    docCache.clear();
-    return;
-  }
-  if (side) {
-    docCache.delete(cacheKey(paperId, side));
-  } else {
-    docCache.delete(cacheKey(paperId, "Original"));
-    docCache.delete(cacheKey(paperId, "Translated"));
+function destroyDocEntry(entry: DocCacheEntry): void {
+  void entry.doc.loadingTask.destroy().catch(() => {});
+}
+
+function evictLruDocs(): void {
+  while (docCache.size > MAX_CACHED_DOCS) {
+    let evictedKey: string | null = null;
+    for (const [k, entry] of docCache.entries()) {
+      if ((docRefCounts.get(k) ?? 0) === 0) {
+        evictedKey = k;
+        docCache.delete(k);
+        destroyDocEntry(entry);
+        break;
+      }
+    }
+    if (!evictedKey) break;
   }
 }
 
-async function getOrLoadPdfDoc(paperId: string, side: HighlightSide): Promise<pdfjsLib.PDFDocumentProxy> {
+export function invalidatePdfCache(paperId?: string, side?: HighlightSide): void {
+  const dropKey = (key: string) => {
+    const entry = docCache.get(key);
+    if (!entry) return;
+    docCache.delete(key);
+    if ((docRefCounts.get(key) ?? 0) === 0) {
+      destroyDocEntry(entry);
+    } else {
+      entry.pendingDestroy = true;
+    }
+  };
+  if (!paperId) {
+    for (const key of Array.from(docCache.keys())) {
+      dropKey(key);
+    }
+    return;
+  }
+  if (side) {
+    dropKey(cacheKey(paperId, side));
+  } else {
+    dropKey(cacheKey(paperId, "Original"));
+    dropKey(cacheKey(paperId, "Translated"));
+  }
+}
+
+async function acquireDoc(
+  pdfjsLib: PdfJsModule,
+  paperId: string,
+  side: HighlightSide,
+): Promise<DocCacheEntry> {
   const key = cacheKey(paperId, side);
   const hit = docCache.get(key);
-  if (hit) return hit.doc;
+  if (hit) {
+    // Refresh LRU position
+    docCache.delete(key);
+    docCache.set(key, hit);
+    docRefCounts.set(key, (docRefCounts.get(key) ?? 0) + 1);
+    return hit;
+  }
   const rawBuf =
     side === "Translated" ? await readTranslatedPdfBytes(paperId) : await readPdfBytes(paperId);
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(rawBuf) });
   const doc = await loadingTask.promise;
-  docCache.set(key, { key, doc });
-  return doc;
+  const existing = docCache.get(key);
+  if (existing) {
+    void doc.loadingTask.destroy().catch(() => {});
+    docCache.delete(key);
+    docCache.set(key, existing);
+    docRefCounts.set(key, (docRefCounts.get(key) ?? 0) + 1);
+    return existing;
+  }
+  const entry: DocCacheEntry = { key, doc, pendingDestroy: false };
+  docCache.set(key, entry);
+  docRefCounts.set(key, (docRefCounts.get(key) ?? 0) + 1);
+  evictLruDocs();
+  return entry;
+}
+
+function releaseDoc(entry: DocCacheEntry): void {
+  const nextCount = Math.max(0, (docRefCounts.get(entry.key) ?? 0) - 1);
+  if (nextCount === 0) {
+    docRefCounts.delete(entry.key);
+    if (entry.pendingDestroy) {
+      destroyDocEntry(entry);
+    } else {
+      evictLruDocs();
+    }
+  } else {
+    docRefCounts.set(entry.key, nextCount);
+  }
 }
 
 export function paintHighlightsForContainer(
@@ -114,9 +205,12 @@ export async function mountPdfDocument(opts: {
   let disposed = false;
   let buildGen = 0;
   let observer: IntersectionObserver | null = null;
+  let docEntry: DocCacheEntry | null = null;
+  let refAcquired = false;
+  const visiblePages = new Set<number>();
   const renderedPages = new Set<number>();
   const renderingPages = new Set<number>();
-  const activeRenderTasks = new Map<number, pdfjsLib.RenderTask>();
+  const activeRenderTasks = new Map<number, PdfJsType.RenderTask>();
 
   const setStatusState = (loading: boolean, err: string) => {
     if (side === "Original") {
@@ -132,9 +226,9 @@ export async function mountPdfDocument(opts: {
 
   setStatusState(true, "");
 
-  let doc: pdfjsLib.PDFDocumentProxy;
+  let pdfjsLib: PdfJsModule;
   try {
-    doc = await getOrLoadPdfDoc(paperId, side);
+    pdfjsLib = await loadPdfJs();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     setStatusState(false, msg);
@@ -143,6 +237,24 @@ export async function mountPdfDocument(opts: {
 
   if (disposed || !container.isConnected) return null;
 
+  try {
+    docEntry = await acquireDoc(pdfjsLib, paperId, side);
+    refAcquired = true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setStatusState(false, msg);
+    return null;
+  }
+
+  if (disposed || !container.isConnected) {
+    if (refAcquired && docEntry) {
+      refAcquired = false;
+      releaseDoc(docEntry);
+    }
+    return null;
+  }
+
+  const doc = docEntry.doc;
   const numPages = doc.numPages;
   if (side === "Original") {
     pdfViewerState.numPages = numPages;
@@ -153,6 +265,38 @@ export async function mountPdfDocument(opts: {
   }
 
   setStatusState(false, "");
+
+  const evictOffscreenPages = () => {
+    if (renderedPages.size <= MAX_RENDERED_PAGES) return;
+    const centerPage = side === "Original" ? pdfViewerState.pageNum : pdfViewerState.transPageNum;
+    const candidates = Array.from(renderedPages)
+      .filter(
+        (p) =>
+          !visiblePages.has(p) &&
+          !renderingPages.has(p) &&
+          Math.abs(p - centerPage) > EVICT_PAGE_DISTANCE,
+      )
+      .sort((a, b) => Math.abs(b - centerPage) - Math.abs(a - centerPage));
+
+    for (const p of candidates) {
+      if (renderedPages.size <= MAX_RENDERED_PAGES) break;
+      const stage = container.querySelector<HTMLElement>(
+        `.pdf-page-stage[data-side="${side}"][data-page="${p}"]`,
+      );
+      if (stage) {
+        const canvas = stage.querySelector<HTMLCanvasElement>(".pdf-page-canvas");
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        const textLayerEl = stage.querySelector<HTMLElement>(".textLayer");
+        if (textLayerEl) {
+          textLayerEl.innerHTML = "";
+        }
+      }
+      renderedPages.delete(p);
+    }
+  };
 
   const renderSinglePage = async (pageNumber: number, expectedGen = buildGen) => {
     if (
@@ -172,7 +316,7 @@ export async function mountPdfDocument(opts: {
       const page = await doc.getPage(pageNumber);
       if (disposed || expectedGen !== buildGen) return;
       const viewport = page.getViewport({ scale: currentScale });
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const wCss = Math.floor(viewport.width);
       const hCss = Math.floor(viewport.height);
 
@@ -192,9 +336,8 @@ export async function mountPdfDocument(opts: {
           const task = page.render({ canvasContext: ctx, viewport, canvas });
           activeRenderTasks.set(pageNumber, task);
           await task.promise;
-          if (expectedGen === buildGen) {
-            activeRenderTasks.delete(pageNumber);
-          }
+          if (disposed || expectedGen !== buildGen) return;
+          activeRenderTasks.delete(pageNumber);
         }
       }
 
@@ -214,6 +357,7 @@ export async function mountPdfDocument(opts: {
 
       if (disposed || expectedGen !== buildGen) return;
       renderedPages.add(pageNumber);
+      evictOffscreenPages();
       paintHighlightsForContainer(
         container,
         side,
@@ -237,6 +381,7 @@ export async function mountPdfDocument(opts: {
     buildGen += 1;
     const myGen = buildGen;
     observer?.disconnect();
+    visiblePages.clear();
     renderedPages.clear();
     renderingPages.clear();
     const prevTasks = Array.from(activeRenderTasks.values());
@@ -254,6 +399,10 @@ export async function mountPdfDocument(opts: {
     const defW = Math.floor(defaultVp.width);
     const defH = Math.floor(defaultVp.height);
 
+    container.querySelectorAll<HTMLCanvasElement>(".pdf-page-canvas").forEach((c) => {
+      c.width = 0;
+      c.height = 0;
+    });
     container.innerHTML = "";
     for (let p = 1; p <= numPages; p++) {
       const sheet = document.createElement("div");
@@ -273,8 +422,8 @@ export async function mountPdfDocument(opts: {
       if (usePrimaryCanvasId && p === 1) {
         canvas.id = "rla-pdf-canvas";
       }
-      canvas.width = defW;
-      canvas.height = defH;
+      canvas.width = 0;
+      canvas.height = 0;
       canvas.style.width = `${defW}px`;
       canvas.style.height = `${defH}px`;
 
@@ -308,11 +457,15 @@ export async function mountPdfDocument(opts: {
     observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
+          const pNum = Number((entry.target as HTMLElement).dataset.page || "1");
           if (entry.isIntersecting) {
-            const pNum = Number((entry.target as HTMLElement).dataset.page || "1");
+            visiblePages.add(pNum);
             void renderSinglePage(pNum, myGen);
+          } else {
+            visiblePages.delete(pNum);
           }
         }
+        evictOffscreenPages();
       },
       { root: container, rootMargin: "420px 0px" },
     );
@@ -341,16 +494,25 @@ export async function mountPdfDocument(opts: {
     if (side === "Original") {
       if (pdfViewerState.pageNum !== current) {
         pdfViewerState.pageNum = current;
+        evictOffscreenPages();
         onPageChange?.(current, numPages);
       }
     } else if (pdfViewerState.transPageNum !== current) {
       pdfViewerState.transPageNum = current;
+      evictOffscreenPages();
       onPageChange?.(current, numPages);
     }
   };
 
   container.addEventListener("scroll", handleScroll, { passive: true });
   await buildSheets();
+  if (disposed) {
+    if (refAcquired && docEntry) {
+      refAcquired = false;
+      releaseDoc(docEntry);
+    }
+    return null;
+  }
 
   const initialTarget = side === "Original" ? pdfViewerState.pageNum : pdfViewerState.transPageNum;
   if (initialTarget > 1) {
@@ -399,6 +561,7 @@ export async function mountPdfDocument(opts: {
         sheet.scrollIntoView({ behavior: "smooth", block: "start" });
         void renderSinglePage(target);
       }
+      evictOffscreenPages();
       onPageChange?.(target, numPages);
     },
     setScale: async (nextScale: number, syncGlobal = true) => {
@@ -412,12 +575,25 @@ export async function mountPdfDocument(opts: {
     getScale: () => currentScale,
     getBasePageWidth: () => basePageWidth,
     dispose: () => {
+      if (disposed) return;
       disposed = true;
       buildGen += 1;
       observer?.disconnect();
+      observer = null;
       container.removeEventListener("scroll", handleScroll);
       activeRenderTasks.forEach((t) => t.cancel());
       activeRenderTasks.clear();
+      container.querySelectorAll<HTMLCanvasElement>(".pdf-page-canvas").forEach((c) => {
+        c.width = 0;
+        c.height = 0;
+      });
+      visiblePages.clear();
+      renderedPages.clear();
+      renderingPages.clear();
+      if (refAcquired && docEntry) {
+        refAcquired = false;
+        releaseDoc(docEntry);
+      }
     },
   };
 }

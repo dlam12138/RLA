@@ -560,6 +560,7 @@ const memStore: {
   preferences: AppPreferences;
   opLogs: OpLogEntry[];
   snapshots: Map<string, { categories: Category[]; papers: Paper[] }>;
+  uiSessionSnapshot: Record<string, unknown> | null;
 } = {
   workspaceDir: DEFAULT_FALLBACK_WORKSPACE,
   categories: [structuredClone(INBOX_CATEGORY)],
@@ -569,6 +570,7 @@ const memStore: {
   preferences: structuredClone(DEFAULT_PREFS),
   opLogs: [],
   snapshots: new Map(),
+  uiSessionSnapshot: null as Record<string, unknown> | null,
 };
 
 function snapshot(): WorkspaceSnapshot {
@@ -640,6 +642,14 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
   switch (cmd) {
     case "get_workspace_snapshot":
       return snapshot() as T;
+    case "save_ui_session_state":
+      memStore.uiSessionSnapshot = structuredClone((args.state ?? null) as Record<string, unknown> | null);
+      return undefined as T;
+    case "take_hibernated_ui_state": {
+      const saved = memStore.uiSessionSnapshot;
+      memStore.uiSessionSnapshot = null;
+      return saved as T;
+    }
     case "preview_workspace_target":
       return resolveFallbackWorkspaceTarget(
         String(args.workspaceDir ?? DEFAULT_FALLBACK_WORKSPACE),

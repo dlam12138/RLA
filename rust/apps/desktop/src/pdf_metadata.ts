@@ -1,13 +1,10 @@
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   readPdfBytes,
   updatePaperMetadata,
   type Paper,
   type PaperMetadataPatch,
 } from "./ipc";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+import { loadPdfJs } from "./pdf_viewer";
 
 const PLACEHOLDER_AUTHORS = "本地导入 · 待提取作者";
 const PLACEHOLDER_VENUE = "Local PDF";
@@ -255,6 +252,7 @@ function extractKeywordsFromLines(lines: GroupedLine[]): string[] | undefined {
  * Covers compressed `/ObjStm`, CIDFont / ToUnicode CMaps, and PDFs without XMP packets.
  */
 export async function extractPdfMetadataWithPdfJs(rawBuf: ArrayBuffer): Promise<PaperMetadataPatch> {
+  const pdfjsLib = await loadPdfJs();
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(rawBuf.slice(0)) });
   const doc = await loadingTask.promise;
   try {

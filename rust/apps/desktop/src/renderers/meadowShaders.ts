@@ -27,8 +27,8 @@ export const MEADOW_PALETTES = {
 
 export const MEADOW_REF_ASPECT = 0.53;
 export const MEADOW_REF_BLADES = 82000;
-export const MEADOW_MAX_BLADES = 200000;
-export const MEADOW_CHALK_BLADES = 12800;
+export const MEADOW_MAX_BLADES = 120000;
+export const MEADOW_CHALK_BLADES = 9600;
 export const MEADOW_SEGS = 6;
 export const MEADOW_SIM_DT = 1 / 60;
 export const MEADOW_ATTR = { a_sv: 0, a_root: 1, a_rand: 2, a_state: 3 };

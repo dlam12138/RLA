@@ -12,6 +12,7 @@ import {
   undoOperation,
 } from "../ipc";
 import { enrichPaperMetadataOffline, paperNeedsMetadataExtraction } from "../pdf_metadata";
+import { scheduleSaveUiSessionState } from "../state/sessionSync";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
 import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml } from "../utils/html";
@@ -204,7 +205,7 @@ export function setReadingAiOpen(open: boolean): void {
   notifyReadingAiToggled();
   if (open) {
     window.setTimeout(() => {
-      (document.getElementById("agent-input") as HTMLInputElement | null)?.focus();
+      (document.getElementById("agent-input") as HTMLInputElement | null)?.focus({ preventScroll: true });
     }, 140);
   }
 }
@@ -431,6 +432,7 @@ export function renderChat(): void {
   const feed = document.getElementById("agent-feed");
   if (!feed) return;
   const s = getState();
+  scheduleSaveUiSessionState();
   feed.innerHTML = s.messages
     .map((m, idx) => {
       if (m.role === "user") {

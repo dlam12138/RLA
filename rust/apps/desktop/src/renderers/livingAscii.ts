@@ -27,8 +27,19 @@ import {
 import { drawCustomSceneToCtx } from "./customTheme";
 import { drawGradientTheme2D, GRADIENT_THEME_KEYS } from "./livingGradient";
 import { drawFlowingMeadow2D } from "./meadow";
+import {
+  canAnimateBackground,
+  getBgFrameIntervalMs,
+  isReducedMotion,
+  isWebGLDeferred,
+  isWindowFocused,
+  isWindowVisible,
+  releaseWebGLCanvas,
+} from "./renderPower";
 
 export const ASCII_THEME_KEYS = ["ascii-grass", "ascii-ocean", "ascii-koi"];
+
+type UniformMap = Record<string, WebGLUniformLocation | null>;
 
 interface AtlasMeta {
   data: Uint8Array;
@@ -55,7 +66,12 @@ interface KoiRipple {
 const asciiRuntime = {
   mode: "none" as "none" | "webgl2" | "canvas2d",
   gl: null as WebGL2RenderingContext | null,
+  quadBuf: null as WebGLBuffer | null,
   quadVao: null as WebGLVertexArrayObject | null,
+  stripBuf: null as WebGLBuffer | null,
+  rootBuf: null as WebGLBuffer | null,
+  paramBuf: null as WebGLBuffer | null,
+  depthBuf: null as WebGLBuffer | null,
   strandVao: null as WebGLVertexArrayObject | null,
   strandCount: 0,
   grassGroundProg: null as WebGLProgram | null,
@@ -70,6 +86,18 @@ const asciiRuntime = {
   koiBloomDownProg: null as WebGLProgram | null,
   koiBloomUpProg: null as WebGLProgram | null,
   koiCompositeProg: null as WebGLProgram | null,
+  grassGroundU: {} as UniformMap,
+  grassStrandU: {} as UniformMap,
+  reduceU: {} as UniformMap,
+  oceanCellU: {} as UniformMap,
+  asciiSmoothU: {} as UniformMap,
+  asciiDrawU: {} as UniformMap,
+  koiSrcU: {} as UniformMap,
+  koiMatrixU: {} as UniformMap,
+  koiBloomPreU: {} as UniformMap,
+  koiBloomDownU: {} as UniformMap,
+  koiBloomUpU: {} as UniformMap,
+  koiCompositeU: {} as UniformMap,
   atlasTex: null as WebGLTexture | null,
   atlasMeta: null as AtlasMeta | null,
   koiAtlasTex: null as WebGLTexture | null,
@@ -117,6 +145,8 @@ const asciiRuntime = {
   koiSrcH: 0,
   rafId: null as number | null,
   lastTimeSec: null as number | null,
+  lastFrameMs: 0,
+  lastStaticKey: "",
   clockSec: 0.0,
   calmCur: 0.0,
   ptrNorm: { x: 0.5, y: 0.5, active: 0 },
@@ -879,6 +909,98 @@ function createGrassMapCanvas(): HTMLCanvasElement {
   return cv;
 }
 
+function linkAsciiProgram(
+  gl: WebGL2RenderingContext,
+  vsSrc: string,
+  fsSrc: string,
+  attrLocs: Record<string, number>,
+): WebGLProgram | null {
+  const compile = (type: number, src: string): WebGLShader | null => {
+    const s = gl.createShader(type);
+    if (!s) return null;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.warn("Living-ASCII shader compile:", gl.getShaderInfoLog(s));
+      gl.deleteShader(s);
+      return null;
+    }
+    return s;
+  };
+  const vs = compile(gl.VERTEX_SHADER, vsSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+  const p = gl.createProgram();
+  if (!p) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
+  Object.entries(attrLocs).forEach(([k, loc]) => gl.bindAttribLocation(p, loc, k));
+  gl.linkProgram(p);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    console.warn("Living-ASCII link:", gl.getProgramInfoLog(p));
+    gl.deleteProgram(p);
+    return null;
+  }
+  return p;
+}
+
+function cacheUniforms(
+  gl: WebGL2RenderingContext,
+  prog: WebGLProgram,
+  names: string[],
+): UniformMap {
+  return Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)]));
+}
+
+function uploadDataTex(
+  gl: WebGL2RenderingContext,
+  unit: number,
+  data: Uint8Array,
+  w: number,
+  h: number,
+  nearest: boolean,
+): WebGLTexture | null {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  return tex;
+}
+
+function uploadCanvasTex(
+  gl: WebGL2RenderingContext,
+  unit: number,
+  cv: HTMLCanvasElement,
+  repeat = true,
+): WebGLTexture | null {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  return tex;
+}
+
 function initAsciiWebGL(canvas: HTMLCanvasElement): boolean {
   if (asciiRuntime.mode !== "none") return asciiRuntime.mode === "webgl2";
   const gl = canvas.getContext("webgl2", {
@@ -893,72 +1015,6 @@ function initAsciiWebGL(canvas: HTMLCanvasElement): boolean {
     return false;
   }
 
-  const compile = (type: number, src: string): WebGLShader | null => {
-    const s = gl.createShader(type);
-    if (!s) return null;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.warn("Living-ASCII shader compile:", gl.getShaderInfoLog(s));
-      gl.deleteShader(s);
-      return null;
-    }
-    return s;
-  };
-  const linkProg = (vsSrc: string, fsSrc: string, attrLocs: Record<string, number>) => {
-    const vs = compile(gl.VERTEX_SHADER, vsSrc);
-    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-    if (!vs || !fs) return null;
-    const p = gl.createProgram();
-    if (!p) return null;
-    gl.attachShader(p, vs);
-    gl.attachShader(p, fs);
-    Object.entries(attrLocs).forEach(([k, loc]) => gl.bindAttribLocation(p, loc, k));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      console.warn("Living-ASCII link:", gl.getProgramInfoLog(p));
-      return null;
-    }
-    return p;
-  };
-
-  const grassGroundProg = linkProg(ASCII_QUAD_VERT, GRASS_GROUND_FRAG, { a_pos: 0 });
-  const grassStrandProg = linkProg(GRASS_STRAND_VERT, GRASS_STRAND_FRAG, {
-    a_strand: 0,
-    a_root: 1,
-    a_param: 2,
-    a_depth: 3,
-  });
-  const reduceProg = linkProg(ASCII_QUAD_VERT, GRASS_REDUCE_FRAG, { a_pos: 0 });
-  const oceanCellProg = linkProg(ASCII_QUAD_VERT, OCEAN_CELL_FRAG, { a_pos: 0 });
-  const asciiSmoothProg = linkProg(ASCII_QUAD_VERT, ASCII_SMOOTH_FRAG, { a_pos: 0 });
-  const asciiDrawProg = linkProg(ASCII_QUAD_VERT, ASCII_DRAW_FRAG, { a_pos: 0 });
-  const koiSrcProg = linkProg(ASCII_QUAD_VERT, KOI_SOURCE_FRAG, { a_pos: 0 });
-  const koiMatrixProg = linkProg(ASCII_QUAD_VERT, KOI_MATRIX_FRAG, { a_pos: 0 });
-  const koiBloomPreProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_PRE_FRAG, { a_pos: 0 });
-  const koiBloomDownProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_DOWN_FRAG, { a_pos: 0 });
-  const koiBloomUpProg = linkProg(ASCII_QUAD_VERT, KOI_BLOOM_UP_FRAG, { a_pos: 0 });
-  const koiCompositeProg = linkProg(ASCII_QUAD_VERT, KOI_COMPOSITE_FRAG, { a_pos: 0 });
-
-  if (
-    !grassGroundProg ||
-    !grassStrandProg ||
-    !reduceProg ||
-    !oceanCellProg ||
-    !asciiSmoothProg ||
-    !asciiDrawProg ||
-    !koiSrcProg ||
-    !koiMatrixProg ||
-    !koiBloomPreProg ||
-    !koiBloomDownProg ||
-    !koiBloomUpProg ||
-    !koiCompositeProg
-  ) {
-    asciiRuntime.mode = "canvas2d";
-    window.__asciiMode = "canvas2d";
-    return false;
-  }
-
   const quadBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -966,8 +1022,90 @@ function initAsciiWebGL(canvas: HTMLCanvasElement): boolean {
   gl.bindVertexArray(quadVao);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
-  const count = 48000;
+  asciiRuntime.gl = gl;
+  asciiRuntime.quadBuf = quadBuf;
+  asciiRuntime.quadVao = quadVao;
+  asciiRuntime.mode = "webgl2";
+  window.__asciiMode = "webgl2";
+  return true;
+}
+
+function ensureAsciiSharedDraw(gl: WebGL2RenderingContext): boolean {
+  if (asciiRuntime.asciiSmoothProg && asciiRuntime.asciiDrawProg && asciiRuntime.atlasTex && asciiRuntime.atlasMeta) {
+    return true;
+  }
+  const asciiSmoothProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, ASCII_SMOOTH_FRAG, { a_pos: 0 });
+  const asciiDrawProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, ASCII_DRAW_FRAG, { a_pos: 0 });
+  if (!asciiSmoothProg || !asciiDrawProg) return false;
+  const atlasMeta = buildLivingAsciiAtlas();
+  asciiRuntime.asciiSmoothProg = asciiSmoothProg;
+  asciiRuntime.asciiDrawProg = asciiDrawProg;
+  asciiRuntime.asciiSmoothU = cacheUniforms(gl, asciiSmoothProg, [
+    "u_rawCol",
+    "u_rawFlow",
+    "u_prevCol",
+    "u_prevFlow",
+    "u_alpha",
+  ]);
+  asciiRuntime.asciiDrawU = cacheUniforms(gl, asciiDrawProg, [
+    "u_cells",
+    "u_flow",
+    "u_atlas",
+    "u_cellPx",
+    "u_res",
+    "u_count",
+    "u_strokes",
+    "u_sat",
+    "u_lift",
+    "u_veil",
+    "u_veilAlpha",
+    "u_dark",
+    "u_centerCalm",
+  ]);
+  asciiRuntime.atlasMeta = atlasMeta;
+  asciiRuntime.atlasTex = uploadDataTex(gl, 0, atlasMeta.data, atlasMeta.width, atlasMeta.height, false);
+  return Boolean(asciiRuntime.atlasTex);
+}
+
+const GRASS_COMMON_UNIFORMS = [
+  "u_img",
+  "u_map",
+  "u_res",
+  "u_wind",
+  "u_sheen",
+  "u_t",
+  "u_light",
+  "u_amp",
+  "u_dark",
+  "u_ptrUv",
+  "u_ptrActive",
+  "u_aspect",
+];
+
+function ensureGrassAssets(gl: WebGL2RenderingContext): boolean {
+  if (!ensureAsciiSharedDraw(gl)) return false;
+  if (
+    asciiRuntime.grassGroundProg &&
+    asciiRuntime.grassStrandProg &&
+    asciiRuntime.reduceProg &&
+    asciiRuntime.strandVao
+  ) {
+    return true;
+  }
+  const grassGroundProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, GRASS_GROUND_FRAG, { a_pos: 0 });
+  const grassStrandProg = linkAsciiProgram(gl, GRASS_STRAND_VERT, GRASS_STRAND_FRAG, {
+    a_strand: 0,
+    a_root: 1,
+    a_param: 2,
+    a_depth: 3,
+  });
+  const reduceProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, GRASS_REDUCE_FRAG, { a_pos: 0 });
+  if (!grassGroundProg || !grassStrandProg || !reduceProg) return false;
+
+  const count = 36000;
   const SEG = 6;
   const strip: number[] = [];
   for (let i = 0; i <= SEG; i++) strip.push(-1, i, 1, i);
@@ -1018,82 +1156,120 @@ function initAsciiWebGL(canvas: HTMLCanvasElement): boolean {
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
-  const uploadDataTex = (unit: number, data: Uint8Array, w: number, h: number, nearest: boolean) => {
-    const tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    return tex;
-  };
-  const uploadCanvasTex = (unit: number, cv: HTMLCanvasElement, repeat = true) => {
-    const tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    return tex;
-  };
-
-  const atlasMeta = buildLivingAsciiAtlas();
-  const koiAtlas = buildKoiHdGlyphAtlas();
-  const koiSprite = createKoiSpriteCanvas();
-  asciiRuntime.gl = gl;
-  asciiRuntime.quadVao = quadVao;
+  asciiRuntime.stripBuf = stripBuf;
+  asciiRuntime.rootBuf = rootBuf;
+  asciiRuntime.paramBuf = paramBuf;
+  asciiRuntime.depthBuf = depthBuf;
   asciiRuntime.strandVao = strandVao;
   asciiRuntime.strandCount = count;
   asciiRuntime.grassGroundProg = grassGroundProg;
   asciiRuntime.grassStrandProg = grassStrandProg;
   asciiRuntime.reduceProg = reduceProg;
+  asciiRuntime.grassGroundU = cacheUniforms(gl, grassGroundProg, GRASS_COMMON_UNIFORMS);
+  asciiRuntime.grassStrandU = cacheUniforms(gl, grassStrandProg, GRASS_COMMON_UNIFORMS);
+  asciiRuntime.reduceU = cacheUniforms(gl, reduceProg, ["u_colTex", "u_dirTex"]);
+  asciiRuntime.grassImgTex = uploadCanvasTex(gl, 2, createGrassPhotoCanvas(), true);
+  asciiRuntime.grassMapTex = uploadCanvasTex(gl, 3, createGrassMapCanvas(), true);
+  return true;
+}
+
+function ensureOceanAssets(gl: WebGL2RenderingContext): boolean {
+  if (!ensureAsciiSharedDraw(gl)) return false;
+  if (asciiRuntime.oceanCellProg) return true;
+  const oceanCellProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, OCEAN_CELL_FRAG, { a_pos: 0 });
+  if (!oceanCellProg) return false;
   asciiRuntime.oceanCellProg = oceanCellProg;
-  asciiRuntime.asciiSmoothProg = asciiSmoothProg;
-  asciiRuntime.asciiDrawProg = asciiDrawProg;
+  asciiRuntime.oceanCellU = cacheUniforms(gl, oceanCellProg, [
+    "u_grid",
+    "u_res",
+    "u_ptrUv",
+    "u_timeSec",
+    "u_dark",
+    "u_ptrActive",
+  ]);
+  return true;
+}
+
+function ensureKoiAssets(gl: WebGL2RenderingContext): boolean {
+  if (
+    asciiRuntime.koiSrcProg &&
+    asciiRuntime.koiMatrixProg &&
+    asciiRuntime.koiBloomPreProg &&
+    asciiRuntime.koiBloomDownProg &&
+    asciiRuntime.koiBloomUpProg &&
+    asciiRuntime.koiCompositeProg &&
+    asciiRuntime.koiAtlasTex &&
+    asciiRuntime.koiSpriteTex
+  ) {
+    return true;
+  }
+  const koiSrcProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_SOURCE_FRAG, { a_pos: 0 });
+  const koiMatrixProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_MATRIX_FRAG, { a_pos: 0 });
+  const koiBloomPreProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_BLOOM_PRE_FRAG, { a_pos: 0 });
+  const koiBloomDownProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_BLOOM_DOWN_FRAG, { a_pos: 0 });
+  const koiBloomUpProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_BLOOM_UP_FRAG, { a_pos: 0 });
+  const koiCompositeProg = linkAsciiProgram(gl, ASCII_QUAD_VERT, KOI_COMPOSITE_FRAG, { a_pos: 0 });
+  if (
+    !koiSrcProg ||
+    !koiMatrixProg ||
+    !koiBloomPreProg ||
+    !koiBloomDownProg ||
+    !koiBloomUpProg ||
+    !koiCompositeProg
+  ) {
+    return false;
+  }
+  const koiAtlas = buildKoiHdGlyphAtlas();
+  const koiSprite = createKoiSpriteCanvas();
   asciiRuntime.koiSrcProg = koiSrcProg;
   asciiRuntime.koiMatrixProg = koiMatrixProg;
   asciiRuntime.koiBloomPreProg = koiBloomPreProg;
   asciiRuntime.koiBloomDownProg = koiBloomDownProg;
   asciiRuntime.koiBloomUpProg = koiBloomUpProg;
   asciiRuntime.koiCompositeProg = koiCompositeProg;
-  asciiRuntime.atlasMeta = atlasMeta;
-  asciiRuntime.atlasTex = uploadDataTex(0, atlasMeta.data, atlasMeta.width, atlasMeta.height, false);
+  asciiRuntime.koiSrcU = cacheUniforms(gl, koiSrcProg, [
+    "u_koiSprite",
+    "u_res",
+    "u_gridPx",
+    "u_totalLen",
+    "u_spine",
+    "u_ripples",
+    "u_rippleMeta",
+    "u_timeSec",
+  ]);
+  asciiRuntime.koiMatrixU = cacheUniforms(gl, koiMatrixProg, [
+    "u_srcTex",
+    "u_koiAtlas",
+    "u_res",
+    "u_gridCells",
+    "u_cellPx",
+    "u_atlasCount",
+    "u_dark",
+  ]);
+  asciiRuntime.koiBloomPreU = cacheUniforms(gl, koiBloomPreProg, ["u_tex", "u_texel"]);
+  asciiRuntime.koiBloomDownU = cacheUniforms(gl, koiBloomDownProg, ["u_tex", "u_texel"]);
+  asciiRuntime.koiBloomUpU = cacheUniforms(gl, koiBloomUpProg, [
+    "u_lowTex",
+    "u_highTex",
+    "u_texel",
+    "u_highMix",
+  ]);
+  asciiRuntime.koiCompositeU = cacheUniforms(gl, koiCompositeProg, [
+    "u_asciiTex",
+    "u_bloomTex",
+    "u_res",
+    "u_dark",
+    "u_veil",
+    "u_veilAlpha",
+  ]);
   asciiRuntime.koiAtlasCount = koiAtlas.count;
-  asciiRuntime.koiAtlasTex = uploadCanvasTex(1, koiAtlas.canvas, false);
+  asciiRuntime.koiAtlasTex = uploadCanvasTex(gl, 1, koiAtlas.canvas, false);
   asciiRuntime.koiSpriteCanvas = koiSprite;
-  asciiRuntime.koiSpriteTex = uploadCanvasTex(9, koiSprite, false);
-  asciiRuntime.grassImgTex = uploadCanvasTex(2, createGrassPhotoCanvas(), true);
-  asciiRuntime.grassMapTex = uploadCanvasTex(3, createGrassMapCanvas(), true);
-
-  asciiRuntime.mode = "webgl2";
-  window.__asciiMode = "webgl2";
+  asciiRuntime.koiSpriteTex = uploadCanvasTex(gl, 9, koiSprite, false);
   return true;
 }
 
-function ensureKoiFbos(
-  gl: WebGL2RenderingContext,
-  cw: number,
-  ch: number,
-  srcW: number,
-  srcH: number,
-): boolean {
-  if (
-    asciiRuntime.koiCw === cw &&
-    asciiRuntime.koiCh === ch &&
-    asciiRuntime.koiSrcW === srcW &&
-    asciiRuntime.koiSrcH === srcH &&
-    asciiRuntime.koiU0Fbo
-  ) {
-    return true;
-  }
-
+function deleteKoiFbos(gl: WebGL2RenderingContext): void {
   for (const t of [
     asciiRuntime.koiSrcRT,
     asciiRuntime.koiAsciiRT,
@@ -1132,6 +1308,170 @@ function ensureKoiFbos(
     asciiRuntime.koiU1Fbo =
     asciiRuntime.koiU0Fbo =
       null;
+  asciiRuntime.koiCw = 0;
+  asciiRuntime.koiCh = 0;
+  asciiRuntime.koiSrcW = 0;
+  asciiRuntime.koiSrcH = 0;
+}
+
+function deleteGrassOceanFbos(gl: WebGL2RenderingContext): void {
+  for (const t of [
+    asciiRuntime.colorRT,
+    asciiRuntime.dirRT,
+    asciiRuntime.cellRawColRT,
+    asciiRuntime.cellRawFlowRT,
+    asciiRuntime.cellSmoothColRT0,
+    asciiRuntime.cellSmoothFlowRT0,
+    asciiRuntime.cellSmoothColRT1,
+    asciiRuntime.cellSmoothFlowRT1,
+  ]) {
+    if (t) gl.deleteTexture(t);
+  }
+  if (asciiRuntime.depthRB) gl.deleteRenderbuffer(asciiRuntime.depthRB);
+  for (const f of [
+    asciiRuntime.grassFbo,
+    asciiRuntime.cellRawFbo,
+    asciiRuntime.cellSmoothFbo0,
+    asciiRuntime.cellSmoothFbo1,
+  ]) {
+    if (f) gl.deleteFramebuffer(f);
+  }
+  asciiRuntime.colorRT = null;
+  asciiRuntime.dirRT = null;
+  asciiRuntime.depthRB = null;
+  asciiRuntime.grassFbo = null;
+  asciiRuntime.cellRawFbo = null;
+  asciiRuntime.cellRawColRT = null;
+  asciiRuntime.cellRawFlowRT = null;
+  asciiRuntime.cellSmoothFbo0 = null;
+  asciiRuntime.cellSmoothColRT0 = null;
+  asciiRuntime.cellSmoothFlowRT0 = null;
+  asciiRuntime.cellSmoothFbo1 = null;
+  asciiRuntime.cellSmoothColRT1 = null;
+  asciiRuntime.cellSmoothFlowRT1 = null;
+  asciiRuntime.rtCols = 0;
+  asciiRuntime.rtRows = 0;
+  asciiRuntime.smoothIdx = 0;
+  asciiRuntime.smoothReset = true;
+}
+
+function disposeAsciiWebGL(canvas: HTMLCanvasElement): void {
+  const gl = asciiRuntime.gl;
+  if (gl) {
+    deleteKoiFbos(gl);
+    deleteGrassOceanFbos(gl);
+    for (const tex of [
+      asciiRuntime.atlasTex,
+      asciiRuntime.koiAtlasTex,
+      asciiRuntime.koiSpriteTex,
+      asciiRuntime.grassImgTex,
+      asciiRuntime.grassMapTex,
+    ]) {
+      if (tex) gl.deleteTexture(tex);
+    }
+    for (const buf of [
+      asciiRuntime.quadBuf,
+      asciiRuntime.stripBuf,
+      asciiRuntime.rootBuf,
+      asciiRuntime.paramBuf,
+      asciiRuntime.depthBuf,
+    ]) {
+      if (buf) gl.deleteBuffer(buf);
+    }
+    for (const vao of [asciiRuntime.quadVao, asciiRuntime.strandVao]) {
+      if (vao) gl.deleteVertexArray(vao);
+    }
+    for (const prog of [
+      asciiRuntime.grassGroundProg,
+      asciiRuntime.grassStrandProg,
+      asciiRuntime.reduceProg,
+      asciiRuntime.oceanCellProg,
+      asciiRuntime.asciiSmoothProg,
+      asciiRuntime.asciiDrawProg,
+      asciiRuntime.koiSrcProg,
+      asciiRuntime.koiMatrixProg,
+      asciiRuntime.koiBloomPreProg,
+      asciiRuntime.koiBloomDownProg,
+      asciiRuntime.koiBloomUpProg,
+      asciiRuntime.koiCompositeProg,
+    ]) {
+      if (prog) gl.deleteProgram(prog);
+    }
+  }
+  releaseWebGLCanvas(canvas, gl);
+  asciiRuntime.gl = null;
+  asciiRuntime.quadBuf = null;
+  asciiRuntime.quadVao = null;
+  asciiRuntime.stripBuf = null;
+  asciiRuntime.rootBuf = null;
+  asciiRuntime.paramBuf = null;
+  asciiRuntime.depthBuf = null;
+  asciiRuntime.strandVao = null;
+  asciiRuntime.strandCount = 0;
+  asciiRuntime.grassGroundProg = null;
+  asciiRuntime.grassStrandProg = null;
+  asciiRuntime.reduceProg = null;
+  asciiRuntime.oceanCellProg = null;
+  asciiRuntime.asciiSmoothProg = null;
+  asciiRuntime.asciiDrawProg = null;
+  asciiRuntime.koiSrcProg = null;
+  asciiRuntime.koiMatrixProg = null;
+  asciiRuntime.koiBloomPreProg = null;
+  asciiRuntime.koiBloomDownProg = null;
+  asciiRuntime.koiBloomUpProg = null;
+  asciiRuntime.koiCompositeProg = null;
+  asciiRuntime.grassGroundU = {};
+  asciiRuntime.grassStrandU = {};
+  asciiRuntime.reduceU = {};
+  asciiRuntime.oceanCellU = {};
+  asciiRuntime.asciiSmoothU = {};
+  asciiRuntime.asciiDrawU = {};
+  asciiRuntime.koiSrcU = {};
+  asciiRuntime.koiMatrixU = {};
+  asciiRuntime.koiBloomPreU = {};
+  asciiRuntime.koiBloomDownU = {};
+  asciiRuntime.koiBloomUpU = {};
+  asciiRuntime.koiCompositeU = {};
+  asciiRuntime.atlasTex = null;
+  asciiRuntime.atlasMeta = null;
+  asciiRuntime.koiAtlasTex = null;
+  asciiRuntime.koiSpriteTex = null;
+  asciiRuntime.koiSpriteCanvas = null;
+  asciiRuntime.koiSpriteImg = null;
+  asciiRuntime.grassImgTex = null;
+  asciiRuntime.grassMapTex = null;
+  asciiRuntime.rtCols = 0;
+  asciiRuntime.rtRows = 0;
+  asciiRuntime.koiCw = 0;
+  asciiRuntime.koiCh = 0;
+  asciiRuntime.smoothIdx = 0;
+  asciiRuntime.smoothReset = true;
+  asciiRuntime.lastSmoothKey = "";
+  asciiRuntime.lastTimeSec = null;
+  asciiRuntime.lastFrameMs = 0;
+  asciiRuntime.lastStaticKey = "";
+  asciiRuntime.mode = "none";
+  window.__asciiMode = undefined;
+}
+
+function ensureKoiFbos(
+  gl: WebGL2RenderingContext,
+  cw: number,
+  ch: number,
+  srcW: number,
+  srcH: number,
+): boolean {
+  if (
+    asciiRuntime.koiCw === cw &&
+    asciiRuntime.koiCh === ch &&
+    asciiRuntime.koiSrcW === srcW &&
+    asciiRuntime.koiSrcH === srcH &&
+    asciiRuntime.koiU0Fbo
+  ) {
+    return true;
+  }
+
+  deleteKoiFbos(gl);
 
   const makeRT = (w: number, h: number) => {
     const tex = gl.createTexture();
@@ -1209,27 +1549,7 @@ function ensureAsciiFbos(gl: WebGL2RenderingContext, cols: number, rows: number)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     return t;
   };
-  for (const t of [
-    asciiRuntime.colorRT,
-    asciiRuntime.dirRT,
-    asciiRuntime.cellRawColRT,
-    asciiRuntime.cellRawFlowRT,
-    asciiRuntime.cellSmoothColRT0,
-    asciiRuntime.cellSmoothFlowRT0,
-    asciiRuntime.cellSmoothColRT1,
-    asciiRuntime.cellSmoothFlowRT1,
-  ]) {
-    if (t) gl.deleteTexture(t);
-  }
-  if (asciiRuntime.depthRB) gl.deleteRenderbuffer(asciiRuntime.depthRB);
-  for (const f of [
-    asciiRuntime.grassFbo,
-    asciiRuntime.cellRawFbo,
-    asciiRuntime.cellSmoothFbo0,
-    asciiRuntime.cellSmoothFbo1,
-  ]) {
-    if (f) gl.deleteFramebuffer(f);
-  }
+  deleteGrassOceanFbos(gl);
 
   const gw = cols * 3;
   const gh = rows * 3;
@@ -1550,7 +1870,7 @@ export function renderAsciiCanvas(
 function tickGlobalAscii(ts: number): void {
   const s = getState();
   const vt = s.preferences.visual_theme;
-  if (!ASCII_THEME_KEYS.includes(vt) || document.hidden) {
+  if (!ASCII_THEME_KEYS.includes(vt) || !isWindowVisible()) {
     asciiRuntime.rafId = null;
     return;
   }
@@ -1560,9 +1880,36 @@ function tickGlobalAscii(ts: number): void {
     return;
   }
 
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    Math.abs(asciiRuntime.calmCur - targetCalm) > 0.015;
+
+  if (continuous || settling) {
+    const kind =
+      vt === "ascii-koi" ? "ascii-koi" : vt === "ascii-ocean" ? "ascii-ocean" : "ascii-grass";
+    const intervalMs = getBgFrameIntervalMs(kind, {
+      isHome,
+      pointerActive: asciiRuntime.ptrNorm.active > 0.15,
+    });
+    if (asciiRuntime.lastFrameMs > 0 && ts - asciiRuntime.lastFrameMs < intervalMs) {
+      asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+      return;
+    }
+    asciiRuntime.lastFrameMs = ts;
+  }
+
   const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
   const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr =
+    vt === "ascii-koi"
+      ? Math.min(window.devicePixelRatio || 1, 1.5)
+      : Math.min(window.devicePixelRatio || 1, 1.25);
   const cw = Math.max(1, Math.floor(viewW * dpr));
   const ch = Math.max(1, Math.floor(viewH * dpr));
   const aspect = viewW / viewH;
@@ -1573,15 +1920,15 @@ function tickGlobalAscii(ts: number): void {
       ? 0.016
       : Math.min(0.06, Math.max(0.0, nowSec - asciiRuntime.lastTimeSec));
   asciiRuntime.lastTimeSec = nowSec;
-  asciiRuntime.clockSec += fdt;
-
-  const isField = s.view === "studio" && (s.fieldMode !== "home" || Boolean(s.search.trim()));
-  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
-  const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.12);
-  asciiRuntime.calmCur += (targetCalm - asciiRuntime.calmCur) * uiLerp;
-  if (Math.abs(asciiRuntime.calmCur - targetCalm) < 0.01) asciiRuntime.calmCur = targetCalm;
-
-  asciiRuntime.ptrNorm.active *= Math.exp(-fdt / 0.55);
+  if (continuous || settling) {
+    asciiRuntime.clockSec += fdt;
+    const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.12);
+    asciiRuntime.calmCur += (targetCalm - asciiRuntime.calmCur) * uiLerp;
+    if (Math.abs(asciiRuntime.calmCur - targetCalm) < 0.01) asciiRuntime.calmCur = targetCalm;
+    asciiRuntime.ptrNorm.active *= Math.exp(-fdt / 0.55);
+  } else {
+    asciiRuntime.calmCur = targetCalm;
+  }
   const ptrUv = { x: asciiRuntime.ptrNorm.x, y: 1.0 - asciiRuntime.ptrNorm.y };
 
   let koiTotalLen = 0.52;
@@ -1589,12 +1936,15 @@ function tickGlobalAscii(ts: number): void {
     const cellPx = Math.round(11 * dpr);
     const targetKoiPx = Math.max(38 * cellPx, Math.min(44 * cellPx, ch * 0.56));
     koiTotalLen = Math.min(targetKoiPx / Math.max(ch, 1), aspect * 0.54);
-    stepKoiState(fdt, aspect, asciiRuntime.calmCur, koiTotalLen);
+    if (continuous || settling || !asciiRuntime.koi.initialized) {
+      stepKoiState(fdt, aspect, asciiRuntime.calmCur, koiTotalLen);
+    }
   }
 
   const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `${vt}:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
 
-  if (initAsciiWebGL(canvas) && asciiRuntime.gl && asciiRuntime.atlasMeta) {
+  if (initAsciiWebGL(canvas) && asciiRuntime.gl) {
     const gl = asciiRuntime.gl;
     if (canvas.width !== cw || canvas.height !== ch) {
       canvas.width = cw;
@@ -1604,6 +1954,15 @@ function tickGlobalAscii(ts: number): void {
     const { veilRgb, veilAlpha } = getAsciiVeilParams();
 
     if (vt === "ascii-koi") {
+      if (asciiRuntime.grassFbo || asciiRuntime.cellRawFbo) deleteGrassOceanFbos(gl);
+      if (!ensureKoiAssets(gl)) {
+        asciiRuntime.mode = "canvas2d";
+        window.__asciiMode = "canvas2d";
+        renderAsciiCanvas(canvas, vt, polarity, ts, false);
+        asciiRuntime.lastStaticKey = staticKey;
+        asciiRuntime.rafId = continuous || settling ? requestAnimationFrame(tickGlobalAscii) : null;
+        return;
+      }
       const cellPx = Math.round(11 * dpr);
       const cols = Math.max(1, Math.ceil(cw / cellPx));
       const rows = Math.max(1, Math.ceil(ch / cellPx));
@@ -1613,7 +1972,8 @@ function tickGlobalAscii(ts: number): void {
         asciiRuntime.mode = "canvas2d";
         window.__asciiMode = "canvas2d";
         renderAsciiCanvas(canvas, vt, polarity, ts, false);
-        asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+        asciiRuntime.lastStaticKey = staticKey;
+        asciiRuntime.rafId = continuous || settling ? requestAnimationFrame(tickGlobalAscii) : null;
         return;
       }
 
@@ -1623,15 +1983,15 @@ function tickGlobalAscii(ts: number): void {
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiSrcFbo);
       gl.viewport(0, 0, srcW, srcH);
-      const sp = asciiRuntime.koiSrcProg!;
-      gl.useProgram(sp);
+      const spU = asciiRuntime.koiSrcU;
+      gl.useProgram(asciiRuntime.koiSrcProg!);
       gl.activeTexture(gl.TEXTURE9);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiSpriteTex);
-      gl.uniform1i(gl.getUniformLocation(sp, "u_koiSprite"), 9);
-      gl.uniform2f(gl.getUniformLocation(sp, "u_res"), cw, ch);
-      gl.uniform2f(gl.getUniformLocation(sp, "u_gridPx"), cols * cellPx, rows * cellPx);
-      gl.uniform1f(gl.getUniformLocation(sp, "u_totalLen"), koiTotalLen);
-      gl.uniform2fv(gl.getUniformLocation(sp, "u_spine"), asciiRuntime.koi.spine);
+      gl.uniform1i(spU.u_koiSprite, 9);
+      gl.uniform2f(spU.u_res, cw, ch);
+      gl.uniform2f(spU.u_gridPx, cols * cellPx, rows * cellPx);
+      gl.uniform1f(spU.u_totalLen, koiTotalLen);
+      gl.uniform2fv(spU.u_spine, asciiRuntime.koi.spine);
       const rp = new Float32Array(8);
       const rm = new Float32Array(16);
       for (let i = 0; i < 4; i++) {
@@ -1641,26 +2001,26 @@ function tickGlobalAscii(ts: number): void {
         rm[i * 4] = r.r;
         rm[i * 4 + 2] = r.a;
       }
-      gl.uniform2fv(gl.getUniformLocation(sp, "u_ripples"), rp);
-      gl.uniform4fv(gl.getUniformLocation(sp, "u_rippleMeta"), rm);
-      gl.uniform1f(gl.getUniformLocation(sp, "u_timeSec"), asciiRuntime.clockSec);
+      gl.uniform2fv(spU.u_ripples, rp);
+      gl.uniform4fv(spU.u_rippleMeta, rm);
+      gl.uniform1f(spU.u_timeSec, asciiRuntime.clockSec);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiAsciiFbo);
       gl.viewport(0, 0, cw, ch);
-      const mp = asciiRuntime.koiMatrixProg!;
-      gl.useProgram(mp);
+      const mpU = asciiRuntime.koiMatrixU;
+      gl.useProgram(asciiRuntime.koiMatrixProg!);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiSrcRT);
-      gl.uniform1i(gl.getUniformLocation(mp, "u_srcTex"), 7);
+      gl.uniform1i(mpU.u_srcTex, 7);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAtlasTex);
-      gl.uniform1i(gl.getUniformLocation(mp, "u_koiAtlas"), 1);
-      gl.uniform2f(gl.getUniformLocation(mp, "u_res"), cw, ch);
-      gl.uniform2f(gl.getUniformLocation(mp, "u_gridCells"), cols, rows);
-      gl.uniform1f(gl.getUniformLocation(mp, "u_cellPx"), cellPx);
-      gl.uniform1f(gl.getUniformLocation(mp, "u_atlasCount"), asciiRuntime.koiAtlasCount);
-      gl.uniform1f(gl.getUniformLocation(mp, "u_dark"), darkF);
+      gl.uniform1i(mpU.u_koiAtlas, 1);
+      gl.uniform2f(mpU.u_res, cw, ch);
+      gl.uniform2f(mpU.u_gridCells, cols, rows);
+      gl.uniform1f(mpU.u_cellPx, cellPx);
+      gl.uniform1f(mpU.u_atlasCount, asciiRuntime.koiAtlasCount);
+      gl.uniform1f(mpU.u_dark, darkF);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       const w0 = Math.max(1, Math.ceil(cw / 2));
@@ -1672,75 +2032,86 @@ function tickGlobalAscii(ts: number): void {
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB0Fbo);
       gl.viewport(0, 0, w0, h0);
-      const bp = asciiRuntime.koiBloomPreProg!;
-      gl.useProgram(bp);
+      const bpU = asciiRuntime.koiBloomPreU;
+      gl.useProgram(asciiRuntime.koiBloomPreProg!);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAsciiRT);
-      gl.uniform1i(gl.getUniformLocation(bp, "u_tex"), 7);
-      gl.uniform2f(gl.getUniformLocation(bp, "u_texel"), 1.0 / cw, 1.0 / ch);
+      gl.uniform1i(bpU.u_tex, 7);
+      gl.uniform2f(bpU.u_texel, 1.0 / cw, 1.0 / ch);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      const dpBloom = asciiRuntime.koiBloomDownProg!;
-      gl.useProgram(dpBloom);
+      const dpBloomU = asciiRuntime.koiBloomDownU;
+      gl.useProgram(asciiRuntime.koiBloomDownProg!);
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB1Fbo);
       gl.viewport(0, 0, w1, h1);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB0RT);
-      gl.uniform1i(gl.getUniformLocation(dpBloom, "u_tex"), 7);
-      gl.uniform2f(gl.getUniformLocation(dpBloom, "u_texel"), 1.0 / w0, 1.0 / h0);
+      gl.uniform1i(dpBloomU.u_tex, 7);
+      gl.uniform2f(dpBloomU.u_texel, 1.0 / w0, 1.0 / h0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiB2Fbo);
       gl.viewport(0, 0, w2, h2);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB1RT);
-      gl.uniform1i(gl.getUniformLocation(dpBloom, "u_tex"), 7);
-      gl.uniform2f(gl.getUniformLocation(dpBloom, "u_texel"), 1.0 / w1, 1.0 / h1);
+      gl.uniform1i(dpBloomU.u_tex, 7);
+      gl.uniform2f(dpBloomU.u_texel, 1.0 / w1, 1.0 / h1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      const upBloom = asciiRuntime.koiBloomUpProg!;
-      gl.useProgram(upBloom);
+      const upBloomU = asciiRuntime.koiBloomUpU;
+      gl.useProgram(asciiRuntime.koiBloomUpProg!);
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiU1Fbo);
       gl.viewport(0, 0, w1, h1);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB2RT);
-      gl.uniform1i(gl.getUniformLocation(upBloom, "u_lowTex"), 7);
+      gl.uniform1i(upBloomU.u_lowTex, 7);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB1RT);
-      gl.uniform1i(gl.getUniformLocation(upBloom, "u_highTex"), 8);
-      gl.uniform2f(gl.getUniformLocation(upBloom, "u_texel"), 1.0 / w2, 1.0 / h2);
-      gl.uniform1f(gl.getUniformLocation(upBloom, "u_highMix"), 0.52);
+      gl.uniform1i(upBloomU.u_highTex, 8);
+      gl.uniform2f(upBloomU.u_texel, 1.0 / w2, 1.0 / h2);
+      gl.uniform1f(upBloomU.u_highMix, 0.52);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.koiU0Fbo);
       gl.viewport(0, 0, w0, h0);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiU1RT);
-      gl.uniform1i(gl.getUniformLocation(upBloom, "u_lowTex"), 7);
+      gl.uniform1i(upBloomU.u_lowTex, 7);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiB0RT);
-      gl.uniform1i(gl.getUniformLocation(upBloom, "u_highTex"), 8);
-      gl.uniform2f(gl.getUniformLocation(upBloom, "u_texel"), 1.0 / w1, 1.0 / h1);
-      gl.uniform1f(gl.getUniformLocation(upBloom, "u_highMix"), 0.42);
+      gl.uniform1i(upBloomU.u_highTex, 8);
+      gl.uniform2f(upBloomU.u_texel, 1.0 / w1, 1.0 / h1);
+      gl.uniform1f(upBloomU.u_highMix, 0.42);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, cw, ch);
-      const cp = asciiRuntime.koiCompositeProg!;
-      gl.useProgram(cp);
+      const cpU = asciiRuntime.koiCompositeU;
+      gl.useProgram(asciiRuntime.koiCompositeProg!);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiAsciiRT);
-      gl.uniform1i(gl.getUniformLocation(cp, "u_asciiTex"), 7);
+      gl.uniform1i(cpU.u_asciiTex, 7);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.koiU0RT);
-      gl.uniform1i(gl.getUniformLocation(cp, "u_bloomTex"), 8);
-      gl.uniform2f(gl.getUniformLocation(cp, "u_res"), cw, ch);
-      gl.uniform1f(gl.getUniformLocation(cp, "u_dark"), darkF);
-      gl.uniform3fv(gl.getUniformLocation(cp, "u_veil"), veilRgb);
-      gl.uniform1f(gl.getUniformLocation(cp, "u_veilAlpha"), veilAlpha);
+      gl.uniform1i(cpU.u_bloomTex, 8);
+      gl.uniform2f(cpU.u_res, cw, ch);
+      gl.uniform1f(cpU.u_dark, darkF);
+      gl.uniform3fv(cpU.u_veil, veilRgb);
+      gl.uniform1f(cpU.u_veilAlpha, veilAlpha);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.bindVertexArray(null);
     } else {
+      if (asciiRuntime.koiSrcFbo) deleteKoiFbos(gl);
+      const subOk = vt === "ascii-grass" ? ensureGrassAssets(gl) : ensureOceanAssets(gl);
+      if (!subOk || !asciiRuntime.atlasMeta) {
+        asciiRuntime.mode = "canvas2d";
+        window.__asciiMode = "canvas2d";
+        renderAsciiCanvas(canvas, vt, polarity, ts, false);
+        asciiRuntime.lastStaticKey = staticKey;
+        asciiRuntime.rafId = continuous || settling ? requestAnimationFrame(tickGlobalAscii) : null;
+        return;
+      }
+
       const pxScale = Math.max(2, Math.round(dpr * 1.5));
       const cellPxW = ASCII_CELL_W * pxScale;
       const cellPxH = ASCII_CELL_H * pxScale;
@@ -1751,7 +2122,8 @@ function tickGlobalAscii(ts: number): void {
         asciiRuntime.mode = "canvas2d";
         window.__asciiMode = "canvas2d";
         renderAsciiCanvas(canvas, vt, polarity, ts, false);
-        asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+        asciiRuntime.lastStaticKey = staticKey;
+        asciiRuntime.rafId = continuous || settling ? requestAnimationFrame(tickGlobalAscii) : null;
         return;
       }
 
@@ -1764,38 +2136,38 @@ function tickGlobalAscii(ts: number): void {
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         const tLoop = (asciiRuntime.clockSec * (1.0 - asciiRuntime.calmCur * 0.45)) / 42.0;
-        const bindCommon = (prog: WebGLProgram) => {
+        const wAng =
+          0.78 +
+          0.65 * Math.sin(asciiRuntime.clockSec * 0.14) +
+          0.32 * Math.cos(asciiRuntime.clockSec * 0.062 + 1.1);
+        const bindCommon = (prog: WebGLProgram, U: UniformMap) => {
           gl.useProgram(prog);
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.grassImgTex);
-          gl.uniform1i(gl.getUniformLocation(prog, "u_img"), 2);
+          gl.uniform1i(U.u_img, 2);
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.grassMapTex);
-          gl.uniform1i(gl.getUniformLocation(prog, "u_map"), 3);
-          gl.uniform2f(gl.getUniformLocation(prog, "u_res"), gw, gh);
-          const wAng =
-            0.78 +
-            0.65 * Math.sin(asciiRuntime.clockSec * 0.14) +
-            0.32 * Math.cos(asciiRuntime.clockSec * 0.062 + 1.1);
-          gl.uniform2f(gl.getUniformLocation(prog, "u_wind"), Math.cos(wAng), Math.sin(wAng));
-          gl.uniform3f(gl.getUniformLocation(prog, "u_sheen"), 0.16, 0.22, 0.11);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_t"), tLoop);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_light"), 2.27);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_amp"), 0.92 * (1.0 - asciiRuntime.calmCur * 0.45));
-          gl.uniform1f(gl.getUniformLocation(prog, "u_dark"), darkF);
-          gl.uniform2f(gl.getUniformLocation(prog, "u_ptrUv"), ptrUv.x, ptrUv.y);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_ptrActive"), asciiRuntime.ptrNorm.active);
-          gl.uniform1f(gl.getUniformLocation(prog, "u_aspect"), cw / Math.max(ch, 1));
+          gl.uniform1i(U.u_map, 3);
+          gl.uniform2f(U.u_res, gw, gh);
+          gl.uniform2f(U.u_wind, Math.cos(wAng), Math.sin(wAng));
+          gl.uniform3f(U.u_sheen, 0.16, 0.22, 0.11);
+          gl.uniform1f(U.u_t, tLoop);
+          gl.uniform1f(U.u_light, 2.27);
+          gl.uniform1f(U.u_amp, 0.92 * (1.0 - asciiRuntime.calmCur * 0.45));
+          gl.uniform1f(U.u_dark, darkF);
+          gl.uniform2f(U.u_ptrUv, ptrUv.x, ptrUv.y);
+          gl.uniform1f(U.u_ptrActive, asciiRuntime.ptrNorm.active);
+          gl.uniform1f(U.u_aspect, cw / Math.max(ch, 1));
         };
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
-        bindCommon(asciiRuntime.grassGroundProg!);
+        bindCommon(asciiRuntime.grassGroundProg!, asciiRuntime.grassGroundU);
         gl.bindVertexArray(asciiRuntime.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(true);
-        bindCommon(asciiRuntime.grassStrandProg!);
+        bindCommon(asciiRuntime.grassStrandProg!, asciiRuntime.grassStrandU);
         gl.bindVertexArray(asciiRuntime.strandVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, asciiRuntime.strandCount);
         gl.disable(gl.DEPTH_TEST);
@@ -1803,31 +2175,31 @@ function tickGlobalAscii(ts: number): void {
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellRawFbo);
         gl.viewport(0, 0, cols, rows);
-        const rp = asciiRuntime.reduceProg!;
-        gl.useProgram(rp);
+        const rpU = asciiRuntime.reduceU;
+        gl.useProgram(asciiRuntime.reduceProg!);
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.colorRT);
-        gl.uniform1i(gl.getUniformLocation(rp, "u_colTex"), 4);
+        gl.uniform1i(rpU.u_colTex, 4);
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.dirRT);
-        gl.uniform1i(gl.getUniformLocation(rp, "u_dirTex"), 5);
+        gl.uniform1i(rpU.u_dirTex, 5);
         gl.bindVertexArray(asciiRuntime.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else {
         gl.disable(gl.DEPTH_TEST);
         gl.bindFramebuffer(gl.FRAMEBUFFER, asciiRuntime.cellRawFbo);
         gl.viewport(0, 0, cols, rows);
-        const prog = asciiRuntime.oceanCellProg!;
-        gl.useProgram(prog);
-        gl.uniform2f(gl.getUniformLocation(prog, "u_grid"), cols, rows);
-        gl.uniform2f(gl.getUniformLocation(prog, "u_res"), cw, ch);
-        gl.uniform2f(gl.getUniformLocation(prog, "u_ptrUv"), ptrUv.x, ptrUv.y);
+        const oU = asciiRuntime.oceanCellU;
+        gl.useProgram(asciiRuntime.oceanCellProg!);
+        gl.uniform2f(oU.u_grid, cols, rows);
+        gl.uniform2f(oU.u_res, cw, ch);
+        gl.uniform2f(oU.u_ptrUv, ptrUv.x, ptrUv.y);
         gl.uniform1f(
-          gl.getUniformLocation(prog, "u_timeSec"),
+          oU.u_timeSec,
           asciiRuntime.clockSec * 0.85 * (1.0 - asciiRuntime.calmCur * 0.45),
         );
-        gl.uniform1f(gl.getUniformLocation(prog, "u_dark"), darkF);
-        gl.uniform1f(gl.getUniformLocation(prog, "u_ptrActive"), asciiRuntime.ptrNorm.active);
+        gl.uniform1f(oU.u_dark, darkF);
+        gl.uniform1f(oU.u_ptrActive, asciiRuntime.ptrNorm.active);
         gl.bindVertexArray(asciiRuntime.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -1854,21 +2226,21 @@ function tickGlobalAscii(ts: number): void {
       gl.disable(gl.DEPTH_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
       gl.viewport(0, 0, cols, rows);
-      const spSmooth = asciiRuntime.asciiSmoothProg!;
-      gl.useProgram(spSmooth);
+      const smU = asciiRuntime.asciiSmoothU;
+      gl.useProgram(asciiRuntime.asciiSmoothProg!);
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.cellRawColRT);
-      gl.uniform1i(gl.getUniformLocation(spSmooth, "u_rawCol"), 4);
+      gl.uniform1i(smU.u_rawCol, 4);
       gl.activeTexture(gl.TEXTURE5);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.cellRawFlowRT);
-      gl.uniform1i(gl.getUniformLocation(spSmooth, "u_rawFlow"), 5);
+      gl.uniform1i(smU.u_rawFlow, 5);
       gl.activeTexture(gl.TEXTURE8);
       gl.bindTexture(gl.TEXTURE_2D, prevColRT);
-      gl.uniform1i(gl.getUniformLocation(spSmooth, "u_prevCol"), 8);
+      gl.uniform1i(smU.u_prevCol, 8);
       gl.activeTexture(gl.TEXTURE9);
       gl.bindTexture(gl.TEXTURE_2D, prevFlowRT);
-      gl.uniform1i(gl.getUniformLocation(spSmooth, "u_prevFlow"), 9);
-      gl.uniform1f(gl.getUniformLocation(spSmooth, "u_alpha"), alpha);
+      gl.uniform1i(smU.u_prevFlow, 9);
+      gl.uniform1f(smU.u_alpha, alpha);
       gl.bindVertexArray(asciiRuntime.quadVao);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       asciiRuntime.smoothReset = false;
@@ -1876,33 +2248,33 @@ function tickGlobalAscii(ts: number): void {
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, cw, ch);
-      const dp = asciiRuntime.asciiDrawProg!;
-      gl.useProgram(dp);
+      const dU = asciiRuntime.asciiDrawU;
+      gl.useProgram(asciiRuntime.asciiDrawProg!);
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D, dstColRT);
-      gl.uniform1i(gl.getUniformLocation(dp, "u_cells"), 6);
+      gl.uniform1i(dU.u_cells, 6);
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, dstFlowRT);
-      gl.uniform1i(gl.getUniformLocation(dp, "u_flow"), 7);
+      gl.uniform1i(dU.u_flow, 7);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, asciiRuntime.atlasTex);
-      gl.uniform1i(gl.getUniformLocation(dp, "u_atlas"), 0);
-      gl.uniform2f(gl.getUniformLocation(dp, "u_cellPx"), cellPxW, cellPxH);
-      gl.uniform2f(gl.getUniformLocation(dp, "u_res"), cw, ch);
-      gl.uniform1f(gl.getUniformLocation(dp, "u_count"), asciiRuntime.atlasMeta.count);
-      gl.uniform1f(gl.getUniformLocation(dp, "u_strokes"), asciiRuntime.atlasMeta.strokes);
+      gl.uniform1i(dU.u_atlas, 0);
+      gl.uniform2f(dU.u_cellPx, cellPxW, cellPxH);
+      gl.uniform2f(dU.u_res, cw, ch);
+      gl.uniform1f(dU.u_count, asciiRuntime.atlasMeta.count);
+      gl.uniform1f(dU.u_strokes, asciiRuntime.atlasMeta.strokes);
       gl.uniform1f(
-        gl.getUniformLocation(dp, "u_sat"),
+        dU.u_sat,
         vt === "ascii-ocean" ? (darkF > 0.5 ? 0.76 : 0.94) : darkF > 0.5 ? 0.8 : 0.95,
       );
       gl.uniform1f(
-        gl.getUniformLocation(dp, "u_lift"),
+        dU.u_lift,
         vt === "ascii-ocean" ? (darkF > 0.5 ? 0.86 : 0.98) : darkF > 0.5 ? 0.88 : 0.98,
       );
-      gl.uniform3fv(gl.getUniformLocation(dp, "u_veil"), veilRgb);
-      gl.uniform1f(gl.getUniformLocation(dp, "u_veilAlpha"), veilAlpha);
-      gl.uniform1f(gl.getUniformLocation(dp, "u_dark"), darkF);
-      gl.uniform1f(gl.getUniformLocation(dp, "u_centerCalm"), 0.24 * (1.0 - asciiRuntime.calmCur));
+      gl.uniform3fv(dU.u_veil, veilRgb);
+      gl.uniform1f(dU.u_veilAlpha, veilAlpha);
+      gl.uniform1f(dU.u_dark, darkF);
+      gl.uniform1f(dU.u_centerCalm, 0.24 * (1.0 - asciiRuntime.calmCur));
       gl.bindVertexArray(asciiRuntime.quadVao);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.bindVertexArray(null);
@@ -1910,30 +2282,71 @@ function tickGlobalAscii(ts: number): void {
   } else {
     renderAsciiCanvas(canvas, vt, polarity, ts, false);
   }
-  asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+  asciiRuntime.lastStaticKey = staticKey;
+
+  if (continuous || settling) {
+    asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+  } else {
+    asciiRuntime.rafId = null;
+  }
 }
 
 export function syncLivingAscii(): void {
   const canvas = document.getElementById("living-ascii-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
   const s = getState();
-  const shouldRun = ASCII_THEME_KEYS.includes(s.preferences.visual_theme) && !document.hidden;
-  if (!shouldRun) {
+  const vt = s.preferences.visual_theme;
+  if (!ASCII_THEME_KEYS.includes(vt)) {
     if (asciiRuntime.rafId !== null) {
       cancelAnimationFrame(asciiRuntime.rafId);
       asciiRuntime.rafId = null;
     }
-    canvas.style.opacity = "0";
-    if (asciiRuntime.mode === "canvas2d") {
-      const ctx = canvas.getContext("2d");
-      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    disposeAsciiWebGL(canvas);
+    return;
+  }
+  if (!isWindowVisible() || isWebGLDeferred()) {
+    if (asciiRuntime.rafId !== null) {
+      cancelAnimationFrame(asciiRuntime.rafId);
+      asciiRuntime.rafId = null;
     }
     return;
   }
   canvas.style.opacity = "1";
-  if (asciiRuntime.rafId === null) {
-    asciiRuntime.lastTimeSec = null;
-    asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.68 : isField ? 0.56 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    Math.abs(asciiRuntime.calmCur - targetCalm) > 0.015;
+
+  if (continuous || settling) {
+    if (asciiRuntime.rafId === null) {
+      asciiRuntime.lastTimeSec = null;
+      asciiRuntime.rafId = requestAnimationFrame(tickGlobalAscii);
+    }
+    return;
+  }
+
+  if (asciiRuntime.rafId !== null) {
+    cancelAnimationFrame(asciiRuntime.rafId);
+    asciiRuntime.rafId = null;
+  }
+  const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
+  const dpr =
+    vt === "ascii-koi"
+      ? Math.min(window.devicePixelRatio || 1, 1.5)
+      : Math.min(window.devicePixelRatio || 1, 1.25);
+  const cw = Math.max(1, Math.floor(viewW * dpr));
+  const ch = Math.max(1, Math.floor(viewH * dpr));
+  const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `${vt}:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
+  if (asciiRuntime.lastStaticKey !== staticKey) {
+    tickGlobalAscii(performance.now());
   }
 }
 
@@ -1945,11 +2358,18 @@ function tickPreviewAscii(ts: number): void {
   const active =
     s.view === "studio" && s.fieldMode === "settings" && s.settingsTab === "appearance";
   const d = s.draftAppearance;
-  if (!active || d.visual_theme === "paper" || d.bg_motion <= 0) {
+  if (
+    !active ||
+    d.visual_theme === "paper" ||
+    d.bg_motion <= 0 ||
+    !isWindowVisible() ||
+    !isWindowFocused() ||
+    isReducedMotion()
+  ) {
     previewRafId = null;
     return;
   }
-  if (ts - previewLastFrameMs >= 45) {
+  if (ts - previewLastFrameMs >= 66) {
     previewLastFrameMs = ts;
     const canvas = document.getElementById("preview-ascii-canvas") as HTMLCanvasElement | null;
     if (canvas) {
@@ -1978,6 +2398,17 @@ export function syncPreviewAscii(): void {
     return;
   }
   canvas.style.opacity = String(Math.min(0.98, Math.max(0.72, d.bg_motion * 2.8)));
+  const canAnimate = isWindowVisible() && isWindowFocused() && !isReducedMotion();
+  if (!canAnimate) {
+    if (previewRafId !== null) {
+      cancelAnimationFrame(previewRafId);
+      previewRafId = null;
+    }
+    if (isWindowVisible()) {
+      renderAsciiCanvas(canvas, d.visual_theme, d.theme, performance.now(), true);
+    }
+    return;
+  }
   if (previewRafId === null) {
     previewLastFrameMs = 0;
     previewRafId = requestAnimationFrame(tickPreviewAscii);

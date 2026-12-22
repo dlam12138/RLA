@@ -1,5 +1,14 @@
 import { getState } from "../state/store";
 import {
+  canAnimateBackground,
+  getBgFrameIntervalMs,
+  isReducedMotion,
+  isWebGLDeferred,
+  isWindowFocused,
+  isWindowVisible,
+  releaseWebGLCanvas,
+} from "./renderPower";
+import {
   MEADOW_ATTR,
   MEADOW_CHALK_BLADES,
   MEADOW_CHALK_FRAG,
@@ -40,6 +49,10 @@ const meadowRuntime = {
   drawVao: [null, null] as [WebGLVertexArrayObject | null, WebGLVertexArrayObject | null],
   chalkVao: null as WebGLVertexArrayObject | null,
   washVao: null as WebGLVertexArrayObject | null,
+  stripBuf: null as WebGLBuffer | null,
+  bladeBuf: null as WebGLBuffer | null,
+  chalkBuf: null as WebGLBuffer | null,
+  washBuf: null as WebGLBuffer | null,
   stateBuf: [null, null] as [WebGLBuffer | null, WebGLBuffer | null],
   canopyTex: null as WebGLTexture | null,
   textTex: null as WebGLTexture | null,
@@ -63,6 +76,7 @@ const meadowRuntime = {
   blades2d: null as MeadowBlade2D[] | null,
   softwareGl: false,
   lastDrawMs: 0,
+  lastStaticKey: "",
 };
 
 export function updateMeadowPtr(x: number, y: number, stirBoost: boolean): void {
@@ -387,6 +401,10 @@ function initMeadowWebGL(canvas: HTMLCanvasElement): boolean {
   meadowRuntime.drawVao = drawVao;
   meadowRuntime.chalkVao = chalkVao;
   meadowRuntime.washVao = washVao;
+  meadowRuntime.stripBuf = stripBuf;
+  meadowRuntime.bladeBuf = bladeBuf;
+  meadowRuntime.chalkBuf = chalkBuf;
+  meadowRuntime.washBuf = washBuf;
   meadowRuntime.stateBuf = stateBuf;
   meadowRuntime.canopyTex = canopyTex;
   meadowRuntime.textTex = textTex;
@@ -437,6 +455,75 @@ function initMeadowWebGL(canvas: HTMLCanvasElement): boolean {
   return true;
 }
 
+function disposeMeadowWebGL(canvas: HTMLCanvasElement): void {
+  const gl = meadowRuntime.gl;
+  if (gl) {
+    for (const tex of [meadowRuntime.canopyTex, meadowRuntime.textTex]) {
+      if (tex) gl.deleteTexture(tex);
+    }
+    for (const buf of [
+      meadowRuntime.stripBuf,
+      meadowRuntime.bladeBuf,
+      meadowRuntime.chalkBuf,
+      meadowRuntime.washBuf,
+      meadowRuntime.stateBuf[0],
+      meadowRuntime.stateBuf[1],
+    ]) {
+      if (buf) gl.deleteBuffer(buf);
+    }
+    for (const vao of [
+      meadowRuntime.simVao[0],
+      meadowRuntime.simVao[1],
+      meadowRuntime.drawVao[0],
+      meadowRuntime.drawVao[1],
+      meadowRuntime.chalkVao,
+      meadowRuntime.washVao,
+    ]) {
+      if (vao) gl.deleteVertexArray(vao);
+    }
+    for (const prog of [
+      meadowRuntime.simProg,
+      meadowRuntime.drawProg,
+      meadowRuntime.chalkProg,
+      meadowRuntime.washProg,
+    ]) {
+      if (prog) gl.deleteProgram(prog);
+    }
+  }
+  releaseWebGLCanvas(canvas, gl);
+  meadowRuntime.gl = null;
+  meadowRuntime.simProg = null;
+  meadowRuntime.drawProg = null;
+  meadowRuntime.chalkProg = null;
+  meadowRuntime.washProg = null;
+  meadowRuntime.simVao = [null, null];
+  meadowRuntime.drawVao = [null, null];
+  meadowRuntime.chalkVao = null;
+  meadowRuntime.washVao = null;
+  meadowRuntime.stripBuf = null;
+  meadowRuntime.bladeBuf = null;
+  meadowRuntime.chalkBuf = null;
+  meadowRuntime.washBuf = null;
+  meadowRuntime.stateBuf = [null, null];
+  meadowRuntime.canopyTex = null;
+  meadowRuntime.textTex = null;
+  meadowRuntime.simU = {};
+  meadowRuntime.drawU = {};
+  meadowRuntime.chalkU = {};
+  meadowRuntime.washU = {};
+  meadowRuntime.curState = 0;
+  meadowRuntime.simT = null;
+  meadowRuntime.simAcc = 0;
+  meadowRuntime.lastTimeSec = null;
+  meadowRuntime.lastActiveBlades = 0;
+  meadowRuntime.lastDrawMs = 0;
+  meadowRuntime.lastStaticKey = "";
+  meadowRuntime.blades2d = null;
+  meadowRuntime.softwareGl = false;
+  meadowRuntime.mode = "none";
+  window.__meadowMode = undefined;
+}
+
 function stepMeadowSim(
   steps: number,
   aspect: number,
@@ -445,13 +532,14 @@ function stepMeadowSim(
   ptrVelM: { x: number; y: number },
   ptrActive: number,
   bladeCount: number,
+  simDt = MEADOW_SIM_DT,
 ): void {
   const gl = meadowRuntime.gl;
   if (!gl || steps <= 0) return;
   const count = Math.max(1, Math.min(MEADOW_MAX_BLADES, bladeCount || MEADOW_MAX_BLADES));
   gl.useProgram(meadowRuntime.simProg);
   const S = meadowRuntime.simU;
-  gl.uniform1f(S.u_dt, MEADOW_SIM_DT);
+  gl.uniform1f(S.u_dt, simDt);
   gl.uniform1f(S.u_amp, amp);
   gl.uniform1f(S.u_aspect, aspect);
   gl.uniform2f(S.u_ptrPos, ptrM.x, ptrM.y);
@@ -471,7 +559,7 @@ function stepMeadowSim(
     gl.endTransformFeedback();
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
     meadowRuntime.curState = 1 - meadowRuntime.curState;
-    meadowRuntime.simT = (meadowRuntime.simT ?? 0) + MEADOW_SIM_DT;
+    meadowRuntime.simT = (meadowRuntime.simT ?? 0) + simDt;
   }
   gl.bindVertexArray(null);
   gl.disable(gl.RASTERIZER_DISCARD);
@@ -600,27 +688,42 @@ export function drawFlowingMeadow2D(
 function tickMeadowFull(ts: number): void {
   const s = getState();
   const canvas = document.getElementById("living-meadow-canvas") as HTMLCanvasElement | null;
-  if (!canvas || s.preferences.visual_theme !== "meadow" || document.hidden) {
+  if (!canvas || s.preferences.visual_theme !== "meadow" || !isWindowVisible()) {
     meadowRuntime.rafId = null;
     return;
   }
 
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.65 : isField ? 0.55 : 0.0;
+  const targetTitleAlpha = s.view === "studio" && !isField ? 1.0 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    (Math.abs(meadowRuntime.calmCur - targetCalm) > 0.015 ||
+      Math.abs(meadowRuntime.titleAlphaCur - targetTitleAlpha) > 0.015);
+
+  if (continuous || settling) {
+    const baseInterval = getBgFrameIntervalMs("meadow", {
+      isHome,
+      pointerActive: meadowRuntime.ptrNorm.active > 0.15,
+    });
+    const minInterval = meadowRuntime.softwareGl ? Math.max(95, baseInterval) : baseInterval;
+    if (meadowRuntime.lastDrawMs > 0 && ts - meadowRuntime.lastDrawMs < minInterval) {
+      meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
+      return;
+    }
+    meadowRuntime.lastDrawMs = ts;
+  }
+
   const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
   const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
   const cw = Math.max(1, Math.floor(viewW * dpr));
   const ch = Math.max(1, Math.floor(viewH * dpr));
   const aspect = viewW / viewH;
-
-  if (
-    meadowRuntime.softwareGl &&
-    meadowRuntime.lastDrawMs > 0 &&
-    ts - meadowRuntime.lastDrawMs < 95
-  ) {
-    meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
-    return;
-  }
-  meadowRuntime.lastDrawMs = ts;
 
   const nowSec = ts * 0.001;
   const fdt =
@@ -629,14 +732,16 @@ function tickMeadowFull(ts: number): void {
       : Math.min(0.08, Math.max(0.0, nowSec - meadowRuntime.lastTimeSec));
   meadowRuntime.lastTimeSec = nowSec;
 
-  const isField = s.view === "studio" && (s.fieldMode !== "home" || Boolean(s.search.trim()));
-  const targetCalm = s.view === "reading" ? 0.65 : isField ? 0.55 : 0.0;
-  const targetTitleAlpha = s.view === "studio" && !isField ? 1.0 : 0.0;
-  const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.1);
-  meadowRuntime.calmCur += (targetCalm - meadowRuntime.calmCur) * uiLerp;
-  meadowRuntime.titleAlphaCur += (targetTitleAlpha - meadowRuntime.titleAlphaCur) * uiLerp;
-  if (Math.abs(meadowRuntime.calmCur - targetCalm) < 0.01) meadowRuntime.calmCur = targetCalm;
-  if (Math.abs(meadowRuntime.titleAlphaCur - targetTitleAlpha) < 0.01) {
+  if (continuous || settling) {
+    const uiLerp = 1 - Math.exp(-Math.max(fdt, 0.016) / 0.1);
+    meadowRuntime.calmCur += (targetCalm - meadowRuntime.calmCur) * uiLerp;
+    meadowRuntime.titleAlphaCur += (targetTitleAlpha - meadowRuntime.titleAlphaCur) * uiLerp;
+    if (Math.abs(meadowRuntime.calmCur - targetCalm) < 0.01) meadowRuntime.calmCur = targetCalm;
+    if (Math.abs(meadowRuntime.titleAlphaCur - targetTitleAlpha) < 0.01) {
+      meadowRuntime.titleAlphaCur = targetTitleAlpha;
+    }
+  } else {
+    meadowRuntime.calmCur = targetCalm;
     meadowRuntime.titleAlphaCur = targetTitleAlpha;
   }
 
@@ -664,6 +769,7 @@ function tickMeadowFull(ts: number): void {
   ptr.vy *= 0.8;
 
   const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `meadow:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
 
   if (initMeadowWebGL(canvas) && meadowRuntime.gl) {
     const gl = meadowRuntime.gl;
@@ -686,7 +792,7 @@ function tickMeadowFull(ts: number): void {
       meadowRuntime.simAcc = 0;
       stepMeadowSim(38, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, MEADOW_MAX_BLADES);
       meadowRuntime.clockSec = meadowRuntime.simT;
-    } else {
+    } else if (continuous || settling) {
       if (
         meadowRuntime.lastActiveBlades > 0 &&
         activeBlades > meadowRuntime.lastActiveBlades * 1.1
@@ -694,13 +800,9 @@ function tickMeadowFull(ts: number): void {
         stepMeadowSim(12, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, activeBlades);
       }
       const stepFdt = Math.min(0.05, fdt);
-      meadowRuntime.clockSec += stepFdt;
-      meadowRuntime.simAcc = Math.min(meadowRuntime.simAcc + stepFdt, MEADOW_SIM_DT * 4);
-      const steps = Math.floor(meadowRuntime.simAcc / MEADOW_SIM_DT);
-      if (steps > 0) {
-        stepMeadowSim(steps, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, activeBlades);
-        meadowRuntime.simAcc -= steps * MEADOW_SIM_DT;
-      }
+      const simDt = Math.min(0.034, Math.max(0.008, stepFdt));
+      meadowRuntime.clockSec += simDt;
+      stepMeadowSim(1, aspect, meadowRuntime.ampCur, ptrM, ptrVelM, ptr.active, activeBlades, simDt);
     }
     meadowRuntime.lastActiveBlades = activeBlades;
 
@@ -770,23 +872,68 @@ function tickMeadowFull(ts: number): void {
   } else {
     drawFlowingMeadow2D(canvas, polarity, ts, meadowRuntime.calmCur, meadowRuntime.titleAlphaCur > 0.35);
   }
+  meadowRuntime.lastStaticKey = staticKey;
 
-  meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
+  if (continuous || settling) {
+    meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
+  } else {
+    meadowRuntime.rafId = null;
+  }
 }
 
 export function syncMeadowHero(): void {
   const canvas = document.getElementById("living-meadow-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
   const s = getState();
-  const shouldRun = s.preferences.visual_theme === "meadow" && !document.hidden;
-  if (!shouldRun) {
+  if (s.preferences.visual_theme !== "meadow") {
+    if (meadowRuntime.rafId !== null) {
+      cancelAnimationFrame(meadowRuntime.rafId);
+      meadowRuntime.rafId = null;
+    }
+    disposeMeadowWebGL(canvas);
+    return;
+  }
+  if (!isWindowVisible() || isWebGLDeferred()) {
     if (meadowRuntime.rafId !== null) {
       cancelAnimationFrame(meadowRuntime.rafId);
       meadowRuntime.rafId = null;
     }
     return;
   }
-  if (meadowRuntime.rafId === null) {
-    meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
+  canvas.style.removeProperty("opacity");
+
+  const isHome = s.view === "studio" && s.fieldMode === "home" && !s.search.trim();
+  const isField = s.view === "studio" && !isHome;
+  const targetCalm = s.view === "reading" ? 0.65 : isField ? 0.55 : 0.0;
+  const targetTitleAlpha = s.view === "studio" && !isField ? 1.0 : 0.0;
+  const continuous = canAnimateBackground(s.preferences.bg_motion, s.view);
+  const settling =
+    s.view === "reading" &&
+    isWindowFocused() &&
+    !isReducedMotion() &&
+    (Math.abs(meadowRuntime.calmCur - targetCalm) > 0.015 ||
+      Math.abs(meadowRuntime.titleAlphaCur - targetTitleAlpha) > 0.015);
+
+  if (continuous || settling) {
+    if (meadowRuntime.rafId === null) {
+      meadowRuntime.lastTimeSec = null;
+      meadowRuntime.rafId = requestAnimationFrame(tickMeadowFull);
+    }
+    return;
+  }
+
+  if (meadowRuntime.rafId !== null) {
+    cancelAnimationFrame(meadowRuntime.rafId);
+    meadowRuntime.rafId = null;
+  }
+  const viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
+  const viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+  const cw = Math.max(1, Math.floor(viewW * dpr));
+  const ch = Math.max(1, Math.floor(viewH * dpr));
+  const polarity = s.preferences.theme === "dark" ? "dark" : "light";
+  const staticKey = `meadow:${polarity}:${s.view}:${s.fieldMode}:${s.preferences.bg_motion}:${cw}x${ch}`;
+  if (meadowRuntime.lastStaticKey !== staticKey) {
+    tickMeadowFull(performance.now());
   }
 }
