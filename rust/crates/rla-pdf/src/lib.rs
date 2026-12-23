@@ -166,7 +166,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
         if let Some(desc) = extract_xml_tag_text(xmp_xml, "dc:description") {
             let clean = clean_meta_text(&desc);
-            if clean.len() >= 20 {
+            if is_useful_abstract(&clean) {
                 meta.abstract_text = truncate_chars(&clean, 1200);
                 hit_xmp = true;
             }
@@ -219,22 +219,20 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
                     hit_info = true;
                 }
             }
-            if clean.len() >= 24 {
-                let without_doi_prefix = if clean.to_ascii_lowercase().starts_with("doi:") {
-                    if let Some(pos) = find_doi(&clean).and_then(|d| {
-                        clean.find(&d).map(|idx| idx + d.len())
-                    }) {
-                        clean[pos..].trim_start_matches(['.', ',', ';', ':', ' '])
-                    } else {
-                        ""
-                    }
+            let without_doi_prefix = if clean.to_ascii_lowercase().starts_with("doi:") {
+                if let Some(pos) = find_doi(&clean).and_then(|d| {
+                    clean.find(&d).map(|idx| idx + d.len())
+                }) {
+                    clean[pos..].trim_start_matches(['.', ',', ';', ':', ' '])
                 } else {
-                    clean.as_str()
-                };
-                if without_doi_prefix.len() >= 24 {
-                    meta.abstract_text = truncate_chars(without_doi_prefix, 1200);
-                    hit_info = true;
+                    ""
                 }
+            } else {
+                clean.as_str()
+            };
+            if is_useful_abstract(without_doi_prefix) {
+                meta.abstract_text = truncate_chars(without_doi_prefix, 1200);
+                hit_info = true;
             }
         }
     }
@@ -281,7 +279,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
     }
     if meta.abstract_text.is_empty() && !stream_text.trim().is_empty() {
         let excerpt = extract_abstract_or_excerpt(&stream_text);
-        if excerpt.len() >= 20 {
+        if is_useful_abstract(&excerpt) {
             meta.abstract_text = truncate_chars(&excerpt, 1000);
             sources.push("stream-text");
         }
@@ -293,6 +291,116 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         sources.join("+")
     };
     meta
+}
+
+fn has_citation_year_vol_pattern(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() < 8 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        let is_year = (bytes[i] == b'1' && bytes[i + 1] == b'9' || bytes[i] == b'2' && bytes[i + 1] == b'0')
+            && bytes[i + 2].is_ascii_digit()
+            && bytes[i + 3].is_ascii_digit();
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if is_year && prev_ok {
+            let mut j = i + 4;
+            let mut saw_sep = false;
+            while j < bytes.len() && matches!(bytes[j], b'.' | b',' | b';' | b' ' | b'\t') {
+                saw_sep = true;
+                j += 1;
+            }
+            if saw_sep && j < bytes.len() && bytes[j].is_ascii_digit() {
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                if j < bytes.len() && matches!(bytes[j], b':' | b',') {
+                    j += 1;
+                    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
+                    }
+                    if j < bytes.len() && (bytes[j].is_ascii_digit() || matches!(bytes[j], b'e' | b'E')) {
+                        let rem = &bytes[j..];
+                        if rem[0].is_ascii_digit()
+                            || (rem.len() >= 3 && rem[1].is_ascii_digit() && rem[2].is_ascii_digit())
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn has_electronic_article_id_token(s: &str) -> bool {
+    s.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
+        let lower = tok.to_ascii_lowercase();
+        lower.len() >= 8
+            && lower.starts_with("e20")
+            && lower[1..].bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// Returns `true` when `raw` looks like a substantive paper abstract rather than
+/// a placeholder, DOI header, or journal citation string (e.g. Wiley `/Subject`).
+pub fn is_useful_abstract(raw: &str) -> bool {
+    let clean = clean_meta_text(raw);
+    if clean.is_empty() || clean == "通过本机 PDF 对话框导入到「待整理」列表。" {
+        return false;
+    }
+    let cjk_count = clean
+        .chars()
+        .filter(|&c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+        .count();
+    let char_count = clean.chars().count();
+    let word_count = clean
+        .split_whitespace()
+        .filter(|tok| tok.chars().any(|c| c.is_ascii_alphabetic()))
+        .count();
+    if cjk_count < 18 && (char_count < 40 || word_count < 5) {
+        return false;
+    }
+
+    let lower = clean.to_ascii_lowercase();
+    for prefix in [
+        "doi:",
+        "http://",
+        "https://",
+        "arxiv:",
+        "zitierweise:",
+        "how to cite",
+        "citation:",
+        "cite this:",
+        "copyright",
+        "©",
+        "all rights reserved",
+    ] {
+        if lower.starts_with(prefix) {
+            return false;
+        }
+    }
+
+    if cjk_count < 18 && word_count < 18 {
+        if has_citation_year_vol_pattern(&clean)
+            || has_electronic_article_id_token(&clean)
+            || lower.contains("issn")
+            || lower.contains("isbn")
+            || lower.contains("vol.")
+            || lower.contains("pp.")
+            || clean.contains('©')
+            || (word_count < 14 && find_doi(&clean).is_some())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Infer a concise journal/publisher name from a normalized DOI string.
@@ -945,5 +1053,46 @@ endobj
         let empty = extract_pdf_metadata(b"");
         assert_eq!(empty.title, "");
         assert_eq!(empty.year, None);
+    }
+
+    #[test]
+    fn rejects_citation_strings_as_fake_abstracts() {
+        for fake in [
+            "Angewandte Chemie 2024.136:e202411086",
+            "Angewandte Chemie International Edition 2024.63:e202411086",
+            "J. Am. Chem. Soc. 2025, 147, 12345-12356",
+            "Zitierweise: Angew. Chem. Int. Ed. 2024, 63, e202411086",
+            "DOI: 10.1002/ange.202411086",
+            "通过本机 PDF 对话框导入到「待整理」列表。",
+        ] {
+            assert!(!is_useful_abstract(fake), "should reject fake abstract: {fake}");
+        }
+
+        for real in [
+            "Study of cobalt catalysts in hydroformylation.",
+            "We demonstrate isolated Rh-Co dual-atom sites with remarkable selectivity for olefin hydroformylation.",
+            "本文报道了通过锆基框架限域双膦配体构建单膦铑活性位点实现温和条件下烯烃高效氢甲酰化的催化机制。",
+        ] {
+            assert!(is_useful_abstract(real), "should accept real abstract: {real}");
+        }
+
+        let wiley_pdf = br#"%PDF-1.7
+1 0 obj << /Type /Metadata /Subtype /XML /Length 300 >> stream
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <dc:description><rdf:Alt><rdf:li>Angewandte Chemie 2024.136:e202411086</rdf:li></rdf:Alt></dc:description>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+endstream endobj
+2 0 obj << /Subject (Angewandte Chemie 2024.136:e202411086) >> endobj
+%%EOF"#;
+        let meta = extract_pdf_metadata(wiley_pdf);
+        assert!(
+            meta.abstract_text.is_empty(),
+            "Wiley citation string must not become abstract_text, got: {}",
+            meta.abstract_text
+        );
     }
 }

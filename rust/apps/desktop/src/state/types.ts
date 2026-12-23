@@ -15,6 +15,8 @@ import type {
   PdfHighlight,
   Proposal,
   ReadingActivityEntry,
+  ScienceSkillsStatusDto,
+  ExternalPaperDto,
   SidecarInstallProgressDto,
   SidecarInstallResultDto,
   TranslationJob,
@@ -75,6 +77,7 @@ export interface AgentChatMessage {
   elapsedSecs?: number;
   loaderPhase?: "thinking" | "working" | "waiting" | "done" | "error";
   toolSteps?: Array<{ label: string; elapsedSecs: number; status: "done" | "error" }>;
+  iuiMode?: boolean;
 }
 
 export interface DesktopState {
@@ -118,6 +121,7 @@ export interface DesktopState {
   readingAgentScope: "current" | "tray" | "all";
   readingAiOpen: boolean;
   readingHighlightsCollapsed: boolean;
+  readingDeskCollapsed: boolean;
   shareReportModalOpen: boolean;
   agentLayoutMode: "bottom" | "side";
   messages: AgentChatMessage[];
@@ -181,6 +185,17 @@ export interface DesktopState {
   acpStreamingTurnId: string | null;
   acpAdapters: AcpAdapterStatusDto[];
   installingAcpAdapterId: string | null;
+  scienceSkillsStatus: ScienceSkillsStatusDto | null;
+  installingScienceSkills: boolean;
+  scienceSkillsListOpen: boolean;
+  litSearchModalOpen: boolean;
+  litSearchSource: "all" | "openalex" | "arxiv";
+  litSearchQuery: string;
+  litSearchLoading: boolean;
+  litSearchResults: ExternalPaperDto[];
+  litSearchDownloadPdf: boolean;
+  litSearchError: string;
+  litSearchImportingIds: Record<string, boolean>;
   showSidecarInstaller: boolean;
   sidecarSourceMode: "auto" | "mirror" | "direct";
   installingSidecarMethod: string | null;

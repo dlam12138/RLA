@@ -6,12 +6,14 @@ import {
   clearSecretKey,
   clearSessionDiagnostics,
   detectAcpAdapters,
+  detectScienceSkills,
   detectTranslatorSidecar,
   exportDiagnosticLog,
   getDiagnosticsSummary,
   getWorkspaceSnapshot,
   importCustomMedia,
   installAcpAdapter,
+  installScienceSkills,
   installTranslatorSidecar,
   isTauriRuntime,
   loadDemoData,
@@ -268,6 +270,7 @@ export function buildSettingsFieldHtml(): string {
         tab: "doctor",
         items: [
           { title: "存储体检与迁移", desc: "SQLite WAL + FTS5 + v1 备份升级至 v2" },
+          { title: "窗口关闭与系统托盘", desc: "默认点击关闭直接退出；可按需开启托盘驻留与渐进休眠", targetTab: "about" },
           { title: "关于与开源致谢", desc: "版本号、应用内更新、字体许可与数据边界", targetTab: "about" },
           { title: "使用引导", desc: "重新查看五步使用引导", isOnboarding: true },
         ],
@@ -716,6 +719,80 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               ? `<div class="callout-soft" style="margin-top:6px; font-size:calc(11.5px * var(--ui-scale, 1)); font-family:var(--font-mono); white-space:pre-wrap;">${escapeHtml(s.acpLiveProbe.stderr_excerpt)}</div>`
               : ""
           }
+          <div id="science-skills-panel" class="science-skills-panel">
+            <div class="science-skills-head">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="form-label" style="margin:0;">科研技能包（Google DeepMind Science Skills）</span>
+                <span class="pill ${s.scienceSkillsStatus?.installed ? "sage" : ""}">
+                  ${
+                    s.scienceSkillsStatus?.installed
+                      ? `已安装${s.scienceSkillsStatus.version ? ` v${escapeHtml(s.scienceSkillsStatus.version)}` : ""} · ${s.scienceSkillsStatus.skill_count} 项`
+                      : "未安装"
+                  }
+                </span>
+                <span class="pill ${s.scienceSkillsStatus?.uv_available ? "sage" : ""}">
+                  ${s.scienceSkillsStatus?.uv_available ? "uv 就绪" : "未检测到 uv"}
+                </span>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn sm ghost" data-action="refresh-science-skills">刷新状态</button>
+                <button type="button" class="btn sm ${s.scienceSkillsStatus?.installed ? "ghost" : "primary"}" id="install-science-skills-btn" ${s.installingScienceSkills ? "disabled" : ""} data-action="install-science-skills">
+                  ${s.installingScienceSkills ? "同步中…" : s.scienceSkillsStatus?.installed ? "检查更新" : "安装技能包"}
+                </button>
+              </div>
+            </div>
+            <div class="setting-row" style="padding:6px 0;">
+              <div>
+                <div class="setting-label">启用 ACP 科研技能注入</div>
+                <div class="setting-desc">仅在 ACP 对话模式按已选分组注入 SKILL.md 索引；严禁外发本地手写笔记与私有 PDF。</div>
+              </div>
+              <button type="button" class="switch ${ag.science_skills_enabled ? "on" : ""}" id="science-skills-switch" role="switch" aria-checked="${ag.science_skills_enabled}" aria-label="启用 ACP 科研技能注入" data-action="toggle-science-skills"></button>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div class="chip-row">
+                ${(
+                  [
+                    ["literature", "文献检索与计量"],
+                    ["chemistry", "化学与小分子"],
+                    ["biology", "生物信息与结构"],
+                    ["workflow", "工作流与工具"],
+                  ] as const
+                )
+                  .map(([gk, gl]) => {
+                    const active = (ag.enabled_science_skill_groups ?? []).includes(gk);
+                    return `<button type="button" class="chip ${active ? "active" : ""}" data-action="toggle-science-skill-group" data-group="${gk}">${gl}</button>`;
+                  })
+                  .join("")}
+              </div>
+              ${
+                (s.scienceSkillsStatus?.skills.length ?? 0) > 0
+                  ? `<button type="button" class="btn sm ghost" data-action="toggle-science-skills-list">${s.scienceSkillsListOpen ? "收起明细" : `展开明细 (${s.scienceSkillsStatus?.skills.length})`}</button>`
+                  : ""
+              }
+            </div>
+            ${s.scienceSkillsStatus?.status_text ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:4px;">${escapeHtml(s.scienceSkillsStatus.status_text)}</div>` : ""}
+            ${
+              s.scienceSkillsListOpen && (s.scienceSkillsStatus?.skills.length ?? 0) > 0
+                ? `<div class="science-skills-list">
+                    ${(s.scienceSkillsStatus?.skills ?? [])
+                      .map(
+                        (sk) => `
+                          <div class="science-skill-row">
+                            <div style="min-width:0;">
+                              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <code style="font-size:calc(11.5px * var(--ui-scale, 1)); font-weight:600;">${escapeHtml(sk.name)}</code>
+                                <span class="pill">${escapeHtml(sk.group_label)}</span>
+                                ${sk.enabled ? `<span class="pill sage">已启用</span>` : ""}
+                              </div>
+                              ${sk.description ? `<div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(sk.description)}</div>` : ""}
+                            </div>
+                          </div>`,
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+          </div>
         </div>`;
     } else if (ag.mode === "local") {
       subForm = `
@@ -1571,6 +1648,23 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     : "";
 
   return `
+    <div class="card" id="about-window-tray-card">
+      <div class="card-head">
+        <div>
+          <div style="font-size:calc(14px * var(--ui-scale, 1)); font-weight:600;">窗口与后台驻留</div>
+          <div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">控制点击关闭按钮时的行为与系统托盘图标</div>
+        </div>
+        <span class="pill ${s.preferences.close_to_tray ? "sage" : ""}">${s.preferences.close_to_tray ? "托盘驻留" : "直接退出"}</span>
+      </div>
+      <div class="setting-row" style="padding-top:4px;">
+        <div>
+          <div class="setting-label">关闭窗口时最小化到系统托盘（两段式休眠）</div>
+          <div class="setting-desc">默认关闭：点击右上角 × 直接彻底退出应用。开启后点击 × 会隐藏至系统托盘（先低内存挂起，10 分钟无任务自动销毁 WebView 压至 &lt; 5 MB），且再次启动将自动唤醒已有窗口。</div>
+        </div>
+        <button type="button" class="switch ${s.preferences.close_to_tray ? "on" : ""}" role="switch" aria-checked="${s.preferences.close_to_tray}" aria-label="关闭窗口时最小化到系统托盘" id="window-close-to-tray-switch" data-action="window-toggle-close-to-tray"></button>
+      </div>
+    </div>
+
     <div class="card" id="about-updater-card">
       <div class="card-head">
         <div>
@@ -1730,11 +1824,12 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
               })
               .catch(() => {});
           } else if (nextTab === "ai") {
-            void Promise.all([detectAcpAdapters(), acpGetSessionStatus()])
-              .then(([adapters, sess]) => {
+            void Promise.all([detectAcpAdapters(), acpGetSessionStatus(), detectScienceSkills()])
+              .then(([adapters, sess, skStatus]) => {
                 const cur = getState();
                 cur.acpAdapters = adapters;
                 cur.acpSessionStatus = sess;
+                cur.scienceSkillsStatus = skStatus;
                 if (cur.settingsTab === "ai") rerenderStage();
               })
               .catch(() => {});
@@ -2015,6 +2110,68 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             showToast(parseIpcError(err).message);
           }
         })();
+        break;
+      case "refresh-science-skills":
+        void (async () => {
+          try {
+            s.scienceSkillsStatus = await detectScienceSkills();
+            rerenderStage();
+            showToast("已刷新 Science Skills 状态");
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          }
+        })();
+        break;
+      case "install-science-skills":
+        if (s.installingScienceSkills) break;
+        s.installingScienceSkills = true;
+        rerenderStage();
+        void (async () => {
+          try {
+            const res = await installScienceSkills();
+            s.scienceSkillsStatus = res.status;
+            showToast(res.message);
+          } catch (err) {
+            showToast(parseIpcError(err).message);
+          } finally {
+            s.installingScienceSkills = false;
+            rerenderStage();
+          }
+        })();
+        break;
+      case "toggle-science-skills":
+        s.preferences.agent_config.science_skills_enabled =
+          !s.preferences.agent_config.science_skills_enabled;
+        void persistPreferencesSafe().then(async () => {
+          s.scienceSkillsStatus = await detectScienceSkills().catch(() => s.scienceSkillsStatus);
+          rerenderStage();
+        });
+        showToast(
+          s.preferences.agent_config.science_skills_enabled
+            ? "已启用 ACP 科研技能注入"
+            : "已停用 ACP 科研技能注入",
+        );
+        break;
+      case "toggle-science-skill-group": {
+        const grp = target.dataset.group || "";
+        if (!grp) break;
+        const curGroups = new Set(s.preferences.agent_config.enabled_science_skill_groups ?? []);
+        if (curGroups.has(grp)) {
+          curGroups.delete(grp);
+        } else {
+          curGroups.add(grp);
+        }
+        s.preferences.agent_config.enabled_science_skill_groups = Array.from(curGroups);
+        s.preferences.agent_config.enabled_science_skills = [];
+        void persistPreferencesSafe().then(async () => {
+          s.scienceSkillsStatus = await detectScienceSkills().catch(() => s.scienceSkillsStatus);
+          rerenderStage();
+        });
+        break;
+      }
+      case "toggle-science-skills-list":
+        s.scienceSkillsListOpen = !s.scienceSkillsListOpen;
+        rerenderStage();
         break;
       case "install-acp-adapter": {
         const adapterId = target.dataset.adapterId || "";
@@ -2623,6 +2780,16 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         s.pendingMigrationDir = null;
         s.pendingMigrationError = "";
         rerenderStage();
+        break;
+      case "window-toggle-close-to-tray":
+        s.preferences.close_to_tray = !s.preferences.close_to_tray;
+        rerenderStage();
+        void persistPreferencesSafe();
+        showToast(
+          s.preferences.close_to_tray
+            ? "已开启托盘驻留：点击 × 将隐藏至系统托盘并渐进休眠"
+            : "已设为默认直接退出：点击 × 将彻底关闭应用",
+        );
         break;
       case "updater-toggle-auto":
         s.preferences.check_updates_on_startup = !s.preferences.check_updates_on_startup;

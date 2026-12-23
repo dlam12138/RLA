@@ -1675,6 +1675,38 @@ impl AcpSessionManager {
         turn_id: &str,
         on_stream: &mut dyn FnMut(AcpStreamEventDto),
     ) -> Result<AcpAnswerDto, RlaError> {
+        self.send_grounded_prompt_with_instructions(
+            command_str,
+            workspace_dir,
+            app_config_dir,
+            model_id,
+            thinking_effort,
+            approval_mode,
+            question,
+            safe_papers,
+            None,
+            None,
+            turn_id,
+            on_stream,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_grounded_prompt_with_instructions(
+        &self,
+        command_str: &str,
+        workspace_dir: &Path,
+        app_config_dir: Option<&Path>,
+        model_id: &str,
+        thinking_effort: u32,
+        approval_mode: &str,
+        question: &str,
+        safe_papers: &[Paper],
+        paper_full_text: Option<&str>,
+        extra_instructions: Option<&str>,
+        turn_id: &str,
+        on_stream: &mut dyn FnMut(AcpStreamEventDto),
+    ) -> Result<AcpAnswerDto, RlaError> {
         let diag = SessionDiagnostics::global();
         let Ok(mut slot_guard) = self.slot.lock() else {
             return Err(RlaError::new(
@@ -1742,13 +1774,38 @@ impl AcpSessionManager {
         );
 
         // 4. Build full or follow-up prompt (always excluding handwritten_note and raw PDF paths)
-        let paper_digest = compute_safe_papers_digest(safe_papers);
-        let send_full_context = m.turn_count == 0 || m.last_paper_digest != paper_digest;
-        let (prompt_text, default_cited) = if send_full_context {
-            build_safe_grounded_prompt(question, safe_papers, thinking_effort, approval_mode)
+        let bounded_full_text: Option<String> = if safe_papers.len() == 1 {
+            paper_full_text
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(32_000).collect())
         } else {
-            build_followup_grounded_prompt(question, safe_papers, thinking_effort, approval_mode)
+            None
         };
+        let paper_digest =
+            compute_safe_papers_digest(safe_papers, bounded_full_text.as_deref());
+        let send_full_context = m.turn_count == 0 || m.last_paper_digest != paper_digest;
+        let (mut prompt_text, default_cited) = if send_full_context {
+            build_safe_grounded_prompt(
+                question,
+                safe_papers,
+                bounded_full_text.as_deref(),
+                thinking_effort,
+                approval_mode,
+            )
+        } else {
+            build_followup_grounded_prompt(
+                question,
+                safe_papers,
+                bounded_full_text.is_some(),
+                thinking_effort,
+                approval_mode,
+            )
+        };
+        if let Some(extra) = extra_instructions.map(str::trim).filter(|s| !s.is_empty()) {
+            prompt_text.push_str("\n\n");
+            prompt_text.push_str(extra);
+        }
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
         if let Ok(mut cg) = self.cancel_slot.lock() {
@@ -2700,7 +2757,7 @@ pub fn strip_think_tags(raw: &str) -> String {
     out.trim().to_string()
 }
 
-fn compute_safe_papers_digest(safe_papers: &[Paper]) -> String {
+fn compute_safe_papers_digest(safe_papers: &[Paper], paper_full_text: Option<&str>) -> String {
     let mut acc = format!("count={}\n", safe_papers.len());
     for p in safe_papers.iter().take(12) {
         acc.push_str(&p.id.0);
@@ -2712,12 +2769,21 @@ fn compute_safe_papers_digest(safe_papers: &[Paper]) -> String {
         acc.push_str(&p.abstract_text);
         acc.push('\n');
     }
+    match paper_full_text.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ft) => {
+            acc.push_str("full_text=");
+            acc.push_str(&compute_sha256_hex(ft.as_bytes()));
+            acc.push('\n');
+        }
+        None => acc.push_str("full_text=none\n"),
+    }
     compute_sha256_hex(acc.as_bytes())
 }
 
 fn build_safe_grounded_prompt(
     question: &str,
     safe_papers: &[Paper],
+    paper_full_text: Option<&str>,
     thinking_effort: u32,
     approval_mode: &str,
 ) -> (String, Vec<String>) {
@@ -2759,12 +2825,22 @@ fn build_safe_grounded_prompt(
                 ));
             }
         }
-        let prompt = format!(
-            "你正在为科研文献工作台 RLA 提供单篇文献伴读问答。用户当前正在阅读单篇文献 [{}]，请直接围绕该篇文献回答，引用时使用方括号编号（如 [{}]）。\n\
-             权限模式：{approval_mode}；推理强度提示：{effort_name}。不要捏造未列出的实验指标；手写笔记与原始 PDF 字节未提供给你。\n\n\
-             ## 当前在读文献信息\n{ctx}\n## 用户问题\n{question}",
-            p.id.0, p.id.0
-        );
+        let clean_ft = paper_full_text.map(str::trim).filter(|s| !s.is_empty());
+        let prompt = if let Some(ft) = clean_ft {
+            format!(
+                "你正在为科研文献工作台 RLA 提供单篇文献伴读问答。用户当前正在阅读单篇文献 [{}]，请直接围绕该篇文献回答，引用时使用方括号编号（如 [{}]）。\n\
+                 权限模式：{approval_mode}；推理强度提示：{effort_name}。不要捏造未列出的实验指标；当前在读文献的 PDF 正文文本已按页附在下方（手写笔记仍严格隔离、未提供给你）。引用正文数据或结论时请标注页码（如 P3）和文献编号 [{}]。\n\n\
+                 ## 当前在读文献信息\n{ctx}\n## 当前在读文献 PDF 正文文本（按页提取，不含手写笔记）\n{ft}\n\n## 用户问题\n{question}",
+                p.id.0, p.id.0, p.id.0
+            )
+        } else {
+            format!(
+                "你正在为科研文献工作台 RLA 提供单篇文献伴读问答。用户当前正在阅读单篇文献 [{}]，请直接围绕该篇文献回答，引用时使用方括号编号（如 [{}]）。\n\
+                 权限模式：{approval_mode}；推理强度提示：{effort_name}。不要捏造未列出的实验指标；手写笔记未提供给你，本次未附带 PDF 正文文本（仅提供上方题录与摘要）。\n\n\
+                 ## 当前在读文献信息\n{ctx}\n## 用户问题\n{question}",
+                p.id.0, p.id.0
+            )
+        };
         return (prompt, vec![p.id.0.clone()]);
     }
 
@@ -2796,6 +2872,7 @@ fn build_safe_grounded_prompt(
 fn build_followup_grounded_prompt(
     question: &str,
     safe_papers: &[Paper],
+    has_full_text: bool,
     thinking_effort: u32,
     approval_mode: &str,
 ) -> (String, Vec<String>) {
@@ -2813,9 +2890,14 @@ fn build_followup_grounded_prompt(
     } else {
         format!("继续基于本会话已有文献范围 [{ids_joined}] 作答，引用时使用方括号编号（如 [p01]）。")
     };
+    let privacy_line = if has_full_text && safe_papers.len() == 1 {
+        "手写笔记仍未提供给你；可继续引用上文已提供的 PDF 正文页码作答。"
+    } else {
+        "手写笔记与原始 PDF 字节仍未提供给你。"
+    };
     let prompt = format!(
         "{focus_line}\n\
-         当前权限模式：{approval_mode}；推理强度提示：{effort_name}。手写笔记与原始 PDF 字节仍未提供给你。\n\n\
+         当前权限模式：{approval_mode}；推理强度提示：{effort_name}。{privacy_line}\n\n\
          ## 追问问题\n{question}"
     );
     (prompt, cited)
@@ -3444,7 +3526,7 @@ for raw in sys.stdin:
         paper.abstract_text = long_abs.clone();
 
         let (prompt, cited) =
-            build_safe_grounded_prompt("总结本文核心方法", &[paper.clone()], 3, "propose");
+            build_safe_grounded_prompt("总结本文核心方法", &[paper.clone()], None, 3, "propose");
         assert_eq!(cited, vec!["p01".to_string()]);
         assert!(prompt.contains("正在阅读单篇文献 [p01]"));
         assert!(prompt.contains("Ni-N4 Catalysis"));
@@ -3454,6 +3536,30 @@ for raw in sys.stdin:
         assert!(prompt.contains("MAE: 0.33 kcal/mol"));
         assert!(prompt.contains(&long_abs));
         assert!(!prompt.contains("SECRET_HANDWRITTEN_DO_NOT_SEND"));
+    }
+
+    #[test]
+    fn single_paper_grounded_prompt_attaches_pdf_text_and_still_excludes_handwritten_note() {
+        let paper = make_sample_paper();
+        let pdf_text = "[P1]\nPersistent challenges in hydroformylation of olefins include controlling regioselectivity.";
+        let (prompt, cited) = build_safe_grounded_prompt(
+            "提取本文的 regioselectivity 指标",
+            std::slice::from_ref(&paper),
+            Some(pdf_text),
+            2,
+            "propose",
+        );
+        assert_eq!(cited, vec!["p01".to_string()]);
+        assert!(prompt.contains("## 当前在读文献 PDF 正文文本"));
+        assert!(prompt.contains("Persistent challenges in hydroformylation"));
+        assert!(!prompt.contains("原始 PDF 字节未提供给你"));
+        assert!(!prompt.contains("SECRET_HANDWRITTEN_DO_NOT_SEND"));
+
+        let d_none = compute_safe_papers_digest(std::slice::from_ref(&paper), None);
+        let d_orig = compute_safe_papers_digest(std::slice::from_ref(&paper), Some("orig text"));
+        let d_trans = compute_safe_papers_digest(&[paper], Some("translated text"));
+        assert_ne!(d_none, d_orig);
+        assert_ne!(d_orig, d_trans);
     }
 
     #[test]

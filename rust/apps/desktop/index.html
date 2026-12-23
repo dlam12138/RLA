@@ -51,6 +51,7 @@
             <div class="field-search-bar">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-faint); flex-shrink:0;"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
               <input type="text" id="field-search-input" placeholder="搜索文献、DOI、作者……" />
+              <button type="button" class="btn sm ghost" id="open-lit-search-btn" title="从 OpenAlex / arXiv 检索并导入论文">检索导入</button>
               <button type="button" class="btn sm" id="import-paper-btn" title="从本机选择 PDF 导入到待整理">+ 导入</button>
             </div>
           </div>
@@ -140,6 +141,7 @@
           <div class="dock-meta">
             <div class="dock-meta-left">
               <button type="button" class="btn sm toggled" id="scope-toggle">上下文：精读 0 篇</button>
+              <button type="button" class="btn sm ghost" id="dock-iui-toggle" title="开启后 AI 伴读支持生成可交互卡片、图表与控件（Open Intelligent UI）">交互界面</button>
               <button type="button" class="pill sage dock-model-btn" id="dock-privacy-badge" title="配置模型、思考强度与操作权限">DSH · 均衡 · 提议</button>
             </div>
             <div class="dock-meta-center">
@@ -176,6 +178,7 @@
 
     <div class="onboarding-backdrop" id="onboarding-overlay" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" aria-hidden="true"></div>
     <div class="onboarding-backdrop" id="zotero-import-modal" role="dialog" aria-modal="true" aria-label="从 Zotero 10 选择导入" aria-hidden="true"></div>
+    <div class="onboarding-backdrop" id="lit-search-modal" role="dialog" aria-modal="true" aria-label="外部科研文献检索导入" aria-hidden="true"></div>
     <div class="onboarding-backdrop" id="share-report-modal" role="dialog" aria-modal="true" aria-label="分享阅读简报" aria-hidden="true"></div>
     <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   </div>

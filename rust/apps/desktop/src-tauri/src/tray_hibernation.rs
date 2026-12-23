@@ -10,22 +10,32 @@
 //!   The frontend's last UI snapshot is kept in `UiSessionStore` and restored transparently
 //!   when the window is recreated.
 
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rla_domain::compute_sha256_hex;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{MenuBuilder, MenuEvent};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, WebviewWindowBuilder};
 
 use crate::diagnostics::SessionDiagnostics;
-use crate::{ManagedAcp, ManagedSidecarInstaller, ManagedTranslator, ManagedTrayHibernation};
+use crate::{
+    ManagedAcp, ManagedSidecarInstaller, ManagedSingleInstance, ManagedTranslator,
+    ManagedTrayHibernation,
+};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "rla-tray";
 const MENU_SHOW_ID: &str = "tray-show";
 const MENU_HIBERNATE_ID: &str = "tray-hibernate";
 const MENU_QUIT_ID: &str = "tray-quit";
+const INSTANCE_LOCK_FILENAME: &str = "rla-instance.json";
 
 const DEFAULT_HIBERNATE_SECS: u64 = 600;
 const MIN_HIBERNATE_SECS: u64 = 5;
@@ -98,6 +108,7 @@ impl Default for TrayInner {
 #[derive(Default)]
 pub struct TrayHibernationController {
     inner: Mutex<TrayInner>,
+    close_to_tray: AtomicBool,
     hibernation_exit_guard: AtomicBool,
     quitting: AtomicBool,
 }
@@ -105,6 +116,14 @@ pub struct TrayHibernationController {
 impl TrayHibernationController {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_close_to_tray(&self, enabled: bool) {
+        self.close_to_tray.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn close_to_tray(&self) -> bool {
+        self.close_to_tray.load(Ordering::SeqCst)
     }
 
     pub fn phase(&self) -> TrayPhase {
@@ -259,7 +278,166 @@ fn controller_arc(app: &tauri::AppHandle) -> Option<Arc<TrayHibernationControlle
         .map(|s| s.0.clone())
 }
 
-pub fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct InstanceLock {
+    pid: u32,
+    port: u16,
+    token: String,
+}
+
+fn read_instance_lock(path: &Path) -> Option<InstanceLock> {
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str::<InstanceLock>(&raw).ok()
+}
+
+fn write_instance_lock(path: &Path, lock: &InstanceLock) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec(lock)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    fs::write(&tmp, &bytes)?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = fs::remove_file(path);
+            let res = fs::rename(&tmp, path).or_else(|_| fs::write(path, &bytes));
+            let _ = fs::remove_file(&tmp);
+            res
+        }
+    }
+}
+
+pub fn try_wake_existing_instance(config_dir: &Path) -> bool {
+    if std::env::var("RLA_ALLOW_MULTI_INSTANCE").as_deref() == Ok("1") {
+        return false;
+    }
+    let lock_path = config_dir.join(INSTANCE_LOCK_FILENAME);
+    let Some(lock) = read_instance_lock(&lock_path) else {
+        return false;
+    };
+    if lock.port == 0 || lock.token.trim().is_empty() {
+        return false;
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], lock.port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    let msg = format!("RLA-WAKE {}\n", lock.token);
+    if stream.write_all(msg.as_bytes()).is_err() {
+        return false;
+    }
+    let _ = stream.flush();
+    let mut buf = [0u8; 64];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => std::str::from_utf8(&buf[..n])
+            .map(|s| s.starts_with("RLA-OK"))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+pub struct SingleInstanceGuard {
+    lock_path: PathBuf,
+    token: String,
+    port: u16,
+    shutdown: Arc<AtomicBool>,
+}
+
+impl SingleInstanceGuard {
+    pub fn start_with_callback(
+        config_dir: &Path,
+        on_wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        let port = listener.local_addr().ok()?.port();
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let token = compute_sha256_hex(format!("rla:{pid}:{port}:{nanos}").as_bytes());
+        let lock_path = config_dir.join(INSTANCE_LOCK_FILENAME);
+        let lock = InstanceLock {
+            pid,
+            port,
+            token: token.clone(),
+        };
+        if write_instance_lock(&lock_path, &lock).is_err() {
+            return None;
+        }
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_clone = shutdown.clone();
+        let expected_cmd = format!("RLA-WAKE {token}");
+
+        let _ = std::thread::Builder::new()
+            .name("rla-single-instance".to_string())
+            .spawn(move || {
+                for incoming in listener.incoming() {
+                    if shutdown_clone.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(mut stream) = incoming else {
+                        continue;
+                    };
+                    if shutdown_clone.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+                    let mut line = String::new();
+                    let Ok(cloned) = stream.try_clone() else {
+                        continue;
+                    };
+                    let mut reader = BufReader::new(cloned);
+                    let _ = reader.by_ref().take(256).read_line(&mut line);
+                    if line.trim() == expected_cmd {
+                        on_wake();
+                        let _ = stream.write_all(b"RLA-OK\n");
+                        let _ = stream.flush();
+                    }
+                }
+            });
+
+        Some(Self {
+            lock_path,
+            token,
+            port,
+            shutdown,
+        })
+    }
+
+    pub fn start(config_dir: &Path, app_handle: tauri::AppHandle) -> Option<Self> {
+        let on_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            restore_or_recreate_main_window(&app_handle);
+        });
+        Self::start_with_callback(config_dir, on_wake)
+    }
+
+    pub fn cleanup(&self) {
+        if !self.shutdown.swap(true, Ordering::SeqCst) {
+            let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+            let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(50));
+        }
+        if let Some(existing) = read_instance_lock(&self.lock_path) {
+            if existing.token == self.token {
+                let _ = fs::remove_file(&self.lock_path);
+            }
+        }
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+pub fn setup_system_tray(app: &tauri::App, initial_visible: bool) -> tauri::Result<()> {
     let menu = MenuBuilder::new(app)
         .text(MENU_SHOW_ID, "显示 RLA")
         .text(MENU_HIBERNATE_ID, "立即深度休眠（释放内存）")
@@ -295,8 +473,36 @@ pub fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
-    let _tray = builder.build(app)?;
+    let tray = builder.build(app)?;
+    let _ = tray.set_visible(initial_visible);
     Ok(())
+}
+
+pub fn sync_close_to_tray(app: &tauri::AppHandle, enabled: bool) {
+    if let Some(ctrl) = controller_arc(app) {
+        ctrl.set_close_to_tray(enabled);
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(enabled);
+    }
+}
+
+pub fn cleanup_before_exit(app: &tauri::AppHandle) {
+    if let Some(acp_state) = app.try_state::<ManagedAcp>() {
+        acp_state.0.reset_session();
+    }
+    if let Some(sc_state) = app.try_state::<ManagedSidecarInstaller>() {
+        sc_state.0.cancel();
+    }
+    if let Some(tr_state) = app.try_state::<ManagedTranslator>() {
+        tr_state.0.cancel();
+    }
+    if let Some(single) = app.try_state::<ManagedSingleInstance>() {
+        single.0.cleanup();
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(false);
+    }
 }
 
 pub fn enter_tray_stage1(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
@@ -484,6 +690,7 @@ pub fn request_app_quit(app: &tauri::AppHandle) {
     if let Some(ctrl) = controller_arc(app) {
         ctrl.begin_quit();
     }
+    cleanup_before_exit(app);
     app.exit(0);
 }
 
@@ -542,5 +749,62 @@ mod tests {
 
         let oversized = serde_json::json!({ "blob": "x".repeat(MAX_UI_STATE_BYTES + 16) });
         assert!(store.save(oversized).is_err());
+    }
+
+    #[test]
+    fn close_to_tray_defaults_false_and_toggles() {
+        let ctrl = TrayHibernationController::new();
+        assert!(!ctrl.close_to_tray());
+        ctrl.set_close_to_tray(true);
+        assert!(ctrl.close_to_tray());
+        ctrl.set_close_to_tray(false);
+        assert!(!ctrl.close_to_tray());
+    }
+
+    #[test]
+    fn single_instance_wakes_matching_token_rejects_forged_and_cleans_up() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lock_path = dir.path().join(INSTANCE_LOCK_FILENAME);
+
+        // Stale lock pointing to an unused/closed port must return false.
+        let dead_port = {
+            let tmp = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            tmp.local_addr().unwrap().port()
+        };
+        write_instance_lock(
+            &lock_path,
+            &InstanceLock {
+                pid: 99999,
+                port: dead_port,
+                token: "deadtoken".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(!try_wake_existing_instance(dir.path()));
+
+        let wake_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_hits_cb = wake_hits.clone();
+        let guard = SingleInstanceGuard::start_with_callback(
+            dir.path(),
+            Arc::new(move || {
+                wake_hits_cb.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .expect("single instance listener should start");
+
+        // Wrong token must NOT trigger wake callback.
+        let addr = SocketAddr::from(([127, 0, 0, 1], guard.port));
+        let mut forged = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).unwrap();
+        forged.write_all(b"RLA-WAKE wrong-token\n").unwrap();
+        let _ = forged.flush();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(wake_hits.load(Ordering::SeqCst), 0);
+
+        // Valid lock wake must succeed and invoke callback once.
+        assert!(try_wake_existing_instance(dir.path()));
+        assert_eq!(wake_hits.load(Ordering::SeqCst), 1);
+
+        guard.cleanup();
+        assert!(!lock_path.exists());
     }
 }

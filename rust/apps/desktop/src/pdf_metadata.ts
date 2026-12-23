@@ -28,17 +28,56 @@ interface GroupedLine {
   avgH: number;
 }
 
-/** Returns true when a paper has a local PDF attached and still carries placeholder metadata. */
+/** Returns `true` when `raw` looks like a substantive paper abstract rather than a placeholder or journal citation string. */
+export function isUsefulAbstract(raw: string): boolean {
+  const clean = cleanText(raw);
+  if (!clean || clean === PLACEHOLDER_ABSTRACT) return false;
+  const cjkCount = (clean.match(/[\u4E00-\u9FFF]/g) ?? []).length;
+  const wordCount = clean
+    .split(/\s+/)
+    .filter((tok) => /[A-Za-z]/.test(tok)).length;
+  if (cjkCount < 18 && (clean.length < 40 || wordCount < 5)) {
+    return false;
+  }
+  const lower = clean.toLowerCase();
+  for (const prefix of [
+    "doi:",
+    "http://",
+    "https://",
+    "arxiv:",
+    "zitierweise:",
+    "how to cite",
+    "citation:",
+    "cite this:",
+    "copyright",
+    "©",
+    "all rights reserved",
+  ]) {
+    if (lower.startsWith(prefix)) return false;
+  }
+  if (cjkCount < 18 && wordCount < 18) {
+    if (
+      /\b(?:19|20)\d{2}[.,;\s]+\d{1,4}\s*[:,]\s*(?:e?\d{2,}|\d+[-–]\d+)/i.test(clean) ||
+      /\be20\d{5,}\b/i.test(clean) ||
+      /\b(?:issn|isbn|vol\.|pp\.)\b/i.test(lower) ||
+      clean.includes("©") ||
+      (wordCount < 14 && DOI_RE.test(clean))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Returns true when a paper has a local PDF attached and still carries placeholder or fake citation metadata. */
 export function paperNeedsMetadataExtraction(paper: Paper): boolean {
   if (!paper.pdf_path) return false;
-  const abs = paper.abstract_text.trim();
   return (
     paper.authors.trim() === PLACEHOLDER_AUTHORS ||
     paper.authors.trim() === "" ||
     paper.venue.trim() === PLACEHOLDER_VENUE ||
     paper.venue.trim() === "" ||
-    abs === "" ||
-    abs === PLACEHOLDER_ABSTRACT
+    !isUsefulAbstract(paper.abstract_text)
   );
 }
 
@@ -223,7 +262,7 @@ function extractAbstractFromLines(lines: GroupedLine[]): string | undefined {
       if (collected.join(" ").length >= 1100) break;
     }
     const joined = cleanText(collected.join(" "));
-    if (joined.length >= 24) return joined.slice(0, 1200);
+    if (isUsefulAbstract(joined)) return joined.slice(0, 1200);
   }
   // Fallback: collect largest-body text block skipping obvious header noise
   const bodyLines = lines
@@ -231,7 +270,7 @@ function extractAbstractFromLines(lines: GroupedLine[]): string | undefined {
     .slice(0, 12)
     .map((ln) => ln.text);
   const fallback = cleanText(bodyLines.join(" "));
-  return fallback.length >= 40 ? fallback.slice(0, 1000) : undefined;
+  return isUsefulAbstract(fallback) ? fallback.slice(0, 1000) : undefined;
 }
 
 function extractKeywordsFromLines(lines: GroupedLine[]): string[] | undefined {
@@ -272,8 +311,11 @@ export async function extractPdfMetadataWithPdfJs(rawBuf: ArrayBuffer): Promise<
       if (infoSubj) {
         const subjDoi = normalizeDoi(infoSubj);
         if (subjDoi) patch.doi = subjDoi;
-        if (infoSubj.length >= 24 && !/^doi:/i.test(infoSubj)) {
-          patch.abstract_text = infoSubj.slice(0, 1200);
+        const cleanedSubj = /^doi:/i.test(infoSubj) && subjDoi
+          ? infoSubj.slice(infoSubj.toLowerCase().indexOf(subjDoi.toLowerCase()) + subjDoi.length).replace(/^[.,;:\s]+/, "")
+          : infoSubj;
+        if (isUsefulAbstract(cleanedSubj)) {
+          patch.abstract_text = cleanedSubj.slice(0, 1200);
         }
       }
 
@@ -325,7 +367,7 @@ export async function extractPdfMetadataWithPdfJs(rawBuf: ArrayBuffer): Promise<
           }
         }
         const xmpDesc = xmp.get("dc:description");
-        if (!patch.abstract_text && typeof xmpDesc === "string" && cleanText(xmpDesc).length >= 24) {
+        if (!patch.abstract_text && typeof xmpDesc === "string" && isUsefulAbstract(xmpDesc)) {
           patch.abstract_text = cleanText(xmpDesc).slice(0, 1200);
         }
       }
@@ -474,7 +516,8 @@ export async function enrichPaperMetadataOffline(paper: Paper): Promise<Paper | 
   }
   if (
     extracted.abstract_text &&
-    (!paper.abstract_text.trim() || paper.abstract_text === PLACEHOLDER_ABSTRACT)
+    isUsefulAbstract(extracted.abstract_text) &&
+    !isUsefulAbstract(paper.abstract_text)
   ) {
     patch.abstract_text = extracted.abstract_text;
   }

@@ -80,6 +80,11 @@ import {
   renderStudioField,
 } from "./views/studio";
 import { initWindowChrome } from "./views/windowChrome";
+import {
+  bindStaticLiteratureSearchModalEvents,
+  closeLiteratureSearchModal,
+  openLiteratureSearchModal,
+} from "./views/literatureSearchModal";
 import { bindStaticShareReportModalEvents, closeShareReportModal } from "./views/tools";
 import { bindStaticZoteroModalEvents, closeZoteroImportModal } from "./views/zoteroImportModal";
 
@@ -120,6 +125,10 @@ function bindGlobalStaticEvents(): void {
     void handleImportPaperClick();
   });
 
+  document.getElementById("open-lit-search-btn")?.addEventListener("click", () => {
+    openLiteratureSearchModal();
+  });
+
   document.getElementById("corner-settings-btn")?.addEventListener("click", () => {
     selectFieldMode("settings");
   });
@@ -144,6 +153,13 @@ function bindGlobalStaticEvents(): void {
       if (e.key === "Escape") {
         e.preventDefault();
         closeShareReportModal();
+      }
+      return;
+    }
+    if (s.litSearchModalOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeLiteratureSearchModal();
       }
       return;
     }
@@ -287,6 +303,7 @@ async function bootstrap(): Promise<void> {
   bindAgentDockEvents();
   bindStaticOnboardingEvents();
   bindStaticZoteroModalEvents();
+  bindStaticLiteratureSearchModalEvents();
   bindStaticShareReportModalEvents();
 
   window.addEventListener("error", (ev) => {

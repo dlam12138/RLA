@@ -96,6 +96,11 @@ export interface AgentConfig {
   mcp_server_enabled: boolean;
   min_cluster: number;
   max_categories: number;
+  intelligent_ui_enabled: boolean;
+  science_skills_enabled: boolean;
+  enabled_science_skill_groups: string[];
+  enabled_science_skills: string[];
+  share_pdf_text_in_reading_ai: boolean;
 }
 
 export interface TranslatorConfig {
@@ -150,6 +155,7 @@ export interface AppPreferences {
   onboarding_done: boolean;
   diagnostic_session_logging: boolean;
   check_updates_on_startup: boolean;
+  close_to_tray: boolean;
 }
 
 export interface Paper {
@@ -902,12 +908,124 @@ export async function installAcpAdapter(adapterId: string): Promise<AcpAdapterIn
   return callCmd("install_acp_adapter", { adapterId });
 }
 
+export interface ScienceSkillItemDto {
+  id: string;
+  name: string;
+  group: string;
+  group_label: string;
+  description: string;
+  skill_md_path: string;
+  enabled: boolean;
+}
+
+export interface ScienceSkillsStatusDto {
+  installed: boolean;
+  source: string;
+  install_dir: string | null;
+  version: string | null;
+  uv_available: boolean;
+  uv_path: string | null;
+  git_available: boolean;
+  skill_count: number;
+  skills: ScienceSkillItemDto[];
+  status_text: string;
+}
+
+export interface ScienceSkillsInstallResultDto {
+  success: boolean;
+  status: ScienceSkillsStatusDto;
+  message: string;
+}
+
+export interface ExternalPaperDto {
+  external_id: string;
+  source: "openalex" | "arxiv";
+  title: string;
+  authors: string;
+  venue: string;
+  year: number;
+  doi: string;
+  abstract_text: string;
+  keywords: string[];
+  url: string;
+  pdf_url: string | null;
+  cited_by_count: number | null;
+}
+
+export interface ExternalSearchResultDto {
+  query: string;
+  source: string;
+  papers: ExternalPaperDto[];
+  warnings: string[];
+}
+
+export interface OnlineMetadataEnrichResultDto {
+  updated: boolean;
+  source: string;
+  updated_fields: string[];
+  paper: Paper;
+  message: string;
+}
+
+export async function detectScienceSkills(): Promise<ScienceSkillsStatusDto> {
+  return callCmd("detect_science_skills");
+}
+
+export async function installScienceSkills(): Promise<ScienceSkillsInstallResultDto> {
+  return callCmd("install_science_skills");
+}
+
+export async function searchExternalLiterature(
+  query: string,
+  source: "all" | "openalex" | "arxiv" = "all",
+  limit = 12,
+): Promise<ExternalSearchResultDto> {
+  return callCmd("search_external_literature", { query, source, limit });
+}
+
+export async function enrichPaperMetadataOnline(
+  paperId: string,
+): Promise<OnlineMetadataEnrichResultDto> {
+  return callCmd("enrich_paper_metadata_online", { paperId });
+}
+
+export async function importExternalPaper(
+  paper: ExternalPaperDto,
+  downloadOaPdf = true,
+): Promise<Paper> {
+  return callCmd("import_external_paper", { paper, downloadOaPdf });
+}
+
 export async function acpAskGrounded(
   question: string,
   paperIds: string[],
   turnId?: string,
+  extraInstructions?: string | null,
+  paperFullText?: string | null,
 ): Promise<AcpAnswerDto> {
-  return callCmd("acp_ask_grounded", { question, paperIds, turnId });
+  return callCmd("acp_ask_grounded", {
+    question,
+    paperIds,
+    turnId,
+    extraInstructions: extraInstructions ?? null,
+    paperFullText: paperFullText ?? null,
+  });
+}
+
+export async function httpAskGrounded(
+  question: string,
+  paperIds: string[],
+  extraInstructions?: string | null,
+  ephemeralApiKey?: string | null,
+  paperFullText?: string | null,
+): Promise<AiAnswer> {
+  return callCmd("http_ask_grounded", {
+    question,
+    paperIds,
+    extraInstructions: extraInstructions ?? null,
+    ephemeralApiKey: ephemeralApiKey ?? null,
+    paperFullText: paperFullText ?? null,
+  });
 }
 
 export async function subscribeAcpStream(

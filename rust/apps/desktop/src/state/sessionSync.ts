@@ -75,6 +75,7 @@ export function captureUiSessionSnapshot(): Record<string, unknown> {
     agentScope: s.agentScope,
     readingAgentScope: s.readingAgentScope,
     readingAiOpen: s.readingAiOpen,
+    readingDeskCollapsed: s.readingDeskCollapsed,
     agentLayoutMode: s.agentLayoutMode,
     messages,
     agentDraftInput: agentInp?.value ?? "",
@@ -207,6 +208,9 @@ export function applyRestoredUiSessionSnapshot(
     s.readingAgentScope = raw.readingAgentScope;
   }
   if (typeof raw.readingAiOpen === "boolean") s.readingAiOpen = raw.readingAiOpen;
+  if (typeof raw.readingDeskCollapsed === "boolean") {
+    s.readingDeskCollapsed = raw.readingDeskCollapsed;
+  }
   if (raw.agentLayoutMode === "bottom" || raw.agentLayoutMode === "side") {
     s.agentLayoutMode = raw.agentLayoutMode;
   }

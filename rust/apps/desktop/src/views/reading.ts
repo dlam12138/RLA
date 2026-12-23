@@ -3,6 +3,7 @@ import {
   attachTranslatedPdf,
   cancelPaperTranslation,
   deleteHighlight,
+  enrichPaperMetadataOnline,
   getWorkspaceSnapshot,
   parseIpcError,
   pickLocalPdfDialog,
@@ -226,10 +227,12 @@ function clearFloatingOverlays(): void {
 
 function refreshHighlightLayersAndSidebar(p: Paper): void {
   const s = getState();
+  const paperHighlights = s.highlights.filter((h) => h.paper_id === p.id);
+  const primarySide = getPrimarySideForCurrentMode(p);
   const origEl = document.getElementById("pdf-scroll-orig");
-  if (origEl) paintHighlightsForContainer(origEl, "Original", s.highlights, selectedHighlightId);
+  if (origEl) paintHighlightsForContainer(origEl, primarySide, paperHighlights, selectedHighlightId);
   const transEl = document.getElementById("pdf-scroll-mirror");
-  if (transEl) paintHighlightsForContainer(transEl, "Translated", s.highlights, selectedHighlightId);
+  if (transEl) paintHighlightsForContainer(transEl, "Translated", paperHighlights, selectedHighlightId);
 
   const slot = document.getElementById("reading-secondary-slot");
   if (slot && s.readMode === "notes") {
@@ -691,6 +694,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
                   ? `<button type="button" class="btn sm ghost" id="reading-extract-meta-btn" data-action="extract-paper-metadata" title="离线从本地 PDF 提取标题、作者、DOI 与摘要（不改动笔记）">提取题录</button>`
                   : ""
               }
+              <button type="button" class="btn sm ghost" id="reading-enrich-online-btn" data-action="enrich-paper-online" title="通过 OpenAlex / arXiv 在线补全题录与摘要（仅外发 DOI/标题，不改动笔记）">在线补全</button>
               <span class="pill" style="font-family:var(--font-mono);">${escapeHtml(p.id.toUpperCase())}</span>
             </div>
           </div>
@@ -867,12 +871,14 @@ export function renderReadingView(): void {
 
   ensureReadingTimer();
 
-  const deskSwitcher = deskPapers()
+  const deskList = deskPapers();
+  const deskSwitcher = deskList
     .map(
       (dp) =>
         `<button type="button" class="btn sm ghost ${dp.id === p.id ? "toggled" : ""}" title="${escapeAttr(dp.title || dp.id)}" data-action="open-paper-switch" data-paper-id="${escapeAttr(dp.id)}">${escapeHtml(formatPaperShortLabel(dp, 18))}</button>`,
     )
     .join("");
+  const deskCollapsed = s.readingDeskCollapsed;
 
   el.innerHTML = `
     <div class="reading-shell">
@@ -880,7 +886,20 @@ export function renderReadingView(): void {
         <div class="reading-top-left">
           <button type="button" class="btn sm ghost" id="reading-back-btn" data-action="back-studio">← 返回工作台</button>
           <div class="reading-doc-title" title="${escapeAttr(p.title)}">${escapeHtml(p.title)}</div>
-          ${deskSwitcher ? `<div class="reading-desk-switcher"><span style="font-size:calc(11px * var(--ui-scale, 1));color:var(--ink-faint);">在读：</span>${deskSwitcher}</div>` : ""}
+          ${
+            deskList.length > 0
+              ? `<div class="reading-desk-switcher${deskCollapsed ? " collapsed" : ""}" id="reading-desk-switcher">
+                   <button type="button" class="btn sm ghost reading-desk-toggle" id="reading-desk-toggle-btn" data-action="toggle-reading-desk" aria-expanded="${!deskCollapsed}" aria-controls="reading-desk-strip-wrap" title="${deskCollapsed ? "展开在读文献栏" : "收起在读文献栏"}">
+                     <span>在读</span>
+                     <span class="reading-desk-count">${deskList.length}</span>
+                     <svg class="reading-desk-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+                   </button>
+                   <div class="reading-desk-strip-wrap" id="reading-desk-strip-wrap" aria-hidden="${deskCollapsed}">
+                     <div class="reading-desk-strip">${deskSwitcher}</div>
+                   </div>
+                 </div>`
+              : ""
+          }
         </div>
 
         <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
@@ -1675,10 +1694,91 @@ export function bindStaticReadingEvents(): void {
         const hlId = target.dataset.hlId ?? null;
         const page = Number(target.dataset.hlPage || "1");
         const side = (target.dataset.hlSide as HighlightSide) || "Original";
+        if (!p) break;
+        if (side === "Translated" && !p.translated_pdf_path) {
+          showToast("当前文献尚未生成译文 PDF");
+          break;
+        }
         selectedHighlightId = hlId;
-        if (p) refreshHighlightLayersAndSidebar(p);
-        if (side === "Translated") transHandle?.scrollToPage(page);
-        else origHandle?.scrollToPage(page);
+        if (s.readMode !== "bilingual") {
+          const curPrimary = getPrimarySideForCurrentMode(p);
+          if (side !== curPrimary) {
+            clearFloatingOverlays();
+            s.primaryPdfSide = side;
+            const sideSeg = document.getElementById("primary-side-seg");
+            if (sideSeg) {
+              sideSeg.querySelectorAll<HTMLElement>(".seg-btn[data-side]").forEach((b) => {
+                b.classList.toggle("active", b.getAttribute("data-side") === side);
+              });
+              syncSegmentedThumb(sideSeg, true);
+            } else {
+              const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+              if (origToolbarEl) {
+                origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+                requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+              }
+            }
+            void (async () => {
+              await mountSidePdfs(p, true, false);
+              refreshHighlightLayersAndSidebar(p);
+              origHandle?.scrollToPage(page);
+            })();
+          } else {
+            refreshHighlightLayersAndSidebar(p);
+            origHandle?.scrollToPage(page);
+          }
+        } else if (
+          (side === "Translated" && s.bilingualPaneMode === "original") ||
+          (side === "Original" && s.bilingualPaneMode === "translated")
+        ) {
+          const prevPane = s.bilingualPaneMode;
+          if (bilingualDisposeTimer !== null) {
+            window.clearTimeout(bilingualDisposeTimer);
+            bilingualDisposeTimer = null;
+          }
+          s.bilingualPaneMode = "split";
+          const ws = document.getElementById("reading-workspace");
+          const slot = document.getElementById("reading-secondary-slot");
+          if (ws) ws.setAttribute("data-bilingual-pane", "split");
+          const origToolbarEl = document.getElementById("orig-pdf-toolbar");
+          if (origToolbarEl) origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
+          if (slot) {
+            const transToolbarEl = document.getElementById("bilingual-pdf-toolbar");
+            if (transToolbarEl) {
+              const curDyn = document.getElementById("bilingual-toolbar-dynamic");
+              const curSeg = document.getElementById("bilingual-pane-seg-trans");
+              if (curSeg && curDyn) {
+                curDyn.innerHTML = buildBilingualToolbarDynamicHtml(p);
+                curSeg.querySelectorAll<HTMLElement>(".seg-btn[data-pane]").forEach((b) => {
+                  b.classList.toggle("active", b.getAttribute("data-pane") === "split");
+                });
+              } else {
+                transToolbarEl.outerHTML = buildBilingualToolbarHtml(p);
+              }
+            } else {
+              slot.innerHTML = buildBilingualSecondaryHtml(p);
+            }
+          }
+          animateSegmentedThumbFrom(
+            document.getElementById("bilingual-pane-seg-trans"),
+            `[data-pane="${prevPane}"]`,
+            `[data-pane="split"]`,
+          );
+          const needOrig = !origHandle;
+          const needTrans = !transHandle && Boolean(p.translated_pdf_path);
+          void (async () => {
+            if (needOrig || needTrans) {
+              await mountSidePdfs(p, needOrig, needTrans);
+            }
+            refreshHighlightLayersAndSidebar(p);
+            if (side === "Translated") transHandle?.scrollToPage(page);
+            else origHandle?.scrollToPage(page);
+          })();
+        } else {
+          refreshHighlightLayersAndSidebar(p);
+          if (side === "Translated") transHandle?.scrollToPage(page);
+          else origHandle?.scrollToPage(page);
+        }
         break;
       }
       case "del-hl": {
@@ -1738,6 +1838,40 @@ export function bindStaticReadingEvents(): void {
         break;
       case "pdf-fit-width":
         void fitActivePdfWidth();
+        break;
+      case "toggle-reading-desk": {
+        s.readingDeskCollapsed = !s.readingDeskCollapsed;
+        const collapsed = s.readingDeskCollapsed;
+        const sw = document.getElementById("reading-desk-switcher");
+        const btn = document.getElementById("reading-desk-toggle-btn");
+        const wrap = document.getElementById("reading-desk-strip-wrap");
+        sw?.classList.toggle("collapsed", collapsed);
+        btn?.setAttribute("aria-expanded", String(!collapsed));
+        btn?.setAttribute("title", collapsed ? "展开在读文献栏" : "收起在读文献栏");
+        wrap?.setAttribute("aria-hidden", String(collapsed));
+        scheduleSaveUiSessionState();
+        break;
+      }
+      case "enrich-paper-online":
+        if (p) {
+          const btn = document.getElementById("reading-enrich-online-btn") as HTMLButtonElement | null;
+          if (btn) btn.disabled = true;
+          showToast("正在通过 OpenAlex / arXiv 在线补全题录…");
+          void (async () => {
+            try {
+              const res = await enrichPaperMetadataOnline(p.id);
+              replacePaperInStore(res.paper);
+              updateGlobalBadges();
+              refreshHighlightLayersAndSidebar(res.paper);
+              showToast(res.message);
+            } catch (err) {
+              showToast(`在线补全失败：${parseIpcError(err).message}`);
+            } finally {
+              const curBtn = document.getElementById("reading-enrich-online-btn") as HTMLButtonElement | null;
+              if (curBtn) curBtn.disabled = false;
+            }
+          })();
+        }
         break;
       case "extract-paper-metadata":
         if (p && p.pdf_path) {

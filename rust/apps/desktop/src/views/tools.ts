@@ -29,6 +29,7 @@ import {
 import type { ExportUiFormat } from "../state/types";
 import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../utils/html";
 import { generateShareReportPng, type GeneratedShareReport } from "../utils/shareReportPng";
+import { openLiteratureSearchModal } from "./literatureSearchModal";
 import { renderProgressBarHtml, renderStackedBarHtml } from "../utils/uiComponents";
 import {
   closeToolsThemeBranch,
@@ -278,6 +279,18 @@ export function buildToolsFieldHtml(): string {
 
   const historyItems = [
     {
+      id: "lit-search",
+      title: "外部科研文献检索",
+      desc: "OpenAlex / arXiv 检索与 OA 导入",
+      badge: "在线",
+    },
+    {
+      id: "science-skills",
+      title: "ACP 科研技能包",
+      desc: "Google DeepMind Science Skills",
+      badge: s.scienceSkillsStatus?.installed ? `${s.scienceSkillsStatus.skill_count} 项` : "按需",
+    },
+    {
       id: "history",
       title: "操作记录与撤销",
       desc: "写前 SHA-256 快照与记录",
@@ -420,7 +433,15 @@ export function buildToolsFieldHtml(): string {
               ${visHistory
                 .map(
                   (it) => `
-                <button type="button" class="overview-item" data-action="${it.id === "onboarding" ? "open-onboarding" : "goto-history"}">
+                <button type="button" class="overview-item" data-action="${
+                  it.id === "onboarding"
+                    ? "open-onboarding"
+                    : it.id === "lit-search"
+                      ? "open-lit-search"
+                      : it.id === "science-skills"
+                        ? "open-science-skills"
+                        : "goto-history"
+                }">
                   <div style="min-width:0;">
                     <div style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:500;">${it.title}</div>
                     <div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">${it.desc}</div>
@@ -1436,6 +1457,12 @@ export function bindToolsEvents(root: HTMLElement, rerenderStage: () => void): v
         }
         break;
       }
+      case "open-lit-search":
+        openLiteratureSearchModal();
+        break;
+      case "open-science-skills":
+        openSettingsDetail("ai");
+        break;
       case "open-paper": {
         const pid = target.dataset.paperId;
         if (pid) openPaperInReader(pid);

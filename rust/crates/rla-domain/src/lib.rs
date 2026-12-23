@@ -233,6 +233,12 @@ pub struct AgentConfig {
     pub mcp_server_enabled: bool,
     pub min_cluster: u32,
     pub max_categories: u32,
+    pub intelligent_ui_enabled: bool,
+    pub science_skills_enabled: bool,
+    pub enabled_science_skill_groups: Vec<String>,
+    pub enabled_science_skills: Vec<String>,
+    #[serde(default = "default_true")]
+    pub share_pdf_text_in_reading_ai: bool,
 }
 
 impl Default for AgentConfig {
@@ -254,6 +260,11 @@ impl Default for AgentConfig {
             mcp_server_enabled: true,
             min_cluster: 3,
             max_categories: 2,
+            intelligent_ui_enabled: false,
+            science_skills_enabled: false,
+            enabled_science_skill_groups: vec!["literature".to_string()],
+            enabled_science_skills: Vec::new(),
+            share_pdf_text_in_reading_ai: true,
         }
     }
 }
@@ -353,6 +364,8 @@ pub struct AppPreferences {
     pub diagnostic_session_logging: bool,
     #[serde(default = "default_true")]
     pub check_updates_on_startup: bool,
+    #[serde(default)]
+    pub close_to_tray: bool,
 }
 
 impl Default for AppPreferences {
@@ -378,6 +391,7 @@ impl Default for AppPreferences {
             onboarding_done: false,
             diagnostic_session_logging: true,
             check_updates_on_startup: true,
+            close_to_tray: false,
         }
     }
 }
@@ -578,8 +592,10 @@ mod tests {
         assert!(prefs.agent_config.mcp_server_enabled);
         assert_eq!(prefs.agent_config.min_cluster, 3);
         assert_eq!(prefs.agent_config.max_categories, 2);
+        assert!(prefs.agent_config.share_pdf_text_in_reading_ai);
         assert!(!prefs.pdf_warm_paper_in_dark);
         assert!(prefs.diagnostic_session_logging);
+        assert!(!prefs.close_to_tray);
         assert_eq!(prefs.translator_config.deepseek_model, "deepseek-flash");
         assert!(prefs.translator_config.skip_auto_glossary);
         assert!(prefs.translator_config.deepseek_disable_thinking);

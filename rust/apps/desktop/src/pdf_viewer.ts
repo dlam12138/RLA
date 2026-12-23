@@ -24,6 +24,7 @@ export async function loadPdfJs(): Promise<PdfJsModule> {
 }
 
 const MAX_CACHED_DOCS = 3;
+const MAX_CACHED_AI_TEXTS = 4;
 const MAX_RENDERED_PAGES = 6;
 const EVICT_PAGE_DISTANCE = 3;
 
@@ -35,6 +36,7 @@ interface DocCacheEntry {
 
 const docCache = new Map<string, DocCacheEntry>();
 const docRefCounts = new Map<string, number>();
+const aiTextCache = new Map<string, string>();
 
 export const pdfViewerState = {
   paperId: "",
@@ -87,13 +89,22 @@ export function invalidatePdfCache(paperId?: string, side?: HighlightSide): void
     for (const key of Array.from(docCache.keys())) {
       dropKey(key);
     }
+    aiTextCache.clear();
     return;
   }
   if (side) {
     dropKey(cacheKey(paperId, side));
+    const prefix = `${paperId}::${side}::`;
+    for (const k of Array.from(aiTextCache.keys())) {
+      if (k.startsWith(prefix)) aiTextCache.delete(k);
+    }
   } else {
     dropKey(cacheKey(paperId, "Original"));
     dropKey(cacheKey(paperId, "Translated"));
+    const prefix = `${paperId}::`;
+    for (const k of Array.from(aiTextCache.keys())) {
+      if (k.startsWith(prefix)) aiTextCache.delete(k);
+    }
   }
 }
 
@@ -596,4 +607,86 @@ export async function mountPdfDocument(opts: {
       }
     },
   };
+}
+
+/**
+ * Extracts bounded plain text with `[P1]`, `[P2]`, ... page markers from the
+ * currently open (or local) PDF for single-paper AI companion grounding.
+ * Reuses `docCache` via refcounting and caches extracted text in memory.
+ */
+export async function extractPdfFullTextForAi(
+  paperId: string,
+  side: HighlightSide,
+  maxChars = 28000,
+): Promise<string | null> {
+  const aiKey = `${paperId}::${side}::${maxChars}`;
+  const cached = aiTextCache.get(aiKey);
+  if (cached !== undefined) {
+    aiTextCache.delete(aiKey);
+    aiTextCache.set(aiKey, cached);
+    return cached;
+  }
+
+  const pdfjsLib = await loadPdfJs();
+  const entry = await acquireDoc(pdfjsLib, paperId, side);
+  try {
+    const parts: string[] = [];
+    let totalChars = 0;
+    const numPages = entry.doc.numPages;
+
+    for (let pageNo = 1; pageNo <= numPages; pageNo += 1) {
+      const page = await entry.doc.getPage(pageNo);
+      const tc = await page.getTextContent();
+      let pageRaw = "";
+      for (const item of tc.items) {
+        if (!item || typeof item !== "object" || !("str" in item)) continue;
+        const t = item as { str?: unknown; hasEOL?: unknown };
+        const str = typeof t.str === "string" ? t.str : "";
+        if (str) {
+          if (pageRaw && !pageRaw.endsWith("\n") && !pageRaw.endsWith(" ") && !str.startsWith(" ")) {
+            pageRaw += " ";
+          }
+          pageRaw += str;
+        }
+        if (t.hasEOL) {
+          pageRaw += "\n";
+        }
+      }
+      const cleaned = pageRaw
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n[ \t]+/g, "\n")
+        .replace(/[ \t]{2,}/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      if (!cleaned) continue;
+
+      const block = `[P${pageNo}]\n${cleaned}\n\n`;
+      if (totalChars + block.length > maxChars) {
+        const remaining = Math.max(0, maxChars - totalChars);
+        if (remaining > 0) {
+          parts.push(block.slice(0, remaining));
+        }
+        parts.push(
+          `\n[注：全文较长，已截断保留前 ${pageNo}/${numPages} 页，约 ${maxChars} 字符]`,
+        );
+        totalChars = maxChars;
+        break;
+      }
+      parts.push(block);
+      totalChars += block.length;
+    }
+
+    const finalText = parts.join("").trim();
+    if (!finalText) return null;
+
+    aiTextCache.set(aiKey, finalText);
+    while (aiTextCache.size > MAX_CACHED_AI_TEXTS) {
+      const oldest = aiTextCache.keys().next().value;
+      if (!oldest) break;
+      aiTextCache.delete(oldest);
+    }
+    return finalText;
+  } finally {
+    releaseDoc(entry);
+  }
 }

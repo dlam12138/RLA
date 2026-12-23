@@ -18,7 +18,7 @@ use rla_domain::{
 };
 use rla_gateway::{ExecutionReceipt, WriteGateway};
 use rla_pdf::{classify_page_blocks, LayoutClass, TextBlock};
-pub use rla_pdf::{extract_pdf_metadata, ExtractedPdfMetadata};
+pub use rla_pdf::{extract_pdf_metadata, is_useful_abstract, ExtractedPdfMetadata};
 use rla_storage::{InMemoryStorage, OpLogEntry, StoragePort};
 use tracing::info_span;
 

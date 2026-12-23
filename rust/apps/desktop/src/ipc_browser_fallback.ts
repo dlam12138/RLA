@@ -20,6 +20,9 @@ import type {
   ExportOwnership,
   ExportPreview,
   ExportReceipt,
+  ExternalPaperDto,
+  ExternalSearchResultDto,
+  OnlineMetadataEnrichResultDto,
   OpLogEntry,
   Paper,
   PaperMetadataPatch,
@@ -29,6 +32,8 @@ import type {
   ReadingStatus,
   RemoteModelsResultDto,
   SavedSecretsDto,
+  ScienceSkillsInstallResultDto,
+  ScienceSkillsStatusDto,
   SecretSlotReceiptDto,
   SidecarInstallProgressDto,
   SidecarInstallResultDto,
@@ -88,6 +93,11 @@ const DEFAULT_PREFS: AppPreferences = {
     mcp_server_enabled: true,
     min_cluster: 3,
     max_categories: 2,
+    intelligent_ui_enabled: false,
+    science_skills_enabled: false,
+    enabled_science_skill_groups: ["literature"],
+    enabled_science_skills: [],
+    share_pdf_text_in_reading_ai: true,
   },
   translator_config: {
     enabled: true,
@@ -117,7 +127,10 @@ const DEFAULT_PREFS: AppPreferences = {
   onboarding_done: false,
   diagnostic_session_logging: true,
   check_updates_on_startup: true,
+  close_to_tray: false,
 };
+
+let mockScienceSkillsInstalled = false;
 
 const mockAcpState: {
   active: boolean;
@@ -1159,6 +1172,7 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
     case "acp_ask_grounded": {
       const q = String(args.question ?? "");
       const pids = Array.isArray(args.paperIds) ? args.paperIds.map(String) : [];
+      const pdfText = typeof args.paperFullText === "string" ? args.paperFullText.trim() : "";
       const targetPapers = pids.length ? memStore.papers.filter((p) => pids.includes(p.id)) : memStore.papers;
       const singlePaper = targetPapers.length === 1 ? targetPapers[0] : null;
       const turnId = String(args.turnId ?? `turn-${Date.now()}`);
@@ -1166,6 +1180,7 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       mockAcpState.active = true;
       mockAcpState.cancel_requested = false;
       const nextTurn = mockAcpState.turn_count + 1;
+      const pdfNote = pdfText.length > 0 ? `，已附带 PDF 正文 ${pdfText.length} 字` : "";
       emitPreviewAcpStream({
         turn_id: turnId,
         session_id: mockAcpState.session_id,
@@ -1180,20 +1195,40 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
           session_id: mockAcpState.session_id,
           kind: "thought_delta",
           text: singlePaper
-            ? `聚焦单篇在读文献 [${singlePaper.id}]《${singlePaper.title}》只读上下文（已隔离手写笔记）…`
+            ? `聚焦单篇在读文献 [${singlePaper.id}]《${singlePaper.title}》只读上下文（已隔离手写笔记${pdfNote}）…`
             : `检索本地只读上下文（${targetPapers.length} 篇，已隔离手写笔记）…`,
           stop_reason: null,
         });
       }
-      const chunks = singlePaper
+      const isIui = Boolean(args.extraInstructions);
+      const chunks = isIui
         ? [
-            `### 单篇伴读分析 · [${singlePaper.id.toUpperCase()}] ${singlePaper.title}\n\n`,
-            `已完成常驻 ACP 流式分析「${q}」（聚焦 **${singlePaper.venue} · ${singlePaper.year}**，共索引 ${targetPapers.length} 篇）：\n\n- 核心主题：${singlePaper.abstract_text.slice(0, 140) || singlePaper.title}\n- 说明：支持继续追问或对比原文页码与已记录核验指标。`,
+            "```iui\n",
+            "<state metric={\"效率\"} threshold={80} />\n",
+            `<derive label={metric === "效率" ? "催化效率 (%)" : "选择性 (%)"} />\n`,
+            `**${singlePaper ? singlePaper.title : `当前范围 ${targetPapers.length} 篇文献`} — 交互对比视图**\n\n`,
+            `<card padding={3}>\n`,
+            `  <row gap={2} wrap>\n`,
+            `    <Button variant={metric === "效率" ? "solid" : "outline"} on:click={metric = "效率"}>催化效率</Button>\n`,
+            `    <Button variant={metric === "选择性" ? "solid" : "outline"} on:click={metric = "选择性"}>选择性</Button>\n`,
+            `  </row>\n`,
+            `  <box gap={2}>\n`,
+            `    <row><text size="sm" color="muted">{label} · 筛选阈值</text><spacer /><text size="sm" weight="medium" tabular>{threshold}%</text></row>\n`,
+            `    <Slider min={50} max={100} step={1} bind:value={threshold}><SliderControl><SliderTrack><SliderIndicator /><SliderThumb aria-label="阈值" /></SliderTrack></SliderControl></Slider>\n`,
+            `  </box>\n`,
+            `  <text size="xs" color="muted">预览交互组件已由 @open-intelligent-ui/web 离线渲染（不含私密笔记${pdfNote}）。</text>\n`,
+            `</card>\n`,
+            "```",
           ]
-        : [
-            `已完成常驻 ACP 流式分析「${q}」，`,
-            `共索引 ${targetPapers.length} 篇文献。`,
-          ];
+        : singlePaper
+          ? [
+              `### 单篇伴读分析 · [${singlePaper.id.toUpperCase()}] ${singlePaper.title}\n\n`,
+              `已完成常驻 ACP 流式分析「${q}」（聚焦 **${singlePaper.venue} · ${singlePaper.year}**，共索引 ${targetPapers.length} 篇${pdfNote}）：\n\n- 核心主题：${singlePaper.abstract_text.slice(0, 140) || singlePaper.title}\n- 说明：支持继续追问或对比原文页码与已记录核验指标。`,
+            ]
+          : [
+              `已完成常驻 ACP 流式分析「${q}」，`,
+              `共索引 ${targetPapers.length} 篇文献。`,
+            ];
       let acc = "";
       for (const ch of chunks) {
         if (mockAcpState.cancel_requested) break;
@@ -1454,6 +1489,172 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         sha256_hex: "f".repeat(64),
         output_path: String(args.outputPath ?? "rla-brief.png"),
       } as T;
+    }
+    case "http_ask_grounded": {
+      const q = String(args.question ?? "");
+      const pids = Array.isArray(args.paperIds) ? args.paperIds.map(String) : [];
+      const pdfText = typeof args.paperFullText === "string" ? args.paperFullText.trim() : "";
+      const pdfNote = pdfText.length > 0 ? `，已附带 PDF 正文 ${pdfText.length} 字` : "";
+      const isIui = Boolean(args.extraInstructions);
+      const answer = isIui
+        ? "```iui\n<card padding={3}>\n  <text weight=\"medium\">HTTP 模式交互回答预览</text>\n  <text size=\"sm\" color=\"muted\">已接收到问题：" +
+          q.replace(/["<>]/g, "") +
+          (pdfNote ? `（${pdfNote.slice(1)}）` : "") +
+          "</text>\n</card>\n```"
+        : `已完成 HTTP 模型问答预览「${q}」（共引用 ${pids.length} 篇文献，已隔离私密笔记${pdfNote}）。`;
+      return {
+        answer,
+        cited_papers: pids.slice(0, 6),
+        grounding_mode: "browser-preview",
+      } as T;
+    }
+    case "detect_science_skills": {
+      const res: ScienceSkillsStatusDto = {
+        installed: mockScienceSkillsInstalled,
+        source: mockScienceSkillsInstalled ? "managed" : "none",
+        install_dir: mockScienceSkillsInstalled ? "~/.rla/science-skills" : null,
+        version: mockScienceSkillsInstalled ? "1.4.0" : null,
+        uv_available: true,
+        uv_path: "/usr/local/bin/uv",
+        git_available: true,
+        skill_count: mockScienceSkillsInstalled ? 3 : 0,
+        skills: mockScienceSkillsInstalled
+          ? [
+              {
+                id: "literature_search_openalex",
+                name: "literature-search-openalex",
+                group: "literature",
+                group_label: "文献检索与计量",
+                description: "Query OpenAlex scholarly database for papers, DOIs, and citations.",
+                skill_md_path: "~/.rla/science-skills/skills/literature_search_openalex/SKILL.md",
+                enabled: true,
+              },
+              {
+                id: "literature_search_arxiv",
+                name: "literature-search-arxiv",
+                group: "literature",
+                group_label: "文献检索与计量",
+                description: "Search arXiv preprints and fetch open-access PDFs.",
+                skill_md_path: "~/.rla/science-skills/skills/literature_search_arxiv/SKILL.md",
+                enabled: true,
+              },
+              {
+                id: "pubchem_database",
+                name: "pubchem-database",
+                group: "chemistry",
+                group_label: "化学与小分子",
+                description: "Query chemical structures and properties from PubChem.",
+                skill_md_path: "~/.rla/science-skills/skills/pubchem_database/SKILL.md",
+                enabled: false,
+              },
+            ]
+          : [],
+        status_text: mockScienceSkillsInstalled
+          ? "已检测到 3 个技能 v1.4.0（浏览器预览模拟）"
+          : "未安装 Science Skills，可点击「安装 / 更新技能包」",
+      };
+      return res as T;
+    }
+    case "install_science_skills": {
+      mockScienceSkillsInstalled = true;
+      const status = await fallbackInvoke<ScienceSkillsStatusDto>("detect_science_skills", {});
+      const res: ScienceSkillsInstallResultDto = {
+        success: true,
+        status,
+        message: "浏览器预览：Science Skills 已模拟安装完成（v1.4.0）",
+      };
+      return res as T;
+    }
+    case "search_external_literature": {
+      const q = String(args.query ?? "").trim();
+      const src = String(args.source ?? "all");
+      const allMock: ExternalPaperDto[] = [
+        {
+          external_id: "openalex:W9001",
+          source: "openalex",
+          title: `Single-Atom Catalysts for ${q || "CO2 Reduction"}: Mechanistic Insights`,
+          authors: "W. Zhang, H. Liu, K. Sun",
+          venue: "Nat. Catal.",
+          year: 2026,
+          doi: "10.1038/s41929-026-09999",
+          abstract_text:
+            "Operando XAS and DFT reveal dynamic coordination switching lowering the rate-determining barrier.",
+          keywords: ["Single-atom", "Operando", "DFT"],
+          url: "https://doi.org/10.1038/s41929-026-09999",
+          pdf_url: "https://example.org/oa-sample.pdf",
+          cited_by_count: 58,
+        },
+        {
+          external_id: "arxiv:2601.04567v1",
+          source: "arxiv",
+          title: `Machine Learning Potentials for ${q || "Catalytic Interfaces"}`,
+          authors: "M. Chen, R. Zhao",
+          venue: "arXiv",
+          year: 2026,
+          doi: "",
+          abstract_text:
+            "Equivariant graph neural network potentials accelerate explicit-solvent AIMD sampling by 100x.",
+          keywords: ["cond-mat.mtrl-sci", "physics.chem-ph"],
+          url: "https://arxiv.org/abs/2601.04567v1",
+          pdf_url: "https://arxiv.org/pdf/2601.04567v1.pdf",
+          cited_by_count: null,
+        },
+      ];
+      const filtered = src === "all" ? allMock : allMock.filter((p) => p.source === src);
+      const res: ExternalSearchResultDto = {
+        query: q,
+        source: src,
+        papers: filtered,
+        warnings: [],
+      };
+      return res as T;
+    }
+    case "enrich_paper_metadata_online": {
+      const pid = String(args.paperId ?? "");
+      const target = memStore.papers.find((p) => p.id === pid);
+      if (!target) {
+        throw new Error("未找到指定文献");
+      }
+      target.venue = target.venue || "Nat. Commun.";
+      if (!target.keywords.includes("OpenAlex")) {
+        target.keywords = [...target.keywords, "OpenAlex"];
+      }
+      const res: OnlineMetadataEnrichResultDto = {
+        updated: true,
+        source: "OpenAlex (DOI 模拟)",
+        updated_fields: ["关键词"],
+        paper: structuredClone(target),
+        message: "浏览器预览：已通过 OpenAlex 模拟补全题录信息（未改动笔记）",
+      };
+      return res as T;
+    }
+    case "import_external_paper": {
+      const ext = (args.paper ?? {}) as ExternalPaperDto;
+      const newId = `ext-${Math.random().toString(36).slice(2, 8)}`;
+      const paper: Paper = {
+        id: newId,
+        title: ext.title || "Imported Paper",
+        title_zh: ext.title || "Imported Paper",
+        authors: ext.authors || "",
+        venue: ext.venue || ext.source,
+        year: ext.year || 2026,
+        doi: ext.doi || "",
+        categories: ["inbox"],
+        tags: [ext.source === "arxiv" ? "arXiv" : "OpenAlex"],
+        reading: "Unread",
+        reading_confirmed_at: null,
+        starred: false,
+        in_reading: false,
+        in_deep_read: false,
+        pdf_path: null,
+        translated_pdf_path: null,
+        abstract_text: ext.abstract_text || "",
+        keywords: ext.keywords || [],
+        handwritten_note: "",
+        evidence: [],
+      };
+      memStore.papers.unshift(paper);
+      return structuredClone(paper) as T;
     }
     case "export_diagnostic_log": {
       const mods = (args.modules as string[]) ?? [];

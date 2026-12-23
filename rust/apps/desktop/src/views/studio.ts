@@ -60,6 +60,7 @@ import {
   buildToolsFieldHtml,
   syncStatsPeriodThumb,
 } from "./tools";
+import { openLiteratureSearchModal } from "./literatureSearchModal";
 import { openZoteroImportModal } from "./zoteroImportModal";
 
 let lastFieldPaneKey = "";
@@ -271,6 +272,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
             </div>
             <div class="ui-empty-actions">
               <button type="button" class="btn sm primary" data-action="import-pdf">+ 导入本地 PDF</button>
+              <button type="button" class="btn sm" id="studio-empty-lit-search-btn" data-action="open-lit-search">从 OpenAlex / arXiv 检索导入</button>
               <button type="button" class="btn sm" id="studio-empty-zotero-btn" data-action="open-zotero-import">${s.zoteroProbe?.running ? "从 Zotero 10 预览导入（已检测到运行）" : "从 Zotero 10 预览导入..."}</button>
               <button type="button" class="btn sm ghost" id="studio-empty-load-demo-btn" data-action="load-demo-data">载入 8 篇示例文献（可撤销）</button>
             </div>
@@ -511,6 +513,9 @@ function bindCollectionStageEvents(root: HTMLElement): void {
         break;
       case "import-pdf":
         void handleImportPaperClick();
+        break;
+      case "open-lit-search":
+        openLiteratureSearchModal();
         break;
       case "open-zotero-import":
         void openZoteroImportModal(Number(s.preferences.zotero_port.trim()) || 23119);

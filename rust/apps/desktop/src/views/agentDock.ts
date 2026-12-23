@@ -6,16 +6,26 @@ import {
   applyProposal,
   askAiGrounded,
   getWorkspaceSnapshot,
+  httpAskGrounded,
   parseIpcError,
   planInboxClassification,
   subscribeAcpStream,
   undoOperation,
+  type HighlightSide,
+  type Paper,
 } from "../ipc";
 import { enrichPaperMetadataOffline, paperNeedsMetadataExtraction } from "../pdf_metadata";
+import { extractPdfFullTextForAi } from "../pdf_viewer";
 import { scheduleSaveUiSessionState } from "../state/sessionSync";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
 import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml } from "../utils/html";
+import {
+  buildRlaIuiInstructions,
+  extractIuiSource,
+  syncIuiMountsInFeed,
+  unmountAllIuiSurfaces,
+} from "../utils/intelligentUi";
 import { healStreamingMarkdown, StreamPaceBuffer } from "../utils/streamRenderer";
 import {
   alignModelToBucket,
@@ -111,10 +121,31 @@ function ensureStreamPace(turnId: string): StreamPaceBuffer {
       `[data-streaming-turn="${turnId}"] .agent-md-body`,
     );
     if (bodyEl) {
-      const rendered = fullyDrained ? displayed : healStreamingMarkdown(displayed);
-      bodyEl.innerHTML = rendered
-        ? renderSafeAgentMarkdown(rendered)
-        : '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>';
+      const msg = getState().messages.find((m) => m.turnId === turnId);
+      const iuiCheck = extractIuiSource(displayed, Boolean(msg?.iuiMode));
+      if (iuiCheck.isIui) {
+        if (msg) msg.iuiMode = true;
+        let host = bodyEl.querySelector<HTMLElement>(".agent-iui-host");
+        if (!host) {
+          bodyEl.innerHTML = `<div class="agent-iui-host" data-iui-key="${escapeAttr(turnId)}" data-msg-idx="${getState().messages.findIndex((m) => m.turnId === turnId)}"></div>`;
+          host = bodyEl.querySelector<HTMLElement>(".agent-iui-host");
+        }
+        if (host && feed) {
+          syncIuiMountsInFeed(feed, getState().messages, {
+            onSendFollowup: (text) => {
+              void submitAgentPrompt(text);
+            },
+            onOpenPaper: (paperId) => {
+              openPaperInReader(paperId);
+            },
+          });
+        }
+      } else {
+        const rendered = fullyDrained ? displayed : healStreamingMarkdown(displayed);
+        bodyEl.innerHTML = rendered
+          ? renderSafeAgentMarkdown(rendered)
+          : '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>';
+      }
       bodyEl.setAttribute("aria-busy", fullyDrained ? "false" : "true");
       if (feed) maybeStickFeedToBottom(feed);
     }
@@ -157,6 +188,12 @@ export function syncAgentLayout(): void {
     (s.view === "studio" && s.agentLayoutMode === "side" && s.agentExpanded);
   document.body.classList.toggle("agent-side-docked", sideDocked);
   document.body.classList.toggle("reading-ai-open", s.view === "reading" && s.readingAiOpen);
+  const iuiToggle = document.getElementById("dock-iui-toggle");
+  if (iuiToggle) {
+    const iuiOn = Boolean(s.preferences.agent_config.intelligent_ui_enabled);
+    iuiToggle.classList.toggle("toggled", iuiOn);
+    iuiToggle.setAttribute("aria-pressed", String(iuiOn));
+  }
   if (sideDocked) {
     document.body.classList.add("agent-dock-open", "agent-chat-open");
     document.getElementById("agent-sheet")?.classList.add("open");
@@ -308,7 +345,7 @@ export function renderAgentConfigPopover(): void {
       ${buildEffortSliderHtml("popover")}
     </div>
     <div>
-      <div class="popover-sec-label">操作权限（手写笔记与原始 PDF 始终锁定禁止外发）</div>
+      <div class="popover-sec-label">操作权限（手写笔记始终锁定禁止外发）</div>
       <div class="chip-row">
         ${(
           [
@@ -322,6 +359,13 @@ export function renderAgentConfigPopover(): void {
               `<button type="button" class="chip ${ag.approval_mode === k ? "active" : ""}" data-pop-action="perm" data-perm="${k}">${l}</button>`,
           )
           .join("")}
+      </div>
+    </div>
+    <div>
+      <div class="popover-sec-label">伴读上下文与界面（手写笔记始终锁定）</div>
+      <div class="chip-row">
+        <button type="button" class="chip ${ag.share_pdf_text_in_reading_ai !== false ? "active" : ""}" data-pop-action="toggle-share-pdf-text">单篇伴读附带 PDF 正文</button>
+        <button type="button" class="chip ${ag.intelligent_ui_enabled ? "active" : ""}" data-pop-action="toggle-iui">交互界面（按需懒加载）</button>
       </div>
     </div>
     ${
@@ -497,12 +541,16 @@ export function renderChat(): void {
       const thoughtHtml = m.thoughtSummary
         ? `<details style="margin-bottom:6px; font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
+      const iuiCheck = extractIuiSource(m.text, Boolean(m.iuiMode));
+      const iuiKey = m.turnId || `msg-${idx}`;
       const displayMd = m.streaming ? healStreamingMarkdown(m.text) : m.text;
-      const bodyHtml = displayMd
-        ? renderSafeAgentMarkdown(displayMd)
-        : m.streaming
-          ? '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>'
-          : "";
+      const bodyHtml = iuiCheck.isIui
+        ? `<div class="agent-iui-host" data-iui-key="${escapeAttr(iuiKey)}" data-msg-idx="${idx}"></div>`
+        : displayMd
+          ? renderSafeAgentMarkdown(displayMd)
+          : m.streaming
+            ? '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>'
+            : "";
       const turnMetaHtml =
         !isLive && m.text
           ? `<div class="agent-turn-meta">
@@ -515,7 +563,44 @@ export function renderChat(): void {
     })
     .join("");
   syncMountedAgentLoaders(feed);
+  syncIuiMountsInFeed(feed, s.messages, {
+    onSendFollowup: (text) => {
+      void submitAgentPrompt(text);
+    },
+    onOpenPaper: (paperId) => {
+      openPaperInReader(paperId);
+    },
+  });
   maybeStickFeedToBottom(feed);
+}
+
+function pickSinglePaperPdfSideForAi(paper: Paper): HighlightSide | null {
+  const s = getState();
+  if (s.readMode !== "bilingual" && s.primaryPdfSide === "Translated" && paper.translated_pdf_path) {
+    return "Translated";
+  }
+  if (paper.pdf_path) return "Original";
+  if (paper.translated_pdf_path) return "Translated";
+  return null;
+}
+
+async function resolveSinglePaperPdfTextForAi(pool: Paper[]): Promise<string | null> {
+  const s = getState();
+  if (
+    s.view !== "reading" ||
+    s.readingAgentScope !== "current" ||
+    pool.length !== 1 ||
+    s.preferences.agent_config.share_pdf_text_in_reading_ai === false
+  ) {
+    return null;
+  }
+  const preferredSide = pickSinglePaperPdfSideForAi(pool[0]);
+  if (!preferredSide) return null;
+  try {
+    return await extractPdfFullTextForAi(pool[0].id, preferredSide);
+  } catch {
+    return null;
+  }
 }
 
 export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
@@ -675,29 +760,62 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
     } else {
       const pool = resolveActivePaperPool();
       const poolIds = pool.map((p) => p.id);
+      const useIui = Boolean(s.preferences.agent_config.intelligent_ui_enabled);
+      let extraInstructions: string | null = null;
+      if (useIui) {
+        try {
+          extraInstructions = await buildRlaIuiInstructions();
+        } catch {
+          extraInstructions = null;
+        }
+      }
+      const shouldExtractPdfText =
+        s.view === "reading" &&
+        s.readingAgentScope === "current" &&
+        pool.length === 1 &&
+        s.preferences.agent_config.share_pdf_text_in_reading_ai !== false &&
+        pickSinglePaperPdfSideForAi(pool[0]) !== null;
       if (s.preferences.agent_config.mode === "acp") {
         const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         s.acpStreamingTurnId = turnId;
         const placeholderIdx = s.messages.length;
         const startedAtMs = Date.now();
+        const connectStatus = useIui
+          ? "正在连接常驻 ACP 会话（交互界面模式）…"
+          : "正在连接常驻 ACP 会话…";
         s.messages.push({
           role: "assistant",
           text: "",
           thoughtSummary: "",
-          statusText: "正在连接常驻 ACP 会话…",
+          statusText: shouldExtractPdfText ? "正在提取当前 PDF 正文供伴读…" : connectStatus,
           turnId,
           streaming: true,
           startedAtMs,
           elapsedSecs: 0,
           loaderPhase: "thinking",
           toolSteps: [],
+          iuiMode: useIui,
         });
         ensureStreamPace(turnId).reset("");
         ensureElapsedTick();
         renderChat();
         syncAgentStreamingControls();
         try {
-          const res = await acpAskGrounded(query, poolIds, turnId);
+          const paperFullText = shouldExtractPdfText
+            ? await resolveSinglePaperPdfTextForAi(pool)
+            : null;
+          const prepMsg = s.messages[placeholderIdx];
+          if (prepMsg && prepMsg.turnId === turnId && prepMsg.streaming) {
+            prepMsg.statusText = connectStatus;
+            syncAgentStreamingControls();
+          }
+          const res = await acpAskGrounded(
+            query,
+            poolIds,
+            turnId,
+            extraInstructions,
+            paperFullText,
+          );
           activeStreamPace?.flushNow();
           stopElapsedTick();
           const targetMsg = s.messages[placeholderIdx];
@@ -751,6 +869,36 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
           }
           syncAgentStreamingControls();
           refreshAgentConfigPopoverUi();
+        }
+      } else if (
+        s.preferences.agent_config.mode === "custom" ||
+        s.preferences.agent_config.mode === "local"
+      ) {
+        try {
+          const paperFullText = shouldExtractPdfText
+            ? await resolveSinglePaperPdfTextForAi(pool)
+            : null;
+          const res = await httpAskGrounded(
+            query,
+            poolIds,
+            extraInstructions,
+            s.sessionCustomApiKey || null,
+            paperFullText,
+          );
+          s.messages.push({
+            role: "assistant",
+            text: res.answer,
+            citedPapers: res.cited_papers,
+            iuiMode: useIui,
+          });
+        } catch (httpErr) {
+          s.messages.push({
+            role: "assistant",
+            text: `模型接口调用失败：${parseIpcError(httpErr).message}\n\n可检查 Agent 配置后重试，或点击下方按钮改用离线本地检索回答。`,
+            fallbackQuestion: query,
+            loaderPhase: "error",
+            statusText: "调用失败",
+          });
         }
       } else {
         const res = await askAiGrounded(query, poolIds);
@@ -892,6 +1040,7 @@ export function bindAgentDockEvents(): void {
     }
     s.messages = [];
     s.acpSessionStatus = null;
+    unmountAllIuiSurfaces();
     void acpResetSession().catch(() => {});
     renderChat();
     syncAgentStreamingControls();
@@ -910,6 +1059,19 @@ export function bindAgentDockEvents(): void {
       s.agentScope = s.agentScope === "tray" ? "all" : "tray";
     }
     updateGlobalBadges();
+  });
+
+  document.getElementById("dock-iui-toggle")?.addEventListener("click", () => {
+    const s = getState();
+    const next = !s.preferences.agent_config.intelligent_ui_enabled;
+    s.preferences.agent_config.intelligent_ui_enabled = next;
+    syncAgentLayout();
+    void persistPreferencesSafe();
+    showToast(
+      next
+        ? "已开启交互界面模式（Open Intelligent UI 按需渲染）"
+        : "已切回精简 Markdown 回复模式",
+    );
   });
 
   document.getElementById("dock-privacy-badge")?.addEventListener("click", (e) => {
@@ -1086,6 +1248,21 @@ export function bindAgentDockEvents(): void {
       ag.approval_mode = btn.dataset.perm;
       ag.mcp_server_enabled = ag.approval_mode === "propose_mcp";
       pushActiveAcpConfigOption("mode", ag.approval_mode);
+    } else if (act === "toggle-share-pdf-text") {
+      ag.share_pdf_text_in_reading_ai = !(ag.share_pdf_text_in_reading_ai !== false);
+      showToast(
+        ag.share_pdf_text_in_reading_ai
+          ? "已开启单篇伴读附带 PDF 正文（手写笔记仍严格锁定）"
+          : "已关闭 PDF 正文附带，仅发送题录与摘要",
+      );
+    } else if (act === "toggle-iui") {
+      ag.intelligent_ui_enabled = !ag.intelligent_ui_enabled;
+      syncAgentLayout();
+      showToast(
+        ag.intelligent_ui_enabled
+          ? "已开启交互界面模式（Open Intelligent UI）"
+          : "已切回精简 Markdown 回复模式",
+      );
     }
     updateGlobalBadges();
     syncAfterPopoverChange();

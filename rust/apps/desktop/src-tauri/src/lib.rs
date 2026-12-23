@@ -6,8 +6,10 @@ mod acp;
 mod acp_bridge;
 mod ai_http;
 mod diagnostics;
+mod literature_search;
 mod models;
 mod proc_util;
+mod science_skills;
 mod secrets;
 mod translator;
 mod tray_hibernation;
@@ -1186,6 +1188,7 @@ pub struct ManagedAcp(pub Arc<acp::AcpSessionManager>);
 pub struct ManagedSidecarInstaller(pub Arc<translator::SidecarInstallManager>);
 pub struct ManagedTranslator(pub Arc<translator::TranslationRunManager>);
 pub struct ManagedTrayHibernation(pub Arc<tray_hibernation::TrayHibernationController>);
+pub struct ManagedSingleInstance(pub Arc<tray_hibernation::SingleInstanceGuard>);
 pub struct ManagedUiSession(pub Arc<tray_hibernation::UiSessionStore>);
 
 fn err_str(err: RlaError) -> String {
@@ -1237,6 +1240,7 @@ fn preview_workspace_target(
 
 #[tauri::command]
 fn switch_workspace(
+    app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
     acp_state: State<'_, ManagedAcp>,
     workspace_dir: String,
@@ -1254,7 +1258,9 @@ fn switch_workspace(
         create_subfolder.unwrap_or(true),
         subfolder_name.as_deref(),
     );
-    ctrl.switch_workspace(resolved).map_err(err_str)
+    let snap = ctrl.switch_workspace(resolved).map_err(err_str)?;
+    tray_hibernation::sync_close_to_tray(&app, snap.preferences.close_to_tray);
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -1346,11 +1352,14 @@ fn record_reading_activity(
 
 #[tauri::command]
 fn save_preferences(
+    app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
     preferences: AppPreferences,
 ) -> Result<AppPreferences, String> {
     let mut ctrl = lock_ctrl(&state)?;
-    ctrl.save_preferences(preferences).map_err(err_str)
+    let saved = ctrl.save_preferences(preferences).map_err(err_str)?;
+    tray_hibernation::sync_close_to_tray(&app, saved.close_to_tray);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -2544,7 +2553,29 @@ async fn install_acp_adapter(
         .map_err(err_str)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineMetadataEnrichResultDto {
+    pub updated: bool,
+    pub source: String,
+    pub updated_fields: Vec<String>,
+    pub paper: Paper,
+    pub message: String,
+}
+
+fn sanitize_papers_for_outbound(raw_papers: Vec<Paper>) -> Vec<Paper> {
+    raw_papers
+        .into_iter()
+        .map(|mut p| {
+            p.handwritten_note.clear();
+            p.pdf_path = None;
+            p.translated_pdf_path = None;
+            p
+        })
+        .collect()
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn acp_ask_grounded(
     app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
@@ -2552,8 +2583,20 @@ async fn acp_ask_grounded(
     question: String,
     paper_ids: Vec<String>,
     turn_id: Option<String>,
+    extra_instructions: Option<String>,
+    paper_full_text: Option<String>,
 ) -> Result<acp::AcpAnswerDto, String> {
-    let (ws_dir, cfg_dir, cmd, model_id, effort, approval_mode, safe_papers) = {
+    let (
+        ws_dir,
+        cfg_dir,
+        cmd,
+        model_id,
+        effort,
+        approval_mode,
+        share_pdf_text,
+        safe_papers,
+        skills_prompt,
+    ) = {
         let ctrl = lock_ctrl(&state)?;
         let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
         let raw_papers = if paper_ids.is_empty() {
@@ -2567,16 +2610,11 @@ async fn acp_ask_grounded(
             }
             out
         };
-        // Enforce OutboundAllowlist: strip private handwritten notes & raw PDF paths before ACP thread
-        let sanitized: Vec<Paper> = raw_papers
-            .into_iter()
-            .map(|mut p| {
-                p.handwritten_note.clear();
-                p.pdf_path = None;
-                p.translated_pdf_path = None;
-                p
-            })
-            .collect();
+        let sanitized = sanitize_papers_for_outbound(raw_papers);
+        let skills_section = science_skills::build_acp_skills_prompt_section(
+            ctrl.config_dir.as_deref(),
+            &prefs.agent_config,
+        );
         (
             ctrl.workspace_dir.clone(),
             ctrl.config_dir.clone(),
@@ -2584,14 +2622,33 @@ async fn acp_ask_grounded(
             prefs.agent_config.acp_model,
             prefs.agent_config.thinking_effort,
             prefs.agent_config.approval_mode,
+            prefs.agent_config.share_pdf_text_in_reading_ai,
             sanitized,
+            skills_section,
         )
     };
+
+    let effective_full_text: Option<String> = if share_pdf_text && safe_papers.len() == 1 {
+        paper_full_text
+            .map(|s| s.trim().chars().take(32_000).collect::<String>())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let mut combined_parts: Vec<String> = Vec::new();
+    if let Some(sk) = skills_prompt.filter(|s| !s.trim().is_empty()) {
+        combined_parts.push(sk);
+    }
+    if let Some(ex) = extra_instructions.filter(|s| !s.trim().is_empty()) {
+        combined_parts.push(ex);
+    }
+    let combined_extra = (!combined_parts.is_empty()).then(|| combined_parts.join("\n\n"));
 
     let acp_mgr = acp_state.0.clone();
     let tid = turn_id.unwrap_or_else(|| format!("turn-{}", now_epoch_millis()));
     tauri::async_runtime::spawn_blocking(move || {
-        acp_mgr.send_grounded_prompt(
+        acp_mgr.send_grounded_prompt_with_instructions(
             &cmd,
             &ws_dir,
             cfg_dir.as_deref(),
@@ -2600,6 +2657,8 @@ async fn acp_ask_grounded(
             &approval_mode,
             &question,
             &safe_papers,
+            effective_full_text.as_deref(),
+            combined_extra.as_deref(),
             &tid,
             &mut |ev| {
                 let _ = app.emit("acp://stream", ev);
@@ -2609,6 +2668,376 @@ async fn acp_ask_grounded(
     .await
     .map_err(|e| format!("ACP 对话线程异常：{e}"))?
     .map_err(err_str)
+}
+
+#[tauri::command]
+async fn http_ask_grounded(
+    state: State<'_, ManagedWorkbench>,
+    question: String,
+    paper_ids: Vec<String>,
+    extra_instructions: Option<String>,
+    ephemeral_api_key: Option<String>,
+    paper_full_text: Option<String>,
+) -> Result<AiAnswerDto, String> {
+    let (cfg_dir, ag_cfg, safe_papers) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        let raw_papers = if paper_ids.is_empty() {
+            ctrl.app.storage.list_papers().map_err(err_str)?
+        } else {
+            let mut out = Vec::with_capacity(paper_ids.len());
+            for id in paper_ids {
+                if let Ok(p) = ctrl.app.storage.get_paper(&PaperId(id)) {
+                    out.push(p);
+                }
+            }
+            out
+        };
+        (
+            ctrl.config_dir.clone(),
+            prefs.agent_config,
+            sanitize_papers_for_outbound(raw_papers),
+        )
+    };
+
+    let resolved_cfg = cfg_dir.unwrap_or_else(|| default_app_config_dir(None));
+    let custom_key = ephemeral_api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_secret(&resolved_cfg, "agent:custom").ok().flatten());
+
+    let cited: Vec<PaperId> = safe_papers.iter().take(12).map(|p| p.id.clone()).collect();
+    let mut ctx = String::new();
+    for p in safe_papers.iter().take(12) {
+        let abs: String = p.abstract_text.chars().take(1200).collect();
+        ctx.push_str(&format!(
+            "- [{}] {} ({}, {}) | DOI: {} | 作者: {}\n  摘要: {}\n",
+            p.id.0, p.title, p.venue, p.year, p.doi, p.authors, abs
+        ));
+    }
+
+    let effective_full_text: Option<String> =
+        if ag_cfg.share_pdf_text_in_reading_ai && safe_papers.len() == 1 {
+            paper_full_text
+                .map(|s| s.trim().chars().take(32_000).collect::<String>())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+
+    let mut sys_prompt = if effective_full_text.is_some() {
+        "你是科研文献工作台 RLA 的只读伴读助手。请基于下方文献书目、摘要及按页提取的 PDF 正文文本作答，引用时使用方括号编号（如 [p01]）和页码（如 P3），不要捏造未列出的实验数据。手写笔记未提供给你。".to_string()
+    } else {
+        "你是科研文献工作台 RLA 的只读伴读助手。仅基于下方允许共享的文献书目与摘要作答，引用时使用方括号编号（如 [p01]），不要捏造未列出的实验数据。手写笔记与原始 PDF 字节未提供给你。".to_string()
+    };
+    if let Some(extra) = extra_instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(extra);
+    }
+    let user_prompt = if let Some(ft) = effective_full_text.as_deref() {
+        format!(
+            "## 允许共享的文献上下文\n{ctx}\n## 当前在读文献 PDF 正文文本（按页提取，不含手写笔记）\n{ft}\n\n## 用户问题\n{question}"
+        )
+    } else {
+        format!("## 允许共享的文献上下文\n{ctx}\n## 用户问题\n{question}")
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = if ag_cfg.mode == "local" {
+            ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
+                mode: "local",
+                local_engine: &ag_cfg.local_engine,
+                protocol: "openai",
+                base_url: &ag_cfg.local_endpoint_url,
+                model_id: &ag_cfg.local_model,
+                api_key: None,
+                system_prompt: &sys_prompt,
+                user_prompt: &user_prompt,
+            })?
+        } else {
+            ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
+                mode: "custom",
+                local_engine: "",
+                protocol: &ag_cfg.custom_protocol,
+                base_url: &ag_cfg.custom_base_url,
+                model_id: &ag_cfg.custom_model,
+                api_key: custom_key.as_deref(),
+                system_prompt: &sys_prompt,
+                user_prompt: &user_prompt,
+            })?
+        };
+        Ok::<AiAnswerDto, RlaError>(AiAnswerDto {
+            answer: res.text,
+            cited_papers: cited,
+        })
+    })
+    .await
+    .map_err(|e| format!("HTTP 对话线程异常：{e}"))?
+    .map_err(err_str)
+}
+
+#[tauri::command]
+fn detect_science_skills(
+    state: State<'_, ManagedWorkbench>,
+) -> Result<science_skills::ScienceSkillsStatusDto, String> {
+    let ctrl = lock_ctrl(&state)?;
+    let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+    Ok(science_skills::detect_science_skills(
+        ctrl.config_dir.as_deref(),
+        &prefs.agent_config,
+    ))
+}
+
+#[tauri::command]
+async fn install_science_skills(
+    state: State<'_, ManagedWorkbench>,
+) -> Result<science_skills::ScienceSkillsInstallResultDto, String> {
+    let (cfg_dir, ag_cfg) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        (
+            ctrl.config_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None)),
+            prefs.agent_config,
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        science_skills::install_or_update_science_skills(&cfg_dir, &ag_cfg)
+    })
+    .await
+    .map_err(|e| format!("安装 Science Skills 线程异常：{e}"))?
+    .map_err(err_str)
+}
+
+#[tauri::command]
+async fn search_external_literature(
+    state: State<'_, ManagedWorkbench>,
+    query: String,
+    source: Option<String>,
+    limit: Option<u32>,
+) -> Result<literature_search::ExternalSearchResultDto, String> {
+    let cfg_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.config_dir
+            .clone()
+            .unwrap_or_else(|| default_app_config_dir(None))
+    };
+    let openalex_key = secrets::load_secret(&cfg_dir, "literature:openalex")
+        .ok()
+        .flatten();
+    let src = source.unwrap_or_else(|| "all".to_string());
+    let lim = limit.unwrap_or(12);
+    tauri::async_runtime::spawn_blocking(move || {
+        literature_search::search_external_literature(&query, &src, lim, openalex_key.as_deref())
+    })
+    .await
+    .map_err(|e| format!("外部文献检索线程异常：{e}"))?
+    .map_err(err_str)
+}
+
+#[tauri::command]
+async fn enrich_paper_metadata_online(
+    state: State<'_, ManagedWorkbench>,
+    paper_id: String,
+) -> Result<OnlineMetadataEnrichResultDto, String> {
+    let (cfg_dir, existing) = {
+        let ctrl = lock_ctrl(&state)?;
+        let p = ctrl
+            .app
+            .storage
+            .get_paper(&PaperId(paper_id.clone()))
+            .map_err(err_str)?;
+        (
+            ctrl.config_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None)),
+            p,
+        )
+    };
+    let openalex_key = secrets::load_secret(&cfg_dir, "literature:openalex")
+        .ok()
+        .flatten();
+    let doi_q = existing.doi.clone();
+    let title_q = existing.title.clone();
+
+    let lookup = tauri::async_runtime::spawn_blocking(move || {
+        literature_search::lookup_paper_metadata_online(&doi_q, &title_q, openalex_key.as_deref())
+    })
+    .await
+    .map_err(|e| format!("在线补全题录线程异常：{e}"))?
+    .map_err(err_str)?;
+
+    let Some((found, source_label)) = lookup else {
+        return Ok(OnlineMetadataEnrichResultDto {
+            updated: false,
+            source: String::new(),
+            updated_fields: Vec::new(),
+            paper: existing,
+            message: "未在 OpenAlex 或 arXiv 中匹配到可信文献记录".to_string(),
+        });
+    };
+
+    let mut patch = PaperMetadataPatch::default();
+    let mut updated_fields = Vec::new();
+    let cur_authors = existing.authors.trim();
+    if (cur_authors.is_empty() || cur_authors == "本地导入 · 待提取作者")
+        && !found.authors.trim().is_empty()
+    {
+        patch.authors = Some(found.authors.clone());
+        updated_fields.push("作者".to_string());
+    }
+    let cur_venue = existing.venue.trim();
+    if (cur_venue.is_empty() || cur_venue == "Local PDF" || cur_venue == "未知期刊")
+        && !found.venue.trim().is_empty()
+    {
+        patch.venue = Some(found.venue.clone());
+        updated_fields.push("期刊".to_string());
+    }
+    if (existing.year == 0 || existing.year == 1970) && found.year > 1900 {
+        patch.year = Some(found.year.min(u16::MAX as u32) as u16);
+        updated_fields.push("年份".to_string());
+    }
+    if existing.doi.trim().is_empty() && !found.doi.trim().is_empty() {
+        patch.doi = Some(found.doi.clone());
+        updated_fields.push("DOI".to_string());
+    }
+    let cur_abs = existing.abstract_text.trim();
+    if !rla_app::is_useful_abstract(cur_abs) && rla_app::is_useful_abstract(&found.abstract_text) {
+        patch.abstract_text = Some(found.abstract_text.clone());
+        updated_fields.push("摘要".to_string());
+    }
+    if existing.keywords.is_empty() && !found.keywords.is_empty() {
+        patch.keywords = Some(found.keywords.clone());
+        updated_fields.push("关键词".to_string());
+    }
+
+    if updated_fields.is_empty() {
+        return Ok(OnlineMetadataEnrichResultDto {
+            updated: false,
+            source: source_label.clone(),
+            updated_fields,
+            paper: existing,
+            message: format!("已在 {source_label} 匹配到文献，但本地已有完整字段，未做覆盖"),
+        });
+    }
+
+    let mut ctrl = lock_ctrl(&state)?;
+    let updated_paper = ctrl
+        .update_paper_metadata(PaperId(paper_id), patch)
+        .map_err(err_str)?;
+    let msg = format!(
+        "已通过 {source_label} 补全：{}（未改动笔记）",
+        updated_fields.join("、")
+    );
+    Ok(OnlineMetadataEnrichResultDto {
+        updated: true,
+        source: source_label,
+        updated_fields,
+        paper: updated_paper,
+        message: msg,
+    })
+}
+
+#[tauri::command]
+async fn import_external_paper(
+    state: State<'_, ManagedWorkbench>,
+    paper: literature_search::ExternalPaperDto,
+    download_oa_pdf: bool,
+) -> Result<Paper, String> {
+    let (ws_dir, existing_papers) = {
+        let ctrl = lock_ctrl(&state)?;
+        (
+            ctrl.workspace_dir.clone(),
+            ctrl.app.storage.list_papers().map_err(err_str)?,
+        )
+    };
+    let clean_doi = literature_search::normalize_doi(&paper.doi);
+    if !clean_doi.is_empty() {
+        if let Some(dup) = existing_papers.iter().find(|p| {
+            literature_search::normalize_doi(&p.doi).eq_ignore_ascii_case(&clean_doi)
+        }) {
+            return Err(format!(
+                "库中已存在相同 DOI 的文献：{}",
+                if dup.title_zh.trim().is_empty() {
+                    &dup.title
+                } else {
+                    &dup.title_zh
+                }
+            ));
+        }
+    }
+
+    let mut downloaded_pdf_path: Option<String> = None;
+    if download_oa_pdf {
+        if let Some(pdf_url) = paper.pdf_url.clone().filter(|u| !u.trim().is_empty()) {
+            let ws_clone = ws_dir.clone();
+            let stem = format!(
+                "{}_{}",
+                paper.source,
+                paper.external_id.replace([':', '/', '.'], "_")
+            );
+            if let Ok(path) = tauri::async_runtime::spawn_blocking(move || {
+                literature_search::download_oa_pdf_to_workspace(&pdf_url, &ws_clone, &stem)
+            })
+            .await
+            .map_err(|e| format!("下载 OA PDF 线程异常：{e}"))?
+            {
+                downloaded_pdf_path = Some(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    let id_suffix = rla_domain::compute_sha256_hex(
+        format!("{}:{}:{}", paper.source, paper.external_id, paper.title).as_bytes(),
+    );
+    let paper_id = format!("ext-{}", id_suffix[..8].to_ascii_lowercase());
+    let new_paper = Paper {
+        id: PaperId(paper_id),
+        title: paper.title.clone(),
+        title_zh: paper.title,
+        authors: paper.authors,
+        venue: if paper.venue.trim().is_empty() {
+            paper.source.clone()
+        } else {
+            paper.venue
+        },
+        year: if paper.year == 0 {
+            2026
+        } else {
+            paper.year.min(u16::MAX as u32) as u16
+        },
+        doi: clean_doi,
+        categories: vec![CategoryId("inbox".to_string())],
+        tags: vec![
+            if paper.source == "arxiv" {
+                "arXiv".to_string()
+            } else {
+                "OpenAlex".to_string()
+            },
+            "待分类".to_string(),
+        ],
+        reading: ReadingStatus::Unread,
+        reading_confirmed_at: None,
+        starred: false,
+        in_reading: false,
+        in_deep_read: false,
+        pdf_path: downloaded_pdf_path,
+        translated_pdf_path: None,
+        abstract_text: paper.abstract_text,
+        keywords: paper.keywords,
+        handwritten_note: String::new(),
+        evidence: Vec::new(),
+    };
+
+    let created_id = new_paper.id.clone();
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.app
+        .dispatch(AppCommand::ImportPaper {
+            paper: Box::new(new_paper),
+        })
+        .map_err(err_str)?;
+    ctrl.app.storage.get_paper(&created_id).map_err(err_str)
 }
 
 #[tauri::command]
@@ -2633,15 +3062,31 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             if window.label() != tray_hibernation::MAIN_WINDOW_LABEL {
                 return;
             }
+            let (quitting, close_to_tray) = app
+                .try_state::<ManagedTrayHibernation>()
+                .map(|s| (s.0.is_quitting(), s.0.close_to_tray()))
+                .unwrap_or((false, false));
+            if !quitting {
+                if close_to_tray {
+                    api.prevent_close();
+                    if let Some(wv) = app.get_webview_window(window.label()) {
+                        tray_hibernation::enter_tray_stage1(app, &wv);
+                    }
+                } else if let Some(tray_state) = app.try_state::<ManagedTrayHibernation>() {
+                    tray_state.0.begin_quit();
+                }
+            }
+        }
+        tauri::WindowEvent::Destroyed => {
+            if window.label() != tray_hibernation::MAIN_WINDOW_LABEL {
+                return;
+            }
             let quitting = app
                 .try_state::<ManagedTrayHibernation>()
                 .map(|s| s.0.is_quitting())
                 .unwrap_or(false);
-            if !quitting {
-                api.prevent_close();
-                if let Some(wv) = app.get_webview_window(window.label()) {
-                    tray_hibernation::enter_tray_stage1(app, &wv);
-                }
+            if quitting {
+                tray_hibernation::request_app_quit(app);
             }
         }
         tauri::WindowEvent::Focused(_focused) => {
@@ -2675,6 +3120,9 @@ pub fn run() {
             let app_data_dir = app.path().app_local_data_dir().ok();
             let default_ws = default_documents_workspace_dir(doc_dir);
             let config_dir = default_app_config_dir(app_data_dir);
+            if tray_hibernation::try_wake_existing_instance(&config_dir) {
+                std::process::exit(0);
+            }
             let env_override = std::env::var("RLA_WORKSPACE_DIR")
                 .ok()
                 .filter(|v| !v.trim().is_empty())
@@ -2695,11 +3143,19 @@ pub fn run() {
                 Err(_) if initial_ws != default_ws => DesktopController::open_or_init_with_paths(
                     default_ws.clone(),
                     default_ws,
-                    Some(config_dir),
+                    Some(config_dir.clone()),
                 )
                 .map_err(|e| std::io::Error::other(err_str(e)))?,
                 Err(err) => return Err(std::io::Error::other(err_str(err)).into()),
             };
+            let initial_close_to_tray = controller
+                .app
+                .storage
+                .get_preferences()
+                .map(|p| p.close_to_tray)
+                .unwrap_or(false);
+            let tray_ctrl = Arc::new(tray_hibernation::TrayHibernationController::new());
+            tray_ctrl.set_close_to_tray(initial_close_to_tray);
             app.manage(ManagedWorkbench(Mutex::new(controller)));
             app.manage(ManagedAcp(Arc::new(acp::AcpSessionManager::new())));
             app.manage(ManagedSidecarInstaller(Arc::new(
@@ -2708,13 +3164,16 @@ pub fn run() {
             app.manage(ManagedTranslator(Arc::new(
                 translator::TranslationRunManager::new(),
             )));
-            app.manage(ManagedTrayHibernation(Arc::new(
-                tray_hibernation::TrayHibernationController::new(),
-            )));
+            app.manage(ManagedTrayHibernation(tray_ctrl));
             app.manage(ManagedUiSession(Arc::new(
                 tray_hibernation::UiSessionStore::new(),
             )));
-            tray_hibernation::setup_system_tray(app)?;
+            if let Some(guard) =
+                tray_hibernation::SingleInstanceGuard::start(&config_dir, app.handle().clone())
+            {
+                app.manage(ManagedSingleInstance(Arc::new(guard)));
+            }
+            tray_hibernation::setup_system_tray(app, initial_close_to_tray)?;
             Ok(())
         })
         .on_window_event(handle_window_event)
@@ -2772,6 +3231,12 @@ pub fn run() {
             detect_acp_adapters,
             install_acp_adapter,
             acp_ask_grounded,
+            http_ask_grounded,
+            detect_science_skills,
+            install_science_skills,
+            search_external_literature,
+            enrich_paper_metadata_online,
+            import_external_paper,
             get_diagnostics_summary,
             record_frontend_diagnostic,
             clear_session_diagnostics,
@@ -2805,15 +3270,7 @@ pub fn run() {
                 }
             }
             tauri::RunEvent::Exit => {
-                if let Some(acp_state) = app_handle.try_state::<ManagedAcp>() {
-                    acp_state.0.reset_session();
-                }
-                if let Some(sc_state) = app_handle.try_state::<ManagedSidecarInstaller>() {
-                    sc_state.0.cancel();
-                }
-                if let Some(tr_state) = app_handle.try_state::<ManagedTranslator>() {
-                    tr_state.0.cancel();
-                }
+                tray_hibernation::cleanup_before_exit(app_handle);
             }
             _ => {}
         }
@@ -3151,6 +3608,7 @@ mod tests {
         assert!(!prefs.pdf_warm_paper_in_dark);
         assert!(prefs.diagnostic_session_logging);
         assert!(prefs.check_updates_on_startup);
+        assert!(!prefs.close_to_tray);
 
         prefs.agent_config.custom_protocol = "invalid".to_string();
         prefs.agent_config.min_cluster = 0;

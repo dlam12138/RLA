@@ -1,7 +1,7 @@
 {
   "name": "rla-desktop-ui",
   "private": true,
-  "version": "0.1.22",
+  "version": "0.1.23",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -16,10 +16,14 @@
     "@fontsource-variable/noto-sans-sc": "^5.3.2",
     "@fontsource-variable/noto-serif-sc": "^5.3.2",
     "@fontsource-variable/source-serif-4": "^5.3.2",
+    "@open-intelligent-ui/core": "^0.5.0",
+    "@open-intelligent-ui/web": "^0.5.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "@ui-sdk/core": "^0.1.0-beta.26",
+    "@ui-sdk/web": "^0.1.0-beta.26",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
