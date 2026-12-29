@@ -5,17 +5,32 @@ import {
   aiPlanInboxClassification,
   applyProposal,
   askAiGrounded,
+  deleteChatSession,
+  getChatSessionMessages,
   getWorkspaceSnapshot,
   httpAskGrounded,
+  httpCancelTurn,
+  listChatSessions,
   parseIpcError,
   planInboxClassification,
+  saveChatSession,
   subscribeAcpStream,
   undoOperation,
+  type ChatSessionSummary,
+  type ChatTurnMessageDto,
   type HighlightSide,
   type Paper,
+  type Proposal,
+  type StoredChatMessage,
 } from "../ipc";
 import { enrichPaperMetadataOffline, paperNeedsMetadataExtraction } from "../pdf_metadata";
-import { extractPdfFullTextForAi } from "../pdf_viewer";
+import {
+  buildSmartPdfContextForChat,
+  capturePdfPageImageForAi,
+  extractPdfPagesForAi,
+  type SmartPdfContextResult,
+} from "../pdf_viewer";
+import { getCurrentReadingPdfPage, jumpToReadingPdfPage } from "./reading";
 import { scheduleSaveUiSessionState } from "../state/sessionSync";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
 import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
@@ -153,12 +168,166 @@ function ensureStreamPace(turnId: string): StreamPaceBuffer {
   return activeStreamPace;
 }
 
+function computeCurrentChatScopeKey(): string {
+  const s = getState();
+  if (s.view === "reading" && s.readingPaperId) {
+    return `paper:${s.readingPaperId}`;
+  }
+  return "workspace";
+}
+
+function hydrateStoredMessage(m: StoredChatMessage): {
+  role: "user" | "assistant";
+  text: string;
+  thoughtSummary?: string;
+  citedPapers?: string[];
+  proposal?: Proposal;
+  appliedOpId?: string;
+  iuiMode?: boolean;
+  elapsedSecs?: number;
+  hasImage?: boolean;
+  loaderPhase?: "done";
+} {
+  let proposal: Proposal | undefined;
+  if (m.proposal_json) {
+    try {
+      proposal = JSON.parse(m.proposal_json) as Proposal;
+    } catch {
+      proposal = undefined;
+    }
+  }
+  return {
+    role: m.role === "user" ? "user" : "assistant",
+    text: m.content,
+    thoughtSummary: m.thought_summary || undefined,
+    citedPapers: m.cited_papers?.length ? m.cited_papers : undefined,
+    proposal,
+    appliedOpId: m.applied_op_id || undefined,
+    iuiMode: m.iui_mode || undefined,
+    elapsedSecs: m.elapsed_secs || undefined,
+    hasImage: m.has_image || undefined,
+    loaderPhase: m.role === "assistant" ? "done" : undefined,
+  };
+}
+
+export function renderChatHistoryMenu(): void {
+  const menu = document.getElementById("agent-history-menu");
+  if (!menu) return;
+  const s = getState();
+  menu.hidden = !s.chatHistoryMenuOpen;
+  if (!s.chatHistoryMenuOpen) return;
+  if (s.chatSessions.length === 0) {
+    menu.innerHTML = `<div class="chat-history-empty">当前范围暂无历史对话</div>`;
+    return;
+  }
+  menu.innerHTML = s.chatSessions
+    .map((sess) => {
+      const isActive = sess.id === s.activeChatSessionId;
+      const dt = sess.updated_at_utc ? sess.updated_at_utc.slice(5, 16).replace("T", " ") : "";
+      return `
+        <div class="chat-history-row${isActive ? " active" : ""}">
+          <button type="button" class="chat-history-open" data-history-action="load" data-session-id="${escapeAttr(sess.id)}">
+            <span class="chat-history-title">${escapeHtml(sess.title || "未命名对话")}</span>
+            <span class="chat-history-meta">${escapeHtml(dt)} · ${sess.message_count} 条${sess.model_id ? ` · ${escapeHtml(sess.model_id)}` : ""}</span>
+          </button>
+          <button type="button" class="icon-btn" style="width:22px;height:22px;flex-shrink:0;" data-history-action="delete" data-session-id="${escapeAttr(sess.id)}" title="删除对话">${SVG_CLOSE}</button>
+        </div>`;
+    })
+    .join("");
+}
+
+export async function persistActiveChatSession(): Promise<void> {
+  const s = getState();
+  const completed = s.messages.filter((m) => !m.streaming && (m.text.trim().length > 0 || m.proposal));
+  if (completed.length === 0) return;
+  const scopeKey = computeCurrentChatScopeKey();
+  const nowIso = new Date().toISOString();
+  if (!s.activeChatSessionId) {
+    s.activeChatSessionId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+  const existing = s.chatSessions.find((x) => x.id === s.activeChatSessionId);
+  const firstUser = completed.find((m) => m.role === "user");
+  const rawTitle = (firstUser?.text || "新对话").replace(/\s+/g, " ").trim();
+  const title = rawTitle.length > 28 ? `${rawTitle.slice(0, 28)}…` : rawTitle;
+  const session: ChatSessionSummary = {
+    id: s.activeChatSessionId,
+    scope_key: scopeKey,
+    title: existing?.title || title,
+    model_id: getActiveAgentModelId() || existing?.model_id || "",
+    created_at_utc: existing?.created_at_utc || nowIso,
+    updated_at_utc: nowIso,
+    message_count: completed.length,
+  };
+  const stored: StoredChatMessage[] = completed.map((m, idx) => ({
+    id: `${session.id}-m${idx}-${m.turnId || idx}`,
+    session_id: session.id,
+    role: m.role,
+    content: m.text,
+    thought_summary: m.thoughtSummary || "",
+    cited_papers: m.citedPapers ?? [],
+    proposal_json: m.proposal ? JSON.stringify(m.proposal) : null,
+    applied_op_id: m.appliedOpId ?? null,
+    iui_mode: Boolean(m.iuiMode),
+    elapsed_secs: m.elapsedSecs ?? 0,
+    has_image: Boolean(m.hasImage),
+    created_at_utc: nowIso,
+  }));
+  try {
+    const saved = await saveChatSession(session, stored);
+    const others = s.chatSessions.filter((x) => x.id !== saved.id);
+    s.chatSessions = [saved, ...others];
+    renderChatHistoryMenu();
+  } catch {
+    // Non-fatal persistence failure
+  }
+}
+
+export function syncChatScope(forceReload = false): void {
+  const s = getState();
+  const nextScope = computeCurrentChatScopeKey();
+  if (!forceReload && s.activeChatScopeKey === nextScope && s.chatSessions.length > 0) {
+    return;
+  }
+  if (s.acpStreamingTurnId) return;
+  s.activeChatScopeKey = nextScope;
+  s.chatHistoryMenuOpen = false;
+  s.attachCurrentPdfPageImage = false;
+  s.lastPdfContextBadge = "";
+  renderChatHistoryMenu();
+  void (async () => {
+    try {
+      const sessions = await listChatSessions(nextScope);
+      if (getState().activeChatScopeKey !== nextScope) return;
+      s.chatSessions = sessions;
+      if (sessions.length > 0) {
+        const latest = sessions[0];
+        const msgs = await getChatSessionMessages(latest.id);
+        if (getState().activeChatScopeKey !== nextScope) return;
+        s.activeChatSessionId = latest.id;
+        s.messages = msgs.map(hydrateStoredMessage);
+      } else {
+        s.activeChatSessionId = null;
+        s.messages = [];
+      }
+      renderChat();
+      renderChatHistoryMenu();
+      syncAgentStreamingControls();
+    } catch {
+      // Keep current in-memory messages when offline/preview fails
+    }
+  })();
+}
+
 export function syncAgentStreamingControls(): void {
   const s = getState();
   const isStreaming = Boolean(s.acpStreamingTurnId);
   const sendBtn = document.getElementById("agent-send-btn") as HTMLButtonElement | null;
   const stopBtn = document.getElementById("agent-stop-btn") as HTMLButtonElement | null;
   const statusEl = document.getElementById("agent-sheet-status");
+  const ctxBadge = document.getElementById("agent-ctx-badge");
+  const imgBtn = document.getElementById("dock-attach-page-btn") as HTMLButtonElement | null;
+  const ag = s.preferences.agent_config;
+
   if (sendBtn) {
     sendBtn.disabled = isStreaming;
     sendBtn.textContent = isStreaming ? "生成中…" : "发送";
@@ -166,13 +335,35 @@ export function syncAgentStreamingControls(): void {
   if (stopBtn) {
     stopBtn.style.display = isStreaming ? "" : "none";
   }
+  if (ctxBadge) {
+    if (s.lastPdfContextBadge && s.view === "reading" && s.readingAgentScope === "current") {
+      ctxBadge.style.display = "";
+      ctxBadge.textContent = s.lastPdfContextBadge;
+    } else {
+      ctxBadge.style.display = "none";
+    }
+  }
+  if (imgBtn) {
+    const canAttachPage =
+      s.view === "reading" &&
+      s.readingAgentScope === "current" &&
+      ag.mode !== "acp" &&
+      Boolean(resolveActivePaperPool()[0] && pickSinglePaperPdfSideForAi(resolveActivePaperPool()[0]));
+    imgBtn.style.display = canAttachPage ? "" : "none";
+    if (canAttachPage) {
+      const curPage = getCurrentReadingPdfPage();
+      imgBtn.classList.toggle("toggled", s.attachCurrentPdfPageImage);
+      imgBtn.setAttribute("aria-pressed", String(s.attachCurrentPdfPageImage));
+      imgBtn.textContent = s.attachCurrentPdfPageImage ? `已附 P${curPage} 图` : "当前页图";
+    }
+  }
   if (statusEl) {
     const activeMsg = s.acpStreamingTurnId
       ? s.messages.find((m) => m.turnId === s.acpStreamingTurnId)
       : undefined;
     if (isStreaming) {
-      statusEl.textContent = activeMsg?.statusText || "ACP 正在流式生成…";
-    } else if (s.preferences.agent_config.mode === "acp" && s.acpSessionStatus?.active) {
+      statusEl.textContent = activeMsg?.statusText || "正在流式生成…";
+    } else if (ag.mode === "acp" && s.acpSessionStatus?.active) {
       const name = s.acpSessionStatus.agent_name || "ACP Agent";
       statusEl.textContent = `RLA 助手 · ${name} · 常驻会话 · ${s.acpSessionStatus.turn_count} 轮`;
     } else {
@@ -319,47 +510,27 @@ export function renderAgentConfigPopover(): void {
 
   pop.innerHTML = `
     <div style="display:flex; align-items:center; justify-content:space-between;">
-      <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">Agent 运行配置</span>
+      <span style="font-size:calc(13px * var(--ui-scale, 1)); font-weight:600;">模型与伴读配置</span>
       <button type="button" class="icon-btn" style="width:24px;height:24px;" data-pop-action="close">${SVG_CLOSE}</button>
     </div>
     <div>
-      <div class="popover-sec-label">接入端</div>
+      <div class="popover-sec-label">接入模式</div>
       <div class="chip-row">
-        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "dsh" ? "active" : ""}" data-pop-action="acp" data-agent="dsh" data-cmd="dsh --profile acp">ACP · DSH</button>
-        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "claude" ? "active" : ""}" data-pop-action="acp" data-agent="claude" data-cmd="npx -y @agentclientprotocol/claude-agent-acp">ACP · Claude</button>
-        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "codex" ? "active" : ""}" data-pop-action="acp" data-agent="codex" data-cmd="npx -y @agentclientprotocol/codex-acp">ACP · Codex</button>
-        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "gemini" ? "active" : ""}" data-pop-action="acp" data-agent="gemini" data-cmd="gemini --experimental-acp">ACP · Gemini</button>
-        <button type="button" class="chip ${ag.mode === "local" ? "active" : ""}" data-pop-action="local">本地模型</button>
-        <button type="button" class="chip ${ag.mode === "custom" ? "active" : ""}" data-pop-action="custom">自定义端点</button>
+        <button type="button" class="chip ${ag.mode === "gateway" ? "active" : ""}" data-pop-action="gateway">本地网关</button>
+        <button type="button" class="chip ${ag.mode === "custom" ? "active" : ""}" data-pop-action="custom">直连 API</button>
+        <button type="button" class="chip ${ag.mode === "local" ? "active" : ""}" data-pop-action="local">本地离线</button>
       </div>
     </div>
     <div>
-      <div class="popover-sec-label">${activeBucket.startsWith("acp:") ? "Agent 提供模型（ACP 会话能力）" : "模型选择（官方 / 端点列表）"}</div>
+      <div class="popover-sec-label">${activeBucket.startsWith("acp:") ? "Agent 提供模型（ACP 会话能力）" : "模型选择"}</div>
       ${buildModelPickerHtml({
         bucket: activeBucket,
-        selectedId: activeModel,
+        selectedId: activeModel || "gpt-4.1-mini",
         targetField: "agent",
       })}
     </div>
     <div>
       ${buildEffortSliderHtml("popover")}
-    </div>
-    <div>
-      <div class="popover-sec-label">操作权限（手写笔记始终锁定禁止外发）</div>
-      <div class="chip-row">
-        ${(
-          [
-            ["readonly", "只读问答"],
-            ["propose", "提议修改（需快照确认）"],
-            ["propose_mcp", "提议 + 本地 MCP 检索"],
-          ] as const
-        )
-          .map(
-            ([k, l]) =>
-              `<button type="button" class="chip ${ag.approval_mode === k ? "active" : ""}" data-pop-action="perm" data-perm="${k}">${l}</button>`,
-          )
-          .join("")}
-      </div>
     </div>
     <div>
       <div class="popover-sec-label">伴读上下文与界面（手写笔记始终锁定）</div>
@@ -368,9 +539,35 @@ export function renderAgentConfigPopover(): void {
         <button type="button" class="chip ${ag.intelligent_ui_enabled ? "active" : ""}" data-pop-action="toggle-iui">交互界面（按需懒加载）</button>
       </div>
     </div>
+    <div>
+      <div class="popover-sec-label">高级：ACP Agent 协议（兼容旧配置）</div>
+      <div class="chip-row">
+        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "dsh" ? "active" : ""}" data-pop-action="acp" data-agent="dsh" data-cmd="dsh --profile acp">DSH</button>
+        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "claude" ? "active" : ""}" data-pop-action="acp" data-agent="claude" data-cmd="npx -y @agentclientprotocol/claude-agent-acp">Claude</button>
+        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "codex" ? "active" : ""}" data-pop-action="acp" data-agent="codex" data-cmd="npx -y @agentclientprotocol/codex-acp">Codex</button>
+        <button type="button" class="chip ${ag.mode === "acp" && ag.acp_agent === "gemini" ? "active" : ""}" data-pop-action="acp" data-agent="gemini" data-cmd="gemini --experimental-acp">Gemini</button>
+      </div>
+    </div>
     ${
       ag.mode === "acp"
-        ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:4px; border-top:1px solid var(--border); flex-wrap:wrap;">
+        ? `<div>
+            <div class="popover-sec-label">ACP 操作权限</div>
+            <div class="chip-row">
+              ${(
+                [
+                  ["readonly", "只读问答"],
+                  ["propose", "提议修改（需快照确认）"],
+                  ["propose_mcp", "提议 + 本地 MCP 检索"],
+                ] as const
+              )
+                .map(
+                  ([k, l]) =>
+                    `<button type="button" class="chip ${ag.approval_mode === k ? "active" : ""}" data-pop-action="perm" data-perm="${k}">${l}</button>`,
+                )
+                .join("")}
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:4px; border-top:1px solid var(--border); flex-wrap:wrap;">
             <span class="pill ${s.acpSessionStatus?.active ? "sage" : ""}">
               ${
                 s.acpSessionStatus?.active
@@ -385,10 +582,29 @@ export function renderAgentConfigPopover(): void {
   `;
 }
 
+function linkifyPageRefs(escapedPlain: string): string {
+  if (getState().view !== "reading") return escapedPlain;
+  return escapedPlain
+    .replace(
+      /\[P(\d{1,3})\]/g,
+      `<button type="button" class="agent-page-ref" data-chat-action="jump-page" data-page="$1" title="跳转到 PDF 第 $1 页">P$1</button>`,
+    )
+    .replace(
+      /(^|[\s(（，,。；;、])P(\d{1,3})(?=$|[\s)），,。；;、:：])/g,
+      `$1<button type="button" class="agent-page-ref" data-chat-action="jump-page" data-page="$2" title="跳转到 PDF 第 $2 页">P$2</button>`,
+    );
+}
+
 function formatInlineAgentMd(escaped: string): string {
-  return escaped
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  const parts = escaped.split(/(`[^`\n]+`)/g);
+  return parts
+    .map((seg) => {
+      if (seg.startsWith("`") && seg.endsWith("`") && seg.length >= 2) {
+        return `<code>${seg.slice(1, -1)}</code>`;
+      }
+      return linkifyPageRefs(seg.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>"));
+    })
+    .join("");
 }
 
 function renderMarkdownLinesSegment(rawSeg: string): string {
@@ -480,7 +696,17 @@ export function renderChat(): void {
   feed.innerHTML = s.messages
     .map((m, idx) => {
       if (m.role === "user") {
-        return `<div class="msg-user">${escapeHtml(m.text)}</div>`;
+        const imgTag = m.hasImage
+          ? `<span class="pill" style="margin-bottom:4px; align-self:flex-end;">含${m.attachedPage ? ` P${m.attachedPage}` : ""} 页面截图</span>`
+          : "";
+        return `<div class="msg-user-wrap">
+          ${imgTag}
+          <div class="msg-user">${escapeHtml(m.text)}</div>
+          <div class="msg-user-meta">
+            <button type="button" class="btn sm ghost" data-chat-action="copy-msg" data-msg-idx="${idx}">复制</button>
+            <button type="button" class="btn sm ghost" data-chat-action="edit-resend-msg" data-msg-idx="${idx}">编辑重发</button>
+          </div>
+        </div>`;
       }
       let extra = "";
       if (m.proposal) {
@@ -539,7 +765,7 @@ export function renderChat(): void {
               .join("")}</div>`
           : "";
       const thoughtHtml = m.thoughtSummary
-        ? `<details style="margin-bottom:6px; font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">思考过程摘要</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
+        ? `<details style="margin-bottom:6px; font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">深度思考${elapsedVal > 0 && !m.streaming ? `（${elapsedVal}s）` : ""}</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
       const iuiCheck = extractIuiSource(m.text, Boolean(m.iuiMode));
       const iuiKey = m.turnId || `msg-${idx}`;
@@ -549,13 +775,16 @@ export function renderChat(): void {
         : displayMd
           ? renderSafeAgentMarkdown(displayMd)
           : m.streaming
-            ? '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>'
+            ? '<span style="color:var(--ink-faint);">正在等待模型输出…</span>'
             : "";
       const turnMetaHtml =
         !isLive && m.text
           ? `<div class="agent-turn-meta">
                <span>${elapsedVal > 0 ? `耗时 ${elapsedVal}s` : m.cancelled ? "已手动停止" : "已完成"}</span>
-               <button type="button" class="btn sm ghost" data-chat-action="copy-msg" data-msg-idx="${idx}">复制</button>
+               <div style="display:flex; gap:4px;">
+                 <button type="button" class="btn sm ghost" data-chat-action="regen-msg" data-msg-idx="${idx}">重新生成</button>
+                 <button type="button" class="btn sm ghost" data-chat-action="copy-msg" data-msg-idx="${idx}">复制</button>
+               </div>
              </div>`
           : "";
       const turnAttr = m.turnId ? ` data-streaming-turn="${escapeAttr(m.turnId)}"` : "";
@@ -584,7 +813,10 @@ function pickSinglePaperPdfSideForAi(paper: Paper): HighlightSide | null {
   return null;
 }
 
-async function resolveSinglePaperPdfTextForAi(pool: Paper[]): Promise<string | null> {
+async function resolveSinglePaperPdfContextForChat(
+  pool: Paper[],
+  query: string,
+): Promise<SmartPdfContextResult | null> {
   const s = getState();
   if (
     s.view !== "reading" ||
@@ -597,13 +829,28 @@ async function resolveSinglePaperPdfTextForAi(pool: Paper[]): Promise<string | n
   const preferredSide = pickSinglePaperPdfSideForAi(pool[0]);
   if (!preferredSide) return null;
   try {
-    return await extractPdfFullTextForAi(pool[0].id, preferredSide);
+    const pages = await extractPdfPagesForAi(pool[0].id, preferredSide);
+    if (pages.length === 0) return null;
+    const ctx = buildSmartPdfContextForChat(pages, {
+      query,
+      currentPage: getCurrentReadingPdfPage(),
+      maxChars: 100_000,
+    });
+    s.lastPdfContextBadge =
+      ctx.mode === "full"
+        ? `全文 ${ctx.totalPages}/${ctx.totalPages} 页`
+        : `智能选页 ${ctx.includedPages.length}/${ctx.totalPages} 页`;
+    syncAgentStreamingControls();
+    return ctx;
   } catch {
     return null;
   }
 }
 
-export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
+export async function submitAgentPrompt(
+  explicitQuery?: string,
+  opts?: { skipPushUser?: boolean },
+): Promise<void> {
   const s = getState();
   if (s.acpStreamingTurnId) {
     showToast("当前对话仍在生成中，请先点击停止或等待完成");
@@ -616,8 +863,37 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
 
   openAgentChat();
   agentUserScrolledUp = false;
-  s.messages.push({ role: "user", text: query });
+  const historyBeforeTurn: ChatTurnMessageDto[] = s.messages
+    .filter((m) => !m.streaming && m.text.trim().length > 0 && !m.proposal)
+    .slice(-24)
+    .map((m) => ({
+      role: m.role,
+      content: m.text,
+    }));
+
+  const poolPre = resolveActivePaperPool();
+  const wantPageImage =
+    s.attachCurrentPdfPageImage &&
+    s.view === "reading" &&
+    s.readingAgentScope === "current" &&
+    s.preferences.agent_config.mode !== "acp" &&
+    poolPre.length === 1 &&
+    Boolean(pickSinglePaperPdfSideForAi(poolPre[0]));
+  const attachPageNo = wantPageImage ? getCurrentReadingPdfPage() : undefined;
+  if (wantPageImage) {
+    s.attachCurrentPdfPageImage = false;
+  }
+
+  if (!opts?.skipPushUser) {
+    s.messages.push({
+      role: "user",
+      text: query,
+      hasImage: wantPageImage || undefined,
+      attachedPage: attachPageNo,
+    });
+  }
   renderChat();
+  syncAgentStreamingControls();
 
   const lower = query.toLowerCase();
   const isSingleReading = s.view === "reading" && s.readingAgentScope === "current";
@@ -696,7 +972,9 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
           const planRes = await aiPlanInboxClassification(
             query,
             turnId,
-            s.sessionCustomApiKey || null,
+            s.preferences.agent_config.mode === "gateway"
+              ? s.sessionGatewayToken || null
+              : s.sessionCustomApiKey || null,
           );
           activeStreamPace?.flushNow();
           stopElapsedTick();
@@ -801,8 +1079,8 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
         renderChat();
         syncAgentStreamingControls();
         try {
-          const paperFullText = shouldExtractPdfText
-            ? await resolveSinglePaperPdfTextForAi(pool)
+          const pdfCtx = shouldExtractPdfText
+            ? await resolveSinglePaperPdfContextForChat(pool, query)
             : null;
           const prepMsg = s.messages[placeholderIdx];
           if (prepMsg && prepMsg.turnId === turnId && prepMsg.streaming) {
@@ -814,7 +1092,7 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
             poolIds,
             turnId,
             extraInstructions,
-            paperFullText,
+            pdfCtx?.text ?? null,
           );
           activeStreamPace?.flushNow();
           stopElapsedTick();
@@ -871,34 +1149,102 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
           refreshAgentConfigPopoverUi();
         }
       } else if (
+        s.preferences.agent_config.mode === "gateway" ||
         s.preferences.agent_config.mode === "custom" ||
         s.preferences.agent_config.mode === "local"
       ) {
+        const turnId = `http-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        s.acpStreamingTurnId = turnId;
+        const placeholderIdx = s.messages.length;
+        const startedAtMs = Date.now();
+        const streamStatus = useIui ? "正在流式生成（交互界面模式）…" : "正在流式生成…";
+        s.messages.push({
+          role: "assistant",
+          text: "",
+          thoughtSummary: "",
+          statusText: shouldExtractPdfText
+            ? "正在整理当前 PDF 页面上下文…"
+            : wantPageImage
+              ? `正在渲染第 ${attachPageNo} 页截图…`
+              : streamStatus,
+          turnId,
+          streaming: true,
+          startedAtMs,
+          elapsedSecs: 0,
+          loaderPhase: "thinking",
+          toolSteps: [],
+          iuiMode: useIui,
+        });
+        ensureStreamPace(turnId).reset("");
+        ensureElapsedTick();
+        renderChat();
+        syncAgentStreamingControls();
         try {
-          const paperFullText = shouldExtractPdfText
-            ? await resolveSinglePaperPdfTextForAi(pool)
+          const pdfCtx = shouldExtractPdfText
+            ? await resolveSinglePaperPdfContextForChat(pool, query)
             : null;
+          let pageImgUrl: string | null = null;
+          if (wantPageImage && attachPageNo && pool[0]) {
+            const imgSide = pickSinglePaperPdfSideForAi(pool[0]);
+            if (imgSide) {
+              pageImgUrl = await capturePdfPageImageForAi(pool[0].id, imgSide, attachPageNo);
+            }
+          }
+          const prepMsg = s.messages[placeholderIdx];
+          if (prepMsg && prepMsg.turnId === turnId && prepMsg.streaming) {
+            prepMsg.statusText = streamStatus;
+            syncAgentStreamingControls();
+          }
+          const ephemeralKey =
+            s.preferences.agent_config.mode === "gateway"
+              ? s.sessionGatewayToken || null
+              : s.sessionCustomApiKey || null;
           const res = await httpAskGrounded(
             query,
             poolIds,
             extraInstructions,
-            s.sessionCustomApiKey || null,
-            paperFullText,
+            ephemeralKey,
+            pdfCtx?.text ?? null,
+            {
+              history: historyBeforeTurn,
+              turnId,
+              pageImageDataUrl: pageImgUrl,
+              pdfContextNote: pdfCtx?.note ?? null,
+            },
           );
-          s.messages.push({
-            role: "assistant",
-            text: res.answer,
-            citedPapers: res.cited_papers,
-            iuiMode: useIui,
-          });
+          activeStreamPace?.flushNow();
+          stopElapsedTick();
+          const targetMsg = s.messages[placeholderIdx];
+          if (targetMsg && targetMsg.turnId === turnId) {
+            targetMsg.text = res.answer;
+            targetMsg.thoughtSummary = res.thought_summary || targetMsg.thoughtSummary || undefined;
+            targetMsg.citedPapers = res.cited_papers;
+            targetMsg.streaming = false;
+            targetMsg.cancelled = res.cancelled;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = res.cancelled ? "error" : "done";
+            targetMsg.statusText = res.cancelled ? "已手动停止" : undefined;
+          }
         } catch (httpErr) {
-          s.messages.push({
-            role: "assistant",
-            text: `模型接口调用失败：${parseIpcError(httpErr).message}\n\n可检查 Agent 配置后重试，或点击下方按钮改用离线本地检索回答。`,
-            fallbackQuestion: query,
-            loaderPhase: "error",
-            statusText: "调用失败",
-          });
+          activeStreamPace?.stop();
+          stopElapsedTick();
+          const targetMsg = s.messages[placeholderIdx];
+          if (targetMsg && targetMsg.turnId === turnId) {
+            targetMsg.text = `模型接口调用失败：${parseIpcError(httpErr).message}\n\n可检查网关/模型配置后重试，或点击下方按钮改用离线本地检索回答。`;
+            targetMsg.streaming = false;
+            targetMsg.elapsedSecs = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+            targetMsg.loaderPhase = "error";
+            targetMsg.statusText = "调用失败";
+            targetMsg.fallbackQuestion = query;
+          }
+        } finally {
+          activeStreamPace?.stop();
+          stopElapsedTick();
+          if (s.acpStreamingTurnId === turnId) {
+            s.acpStreamingTurnId = null;
+          }
+          syncAgentStreamingControls();
+          refreshAgentConfigPopoverUi();
         }
       } else {
         const res = await askAiGrounded(query, poolIds);
@@ -917,6 +1263,7 @@ export async function submitAgentPrompt(explicitQuery?: string): Promise<void> {
   }
   renderChat();
   syncAgentStreamingControls();
+  void persistActiveChatSession();
 }
 
 export function triggerPrompt(text: string): void {
@@ -1024,29 +1371,101 @@ export function bindAgentDockEvents(): void {
   });
   document.getElementById("agent-stop-btn")?.addEventListener("click", () => {
     const s = getState();
-    const msg = s.acpStreamingTurnId
-      ? s.messages.find((m) => m.turnId === s.acpStreamingTurnId)
-      : undefined;
+    const tid = s.acpStreamingTurnId;
+    const msg = tid ? s.messages.find((m) => m.turnId === tid) : undefined;
     if (msg) msg.statusText = "正在中断生成…";
     renderChat();
     syncAgentStreamingControls();
-    void acpCancelTurn();
+    if (s.preferences.agent_config.mode === "acp") {
+      void acpCancelTurn();
+    } else {
+      void httpCancelTurn(tid);
+    }
+  });
+  document.getElementById("agent-history-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const s = getState();
+    s.chatHistoryMenuOpen = !s.chatHistoryMenuOpen;
+    renderChatHistoryMenu();
+  });
+  document.getElementById("agent-history-menu")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-history-action]");
+    if (!btn) return;
+    e.stopPropagation();
+    const s = getState();
+    const act = btn.dataset.historyAction;
+    const sid = btn.dataset.sessionId;
+    if (!sid) return;
+    if (act === "load") {
+      void (async () => {
+        try {
+          const msgs = await getChatSessionMessages(sid);
+          s.activeChatSessionId = sid;
+          s.messages = msgs.map(hydrateStoredMessage);
+          s.chatHistoryMenuOpen = false;
+          renderChat();
+          renderChatHistoryMenu();
+          syncAgentStreamingControls();
+        } catch (err) {
+          showToast(`读取历史对话失败：${parseIpcError(err).message}`);
+        }
+      })();
+    } else if (act === "delete") {
+      void (async () => {
+        try {
+          await deleteChatSession(sid);
+          s.chatSessions = s.chatSessions.filter((x) => x.id !== sid);
+          if (s.activeChatSessionId === sid) {
+            s.activeChatSessionId = null;
+            s.messages = [];
+            renderChat();
+          }
+          renderChatHistoryMenu();
+          showToast("已删除该条对话");
+        } catch (err) {
+          showToast(`删除对话失败：${parseIpcError(err).message}`);
+        }
+      })();
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const s = getState();
+    if (!s.chatHistoryMenuOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest(".chat-history-wrap")) {
+      s.chatHistoryMenuOpen = false;
+      renderChatHistoryMenu();
+    }
+  });
+  document.getElementById("dock-attach-page-btn")?.addEventListener("click", () => {
+    const s = getState();
+    s.attachCurrentPdfPageImage = !s.attachCurrentPdfPageImage;
+    syncAgentStreamingControls();
+    if (s.attachCurrentPdfPageImage) {
+      showToast(`下次发送将附带第 ${getCurrentReadingPdfPage()} 页截图（适合解读图表/公式）`);
+    }
   });
   document.getElementById("agent-clear-btn")?.addEventListener("click", () => {
     const s = getState();
     if (s.acpStreamingTurnId) {
-      void acpCancelTurn();
+      if (s.preferences.agent_config.mode === "acp") void acpCancelTurn();
+      else void httpCancelTurn(s.acpStreamingTurnId);
       s.acpStreamingTurnId = null;
     }
+    s.activeChatSessionId = null;
     s.messages = [];
+    s.lastPdfContextBadge = "";
+    s.attachCurrentPdfPageImage = false;
     s.acpSessionStatus = null;
     unmountAllIuiSurfaces();
-    void acpResetSession().catch(() => {});
+    if (s.preferences.agent_config.mode === "acp") {
+      void acpResetSession().catch(() => {});
+    }
     renderChat();
+    renderChatHistoryMenu();
     syncAgentStreamingControls();
     refreshAgentConfigPopoverUi();
-    closeAgentChatOnly();
-    showToast("已新建对话并重置常驻会话");
+    showToast("已开启新对话");
   });
 
   document.getElementById("scope-toggle")?.addEventListener("click", () => {
@@ -1105,6 +1524,38 @@ export function bindAgentDockEvents(): void {
     const act = btn.dataset.chatAction;
     if (act === "open-cited" && btn.dataset.paperId) {
       openPaperInReader(btn.dataset.paperId);
+    } else if (act === "jump-page" && btn.dataset.page) {
+      const pageNo = Number(btn.dataset.page);
+      if (Number.isFinite(pageNo) && pageNo >= 1) {
+        jumpToReadingPdfPage(pageNo);
+      }
+    } else if (act === "edit-resend-msg") {
+      const idx = Number(btn.dataset.msgIdx || "-1");
+      const s = getState();
+      const msg = s.messages[idx];
+      if (!msg || msg.role !== "user") return;
+      const inp = document.getElementById("agent-input") as HTMLInputElement | null;
+      if (inp) {
+        inp.value = msg.text;
+        inp.focus();
+      }
+      s.messages = s.messages.slice(0, idx);
+      renderChat();
+    } else if (act === "regen-msg") {
+      const idx = Number(btn.dataset.msgIdx || "-1");
+      const s = getState();
+      let userIdx = -1;
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        if (s.messages[i]?.role === "user") {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx < 0) return;
+      const userText = s.messages[userIdx].text;
+      s.messages = s.messages.slice(0, userIdx + 1);
+      renderChat();
+      void submitAgentPrompt(userText, { skipPushUser: true });
     } else if (act === "copy-msg") {
       const idx = Number(btn.dataset.msgIdx || "-1");
       const msg = getState().messages[idx];
@@ -1228,6 +1679,12 @@ export function bindAgentDockEvents(): void {
         })
         .catch(() => {});
       return;
+    } else if (act === "gateway") {
+      ag.mode = "gateway";
+      ag.gateway_model = alignModelToBucket(
+        ag.gateway_model || "gpt-4.1-mini",
+        `gateway:${ag.gateway_kind || "auto"}`,
+      );
     } else if (act === "acp") {
       const nextCmd = btn.dataset.cmd || "dsh --profile acp";
       if (ag.acp_command !== nextCmd) {

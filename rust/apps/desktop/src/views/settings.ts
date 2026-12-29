@@ -23,6 +23,7 @@ import {
   pickSaveDiagnosticDialog,
   pickWorkspaceDirDialog,
   previewWorkspaceTarget,
+  probeLocalGateways,
   probeTranslatorService,
   probeZoteroLocal,
   readCustomMediaBytes,
@@ -607,7 +608,120 @@ function buildSettingsTabBody(tab: SettingsTab): string {
     const ag = s.preferences.agent_config;
     const activeBucket = getActiveAgentBucket();
     let subForm = "";
-    if (ag.mode === "acp") {
+    if (ag.mode === "gateway") {
+      const gwItems = s.gatewayProbe?.gateways ?? [];
+      const viaLabel = (via: string, port: number) =>
+        via === "process_socket"
+          ? `进程监听 :${port}`
+          : via === "config_file"
+            ? `配置文件 :${port}`
+            : via === "saved"
+              ? `已保存 :${port}`
+              : `端口探测 :${port}`;
+      subForm = `
+        <div class="dynamic-subpanel">
+          <div class="setting-row" style="padding-top:0;">
+            <div>
+              <div class="setting-label">动态探测本机网关（Magpie / CC Switch / Ollama 等）</div>
+              <div class="setting-desc">通过系统监听端口与只读配置自动发现真实端口（不读取任何密钥文件）</div>
+            </div>
+            <button type="button" class="btn sm primary" ${s.probingGateways ? "disabled" : ""} data-action="ai-probe-gateways">${s.probingGateways ? "探测中…" : "探测本机网关"}</button>
+          </div>
+          ${
+            s.gatewayProbe?.message
+              ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);">${escapeHtml(s.gatewayProbe.message)}</div>`
+              : ""
+          }
+          ${
+            gwItems.length > 0
+              ? `<div class="gateway-list">
+                  ${gwItems
+                    .map((g) => {
+                      const isCur =
+                        ag.gateway_base_url.trim().replace(/\/$/, "") ===
+                        g.base_url.trim().replace(/\/$/, "");
+                      return `
+                        <div class="gateway-card${isCur ? " active" : ""}">
+                          <div style="min-width:0; display:flex; flex-direction:column; gap:3px;">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                              <strong style="font-size:calc(12.5px * var(--ui-scale, 1));">${escapeHtml(g.label)}</strong>
+                              <span class="pill ${g.running ? "sage" : ""}">${g.running ? (g.requires_auth ? "在线 · 需 Token" : "运行中") : "未响应"}</span>
+                              <span class="pill">${escapeHtml(viaLabel(g.detected_via, g.port))}</span>
+                              ${g.latency_ms !== null ? `<span class="pill">${g.latency_ms}ms</span>` : ""}
+                              ${g.model_count > 0 ? `<span class="pill">${g.model_count} 模型</span>` : ""}
+                            </div>
+                            <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); font-family:var(--font-mono);">${escapeHtml(g.base_url)} · ${escapeHtml(g.protocol)}</div>
+                          </div>
+                          <button type="button" class="btn sm ${isCur ? "" : "primary"}" data-action="ai-select-gateway" data-gw-id="${escapeAttr(g.id)}">${isCur ? "当前使用" : "一键选用"}</button>
+                        </div>`;
+                    })
+                    .join("")}
+                </div>`
+              : ""
+          }
+          <div class="setting-row">
+            <div class="setting-label">网关协议</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${(
+                [
+                  ["openai", "OpenAI 兼容"],
+                  ["anthropic", "Anthropic 兼容"],
+                  ["ollama", "Ollama"],
+                ] as const
+              )
+                .map(
+                  ([k, lbl]) =>
+                    `<button type="button" class="btn sm ${ag.gateway_protocol === k ? "primary" : ""}" data-action="ai-gateway-protocol" data-val="${k}">${lbl}</button>`,
+                )
+                .join("")}
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">网关 Base URL</label>
+              <input type="text" class="field-input" spellcheck="false" placeholder="http://127.0.0.1:3425/v1" value="${escapeAttr(ag.gateway_base_url)}" data-action="ai-gateway-url" />
+            </div>
+            <div class="form-field">
+              <label class="form-label">伴读主模型</label>
+              ${buildModelPickerHtml({
+                bucket: activeBucket,
+                selectedId: ag.gateway_model || "gpt-4.1-mini",
+                targetField: "agent",
+                buttonText: "拉取网关模型",
+              })}
+            </div>
+          </div>
+          <div class="form-field">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <label class="form-label" style="margin:0;">可选：论文整理专用模型（留空则复用主模型）</label>
+              ${ag.triage_model ? `<button type="button" class="btn sm ghost" data-action="ai-triage-model-clear">清空（复用主模型）</button>` : ""}
+            </div>
+            <input type="text" class="field-input" spellcheck="false" placeholder="例如 gpt-4.1-mini / deepseek-chat（留空自动复用伴读主模型）" value="${escapeAttr(ag.triage_model)}" data-action="ai-triage-model" />
+          </div>
+          <div class="form-field">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <label class="form-label" style="margin:0;">可选：本地网关 Token（无鉴权可留空，本机加密保存）</label>
+              ${renderSecretStatusPill("agent:gateway", "gateway-secret-status-pill")}
+            </div>
+            <div class="secret-wrap">
+              <input type="${s.showGatewayToken ? "text" : "password"}" class="field-input" spellcheck="false" placeholder="留空表示免鉴权本地网关" value="${escapeAttr(s.sessionGatewayToken)}" data-action="ai-gateway-token" />
+              <button type="button" class="btn sm ghost" data-action="ai-toggle-gateway-token">${s.showGatewayToken ? "隐藏" : "显示"}</button>
+              <button type="button" class="btn sm" data-action="save-gateway-token">加密保存</button>
+              ${s.savedSecrets["agent:gateway"] ? `<button type="button" class="btn sm ghost" data-action="clear-gateway-token">清除</button>` : ""}
+            </div>
+          </div>
+          <div class="kv-grid-2" style="padding-top:4px;">
+            <div class="kv-cell">
+              <span class="kv-label">伴读 PDF 策略</span>
+              <span class="kv-val">≤100k 字符全文稳定前缀缓存 · 超长文智能选页 + 可选页图</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-label">严格本地留存</span>
+              <span class="kv-val">手写笔记（始终禁止外发）</span>
+            </div>
+          </div>
+        </div>`;
+    } else if (ag.mode === "acp") {
       subForm = `
         <div class="dynamic-subpanel">
           <div class="setting-row" style="padding-top:0;">
@@ -899,9 +1013,10 @@ function buildSettingsTabBody(tab: SettingsTab): string {
         <div class="radio-grid">
           ${(
             [
-              ["acp", "ACP 协议接入", "stdio 启动本机 Agent，仅生成提议"],
-              ["local", "本地轻量模型", "Ollama / llama.cpp 离线推理"],
-              ["custom", "自定义兼容端点", "配置 API Base URL 与模型 ID"],
+              ["gateway", "本地网关（推荐）", "自动探测 Magpie / CC Switch / Ollama 等"],
+              ["custom", "直连 API", "OpenAI / DeepSeek / Anthropic 兼容端点"],
+              ["local", "本地离线模型", "Ollama / llama.cpp 纯离线推理"],
+              ["acp", "高级：ACP 协议", "兼容旧版 stdio Agent 常驻会话"],
             ] as const
           )
             .map(
@@ -1939,12 +2054,37 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         void applyAppearanceDraft(rerenderStage);
         break;
       case "ai-mode": {
-        const nextMode = target.dataset.val || "acp";
+        const nextMode = target.dataset.val || "gateway";
         const ag = s.preferences.agent_config;
         ag.mode = nextMode;
-        if (nextMode === "acp") ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
-        else if (nextMode === "local") ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
-        else ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
+        if (nextMode === "gateway") {
+          ag.gateway_model = alignModelToBucket(
+            ag.gateway_model || "gpt-4.1-mini",
+            `gateway:${ag.gateway_kind || "auto"}`,
+          );
+          if (!s.gatewayProbe && !s.probingGateways) {
+            s.probingGateways = true;
+            void probeLocalGateways(s.sessionGatewayToken.trim() || null)
+              .then((report) => {
+                const st = getState();
+                st.gatewayProbe = report;
+                st.probingGateways = false;
+                for (const g of report.gateways) {
+                  if (g.models.length > 0) st.fetchedModels[`gateway:${g.kind}`] = g.models;
+                }
+                rerenderStage();
+              })
+              .catch(() => {
+                getState().probingGateways = false;
+              });
+          }
+        } else if (nextMode === "acp") {
+          ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
+        } else if (nextMode === "local") {
+          ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
+        } else {
+          ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
+        }
         s.testStatusAgent = "";
         updateGlobalBadges();
         rerenderStage();
@@ -1952,6 +2092,83 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         void persistPreferencesSafe();
         break;
       }
+      case "ai-probe-gateways": {
+        s.probingGateways = true;
+        rerenderStage();
+        void probeLocalGateways(s.sessionGatewayToken.trim() || null)
+          .then((report) => {
+            const st = getState();
+            st.gatewayProbe = report;
+            st.probingGateways = false;
+            for (const g of report.gateways) {
+              if (g.models.length > 0) st.fetchedModels[`gateway:${g.kind}`] = g.models;
+            }
+            rerenderStage();
+            showToast(report.message);
+          })
+          .catch((err) => {
+            getState().probingGateways = false;
+            rerenderStage();
+            showToast(`探测本地网关失败：${parseIpcError(err).message}`);
+          });
+        break;
+      }
+      case "ai-select-gateway": {
+        const gwId = target.dataset.gwId || "";
+        const item = s.gatewayProbe?.gateways.find((g) => g.id === gwId);
+        if (!item) break;
+        const ag = s.preferences.agent_config;
+        ag.mode = "gateway";
+        ag.gateway_kind = item.kind;
+        ag.gateway_protocol = item.protocol;
+        ag.gateway_base_url = item.base_url;
+        if (item.models.length > 0) {
+          s.fetchedModels[`gateway:${item.kind}`] = item.models;
+          if (!ag.gateway_model || !item.models.includes(ag.gateway_model)) {
+            ag.gateway_model = item.models[0];
+          }
+        }
+        updateGlobalBadges();
+        rerenderStage();
+        refreshAgentConfigPopoverUi();
+        void persistPreferencesSafe();
+        showToast(`已切换至 ${item.label}（${item.base_url}）`);
+        break;
+      }
+      case "ai-gateway-protocol": {
+        const ag = s.preferences.agent_config;
+        const proto = target.dataset.val || "openai";
+        ag.gateway_protocol = proto === "anthropic" || proto === "ollama" ? proto : "openai";
+        updateGlobalBadges();
+        rerenderStage();
+        refreshAgentConfigPopoverUi();
+        void persistPreferencesSafe();
+        break;
+      }
+      case "ai-toggle-gateway-token":
+        s.showGatewayToken = !s.showGatewayToken;
+        rerenderStage();
+        break;
+      case "ai-triage-model-clear":
+        s.preferences.agent_config.triage_model = "";
+        rerenderStage();
+        void persistPreferencesSafe();
+        break;
+      case "save-gateway-token":
+        void persistEncryptedSecretSlot("agent:gateway", s.sessionGatewayToken, rerenderStage, false);
+        break;
+      case "clear-gateway-token":
+        void clearSecretKey("agent:gateway")
+          .then((res) => {
+            const st = getState();
+            delete st.savedSecrets["agent:gateway"];
+            st.sessionGatewayToken = "";
+            st.secretCipherLabel = res.cipher_label;
+            rerenderStage();
+            showToast(res.message);
+          })
+          .catch((err) => showToast(parseIpcError(err).message));
+        break;
       case "ai-acp-agent": {
         const ag = s.preferences.agent_config;
         const nextCmd = target.dataset.cmd || "dsh --profile acp";
@@ -2879,6 +3096,15 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         d.custom_theme.grain = Number(target.value);
         refreshAppearancePreviewOnly();
         break;
+      case "ai-gateway-url":
+        s.preferences.agent_config.gateway_base_url = target.value;
+        break;
+      case "ai-gateway-token":
+        s.sessionGatewayToken = target.value;
+        break;
+      case "ai-triage-model":
+        s.preferences.agent_config.triage_model = target.value;
+        break;
       case "ai-acp-command":
         s.preferences.agent_config.acp_command = target.value;
         break;
@@ -2961,6 +3187,12 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       } else {
         rerenderStage();
       }
+    } else if (action === "ai-gateway-url" || action === "ai-triage-model") {
+      updateGlobalBadges();
+      refreshAgentConfigPopoverUi();
+      void persistPreferencesSafe();
+    } else if (action === "ai-gateway-token") {
+      void persistEncryptedSecretSlot("agent:gateway", target.value, rerenderStage, true);
     } else if (action === "ai-custom-url") {
       s.preferences.agent_config.custom_model = alignModelToBucket(
         s.preferences.agent_config.custom_model,

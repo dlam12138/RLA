@@ -3,9 +3,9 @@
 pub mod sqlite;
 
 use rla_domain::{
-    compute_sha256_hex, AppPreferences, Category, CustomMediaMeta, ErrorCode, OpId, Paper, PaperId,
-    PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError,
-    TranslationJob,
+    compute_sha256_hex, AppPreferences, Category, ChatSessionSummary, CustomMediaMeta, ErrorCode,
+    OpId, Paper, PaperId, PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus,
+    RlaError, StoredChatMessage, TranslationJob,
 };
 use serde::{Deserialize, Serialize};
 pub use sqlite::SqliteStorage;
@@ -183,6 +183,15 @@ pub trait StoragePort {
     fn upsert_translation_job(&mut self, job: TranslationJob) -> Result<TranslationJob, RlaError>;
     fn upsert_media_asset(&mut self, meta: &CustomMediaMeta) -> Result<(), RlaError>;
     fn get_media_asset(&self, sha256: &str) -> Result<Option<CustomMediaMeta>, RlaError>;
+    fn list_chat_sessions(&self, scope_key: Option<&str>) -> Result<Vec<ChatSessionSummary>, RlaError>;
+    fn list_chat_messages(&self, session_id: &str) -> Result<Vec<StoredChatMessage>, RlaError>;
+    fn upsert_chat_session(&mut self, session: &ChatSessionSummary) -> Result<(), RlaError>;
+    fn replace_chat_messages(
+        &mut self,
+        session_id: &str,
+        messages: &[StoredChatMessage],
+    ) -> Result<(), RlaError>;
+    fn delete_chat_session(&mut self, session_id: &str) -> Result<(), RlaError>;
 }
 
 /// Apply non-empty bibliographic fields from `patch` without touching private notes,
@@ -221,6 +230,12 @@ pub(crate) fn apply_paper_metadata_patch(paper: &mut Paper, patch: &PaperMetadat
         let clean = doi.trim();
         if !clean.is_empty() {
             paper.doi = clean.to_string();
+        }
+    }
+    if let Some(ref url) = patch.url {
+        let clean = url.trim();
+        if !clean.is_empty() {
+            paper.url = clean.to_string();
         }
     }
     if let Some(ref abs) = patch.abstract_text {
@@ -316,6 +331,8 @@ pub struct InMemoryStorage {
     pub media_assets: Vec<CustomMediaMeta>,
     pub snapshots: Vec<WorkspaceSnapshot>,
     pub logs: Vec<OpLogEntry>,
+    pub chat_sessions: Vec<ChatSessionSummary>,
+    pub chat_messages: Vec<StoredChatMessage>,
 }
 
 impl StoragePort for InMemoryStorage {
@@ -722,5 +739,60 @@ impl StoragePort for InMemoryStorage {
             .iter()
             .find(|m| m.media_hash == sha256)
             .cloned())
+    }
+
+    fn list_chat_sessions(
+        &self,
+        scope_key: Option<&str>,
+    ) -> Result<Vec<ChatSessionSummary>, RlaError> {
+        let mut out: Vec<ChatSessionSummary> = self
+            .chat_sessions
+            .iter()
+            .filter(|s| scope_key.map_or(true, |k| s.scope_key == k))
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| b.updated_at_utc.cmp(&a.updated_at_utc));
+        Ok(out)
+    }
+
+    fn list_chat_messages(&self, session_id: &str) -> Result<Vec<StoredChatMessage>, RlaError> {
+        Ok(self
+            .chat_messages
+            .iter()
+            .filter(|m| m.session_id == session_id)
+            .cloned()
+            .collect())
+    }
+
+    fn upsert_chat_session(&mut self, session: &ChatSessionSummary) -> Result<(), RlaError> {
+        if let Some(pos) = self.chat_sessions.iter().position(|s| s.id == session.id) {
+            self.chat_sessions[pos] = session.clone();
+        } else {
+            self.chat_sessions.push(session.clone());
+        }
+        Ok(())
+    }
+
+    fn replace_chat_messages(
+        &mut self,
+        session_id: &str,
+        messages: &[StoredChatMessage],
+    ) -> Result<(), RlaError> {
+        self.chat_messages.retain(|m| m.session_id != session_id);
+        for m in messages {
+            let mut item = m.clone();
+            item.session_id = session_id.to_string();
+            self.chat_messages.push(item);
+        }
+        if let Some(sess) = self.chat_sessions.iter_mut().find(|s| s.id == session_id) {
+            sess.message_count = messages.len();
+        }
+        Ok(())
+    }
+
+    fn delete_chat_session(&mut self, session_id: &str) -> Result<(), RlaError> {
+        self.chat_sessions.retain(|s| s.id != session_id);
+        self.chat_messages.retain(|m| m.session_id != session_id);
+        Ok(())
     }
 }

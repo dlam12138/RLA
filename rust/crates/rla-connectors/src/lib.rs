@@ -264,6 +264,7 @@ mod tests {
             venue: "Nat. Catal.".to_string(),
             year: 2026,
             doi: "10.1000/test".to_string(),
+            url: String::new(),
             categories: vec![CategoryId("sac".to_string())],
             tags: vec!["Ni-N4".to_string()],
             reading: ReadingStatus::DeepRead,

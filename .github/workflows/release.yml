@@ -11,39 +11,47 @@ on:
         required: false
         type: string
         default: ""
+      platforms:
+        description: Target platforms to build and publish (all or windows)
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Prepare Build Matrix
+    runs-on: ubuntu-22.04
+    outputs:
+      platforms_mode: ${{ steps.set-matrix.outputs.platforms_mode }}
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Determine target platforms
+        id: set-matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.platforms }}" = "windows" ]; then
+            echo "platforms_mode=windows" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"label":"windows-x64","os":"windows-2025","target":"x86_64-pc-windows-msvc","bundles":"nsis,msi","run_tests":true}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo "platforms_mode=all" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"label":"windows-x64","os":"windows-2025","target":"x86_64-pc-windows-msvc","bundles":"nsis,msi","run_tests":true},{"label":"macos-arm64","os":"macos-15-intel","target":"aarch64-apple-darwin","bundles":"dmg","run_tests":false},{"label":"macos-x64","os":"macos-15-intel","target":"x86_64-apple-darwin","bundles":"dmg","run_tests":true},{"label":"linux-x64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"deb,rpm,appimage","run_tests":true}]}' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build (${{ matrix.label }})
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - label: windows-x64
-            os: windows-2025
-            target: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-            run_tests: true
-          - label: macos-arm64
-            os: macos-15-intel
-            target: aarch64-apple-darwin
-            bundles: dmg
-            run_tests: false
-          - label: macos-x64
-            os: macos-15-intel
-            target: x86_64-apple-darwin
-            bundles: dmg
-            run_tests: true
-          - label: linux-x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm,appimage
-            run_tests: true
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Check out source
@@ -262,7 +270,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -280,6 +288,7 @@ jobs:
         shell: bash
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
+          PLATFORMS_MODE: ${{ needs.prepare.outputs.platforms_mode }}
         run: |
           set -euo pipefail
           VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
@@ -293,27 +302,36 @@ jobs:
           fi
           export VERSION TAG
 
-          expected=(
-            "RLA-${VERSION}-windows-x64-setup.exe"
-            "RLA-${VERSION}-windows-x64.msi"
-            "RLA-${VERSION}-macos-arm64.dmg"
-            "RLA-${VERSION}-macos-x64.dmg"
-            "RLA-${VERSION}-linux-x64.AppImage"
-            "RLA-${VERSION}-linux-x64.deb"
-            "RLA-${VERSION}-linux-x64.rpm"
-          )
+          if [ "${PLATFORMS_MODE}" = "windows" ]; then
+            expected=(
+              "RLA-${VERSION}-windows-x64-setup.exe"
+              "RLA-${VERSION}-windows-x64.msi"
+            )
+          else
+            expected=(
+              "RLA-${VERSION}-windows-x64-setup.exe"
+              "RLA-${VERSION}-windows-x64.msi"
+              "RLA-${VERSION}-macos-arm64.dmg"
+              "RLA-${VERSION}-macos-x64.dmg"
+              "RLA-${VERSION}-linux-x64.AppImage"
+              "RLA-${VERSION}-linux-x64.deb"
+              "RLA-${VERSION}-linux-x64.rpm"
+            )
+          fi
           for f in "${expected[@]}"; do
             test -s "release-assets/${f}" || { echo "Missing or empty asset: ${f}"; exit 1; }
           done
 
           checksum_files=("${expected[@]}")
-          for opt in \
-            "RLA-${VERSION}-macos-arm64.app.tar.gz" \
-            "RLA-${VERSION}-macos-x64.app.tar.gz"; do
-            if [ -s "release-assets/${opt}" ]; then
-              checksum_files+=("${opt}")
-            fi
-          done
+          if [ "${PLATFORMS_MODE}" != "windows" ]; then
+            for opt in \
+              "RLA-${VERSION}-macos-arm64.app.tar.gz" \
+              "RLA-${VERSION}-macos-x64.app.tar.gz"; do
+              if [ -s "release-assets/${opt}" ]; then
+                checksum_files+=("${opt}")
+              fi
+            done
+          fi
 
           node -e '
           const fs = require("fs");
@@ -322,14 +340,21 @@ jobs:
           const version = process.env.VERSION;
           const tag = process.env.TAG;
           const repo = process.env.GITHUB_REPOSITORY;
-          const entries = [
+          const mode = process.env.PLATFORMS_MODE || "all";
+          const windowsEntries = [
             ["windows-x86_64-nsis", `RLA-${version}-windows-x64-setup.exe`, `RLA-${version}-windows-x64-setup.exe.sig`],
             ["windows-x86_64-msi", `RLA-${version}-windows-x64.msi`, `RLA-${version}-windows-x64.msi.sig`],
             ["windows-x86_64", `RLA-${version}-windows-x64-setup.exe`, `RLA-${version}-windows-x64-setup.exe.sig`],
-            ["darwin-aarch64", `RLA-${version}-macos-arm64.app.tar.gz`, `RLA-${version}-macos-arm64.app.tar.gz.sig`],
-            ["darwin-x86_64", `RLA-${version}-macos-x64.app.tar.gz`, `RLA-${version}-macos-x64.app.tar.gz.sig`],
-            ["linux-x86_64", `RLA-${version}-linux-x64.AppImage`, `RLA-${version}-linux-x64.AppImage.sig`],
           ];
+          const entries =
+            mode === "windows"
+              ? windowsEntries
+              : [
+                  ...windowsEntries,
+                  ["darwin-aarch64", `RLA-${version}-macos-arm64.app.tar.gz`, `RLA-${version}-macos-arm64.app.tar.gz.sig`],
+                  ["darwin-x86_64", `RLA-${version}-macos-x64.app.tar.gz`, `RLA-${version}-macos-x64.app.tar.gz.sig`],
+                  ["linux-x86_64", `RLA-${version}-linux-x64.AppImage`, `RLA-${version}-linux-x64.AppImage.sig`],
+                ];
           const presentSigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
           if (presentSigs.length === 0) {
             console.log("No .sig files present; skipping latest.json generation.");
@@ -386,6 +411,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          PLATFORMS_MODE: ${{ needs.prepare.outputs.platforms_mode }}
         run: |
           set -euo pipefail
           VERSION="$(jq -r .version rust/apps/desktop/src-tauri/tauri.conf.json)"
@@ -404,6 +430,7 @@ jobs:
           const version = process.env.VERSION;
           const tag = process.env.TAG;
           const repo = process.env.GITHUB_REPOSITORY;
+          const mode = process.env.PLATFORMS_MODE || "all";
 
           const extractChangelogSection = (raw, ver) => {
             const normalized = raw.replace(/\r\n/g, "\n");
@@ -422,6 +449,10 @@ jobs:
           const updaterNote = hasLatestJson
             ? "- 已附带 Ed25519 签名更新清单 `latest.json` 与 `.sig`，支持应用内更新检查与验签安装（设置 → 关于）。 / Signed updater manifest `latest.json` and `.sig` assets are included for verified in-app updates (Settings → About).\n\n"
             : "";
+          const platformScopeNote =
+            mode === "windows"
+              ? "> 本次为 **Windows 优先发版**，macOS 与 Linux 安装包将在后续大版本一并发布。 / This is a **Windows-only release**; macOS and Linux builds will ship with the next major release.\n\n"
+              : "";
 
           const changelogRaw = fs.existsSync("CHANGELOG.md")
             ? fs.readFileSync("CHANGELOG.md", "utf8")
@@ -431,12 +462,43 @@ jobs:
             ? rawSection.replace(/^###\s+/gm, "#### ")
             : `- 详见 [CHANGELOG.md](https://github.com/${repo}/blob/${tag}/CHANGELOG.md) 与提交历史。`;
 
+          const downloadRows =
+            mode === "windows"
+              ? [
+                  `| Windows (x64) | \`RLA-${version}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |`,
+                  `| Windows (x64) | \`RLA-${version}-windows-x64.msi\` | MSI 安装包 / Installer |`,
+                  "| Checksums | `SHA256SUMS.txt` | SHA-256 校验值 |",
+                ]
+              : [
+                  `| Windows (x64) | \`RLA-${version}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |`,
+                  `| Windows (x64) | \`RLA-${version}-windows-x64.msi\` | MSI 安装包 / Installer |`,
+                  `| macOS (Apple Silicon) | \`RLA-${version}-macos-arm64.dmg\` | M1/M2/M3/M4+ |`,
+                  `| macOS (Intel) | \`RLA-${version}-macos-x64.dmg\` | Intel x86_64 |`,
+                  `| Linux (x64) | \`RLA-${version}-linux-x64.AppImage\` | 免安装可执行包 / Portable |`,
+                  `| Linux (x64) | \`RLA-${version}-linux-x64.deb\` | Debian / Ubuntu |`,
+                  `| Linux (x64) | \`RLA-${version}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |`,
+                  "| Checksums | `SHA256SUMS.txt` | SHA-256 校验值 |",
+                ];
+
+          const launchNotices =
+            mode === "windows"
+              ? [
+                  "- **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 `RLA Workbench` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 `io.rla.workbench` 不变）。",
+                  "  / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older `RLA Workbench` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under `io.rla.workbench`).",
+                ]
+              : [
+                  "- **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 `xattr -cr \"/Applications/RLA.app\"`。",
+                  "  / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run `xattr -cr \"/Applications/RLA.app\"` after moving it to Applications).",
+                  "- **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 `RLA Workbench` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 `io.rla.workbench` 不变）。",
+                  "  / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older `RLA Workbench` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under `io.rla.workbench`).",
+                ];
+
           const body = [
             `## RLA ${tag}`,
             "",
             "**Keep what you read.** 本地优先的科研文献库与 PDF 精读工作台 / A local-first research library and PDF reading workbench built with Rust and Tauri 2.",
             "",
-            `${updaterNote}### 本次更新内容 / What'\''s Changed`,
+            `${platformScopeNote}${updaterNote}### 本次更新内容 / What'\''s Changed`,
             "",
             whatsChanged,
             "",
@@ -444,23 +506,13 @@ jobs:
             "",
             "| 平台 / Platform | 文件 / Asset | 说明 / Notes |",
             "| --- | --- | --- |",
-            `| Windows (x64) | \`RLA-${version}-windows-x64-setup.exe\` | NSIS 安装包 / Installer |`,
-            `| Windows (x64) | \`RLA-${version}-windows-x64.msi\` | MSI 安装包 / Installer |`,
-            `| macOS (Apple Silicon) | \`RLA-${version}-macos-arm64.dmg\` | M1/M2/M3/M4+ |`,
-            `| macOS (Intel) | \`RLA-${version}-macos-x64.dmg\` | Intel x86_64 |`,
-            `| Linux (x64) | \`RLA-${version}-linux-x64.AppImage\` | 免安装可执行包 / Portable |`,
-            `| Linux (x64) | \`RLA-${version}-linux-x64.deb\` | Debian / Ubuntu |`,
-            `| Linux (x64) | \`RLA-${version}-linux-x64.rpm\` | Fedora / RHEL / openSUSE |`,
-            "| Checksums | `SHA256SUMS.txt` | SHA-256 校验值 |",
+            ...downloadRows,
             "",
             "### 首次打开说明（未签名构建） / First-Launch Notice (Unsigned Builds)",
             "",
             "当前版本为未进行商业代码签名的社区构建 / These builds are currently unsigned:",
             "",
-            "- **macOS**：首次打开如提示无法验证开发者，请在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**；若仍被隔离标记阻止，可在拖入应用程序目录后自行执行 `xattr -cr \"/Applications/RLA.app\"`。",
-            "  / If macOS Gatekeeper blocks launch, click **Open Anyway** in **System Settings → Privacy & Security** (or run `xattr -cr \"/Applications/RLA.app\"` after moving it to Applications).",
-            "- **Windows**：若出现 SmartScreen 提示，点击 **更多信息 → 仍要运行**。从旧版 `RLA Workbench` 升级时，若桌面或开始菜单出现旧快捷方式并存，可自行移除旧快捷方式（数据与配置目录保持 `io.rla.workbench` 不变）。",
-            "  / If Windows SmartScreen warns, click **More info → Run anyway**. When upgrading from older `RLA Workbench` builds, an old shortcut may remain side-by-side and can be safely removed (configuration and data paths stay under `io.rla.workbench`).",
+            ...launchNotices,
             "",
           ].join("\n");
 
@@ -471,5 +523,5 @@ jobs:
             gh release upload "$TAG" release-assets/* --clobber
             gh release edit "$TAG" --title "RLA ${TAG}" --notes-file release-notes.md
           else
-            gh release create "$TAG" release-assets/* --title "RLA ${TAG}" --notes-file release-notes.md
+            gh release create "$TAG" release-assets/* --target "${{ github.sha }}" --title "RLA ${TAG}" --notes-file release-notes.md
           fi

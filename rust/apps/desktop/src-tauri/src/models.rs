@@ -55,9 +55,22 @@ fn build_models_endpoint_url(base_url: &str, protocol: &str) -> Result<String, S
             }
         }
         _ => {
-            // OpenAI-compatible & DeepSeek support `/models` directly on both `.../v1` and `https://api.deepseek.com`
+            // OpenAI-compatible gateways often expose `/v1/models`; bare loopback host:port
+            // (e.g. http://127.0.0.1:3425) maps to `/v1/models` first, with `/models` fallback.
             if lower.ends_with("/models") {
                 Ok(clean)
+            } else if lower.ends_with("/v1") {
+                Ok(format!("{clean}/models"))
+            } else if let Some(after_scheme) = lower.split_once("://").map(|(_, rest)| rest) {
+                if !after_scheme.contains('/') {
+                    if after_scheme.contains("deepseek.com") {
+                        Ok(format!("{clean}/models"))
+                    } else {
+                        Ok(format!("{clean}/v1/models"))
+                    }
+                } else {
+                    Ok(format!("{clean}/models"))
+                }
             } else {
                 Ok(format!("{clean}/models"))
             }
@@ -120,13 +133,86 @@ fn sanitize_curl_header_val(raw: &str) -> String {
         .to_string()
 }
 
+fn execute_models_request(
+    curl_path: &std::path::Path,
+    target_url: &str,
+    api_key: Option<&str>,
+    proto_lower: &str,
+) -> Result<(u16, String, String), String> {
+    let mut cfg_lines = vec![
+        format!("url = \"{}\"", sanitize_curl_header_val(target_url)),
+        "header = \"Accept: application/json\"".to_string(),
+    ];
+    if target_url.to_ascii_lowercase().starts_with("https://") {
+        if let Some(proxy) = detect_system_proxy() {
+            cfg_lines.push(format!("proxy = \"{}\"", sanitize_curl_header_val(&proxy)));
+            cfg_lines.push("noproxy = \"127.0.0.1,localhost,::1\"".to_string());
+        }
+    }
+    if let Some(k) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        let clean_k = sanitize_curl_header_val(k);
+        if proto_lower == "anthropic" {
+            cfg_lines.push(format!("header = \"x-api-key: {clean_k}\""));
+            cfg_lines.push("header = \"anthropic-version: 2023-06-01\"".to_string());
+        } else {
+            cfg_lines.push(format!("header = \"Authorization: Bearer {clean_k}\""));
+        }
+    }
+
+    let args = vec![
+        "--silent".to_string(),
+        "--show-error".to_string(),
+        "--max-time".to_string(),
+        "12".to_string(),
+        "--write-out".to_string(),
+        "\n__RLA_STATUS__:%{http_code}".to_string(),
+        "-K".to_string(),
+        "-".to_string(),
+    ];
+
+    let mut cmd = build_background_command(curl_path, &args);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 curl 拉取模型目录失败：{e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let cfg_blob = cfg_lines.join("\n") + "\n";
+        let _ = stdin.write_all(cfg_blob.as_bytes());
+    }
+
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("等待模型列表响应失败：{e}"))?;
+
+    let raw_stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let (body, status_code) = if let Some((b, s)) = raw_stdout.rsplit_once("\n__RLA_STATUS__:") {
+        (b.to_string(), s.trim().parse::<u16>().unwrap_or(0))
+    } else {
+        (raw_stdout, 0)
+    };
+    if !out.status.success() && status_code == 0 {
+        let snippet: String = stderr_str.chars().take(180).collect();
+        return Err(if snippet.is_empty() {
+            format!("远端模型目录请求失败（退出码 {:?}）", out.status.code())
+        } else {
+            format!("远端模型目录请求失败：{snippet}")
+        });
+    }
+    Ok((status_code, body, stderr_str))
+}
+
 pub fn fetch_remote_models(
     base_url: &str,
     api_key: Option<&str>,
     protocol: &str,
 ) -> RemoteModelsResultDto {
     let diag = SessionDiagnostics::global();
-    let target_url = match build_models_endpoint_url(base_url, protocol) {
+    let mut target_url = match build_models_endpoint_url(base_url, protocol) {
         Ok(u) => u,
         Err(msg) => {
             diag.record("models", "warn", &msg, Some(base_url));
@@ -151,87 +237,45 @@ pub fn fetch_remote_models(
     };
 
     let proto_lower = protocol.trim().to_ascii_lowercase();
-    let mut cfg_lines = vec![
-        format!("url = \"{}\"", sanitize_curl_header_val(&target_url)),
-        "header = \"Accept: application/json\"".to_string(),
-    ];
-    if target_url.to_ascii_lowercase().starts_with("https://") {
-        if let Some(proxy) = detect_system_proxy() {
-            cfg_lines.push(format!("proxy = \"{}\"", sanitize_curl_header_val(&proxy)));
-            cfg_lines.push("noproxy = \"127.0.0.1,localhost,::1\"".to_string());
+    let (mut status_code, mut stdout_str, mut stderr_str) =
+        match execute_models_request(&curl_path, &target_url, api_key, &proto_lower) {
+            Ok(v) => v,
+            Err(msg) => {
+                diag.record("models", "error", &msg, Some(&target_url));
+                return RemoteModelsResultDto {
+                    ok: false,
+                    source: "io-error".to_string(),
+                    models: Vec::new(),
+                    message: msg,
+                };
+            }
+        };
+
+    // Fallback: if bare host returned 404 on `/v1/models`, retry once on `/models`
+    if status_code == 404 && target_url.ends_with("/v1/models") && proto_lower != "ollama" {
+        let alt_url = format!("{}/models", &target_url[..target_url.len() - "/v1/models".len()]);
+        if let Ok((alt_status, alt_body, alt_err)) =
+            execute_models_request(&curl_path, &alt_url, api_key, &proto_lower)
+        {
+            if alt_status == 200 {
+                target_url = alt_url;
+                status_code = alt_status;
+                stdout_str = alt_body;
+                stderr_str = alt_err;
+            }
         }
     }
-    if let Some(k) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
-        let clean_k = sanitize_curl_header_val(k);
-        if proto_lower == "anthropic" {
-            cfg_lines.push(format!("header = \"x-api-key: {clean_k}\""));
-            cfg_lines.push("header = \"anthropic-version: 2023-06-01\"".to_string());
-        } else {
-            cfg_lines.push(format!("header = \"Authorization: Bearer {clean_k}\""));
-        }
-    }
 
-    let args = vec![
-        "--silent".to_string(),
-        "--show-error".to_string(),
-        "--fail-with-body".to_string(),
-        "--max-time".to_string(),
-        "12".to_string(),
-        "-K".to_string(),
-        "-".to_string(),
-    ];
-
-    let mut cmd = build_background_command(&curl_path, &args);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = format!("启动 curl 拉取模型目录失败：{e}");
-            diag.record("models", "error", &msg, Some(&target_url));
-            return RemoteModelsResultDto {
-                ok: false,
-                source: "spawn-failed".to_string(),
-                models: Vec::new(),
-                message: msg,
-            };
-        }
-    };
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let cfg_blob = cfg_lines.join("\n") + "\n";
-        let _ = stdin.write_all(cfg_blob.as_bytes());
-    }
-
-    let out = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => {
-            let msg = format!("等待模型列表响应失败：{e}");
-            diag.record("models", "error", &msg, Some(&target_url));
-            return RemoteModelsResultDto {
-                ok: false,
-                source: "io-error".to_string(),
-                models: Vec::new(),
-                message: msg,
-            };
-        }
-    };
-
-    let stdout_str = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
-
-    if !out.status.success() {
+    if status_code >= 400 || status_code == 0 {
         let snippet: String = if !stdout_str.trim().is_empty() {
             stdout_str.trim().chars().take(180).collect()
         } else {
             stderr_str.chars().take(180).collect()
         };
         let msg = if snippet.is_empty() {
-            format!("远端模型目录请求失败（退出码 {:?}）", out.status.code())
+            format!("远端模型目录请求失败（HTTP {status_code}）")
         } else {
-            format!("远端模型目录请求失败：{snippet}")
+            format!("远端模型目录请求失败（HTTP {status_code}）：{snippet}")
         };
         diag.record("models", "warn", &msg, Some(&target_url));
         return RemoteModelsResultDto {
@@ -301,5 +345,29 @@ mod tests {
         let res = fetch_remote_models("http://example.com/v1", None, "openai");
         assert!(!res.ok);
         assert!(res.message.contains("HTTPS"));
+    }
+
+    #[test]
+    fn normalizes_models_endpoint_urls_for_local_gateways_and_deepseek() {
+        assert_eq!(
+            build_models_endpoint_url("http://127.0.0.1:3425", "openai").unwrap(),
+            "http://127.0.0.1:3425/v1/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url("http://127.0.0.1:3425/v1", "openai").unwrap(),
+            "http://127.0.0.1:3425/v1/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url("http://127.0.0.1:15721", "anthropic").unwrap(),
+            "http://127.0.0.1:15721/v1/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url("https://api.deepseek.com", "openai").unwrap(),
+            "https://api.deepseek.com/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url("http://127.0.0.1:11434", "ollama").unwrap(),
+            "http://127.0.0.1:11434/api/tags"
+        );
     }
 }

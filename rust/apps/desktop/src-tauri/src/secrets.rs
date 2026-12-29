@@ -10,11 +10,12 @@ use crate::diagnostics::SessionDiagnostics;
 
 const VAULT_FILENAME: &str = "secrets.vault.json";
 
-pub const ALLOWED_SLOTS: [&str; 4] = [
+pub const ALLOWED_SLOTS: [&str; 5] = [
     "translator:deepseek",
     "translator:openai",
     "translator:deepl",
     "agent:custom",
+    "agent:gateway",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ fn validate_slot(slot: &str) -> Result<&'static str, RlaError> {
             RlaError::new(
                 ErrorCode::InvalidInput,
                 format!("不支持的凭据槽位：{slot}"),
-                "仅支持 translator:deepseek / translator:openai / translator:deepl / agent:custom。",
+                "仅支持 translator:deepseek / translator:openai / translator:deepl / agent:custom / agent:gateway。",
             )
         })
 }

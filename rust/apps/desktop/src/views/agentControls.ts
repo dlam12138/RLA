@@ -119,6 +119,37 @@ export const OFFICIAL_MODEL_CATALOGS: Record<string, ModelCatalogItem[]> = {
     { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
     { id: "claude-haiku-4-5", label: "claude-haiku-4-5", ctx: "200K", reasoning: true },
   ],
+  "gateway:auto": [
+    { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
+    { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+    { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false },
+    { id: "deepseek-reasoner", label: "deepseek-reasoner", ctx: "128K", reasoning: true },
+  ],
+  "gateway:magpie": [
+    { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
+    { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+    { id: "deepseek-chat", label: "deepseek-chat", ctx: "128K", reasoning: false },
+  ],
+  "gateway:cc-switch": [
+    { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+    { id: "claude-opus-4-6", label: "claude-opus-4-6", ctx: "200K", reasoning: true },
+    { id: "claude-haiku-4-5", label: "claude-haiku-4-5", ctx: "200K", reasoning: true },
+  ],
+  "gateway:ollama": [
+    { id: "qwen3:14b", label: "qwen3:14b", ctx: "128K", reasoning: true },
+    { id: "qwen2.5:14b", label: "qwen2.5:14b", ctx: "32K", reasoning: false },
+    { id: "deepseek-r1:14b", label: "deepseek-r1:14b", ctx: "64K", reasoning: true },
+  ],
+  "gateway:lmstudio": [
+    { id: "qwen2.5-14b-instruct", label: "qwen2.5-14b-instruct", ctx: "32K", reasoning: false },
+  ],
+  "gateway:llamacpp": [
+    { id: "qwen2.5-14b-instruct.gguf", label: "qwen2.5-14b-instruct.gguf", ctx: "32K", reasoning: false },
+  ],
+  "gateway:generic": [
+    { id: "gpt-4.1-mini", label: "gpt-4.1-mini", ctx: "1M", reasoning: false },
+    { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5", ctx: "200K", reasoning: true },
+  ],
   "translator:ollama": [
     { id: "qwen2.5:14b", label: "qwen2.5:14b", ctx: "32K", reasoning: false },
     { id: "qwen3:14b", label: "qwen3:14b", ctx: "128K", reasoning: true },
@@ -329,9 +360,12 @@ export function setModelForTargetField(targetField: string, value: string): void
   const ag = s.preferences.agent_config;
   const tr = s.preferences.translator_config;
   if (targetField === "agent") {
-    if (ag.mode === "local") ag.local_model = value;
+    if (ag.mode === "gateway") ag.gateway_model = value;
+    else if (ag.mode === "local") ag.local_model = value;
     else if (ag.mode === "custom") ag.custom_model = value;
     else ag.acp_model = value;
+  } else if (targetField === "triage-model") {
+    ag.triage_model = value;
   } else if (targetField === "tr-ollama") {
     tr.ollama_model = value;
   } else if (targetField === "tr-deepseek") {
@@ -354,11 +388,34 @@ export async function refreshBucketModels(
   let sourceLabel = "";
 
   const isAcp = bucket.startsWith("acp:");
+  const isGateway = bucket.startsWith("gateway:");
   const isOllama = bucket === "local:ollama" || bucket === "translator:ollama";
   const isLocalOpenAi = bucket === "local:llamacpp" || bucket === "local:lmstudio";
 
   let toastText = "";
-  if (isAcp) {
+  if (isGateway) {
+    const ag = s.preferences.agent_config;
+    const baseUrl = ag.gateway_base_url.trim();
+    const proto = ag.gateway_protocol || "openai";
+    const tok = s.sessionGatewayToken.trim() || null;
+    if (baseUrl) {
+      try {
+        const res = await fetchRemoteModels(baseUrl, tok, proto, "agent:gateway");
+        if (res.ok && res.models.length > 0) {
+          loadedIds = res.models;
+          sourceLabel = `网关实时拉取 (${loadedIds.length} 项 · ${nowClock()})`;
+        } else {
+          toastText = res.message;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (!loadedIds) {
+      loadedIds = fallback.map((m) => m.id);
+      sourceLabel = `网关参考列表（未连网关 · ${nowClock()}）`;
+    }
+  } else if (isAcp) {
     const runnerNames: Record<string, string> = {
       dsh: "DSH ACP",
       claude: "Claude Code ACP",
@@ -477,7 +534,7 @@ export async function refreshBucketModels(
 export function buildModelPickerHtml(opts: {
   bucket: string;
   selectedId: string;
-  targetField: "agent" | "tr-ollama" | "tr-deepseek" | "tr-openai";
+  targetField: "agent" | "triage-model" | "tr-ollama" | "tr-deepseek" | "tr-openai";
   buttonText?: string;
 }): string {
   const s = getState();
@@ -486,11 +543,17 @@ export function buildModelPickerHtml(opts: {
   const inList = models.some((m) => m.id === selectedId);
   const isFetching = s.fetchingBucket === bucket;
   const isAcp = bucket.startsWith("acp:");
+  const isGateway = bucket.startsWith("gateway:");
   const isLocal = bucket.startsWith("local:") || bucket === "translator:ollama";
-  const btnLbl = buttonText || (isAcp ? "同步 Agent 模型" : isLocal ? "拉取本地列表" : "同步模型");
+  const btnLbl =
+    buttonText || (isAcp ? "同步 Agent 模型" : isGateway ? "拉取网关模型" : isLocal ? "拉取本地列表" : "同步模型");
   const metaText =
     s.modelFetchMeta[bucket] ||
-    (isAcp ? "由当前 ACP Agent 运行时提供（点击同步）" : "内置官方目录（填 Key 可实时拉取）");
+    (isAcp
+      ? "由当前 ACP Agent 运行时提供（点击同步）"
+      : isGateway
+        ? "由当前本地网关提供（可先点击「探测本机网关」）"
+        : "内置官方目录（填 Key 可实时拉取）");
   const curMeta = getModelMeta(bucket, selectedId);
   const manualOpen = Boolean(s.customModelInputOpen[bucket]);
 

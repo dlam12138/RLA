@@ -6,6 +6,7 @@ mod acp;
 mod acp_bridge;
 mod ai_http;
 mod diagnostics;
+mod gateway_probe;
 mod literature_search;
 mod models;
 mod proc_util;
@@ -25,10 +26,10 @@ use rla_app::{
     AppCommand, AppEvent, WorkbenchApp,
 };
 use rla_domain::{
-    compute_sha256_hex, AppPreferences, Category, CategoryId, CustomMediaMeta,
+    compute_sha256_hex, AppPreferences, Category, CategoryId, ChatSessionSummary, CustomMediaMeta,
     DoctorStorageStatus, ErrorCode, ExportFormat, ExportOwnership, ExportReceipt, OpId, Paper,
     PaperId, PaperMetadataPatch, PdfHighlight, Proposal, ReadingActivityEntry, ReadingStatus,
-    RlaError, TaxonomyPolicy, TranslationJob, TranslationJobStatus,
+    RlaError, StoredChatMessage, TaxonomyPolicy, TranslationJob, TranslationJobStatus,
 };
 use rla_gateway::ExecutionReceipt;
 use rla_storage::{OpLogEntry, SqliteStorage, StoragePort};
@@ -287,6 +288,18 @@ pub struct ExecutionReceiptDto {
 pub struct AiAnswerDto {
     pub answer: String,
     pub cited_papers: Vec<PaperId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpAnswerDto {
+    pub answer: String,
+    #[serde(default)]
+    pub thought_summary: String,
+    pub cited_papers: Vec<PaperId>,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -675,6 +688,7 @@ impl DesktopController {
             venue,
             year,
             doi: extracted.doi,
+            url: String::new(),
             categories: vec![CategoryId("inbox".to_string())],
             tags: vec!["待分类".to_string()],
             reading: ReadingStatus::Unread,
@@ -1239,6 +1253,7 @@ pub struct ManagedTranslator(pub Arc<translator::TranslationRunManager>);
 pub struct ManagedTrayHibernation(pub Arc<tray_hibernation::TrayHibernationController>);
 pub struct ManagedSingleInstance(pub Arc<tray_hibernation::SingleInstanceGuard>);
 pub struct ManagedUiSession(pub Arc<tray_hibernation::UiSessionStore>);
+pub struct ManagedHttpCancel(pub Arc<ai_http::HttpStreamCancelRegistry>);
 
 fn err_str(err: RlaError) -> String {
     error!(code = ?err.code, message = %err.message, "desktop command error");
@@ -1489,11 +1504,262 @@ struct AiInboxPlanDto {
     acp_status: Option<acp::AcpSessionStatusDto>,
 }
 
+struct ResolvedHttpEndpoint {
+    mode: String,
+    local_engine: String,
+    protocol: String,
+    base_url: String,
+    model_id: String,
+    api_key: Option<String>,
+    engine_label: String,
+}
+
+fn resolve_http_endpoint(
+    ag_cfg: &rla_domain::AgentConfig,
+    cfg_dir: Option<&Path>,
+    ephemeral_api_key: Option<String>,
+    model_override: Option<&str>,
+) -> ResolvedHttpEndpoint {
+    let resolved_cfg = cfg_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_app_config_dir(None));
+    let explicit_key = ephemeral_api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let override_m = model_override.map(str::trim).filter(|s| !s.is_empty());
+
+    match ag_cfg.mode.as_str() {
+        "gateway" => {
+            let api_key = explicit_key.or_else(|| {
+                secrets::load_secret(&resolved_cfg, "agent:gateway")
+                    .ok()
+                    .flatten()
+            });
+            let model_id = override_m
+                .map(str::to_string)
+                .unwrap_or_else(|| ag_cfg.gateway_model.trim().to_string());
+            let label = match ag_cfg.gateway_kind.as_str() {
+                "magpie" => "本地网关 · Magpie",
+                "cc-switch" => "本地网关 · CC Switch",
+                "ollama" => "本地网关 · Ollama",
+                "lmstudio" => "本地网关 · LM Studio",
+                "llamacpp" => "本地网关 · llama.cpp",
+                _ => "本地网关",
+            };
+            ResolvedHttpEndpoint {
+                mode: "gateway".to_string(),
+                local_engine: if ag_cfg.gateway_protocol == "ollama" {
+                    "ollama".to_string()
+                } else {
+                    String::new()
+                },
+                protocol: ag_cfg.gateway_protocol.clone(),
+                base_url: ag_cfg.gateway_base_url.clone(),
+                model_id,
+                api_key,
+                engine_label: label.to_string(),
+            }
+        }
+        "local" => ResolvedHttpEndpoint {
+            mode: "local".to_string(),
+            local_engine: ag_cfg.local_engine.clone(),
+            protocol: if ag_cfg.local_engine == "ollama" {
+                "ollama".to_string()
+            } else {
+                "openai".to_string()
+            },
+            base_url: ag_cfg.local_endpoint_url.clone(),
+            model_id: override_m
+                .map(str::to_string)
+                .unwrap_or_else(|| ag_cfg.local_model.trim().to_string()),
+            api_key: None,
+            engine_label: format!("本地模型 · {}", ag_cfg.local_engine),
+        },
+        _ => {
+            let api_key = explicit_key.or_else(|| {
+                secrets::load_secret(&resolved_cfg, "agent:custom")
+                    .ok()
+                    .flatten()
+            });
+            ResolvedHttpEndpoint {
+                mode: "custom".to_string(),
+                local_engine: String::new(),
+                protocol: ag_cfg.custom_protocol.clone(),
+                base_url: ag_cfg.custom_base_url.clone(),
+                model_id: override_m
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ag_cfg.custom_model.trim().to_string()),
+                api_key,
+                engine_label: format!("API · {}", ag_cfg.custom_protocol),
+            }
+        }
+    }
+}
+
+fn validate_external_http_url(raw: &str) -> Result<String, RlaError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "目标链接为空",
+            "请先执行「在线补全」获取 DOI 或文章链接。",
+        ));
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "目标链接包含非法字符或长度超限",
+            "请检查文献链接格式。",
+        ));
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if !low.starts_with("https://") && !low.starts_with("http://") {
+        return Err(RlaError::new(
+            ErrorCode::InvalidInput,
+            "出于安全限制，仅允许在浏览器中打开 http:// 或 https:// 链接",
+            "拒绝打开本地文件或脚本协议。",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let clean = validate_external_http_url(&url).map_err(err_str)?;
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&clean);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.args(["url.dll,FileProtocolHandler", &clean]);
+        c.creation_flags(CREATE_NO_WINDOW);
+        c
+    };
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&clean);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("无法唤起系统浏览器：{e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn probe_local_gateways(
+    state: State<'_, ManagedWorkbench>,
+    ephemeral_token: Option<String>,
+) -> Result<gateway_probe::LocalGatewayProbeReportDto, String> {
+    let (saved_urls, cfg_dir) = {
+        let ctrl = lock_ctrl(&state)?;
+        let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
+        let urls = vec![
+            prefs.agent_config.gateway_base_url,
+            prefs.agent_config.local_endpoint_url,
+            prefs.agent_config.custom_base_url,
+        ];
+        (
+            urls,
+            ctrl.config_dir
+                .clone()
+                .unwrap_or_else(|| default_app_config_dir(None)),
+        )
+    };
+    let token = ephemeral_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            secrets::load_secret(&cfg_dir, "agent:gateway")
+                .ok()
+                .flatten()
+        });
+    tauri::async_runtime::spawn_blocking(move || {
+        gateway_probe::probe_local_gateways(&saved_urls, token.as_deref())
+    })
+    .await
+    .map_err(|e| format!("本地网关探测线程异常：{e}"))
+}
+
+#[tauri::command]
+fn http_cancel_turn(
+    cancel_state: State<'_, ManagedHttpCancel>,
+    turn_id: Option<String>,
+) -> Result<bool, String> {
+    Ok(cancel_state.0.cancel(turn_id.as_deref()))
+}
+
+#[tauri::command]
+fn list_chat_sessions(
+    state: State<'_, ManagedWorkbench>,
+    scope_key: Option<String>,
+) -> Result<Vec<ChatSessionSummary>, String> {
+    let ctrl = lock_ctrl(&state)?;
+    ctrl.app
+        .storage
+        .list_chat_sessions(scope_key.as_deref())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn get_chat_session_messages(
+    state: State<'_, ManagedWorkbench>,
+    session_id: String,
+) -> Result<Vec<StoredChatMessage>, String> {
+    let ctrl = lock_ctrl(&state)?;
+    ctrl.app
+        .storage
+        .list_chat_messages(&session_id)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn save_chat_session(
+    state: State<'_, ManagedWorkbench>,
+    session: ChatSessionSummary,
+    messages: Vec<StoredChatMessage>,
+) -> Result<ChatSessionSummary, String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    let mut saved = session;
+    saved.message_count = messages.len();
+    ctrl.app
+        .storage
+        .upsert_chat_session(&saved)
+        .map_err(err_str)?;
+    ctrl.app
+        .storage
+        .replace_chat_messages(&saved.id, &messages)
+        .map_err(err_str)?;
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_chat_session(
+    state: State<'_, ManagedWorkbench>,
+    session_id: String,
+) -> Result<(), String> {
+    let mut ctrl = lock_ctrl(&state)?;
+    ctrl.app
+        .storage
+        .delete_chat_session(&session_id)
+        .map_err(err_str)
+}
+
 #[tauri::command]
 async fn ai_plan_inbox_classification(
     app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
     acp_state: State<'_, ManagedAcp>,
+    cancel_state: State<'_, ManagedHttpCancel>,
     instruction: String,
     turn_id: Option<String>,
     ephemeral_api_key: Option<String>,
@@ -1553,92 +1819,98 @@ async fn ai_plan_inbox_classification(
     let prompt =
         rla_ai::build_ai_classification_prompt(&batch_input, &instruction, ag_cfg.anti_fragment);
 
-    let custom_key = if ag_cfg.mode == "custom" {
-        let explicit = ephemeral_api_key
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        if explicit.is_some() {
-            explicit
-        } else {
-            let resolved_cfg = cfg_dir
-                .clone()
-                .unwrap_or_else(|| default_app_config_dir(None));
-            secrets::load_secret(&resolved_cfg, "agent:custom").ok().flatten()
-        }
+    let acp_mgr = acp_state.0.clone();
+    let cancel_reg = cancel_state.0.clone();
+    let tid = turn_id.unwrap_or_else(|| format!("triage-{}", now_epoch_millis()));
+    let http_ep = if ag_cfg.mode != "acp" {
+        let model_override = (!ag_cfg.triage_model.trim().is_empty())
+            .then_some(ag_cfg.triage_model.as_str());
+        Some(resolve_http_endpoint(
+            &ag_cfg,
+            cfg_dir.as_deref(),
+            ephemeral_api_key,
+            model_override,
+        ))
     } else {
         None
     };
 
-    let acp_mgr = acp_state.0.clone();
-    let tid = turn_id.unwrap_or_else(|| format!("triage-{}", now_epoch_millis()));
-
     tauri::async_runtime::spawn_blocking(move || -> Result<AiInboxPlanDto, RlaError> {
         let (raw_text, engine_label, model_used, thought_summary, cancelled, acp_status) =
-            match ag_cfg.mode.as_str() {
-                "acp" => {
-                    let res = acp_mgr.send_raw_prompt(
-                        &ag_cfg.acp_command,
-                        &ws_dir,
-                        cfg_dir.as_deref(),
-                        &ag_cfg.acp_model,
-                        ag_cfg.thinking_effort,
-                        &ag_cfg.approval_mode,
-                        &prompt,
-                        std::time::Duration::from_secs(120),
-                        &tid,
-                        &mut |ev| {
-                            let _ = app.emit("acp://stream", ev);
-                        },
-                    )?;
-                    (
-                        res.raw_text,
-                        format!("ACP · {}", res.agent_name),
-                        res.model_id,
-                        res.thought_summary,
-                        res.cancelled,
-                        Some(res.status),
-                    )
-                }
-                "local" => {
-                    let res = ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
-                        mode: "local",
-                        local_engine: &ag_cfg.local_engine,
-                        protocol: "openai",
-                        base_url: &ag_cfg.local_endpoint_url,
-                        model_id: &ag_cfg.local_model,
-                        api_key: None,
+            if ag_cfg.mode == "acp" {
+                let res = acp_mgr.send_raw_prompt(
+                    &ag_cfg.acp_command,
+                    &ws_dir,
+                    cfg_dir.as_deref(),
+                    &ag_cfg.acp_model,
+                    ag_cfg.thinking_effort,
+                    &ag_cfg.approval_mode,
+                    &prompt,
+                    std::time::Duration::from_secs(120),
+                    &tid,
+                    &mut |ev| {
+                        let _ = app.emit("acp://stream", ev);
+                    },
+                )?;
+                (
+                    res.raw_text,
+                    format!("ACP · {}", res.agent_name),
+                    res.model_id,
+                    res.thought_summary,
+                    res.cancelled,
+                    Some(res.status),
+                )
+            } else {
+                let ep = http_ep.expect("http_ep resolved for non-acp mode");
+                let _ = app.emit(
+                    "acp://stream",
+                    acp::AcpStreamEventDto {
+                        turn_id: tid.clone(),
+                        session_id: String::new(),
+                        kind: "status".to_string(),
+                        text: format!("正在通过 {} 整理待整理文献…", ep.engine_label),
+                        stop_reason: None,
+                    },
+                );
+                let msgs = vec![ai_http::ChatTurnMessage {
+                    role: "user".to_string(),
+                    content: prompt.clone(),
+                    image_data_url: None,
+                }];
+                let res = ai_http::invoke_http_chat_stream(
+                    &ai_http::HttpChatStreamRequest {
+                        mode: &ep.mode,
+                        local_engine: &ep.local_engine,
+                        protocol: &ep.protocol,
+                        base_url: &ep.base_url,
+                        model_id: &ep.model_id,
+                        api_key: ep.api_key.as_deref(),
                         system_prompt: "你是科研文献分类助手，严禁调用工具，仅按要求的 JSON Schema 输出归类方案。",
-                        user_prompt: &prompt,
-                    })?;
-                    (
-                        res.text,
-                        format!("本地模型 · {}", ag_cfg.local_engine),
-                        res.model_id,
-                        String::new(),
-                        false,
-                        None,
-                    )
-                }
-                _ => {
-                    let res = ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
-                        mode: "custom",
-                        local_engine: "",
-                        protocol: &ag_cfg.custom_protocol,
-                        base_url: &ag_cfg.custom_base_url,
-                        model_id: &ag_cfg.custom_model,
-                        api_key: custom_key.as_deref(),
-                        system_prompt: "你是科研文献分类助手，严禁调用工具，仅按要求的 JSON Schema 输出归类方案。",
-                        user_prompt: &prompt,
-                    })?;
-                    (
-                        res.text,
-                        format!("API · {}", ag_cfg.custom_protocol),
-                        res.model_id,
-                        String::new(),
-                        false,
-                        None,
-                    )
-                }
+                        messages: &msgs,
+                        turn_id: &tid,
+                    },
+                    &cancel_reg,
+                    &mut |ev| {
+                        let _ = app.emit(
+                            "acp://stream",
+                            acp::AcpStreamEventDto {
+                                turn_id: tid.clone(),
+                                session_id: String::new(),
+                                kind: ev.kind.to_string(),
+                                text: ev.text,
+                                stop_reason: None,
+                            },
+                        );
+                    },
+                )?;
+                (
+                    res.text,
+                    ep.engine_label,
+                    res.model_id,
+                    res.thought_summary,
+                    res.cancelled,
+                    None,
+                )
             };
 
         if cancelled {
@@ -2737,13 +3009,19 @@ async fn acp_ask_grounded(
 
 #[tauri::command]
 async fn http_ask_grounded(
+    app: tauri::AppHandle,
     state: State<'_, ManagedWorkbench>,
+    cancel_state: State<'_, ManagedHttpCancel>,
     question: String,
     paper_ids: Vec<String>,
+    history: Option<Vec<ai_http::ChatTurnMessage>>,
+    turn_id: Option<String>,
     extra_instructions: Option<String>,
     ephemeral_api_key: Option<String>,
     paper_full_text: Option<String>,
-) -> Result<AiAnswerDto, String> {
+    page_image_data_url: Option<String>,
+    pdf_context_note: Option<String>,
+) -> Result<HttpAnswerDto, String> {
     let (cfg_dir, ag_cfg, safe_papers) = {
         let ctrl = lock_ctrl(&state)?;
         let prefs = ctrl.app.storage.get_preferences().map_err(err_str)?;
@@ -2765,12 +3043,7 @@ async fn http_ask_grounded(
         )
     };
 
-    let resolved_cfg = cfg_dir.unwrap_or_else(|| default_app_config_dir(None));
-    let custom_key = ephemeral_api_key
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| secrets::load_secret(&resolved_cfg, "agent:custom").ok().flatten());
-
+    let ep = resolve_http_endpoint(&ag_cfg, cfg_dir.as_deref(), ephemeral_api_key, None);
     let cited: Vec<PaperId> = safe_papers.iter().take(12).map(|p| p.id.clone()).collect();
     let mut ctx = String::new();
     for p in safe_papers.iter().take(12) {
@@ -2784,60 +3057,105 @@ async fn http_ask_grounded(
     let effective_full_text: Option<String> =
         if ag_cfg.share_pdf_text_in_reading_ai && safe_papers.len() == 1 {
             paper_full_text
-                .map(|s| s.trim().chars().take(32_000).collect::<String>())
+                .map(|s| s.trim().chars().take(100_000).collect::<String>())
                 .filter(|s| !s.is_empty())
         } else {
             None
         };
 
+    // Place bibliographic metadata + PDF page text inside the byte-stable system prompt
+    // so multi-turn follow-ups hit Prefix Prompt Caching on gateways and upstream providers.
     let mut sys_prompt = if effective_full_text.is_some() {
-        "你是科研文献工作台 RLA 的只读伴读助手。请基于下方文献书目、摘要及按页提取的 PDF 正文文本作答，引用时使用方括号编号（如 [p01]）和页码（如 P3），不要捏造未列出的实验数据。手写笔记未提供给你。".to_string()
+        "你是科研文献工作台 RLA 的专业 AI 伴读助手。请基于下方文献书目、摘要及按页提取的 PDF 正文文本作答；引用具体页码时使用 [P3] 或 P3 标注，方便读者一键回跳；不要捏造未列出的实验数据。用户手写笔记严格保密未提供给你。".to_string()
     } else {
-        "你是科研文献工作台 RLA 的只读伴读助手。仅基于下方允许共享的文献书目与摘要作答，引用时使用方括号编号（如 [p01]），不要捏造未列出的实验数据。手写笔记与原始 PDF 字节未提供给你。".to_string()
+        "你是科研文献工作台 RLA 的专业 AI 伴读助手。仅基于下方允许共享的文献书目与摘要作答，引用文献时使用方括号编号（如 [p01]），不要捏造未列出的实验数据。手写笔记与原始 PDF 字节未提供给你。".to_string()
     };
+    sys_prompt.push_str("\n\n## 文献上下文\n");
+    sys_prompt.push_str(&ctx);
+    if let Some(note) = pdf_context_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sys_prompt.push_str("\n## PDF 覆盖范围\n");
+        sys_prompt.push_str(note);
+        sys_prompt.push('\n');
+    }
+    if let Some(ft) = effective_full_text.as_deref() {
+        sys_prompt.push_str("\n## 当前在读文献 PDF 正文文本（按页提取，不含手写笔记）\n");
+        sys_prompt.push_str(ft);
+        sys_prompt.push('\n');
+    }
     if let Some(extra) = extra_instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(extra);
     }
-    let user_prompt = if let Some(ft) = effective_full_text.as_deref() {
-        format!(
-            "## 允许共享的文献上下文\n{ctx}\n## 当前在读文献 PDF 正文文本（按页提取，不含手写笔记）\n{ft}\n\n## 用户问题\n{question}"
-        )
-    } else {
-        format!("## 允许共享的文献上下文\n{ctx}\n## 用户问题\n{question}")
-    };
+
+    let mut msgs: Vec<ai_http::ChatTurnMessage> = history
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| !m.content.trim().is_empty())
+        .map(|mut m| {
+            m.image_data_url = None;
+            m
+        })
+        .collect();
+    if msgs.len() > 24 {
+        let keep_from = msgs.len() - 24;
+        msgs.drain(..keep_from);
+    }
+    msgs.push(ai_http::ChatTurnMessage {
+        role: "user".to_string(),
+        content: question,
+        image_data_url: page_image_data_url.filter(|s| !s.trim().is_empty()),
+    });
+
+    let tid = turn_id.unwrap_or_else(|| format!("http-{}", now_epoch_millis()));
+    let cancel_reg = cancel_state.0.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let res = if ag_cfg.mode == "local" {
-            ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
-                mode: "local",
-                local_engine: &ag_cfg.local_engine,
-                protocol: "openai",
-                base_url: &ag_cfg.local_endpoint_url,
-                model_id: &ag_cfg.local_model,
-                api_key: None,
+        let _ = app.emit(
+            "acp://stream",
+            acp::AcpStreamEventDto {
+                turn_id: tid.clone(),
+                session_id: String::new(),
+                kind: "status".to_string(),
+                text: format!("正在通过 {} 流式生成…", ep.engine_label),
+                stop_reason: None,
+            },
+        );
+        let res = ai_http::invoke_http_chat_stream(
+            &ai_http::HttpChatStreamRequest {
+                mode: &ep.mode,
+                local_engine: &ep.local_engine,
+                protocol: &ep.protocol,
+                base_url: &ep.base_url,
+                model_id: &ep.model_id,
+                api_key: ep.api_key.as_deref(),
                 system_prompt: &sys_prompt,
-                user_prompt: &user_prompt,
-            })?
-        } else {
-            ai_http::invoke_http_chat_completion(&ai_http::HttpChatRequest {
-                mode: "custom",
-                local_engine: "",
-                protocol: &ag_cfg.custom_protocol,
-                base_url: &ag_cfg.custom_base_url,
-                model_id: &ag_cfg.custom_model,
-                api_key: custom_key.as_deref(),
-                system_prompt: &sys_prompt,
-                user_prompt: &user_prompt,
-            })?
-        };
-        Ok::<AiAnswerDto, RlaError>(AiAnswerDto {
+                messages: &msgs,
+                turn_id: &tid,
+            },
+            &cancel_reg,
+            &mut |ev| {
+                let _ = app.emit(
+                    "acp://stream",
+                    acp::AcpStreamEventDto {
+                        turn_id: tid.clone(),
+                        session_id: String::new(),
+                        kind: ev.kind.to_string(),
+                        text: ev.text,
+                        stop_reason: None,
+                    },
+                );
+            },
+        )?;
+        Ok::<HttpAnswerDto, RlaError>(HttpAnswerDto {
             answer: res.text,
+            thought_summary: res.thought_summary,
             cited_papers: cited,
+            model_id: res.model_id,
+            cancelled: res.cancelled,
         })
     })
     .await
-    .map_err(|e| format!("HTTP 对话线程异常：{e}"))?
+    .map_err(|e| format!("HTTP 流式对话线程异常：{e}"))?
     .map_err(err_str)
 }
 
@@ -2967,6 +3285,10 @@ async fn enrich_paper_metadata_online(
         patch.doi = Some(found.doi.clone());
         updated_fields.push("DOI".to_string());
     }
+    if existing.url.trim().is_empty() && !found.url.trim().is_empty() {
+        patch.url = Some(found.url.clone());
+        updated_fields.push("文章链接".to_string());
+    }
     let cur_abs = existing.abstract_text.trim();
     if !rla_app::is_useful_abstract(cur_abs) && rla_app::is_useful_abstract(&found.abstract_text) {
         patch.abstract_text = Some(found.abstract_text.clone());
@@ -3073,6 +3395,7 @@ async fn import_external_paper(
             paper.year.min(u16::MAX as u32) as u16
         },
         doi: clean_doi,
+        url: paper.url.trim().to_string(),
         categories: vec![CategoryId("inbox".to_string())],
         tags: vec![
             if paper.source == "arxiv" {
@@ -3223,6 +3546,9 @@ pub fn run() {
             tray_ctrl.set_close_to_tray(initial_close_to_tray);
             app.manage(ManagedWorkbench(Mutex::new(controller)));
             app.manage(ManagedAcp(Arc::new(acp::AcpSessionManager::new())));
+            app.manage(ManagedHttpCancel(Arc::new(
+                ai_http::HttpStreamCancelRegistry::new(),
+            )));
             app.manage(ManagedSidecarInstaller(Arc::new(
                 translator::SidecarInstallManager::new(),
             )));
@@ -3297,6 +3623,13 @@ pub fn run() {
             install_acp_adapter,
             acp_ask_grounded,
             http_ask_grounded,
+            http_cancel_turn,
+            probe_local_gateways,
+            list_chat_sessions,
+            get_chat_session_messages,
+            save_chat_session,
+            delete_chat_session,
+            open_external_url,
             detect_science_skills,
             install_science_skills,
             search_external_literature,
@@ -3911,5 +4244,22 @@ for raw in sys.stdin:
         ctrl.undo_operation(receipt.op_id).unwrap();
         assert_eq!(ctrl.search_papers("$in:inbox".to_string()).unwrap().len(), 3);
         mgr.reset_session();
+    }
+
+    #[test]
+    fn validate_external_http_url_allows_http_https_and_blocks_unsafe_schemes() {
+        assert_eq!(
+            validate_external_http_url("https://doi.org/10.48550/arXiv.2612.28288").unwrap(),
+            "https://doi.org/10.48550/arXiv.2612.28288"
+        );
+        assert_eq!(
+            validate_external_http_url("http://arxiv.org/abs/2501.12345").unwrap(),
+            "http://arxiv.org/abs/2501.12345"
+        );
+        assert!(validate_external_http_url("file:///etc/passwd").is_err());
+        assert!(validate_external_http_url("javascript:alert(1)").is_err());
+        assert!(validate_external_http_url("https://example.com\nfoo").is_err());
+        assert!(validate_external_http_url("https://example.com/a b").is_err());
+        assert!(validate_external_http_url("").is_err());
     }
 }

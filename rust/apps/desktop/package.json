@@ -1,7 +1,7 @@
 {
   "name": "rla-desktop-ui",
   "private": true,
-  "version": "0.1.24",
+  "version": "0.1.25",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {

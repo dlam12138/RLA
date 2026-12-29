@@ -81,6 +81,11 @@ export interface CustomThemeConfig {
 
 export interface AgentConfig {
   mode: string;
+  gateway_kind: string;
+  gateway_protocol: string;
+  gateway_base_url: string;
+  gateway_model: string;
+  triage_model: string;
   acp_agent: string;
   acp_command: string;
   acp_model: string;
@@ -166,6 +171,7 @@ export interface Paper {
   venue: string;
   year: number;
   doi: string;
+  url?: string;
   categories: string[];
   tags: string[];
   reading: ReadingStatus;
@@ -1012,19 +1018,132 @@ export async function acpAskGrounded(
   });
 }
 
+export interface ChatTurnMessageDto {
+  role: "user" | "assistant";
+  content: string;
+  image_data_url?: string | null;
+}
+
+export interface HttpAnswerDto {
+  answer: string;
+  thought_summary: string;
+  cited_papers: string[];
+  model_id: string;
+  cancelled: boolean;
+}
+
+export interface LocalGatewayItemDto {
+  id: string;
+  kind: string;
+  label: string;
+  base_url: string;
+  protocol: string;
+  supported_protocols: string[];
+  port: number;
+  pid: number | null;
+  process_name: string | null;
+  detected_via: "process_socket" | "config_file" | "saved" | "port_probe" | string;
+  running: boolean;
+  requires_auth: boolean;
+  latency_ms: number | null;
+  models: string[];
+  model_count: number;
+  status_message: string;
+}
+
+export interface LocalGatewayProbeReportDto {
+  scanned_at_ms: number;
+  gateways: LocalGatewayItemDto[];
+  message: string;
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  scope_key: string;
+  title: string;
+  model_id: string;
+  created_at_utc: string;
+  updated_at_utc: string;
+  message_count: number;
+}
+
+export interface StoredChatMessage {
+  id: string;
+  session_id: string;
+  role: string;
+  content: string;
+  thought_summary: string;
+  cited_papers: string[];
+  proposal_json: string | null;
+  applied_op_id: string | null;
+  iui_mode: boolean;
+  elapsed_secs: number;
+  has_image: boolean;
+  created_at_utc: string;
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime() || isBrowserFallbackMode()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  return callCmd("open_external_url", { url });
+}
+
+export async function probeLocalGateways(
+  ephemeralToken?: string | null,
+): Promise<LocalGatewayProbeReportDto> {
+  return callCmd("probe_local_gateways", {
+    ephemeralToken: ephemeralToken ?? null,
+  });
+}
+
+export async function httpCancelTurn(turnId?: string | null): Promise<boolean> {
+  return callCmd("http_cancel_turn", { turnId: turnId ?? null });
+}
+
+export async function listChatSessions(scopeKey?: string | null): Promise<ChatSessionSummary[]> {
+  return callCmd("list_chat_sessions", { scopeKey: scopeKey ?? null });
+}
+
+export async function getChatSessionMessages(sessionId: string): Promise<StoredChatMessage[]> {
+  return callCmd("get_chat_session_messages", { sessionId });
+}
+
+export async function saveChatSession(
+  session: ChatSessionSummary,
+  messages: StoredChatMessage[],
+): Promise<ChatSessionSummary> {
+  return callCmd("save_chat_session", { session, messages });
+}
+
+export async function deleteChatSession(sessionId: string): Promise<void> {
+  return callCmd("delete_chat_session", { sessionId });
+}
+
 export async function httpAskGrounded(
   question: string,
   paperIds: string[],
   extraInstructions?: string | null,
   ephemeralApiKey?: string | null,
   paperFullText?: string | null,
-): Promise<AiAnswer> {
+  opts?: {
+    history?: ChatTurnMessageDto[];
+    turnId?: string | null;
+    pageImageDataUrl?: string | null;
+    pdfContextNote?: string | null;
+  },
+): Promise<HttpAnswerDto> {
   return callCmd("http_ask_grounded", {
     question,
     paperIds,
+    history: opts?.history ?? [],
+    turnId: opts?.turnId ?? null,
     extraInstructions: extraInstructions ?? null,
     ephemeralApiKey: ephemeralApiKey ?? null,
     paperFullText: paperFullText ?? null,
+    pageImageDataUrl: opts?.pageImageDataUrl ?? null,
+    pdfContextNote: opts?.pdfContextNote ?? null,
   });
 }
 

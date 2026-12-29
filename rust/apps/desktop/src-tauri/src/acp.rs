@@ -2965,6 +2965,7 @@ mod tests {
             venue: "Nat. Catal.".to_string(),
             year: 2026,
             doi: "10.1038/test".to_string(),
+            url: String::new(),
             categories: vec![rla_domain::CategoryId("sac".to_string())],
             tags: vec![],
             reading: rla_domain::ReadingStatus::Read,

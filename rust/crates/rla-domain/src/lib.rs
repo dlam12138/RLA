@@ -214,10 +214,31 @@ impl Default for CustomThemeConfig {
     }
 }
 
+fn default_agent_mode() -> String {
+    "gateway".to_string()
+}
+
+fn default_gateway_kind() -> String {
+    "auto".to_string()
+}
+
+fn default_gateway_protocol() -> String {
+    "openai".to_string()
+}
+
+fn default_gateway_base_url() -> String {
+    "http://127.0.0.1:3425/v1".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {
     pub mode: String,
+    pub gateway_kind: String,
+    pub gateway_protocol: String,
+    pub gateway_base_url: String,
+    pub gateway_model: String,
+    pub triage_model: String,
     pub acp_agent: String,
     pub acp_command: String,
     pub acp_model: String,
@@ -244,7 +265,12 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            mode: "acp".to_string(),
+            mode: default_agent_mode(),
+            gateway_kind: default_gateway_kind(),
+            gateway_protocol: default_gateway_protocol(),
+            gateway_base_url: default_gateway_base_url(),
+            gateway_model: String::new(),
+            triage_model: String::new(),
             acp_agent: "dsh".to_string(),
             acp_command: "dsh --profile acp".to_string(),
             acp_model: "claude-sonnet-4-5".to_string(),
@@ -407,6 +433,24 @@ impl AppPreferences {
         self.custom_theme.grain = self.custom_theme.grain.min(100);
         self.custom_theme.blur_px = self.custom_theme.blur_px.min(48);
         self.custom_theme.veil_opacity = self.custom_theme.veil_opacity.min(95);
+        if !matches!(
+            self.agent_config.mode.as_str(),
+            "gateway" | "custom" | "local" | "acp"
+        ) {
+            self.agent_config.mode = default_agent_mode();
+        }
+        if !matches!(
+            self.agent_config.gateway_protocol.as_str(),
+            "openai" | "anthropic" | "ollama"
+        ) {
+            self.agent_config.gateway_protocol = default_gateway_protocol();
+        }
+        if !matches!(
+            self.agent_config.gateway_kind.as_str(),
+            "auto" | "magpie" | "cc-switch" | "ollama" | "lmstudio" | "llamacpp" | "generic"
+        ) {
+            self.agent_config.gateway_kind = default_gateway_kind();
+        }
         if self.agent_config.custom_protocol != "anthropic" {
             self.agent_config.custom_protocol = "openai".to_string();
         }
@@ -432,6 +476,8 @@ pub struct Paper {
     pub venue: String,
     pub year: u16,
     pub doi: String,
+    #[serde(default)]
+    pub url: String,
     pub categories: Vec<CategoryId>,
     pub tags: Vec<String>,
     pub reading: ReadingStatus,
@@ -464,6 +510,7 @@ pub struct PaperMetadataPatch {
     pub venue: Option<String>,
     pub year: Option<u16>,
     pub doi: Option<String>,
+    pub url: Option<String>,
     pub abstract_text: Option<String>,
     pub keywords: Option<Vec<String>>,
 }
@@ -565,6 +612,42 @@ pub struct ExportReceipt {
     pub output_path: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionSummary {
+    pub id: String,
+    pub scope_key: String,
+    pub title: String,
+    #[serde(default)]
+    pub model_id: String,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+    #[serde(default)]
+    pub message_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredChatMessage {
+    pub id: String,
+    pub session_id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub thought_summary: String,
+    #[serde(default)]
+    pub cited_papers: Vec<String>,
+    #[serde(default)]
+    pub proposal_json: Option<String>,
+    #[serde(default)]
+    pub applied_op_id: Option<String>,
+    #[serde(default)]
+    pub iui_mode: bool,
+    #[serde(default)]
+    pub elapsed_secs: u32,
+    #[serde(default)]
+    pub has_image: bool,
+    pub created_at_utc: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,6 +671,9 @@ mod tests {
     #[test]
     fn agent_config_and_preferences_sanitize_clamp_ranges() {
         let mut prefs = AppPreferences::default();
+        assert_eq!(prefs.agent_config.mode, "gateway");
+        assert_eq!(prefs.agent_config.gateway_kind, "auto");
+        assert_eq!(prefs.agent_config.gateway_protocol, "openai");
         assert_eq!(prefs.agent_config.custom_protocol, "openai");
         assert!(prefs.agent_config.mcp_server_enabled);
         assert_eq!(prefs.agent_config.min_cluster, 3);
@@ -602,6 +688,9 @@ mod tests {
         assert_eq!(prefs.translator_config.acp_bridge_agent, "inherit");
         assert_eq!(prefs.translator_config.acp_bridge_qps, 1);
 
+        prefs.agent_config.mode = "legacy-invalid".to_string();
+        prefs.agent_config.gateway_kind = "unknown".to_string();
+        prefs.agent_config.gateway_protocol = "unknown".to_string();
         prefs.agent_config.custom_protocol = "unknown".to_string();
         prefs.agent_config.thinking_effort = 9;
         prefs.agent_config.min_cluster = 0;
@@ -610,6 +699,9 @@ mod tests {
         prefs.translator_config.acp_bridge_qps = 9;
         prefs.sanitize();
 
+        assert_eq!(prefs.agent_config.mode, "gateway");
+        assert_eq!(prefs.agent_config.gateway_kind, "auto");
+        assert_eq!(prefs.agent_config.gateway_protocol, "openai");
         assert_eq!(prefs.agent_config.custom_protocol, "openai");
         assert_eq!(prefs.agent_config.thinking_effort, 4);
         assert_eq!(prefs.agent_config.min_cluster, 2);

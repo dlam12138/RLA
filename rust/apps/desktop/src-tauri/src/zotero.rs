@@ -1496,6 +1496,7 @@ pub fn prepare_zotero_batch_import(
             venue: it.venue.clone(),
             year: it.year,
             doi: it.doi.clone(),
+            url: String::new(),
             categories: if cats.is_empty() {
                 vec![CategoryId("inbox".to_string())]
             } else {

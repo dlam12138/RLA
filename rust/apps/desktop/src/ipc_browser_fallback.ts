@@ -77,7 +77,12 @@ const DEFAULT_PREFS: AppPreferences = {
     persisted_local: false,
   },
   agent_config: {
-    mode: "acp",
+    mode: "gateway",
+    gateway_kind: "auto",
+    gateway_protocol: "openai",
+    gateway_base_url: "http://127.0.0.1:3425/v1",
+    gateway_model: "gpt-4.1-mini",
+    triage_model: "",
     acp_agent: "dsh",
     acp_command: "dsh --profile acp",
     acp_model: "claude-sonnet-4-5",
@@ -585,6 +590,8 @@ const memStore: {
   snapshots: new Map(),
   uiSessionSnapshot: null as Record<string, unknown> | null,
 };
+const mockChatSessions = new Map<string, { id: string; scope_key: string; updated_at_utc: string; message_count: number }>();
+const mockChatMessages = new Map<string, unknown[]>();
 
 function snapshot(): WorkspaceSnapshot {
   const doctor: DoctorStorageStatus = {
@@ -1639,6 +1646,7 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         venue: ext.venue || ext.source,
         year: ext.year || 2026,
         doi: ext.doi || "",
+        url: ext.url || "",
         categories: ["inbox"],
         tags: [ext.source === "arxiv" ? "arXiv" : "OpenAlex"],
         reading: "Unread",
@@ -1655,6 +1663,70 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       };
       memStore.papers.unshift(paper);
       return structuredClone(paper) as T;
+    }
+    case "probe_local_gateways": {
+      return {
+        scanned_at_ms: Date.now(),
+        gateways: [
+          {
+            id: "magpie-3425",
+            kind: "magpie",
+            label: "Magpie",
+            base_url: "http://127.0.0.1:3425/v1",
+            protocol: "openai",
+            supported_protocols: ["openai", "anthropic"],
+            port: 3425,
+            pid: 42100,
+            process_name: "magpie",
+            detected_via: "process_socket",
+            running: true,
+            requires_auth: false,
+            latency_ms: 12,
+            models: ["gpt-4.1-mini", "claude-sonnet-4-5", "deepseek-chat"],
+            model_count: 3,
+            status_message: "运行中 · 3 个可用模型",
+          },
+        ],
+        message: "浏览器预览：模拟检测到 1 个运行中的本地网关",
+      } as T;
+    }
+    case "http_cancel_turn":
+      return true as T;
+    case "list_chat_sessions": {
+      const scope = args.scopeKey ? String(args.scopeKey) : null;
+      const list = Array.from(mockChatSessions.values())
+        .filter((s) => !scope || s.scope_key === scope)
+        .sort((a, b) => b.updated_at_utc.localeCompare(a.updated_at_utc));
+      return structuredClone(list) as T;
+    }
+    case "get_chat_session_messages": {
+      const sid = String(args.sessionId ?? "");
+      return structuredClone(mockChatMessages.get(sid) ?? []) as T;
+    }
+    case "save_chat_session": {
+      const sess = args.session as { id: string; message_count: number };
+      const msgs = (args.messages as unknown[]) ?? [];
+      sess.message_count = msgs.length;
+      mockChatSessions.set(sess.id, structuredClone(sess) as never);
+      mockChatMessages.set(sess.id, structuredClone(msgs) as never);
+      return structuredClone(sess) as T;
+    }
+    case "delete_chat_session": {
+      const sid = String(args.sessionId ?? "");
+      mockChatSessions.delete(sid);
+      mockChatMessages.delete(sid);
+      return undefined as T;
+    }
+    case "http_ask_grounded": {
+      const q = String(args.question ?? "");
+      const pids = (args.paperIds as string[]) ?? [];
+      return {
+        answer: `浏览器预览模式回复：已收到关于「${q}」的多轮伴读提问（模拟流式响应）。[P1]`,
+        thought_summary: "浏览器预览：已检索上下文并定位关键页码。",
+        cited_papers: pids.slice(0, 3),
+        model_id: "gpt-4.1-mini",
+        cancelled: false,
+      } as T;
     }
     case "export_diagnostic_log": {
       const mods = (args.modules as string[]) ?? [];

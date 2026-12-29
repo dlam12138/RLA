@@ -1061,6 +1061,7 @@ mod tests {
             venue: "J. Test".to_string(),
             year: 2026,
             doi: format!("10.1000/{id}"),
+            url: String::new(),
             categories: cats.iter().map(|s| CategoryId(s.to_string())).collect(),
             tags: tags.iter().map(|s| s.to_string()).collect(),
             reading: ReadingStatus::Unread,

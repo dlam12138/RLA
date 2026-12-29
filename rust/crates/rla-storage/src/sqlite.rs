@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rla_domain::{
-    compute_sha256_hex, AppPreferences, Category, CustomMediaMeta, ErrorCode, OpId, Paper,
-    PaperId, PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus, RlaError,
-    TranslationJob,
+    compute_sha256_hex, AppPreferences, Category, ChatSessionSummary, CustomMediaMeta, ErrorCode,
+    OpId, Paper, PaperId, PaperMetadataPatch, PdfHighlight, ReadingActivityEntry, ReadingStatus,
+    RlaError, StoredChatMessage, TranslationJob,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use tracing::debug;
@@ -153,6 +153,25 @@ impl SqliteStorage {
                 sha256 TEXT PRIMARY KEY,
                 json   TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id             TEXT PRIMARY KEY,
+                scope_key      TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                json           TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+                id         TEXT UNIQUE NOT NULL,
+                session_id TEXT NOT NULL,
+                json       TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_chat_sessions_scope
+                ON chat_sessions (scope_key, updated_at_utc DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_session
+                ON chat_messages (session_id, seq ASC);
             ",
         )
         .map_err(sqlite_err)?;
@@ -556,6 +575,44 @@ impl SqliteStorage {
 
     pub fn db_path(&self) -> &Path {
         &self.db_path
+    }
+
+    fn has_table(&self, table_name: &str) -> Result<bool, RlaError> {
+        let found: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table_name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sqlite_err)?;
+        Ok(found.is_some())
+    }
+
+    fn ensure_chat_tables(&self) -> Result<(), RlaError> {
+        self.conn
+            .execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS chat_sessions (
+                    id             TEXT PRIMARY KEY,
+                    scope_key      TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    json           TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id         TEXT UNIQUE NOT NULL,
+                    session_id TEXT NOT NULL,
+                    json       TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_chat_sessions_scope
+                    ON chat_sessions (scope_key, updated_at_utc DESC);
+                CREATE INDEX IF NOT EXISTS idx_chat_messages_session
+                    ON chat_messages (session_id, seq ASC);
+                ",
+            )
+            .map_err(sqlite_err)
     }
 
     fn save_single_paper(&mut self, paper: &Paper) -> Result<(), RlaError> {
@@ -1250,6 +1307,167 @@ impl StoragePort for SqliteStorage {
             None => Ok(None),
         }
     }
+
+    fn list_chat_sessions(
+        &self,
+        scope_key: Option<&str>,
+    ) -> Result<Vec<ChatSessionSummary>, RlaError> {
+        if !self.has_table("chat_sessions")? {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        if let Some(scope) = scope_key {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT json FROM chat_sessions WHERE scope_key = ?1 ORDER BY updated_at_utc DESC",
+                )
+                .map_err(sqlite_err)?;
+            let rows = stmt
+                .query_map(params![scope], |r| r.get::<_, String>(0))
+                .map_err(sqlite_err)?;
+            for row in rows {
+                let raw = row.map_err(sqlite_err)?;
+                out.push(serde_json::from_str(&raw).map_err(json_err)?);
+            }
+        } else {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT json FROM chat_sessions ORDER BY updated_at_utc DESC")
+                .map_err(sqlite_err)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(sqlite_err)?;
+            for row in rows {
+                let raw = row.map_err(sqlite_err)?;
+                out.push(serde_json::from_str(&raw).map_err(json_err)?);
+            }
+        }
+        Ok(out)
+    }
+
+    fn list_chat_messages(&self, session_id: &str) -> Result<Vec<StoredChatMessage>, RlaError> {
+        if !self.has_table("chat_messages")? {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json FROM chat_messages WHERE session_id = ?1 ORDER BY seq ASC")
+            .map_err(sqlite_err)?;
+        let rows = stmt
+            .query_map(params![session_id], |r| r.get::<_, String>(0))
+            .map_err(sqlite_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw = row.map_err(sqlite_err)?;
+            out.push(serde_json::from_str(&raw).map_err(json_err)?);
+        }
+        Ok(out)
+    }
+
+    fn upsert_chat_session(&mut self, session: &ChatSessionSummary) -> Result<(), RlaError> {
+        self.ensure_chat_tables()?;
+        let json = serde_json::to_string(session).map_err(json_err)?;
+        self.conn
+            .execute(
+                "INSERT INTO chat_sessions (id, scope_key, updated_at_utc, json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET
+                   scope_key = excluded.scope_key,
+                   updated_at_utc = excluded.updated_at_utc,
+                   json = excluded.json",
+                params![session.id, session.scope_key, session.updated_at_utc, json],
+            )
+            .map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    fn replace_chat_messages(
+        &mut self,
+        session_id: &str,
+        messages: &[StoredChatMessage],
+    ) -> Result<(), RlaError> {
+        self.ensure_chat_tables()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sqlite_err)?;
+        tx.execute(
+            "DELETE FROM chat_messages WHERE session_id = ?1",
+            params![session_id],
+        )
+        .map_err(sqlite_err)?;
+        for msg in messages {
+            let mut item = msg.clone();
+            item.session_id = session_id.to_string();
+            let json = serde_json::to_string(&item).map_err(json_err)?;
+            tx.execute(
+                "INSERT INTO chat_messages (id, session_id, json) VALUES (?1, ?2, ?3)",
+                params![item.id, session_id, json],
+            )
+            .map_err(sqlite_err)?;
+        }
+        let existing_sess: Option<String> = tx
+            .query_row(
+                "SELECT json FROM chat_sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sqlite_err)?;
+        if let Some(raw) = existing_sess {
+            if let Ok(mut summary) = serde_json::from_str::<ChatSessionSummary>(&raw) {
+                summary.message_count = messages.len();
+                let updated = serde_json::to_string(&summary).map_err(json_err)?;
+                tx.execute(
+                    "UPDATE chat_sessions SET json = ?1 WHERE id = ?2",
+                    params![updated, session_id],
+                )
+                .map_err(sqlite_err)?;
+            }
+        }
+        tx.commit().map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    fn delete_chat_session(&mut self, session_id: &str) -> Result<(), RlaError> {
+        if !self.has_table("chat_sessions")? && !self.has_table("chat_messages")? {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sqlite_err)?;
+        if let Ok(true) = tx
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_messages'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()
+            .map(|o| o.unwrap_or(false))
+        {
+            tx.execute(
+                "DELETE FROM chat_messages WHERE session_id = ?1",
+                params![session_id],
+            )
+            .map_err(sqlite_err)?;
+        }
+        if let Ok(true) = tx
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_sessions'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()
+            .map(|o| o.unwrap_or(false))
+        {
+            tx.execute("DELETE FROM chat_sessions WHERE id = ?1", params![session_id])
+                .map_err(sqlite_err)?;
+        }
+        tx.commit().map_err(sqlite_err)?;
+        Ok(())
+    }
 }
 
 fn sqlite_io_err(err: std::io::Error) -> RlaError {
@@ -1309,6 +1527,7 @@ mod tests {
             venue: "Nat. Catal.".to_string(),
             year: 2026,
             doi: format!("10.1038/{id}"),
+            url: String::new(),
             categories: vec![CategoryId(cat.to_string())],
             tags: tags.iter().map(|s| s.to_string()).collect(),
             reading: ReadingStatus::DeepRead,
@@ -1541,5 +1760,91 @@ mod tests {
         let loaded_prefs = reloaded.get_preferences().unwrap();
         assert_eq!(loaded_prefs.visual_theme, "grad-blue-leak");
         assert!(loaded_prefs.onboarding_done);
+    }
+
+    #[test]
+    fn chat_sessions_persist_isolate_by_scope_and_lazy_create_on_existing_v2_db() {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("rla.sqlite3");
+        let storage = SqliteStorage::init_new(&db, "ws-chat").unwrap();
+        // Simulate an older schema v2 database created before chat tables existed.
+        storage
+            .conn
+            .execute_batch("DROP TABLE IF EXISTS chat_messages; DROP TABLE IF EXISTS chat_sessions;")
+            .unwrap();
+        drop(storage);
+
+        let mut reopened = SqliteStorage::open_existing(&db).unwrap();
+        assert_eq!(reopened.list_chat_sessions(None).unwrap().len(), 0);
+        assert_eq!(reopened.list_chat_messages("s1").unwrap().len(), 0);
+
+        let s1 = ChatSessionSummary {
+            id: "s1".to_string(),
+            scope_key: "paper:p01".to_string(),
+            title: "关于催化机理".to_string(),
+            model_id: "gpt-4.1-mini".to_string(),
+            created_at_utc: "2026-12-29T05:00:00Z".to_string(),
+            updated_at_utc: "2026-12-29T05:01:00Z".to_string(),
+            message_count: 0,
+        };
+        let s2 = ChatSessionSummary {
+            id: "s2".to_string(),
+            scope_key: "workspace".to_string(),
+            title: "跨文献对比".to_string(),
+            model_id: "claude-sonnet-4-5".to_string(),
+            created_at_utc: "2026-12-29T05:02:00Z".to_string(),
+            updated_at_utc: "2026-12-29T05:03:00Z".to_string(),
+            message_count: 0,
+        };
+        reopened.upsert_chat_session(&s1).unwrap();
+        reopened.upsert_chat_session(&s2).unwrap();
+        reopened
+            .replace_chat_messages(
+                "s1",
+                &[
+                    StoredChatMessage {
+                        id: "m1".to_string(),
+                        session_id: "s1".to_string(),
+                        role: "user".to_string(),
+                        content: "总结第一页".to_string(),
+                        thought_summary: String::new(),
+                        cited_papers: vec![],
+                        proposal_json: None,
+                        applied_op_id: None,
+                        iui_mode: false,
+                        elapsed_secs: 0,
+                        has_image: false,
+                        created_at_utc: "2026-12-29T05:00:00Z".to_string(),
+                    },
+                    StoredChatMessage {
+                        id: "m2".to_string(),
+                        session_id: "s1".to_string(),
+                        role: "assistant".to_string(),
+                        content: "[P1] 阐述了反应路径".to_string(),
+                        thought_summary: "先定位摘要".to_string(),
+                        cited_papers: vec!["p01".to_string()],
+                        proposal_json: None,
+                        applied_op_id: None,
+                        iui_mode: false,
+                        elapsed_secs: 3,
+                        has_image: false,
+                        created_at_utc: "2026-12-29T05:01:00Z".to_string(),
+                    },
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(reopened.list_chat_sessions(Some("paper:p01")).unwrap().len(), 1);
+        assert_eq!(
+            reopened.list_chat_sessions(Some("paper:p01")).unwrap()[0].message_count,
+            2
+        );
+        assert_eq!(reopened.list_chat_sessions(Some("workspace")).unwrap().len(), 1);
+        assert_eq!(reopened.list_chat_messages("s1").unwrap().len(), 2);
+
+        reopened.delete_chat_session("s1").unwrap();
+        assert_eq!(reopened.list_chat_sessions(Some("paper:p01")).unwrap().len(), 0);
+        assert_eq!(reopened.list_chat_messages("s1").unwrap().len(), 0);
+        assert_eq!(reopened.list_chat_sessions(None).unwrap().len(), 1);
     }
 }

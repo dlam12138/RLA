@@ -5,6 +5,7 @@ import {
   deleteHighlight,
   enrichPaperMetadataOnline,
   getWorkspaceSnapshot,
+  openExternalUrl,
   parseIpcError,
   pickLocalPdfDialog,
   setReadingStatus,
@@ -688,7 +689,13 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
         <section class="rs-section">
           <div class="rs-section-head">
             <span class="rs-section-title">文献信息</span>
-            <div style="display:flex; align-items:center; gap:6px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              ${(() => {
+                const hp = resolvePaperHomepageUrl(p);
+                return hp
+                  ? `<button type="button" class="btn sm ghost" id="reading-open-homepage-btn" data-action="open-paper-homepage" title="${escapeAttr(hp.isFallbackSearch ? "未录入 DOI/链接，将在浏览器检索文章主页" : `在默认浏览器打开：${hp.url}`)}">${escapeHtml(hp.label)} ↗</button>`
+                  : "";
+              })()}
               ${
                 p.pdf_path
                   ? `<button type="button" class="btn sm ghost" id="reading-extract-meta-btn" data-action="extract-paper-metadata" title="离线从本地 PDF 提取标题、作者、DOI 与摘要（不改动笔记）">提取题录</button>`
@@ -711,7 +718,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
               <span class="kv-val" id="reading-sidebar-status">${escapeHtml(readingStatusLabel(p.reading))}</span>
             </div>
           </div>
-          ${p.doi ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--accent); font-family:var(--font-mono); word-break:break-all;">DOI: ${escapeHtml(p.doi)}</div>` : ""}
+          ${p.doi ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--accent); font-family:var(--font-mono); word-break:break-all;"><button type="button" class="rs-doi-link" data-action="open-paper-doi" title="在默认浏览器打开 DOI 链接">DOI: ${escapeHtml(p.doi)} ↗</button></div>` : ""}
           ${p.keywords.length ? `<div class="chip-row">${p.keywords.map((k) => `<span class="pill">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
           ${p.abstract_text ? `<div class="rs-abstract">${escapeHtml(p.abstract_text)}</div>` : ""}
         </section>
@@ -982,6 +989,79 @@ async function fitActivePdfWidth(): Promise<void> {
       await transHandle.setScale(fitted, false);
     }
     syncPdfStatusBadge();
+  }
+}
+
+function resolvePaperHomepageUrl(
+  p: Paper,
+): { url: string; label: string; isFallbackSearch: boolean } | null {
+  const rawUrl = (p.url ?? "").trim();
+  if (/^https?:\/\/\S+$/i.test(rawUrl)) {
+    return { url: rawUrl, label: "文章主页", isFallbackSearch: false };
+  }
+  const rawDoi = (p.doi ?? "").trim();
+  if (rawDoi) {
+    const cleanDoi = rawDoi
+      .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+      .replace(/^doi:\s*/i, "")
+      .trim();
+    if (cleanDoi) {
+      const arxivMatch = /^10\.48550\/arxiv\.(.+)$/i.exec(cleanDoi);
+      if (arxivMatch?.[1]) {
+        return {
+          url: `https://arxiv.org/abs/${arxivMatch[1]}`,
+          label: "arXiv 主页",
+          isFallbackSearch: false,
+        };
+      }
+      return {
+        url: `https://doi.org/${cleanDoi}`,
+        label: "文章主页",
+        isFallbackSearch: false,
+      };
+    }
+  }
+  const title = (p.title ?? "").trim();
+  if (title) {
+    return {
+      url: `https://scholar.google.com/scholar?q=${encodeURIComponent(title)}`,
+      label: "检索主页",
+      isFallbackSearch: true,
+    };
+  }
+  return null;
+}
+
+export function getCurrentReadingPdfPage(): number {
+  const s = getState();
+  if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+    return Math.max(1, pdfViewerState.transPageNum || 1);
+  }
+  if (s.readMode !== "bilingual" && lastPrimaryMountedSide === "Translated") {
+    return Math.max(1, pdfViewerState.transPageNum || 1);
+  }
+  return Math.max(1, pdfViewerState.pageNum || 1);
+}
+
+export function jumpToReadingPdfPage(page: number): void {
+  const s = getState();
+  const safePage = Math.max(1, Math.floor(page) || 1);
+  if (s.readMode === "bilingual" && s.bilingualPaneMode === "translated") {
+    const max = Math.max(1, pdfViewerState.transNumPages || safePage);
+    transHandle?.scrollToPage(Math.min(safePage, max));
+    return;
+  }
+  if (s.readMode !== "bilingual" && lastPrimaryMountedSide === "Translated") {
+    const max = Math.max(1, pdfViewerState.transNumPages || safePage);
+    origHandle?.scrollToPage(Math.min(safePage, max));
+    return;
+  }
+  const max = Math.max(1, pdfViewerState.numPages || safePage);
+  const target = Math.min(safePage, max);
+  origHandle?.scrollToPage(target);
+  if (s.readMode === "bilingual" && s.bilingualSyncScroll) {
+    const tMax = Math.max(1, pdfViewerState.transNumPages || target);
+    transHandle?.scrollToPage(Math.min(target, tMax));
   }
 }
 
@@ -1852,6 +1932,31 @@ export function bindStaticReadingEvents(): void {
         scheduleSaveUiSessionState();
         break;
       }
+      case "open-paper-homepage":
+        if (p) {
+          const hp = resolvePaperHomepageUrl(p);
+          if (!hp) {
+            showToast("当前文献缺少 DOI 或文章链接，请先点击「在线补全」");
+            break;
+          }
+          void openExternalUrl(hp.url).catch((err) => {
+            showToast(`打开文章主页失败：${parseIpcError(err).message}`);
+          });
+        }
+        break;
+      case "open-paper-doi":
+        if (p && p.doi) {
+          const clean = p.doi
+            .trim()
+            .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+            .replace(/^doi:\s*/i, "");
+          if (clean) {
+            void openExternalUrl(`https://doi.org/${clean}`).catch((err) => {
+              showToast(`打开 DOI 链接失败：${parseIpcError(err).message}`);
+            });
+          }
+        }
+        break;
       case "enrich-paper-online":
         if (p) {
           const btn = document.getElementById("reading-enrich-online-btn") as HTMLButtonElement | null;

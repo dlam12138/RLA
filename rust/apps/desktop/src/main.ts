@@ -45,6 +45,7 @@ import {
   renderChat,
   setReadingAiOpen,
   syncAgentLayout,
+  syncChatScope,
   triggerPrompt,
 } from "./views/agentDock";
 import {
@@ -104,6 +105,7 @@ registerViewCallbacks({
   setReadingAiOpen,
   resyncReadingPdfLayout,
   syncReadingAiButtons,
+  syncChatScope,
 });
 
 function bindGlobalStaticEvents(): void {
@@ -267,6 +269,7 @@ async function bootstrap(): Promise<void> {
     st.savedSecrets = vault.secrets;
     st.secretCipherLabel = vault.cipher_label;
     st.sessionCustomApiKey = vault.secrets["agent:custom"] ?? "";
+    st.sessionGatewayToken = vault.secrets["agent:gateway"] ?? "";
     const trSlot = `translator:${st.preferences.translator_config.service}`;
     st.sessionTranslatorKey = vault.secrets[trSlot] ?? "";
   } catch {
@@ -332,6 +335,9 @@ async function bootstrap(): Promise<void> {
     if (scrollEl && restoredHints.studioScrollTop > 0) {
       scrollEl.scrollTop = restoredHints.studioScrollTop;
     }
+  }
+  if (!restoredHints?.hasMessages) {
+    syncChatScope(true);
   }
 
   document.addEventListener("visibilitychange", () => {

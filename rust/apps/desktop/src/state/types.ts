@@ -4,12 +4,14 @@ import type {
   AcpSessionStatusDto,
   AppPreferences,
   Category,
+  ChatSessionSummary,
   CustomThemeConfig,
   DiagnosticExportReceiptDto,
   DiagnosticSummaryDto,
   DoctorStorageStatus,
   ExportFormat,
   ExportOwnership,
+  LocalGatewayProbeReportDto,
   OpLogEntry,
   Paper,
   PdfHighlight,
@@ -78,6 +80,8 @@ export interface AgentChatMessage {
   loaderPhase?: "thinking" | "working" | "waiting" | "done" | "error";
   toolSteps?: Array<{ label: string; elapsedSecs: number; status: "done" | "error" }>;
   iuiMode?: boolean;
+  hasImage?: boolean;
+  attachedPage?: number;
 }
 
 export interface DesktopState {
@@ -158,6 +162,16 @@ export interface DesktopState {
   fetchingBucket: string | null;
   customModelInputOpen: Record<string, boolean>;
   sessionCustomApiKey: string;
+  sessionGatewayToken: string;
+  showGatewayToken: boolean;
+  gatewayProbe: LocalGatewayProbeReportDto | null;
+  probingGateways: boolean;
+  chatSessions: ChatSessionSummary[];
+  activeChatSessionId: string | null;
+  activeChatScopeKey: string;
+  chatHistoryMenuOpen: boolean;
+  attachCurrentPdfPageImage: boolean;
+  lastPdfContextBadge: string;
   sessionTranslatorKey: string;
   savedSecrets: Record<string, string>;
   secretCipherLabel: string;

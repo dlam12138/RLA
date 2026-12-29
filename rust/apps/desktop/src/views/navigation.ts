@@ -2,6 +2,7 @@ import {
   acpGetSessionStatus,
   detectAcpAdapters,
   getDiagnosticsSummary,
+  probeLocalGateways,
   recordReadingActivity as recordReadingActivityIpc,
   savePreferences,
   type Category,
@@ -36,6 +37,7 @@ export interface ViewCallbacks {
   setReadingAiOpen: (open: boolean) => void;
   syncReadingAiButtons: () => void;
   resyncReadingPdfLayout: () => void;
+  syncChatScope: () => void;
 }
 
 let callbacks: Partial<ViewCallbacks> = {};
@@ -142,6 +144,7 @@ export async function persistPreferencesSafe(): Promise<void> {
 
 export function getActiveAgentBucket(): string {
   const ag = getState().preferences.agent_config;
+  if (ag.mode === "gateway") return `gateway:${ag.gateway_kind || "auto"}`;
   if (ag.mode === "acp") return `acp:${ag.acp_agent}`;
   if (ag.mode === "local") return `local:${ag.local_engine}`;
   if (ag.custom_protocol === "anthropic") return "custom:anthropic";
@@ -151,6 +154,7 @@ export function getActiveAgentBucket(): string {
 
 export function getActiveAgentModelId(): string {
   const ag = getState().preferences.agent_config;
+  if (ag.mode === "gateway") return ag.gateway_model;
   if (ag.mode === "acp") return ag.acp_model;
   if (ag.mode === "local") return ag.local_model;
   return ag.custom_model;
@@ -183,20 +187,39 @@ export function syncDockPrivacyBadgeText(): void {
     codex: "Codex",
     custom: "ACP",
   };
+  const gatewayLabels: Record<string, string> = {
+    auto: "网关",
+    magpie: "Magpie",
+    "cc-switch": "CC Switch",
+    ollama: "Ollama",
+    lmstudio: "LM Studio",
+    llamacpp: "llama.cpp",
+    generic: "网关",
+  };
   const effortLabels = ["关闭", "低", "均衡", "深度", "极深"];
   const permLabels: Record<string, string> = {
     readonly: "只读",
     propose: "提议",
     propose_mcp: "提议+MCP",
   };
-  const backendLabel =
-    ag.mode === "acp" ? (runnerLabels[ag.acp_agent] ?? "ACP") : ag.mode === "local" ? "本地" : "自定义";
-  const modelLabel = formatDockModelLabel(getActiveAgentModelId());
-  const effortLbl = effortLabels[ag.thinking_effort] ?? "均衡";
-  const permLbl = permLabels[ag.approval_mode] ?? "提议";
+  const modelLabel = formatDockModelLabel(getActiveAgentModelId()) || "未选模型";
   const badgeEl = document.getElementById("dock-privacy-badge");
-  if (badgeEl) {
+  if (!badgeEl) return;
+  if (ag.mode === "acp") {
+    const backendLabel = runnerLabels[ag.acp_agent] ?? "ACP";
+    const effortLbl = effortLabels[ag.thinking_effort] ?? "均衡";
+    const permLbl = permLabels[ag.approval_mode] ?? "提议";
     badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelLabel)} · ${effortLbl} · ${permLbl}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
+  } else {
+    const backendLabel =
+      ag.mode === "gateway"
+        ? (gatewayLabels[ag.gateway_kind] ?? "网关")
+        : ag.mode === "local"
+          ? "本地"
+          : ag.custom_protocol === "anthropic"
+            ? "Anthropic"
+            : "API";
+    badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelLabel)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
   }
 }
 
@@ -504,6 +527,7 @@ export function switchView(next: ViewKind | FieldMode): void {
       document.getElementById("agent-sheet")?.classList.remove("open");
       document.getElementById("agent-config-popover")?.classList.remove("open");
     }
+    window.setTimeout(() => callbacks.syncChatScope?.(), 0);
   }
   s.view = targetView;
   document.body.classList.toggle("view-reading", targetView === "reading");
@@ -575,6 +599,27 @@ export function openSettingsDetail(tab: SettingsTab): void {
       })
       .catch(() => {});
   } else if (tab === "ai") {
+    const curState = getState();
+    if (!curState.gatewayProbe && !curState.probingGateways) {
+      curState.probingGateways = true;
+      void probeLocalGateways(curState.sessionGatewayToken.trim() || null)
+        .then((report) => {
+          const st = getState();
+          st.gatewayProbe = report;
+          st.probingGateways = false;
+          for (const g of report.gateways) {
+            if (g.models.length > 0) {
+              st.fetchedModels[`gateway:${g.kind}`] = g.models;
+            }
+          }
+          if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "ai") {
+            callbacks.renderFieldStageOnly?.();
+          }
+        })
+        .catch(() => {
+          getState().probingGateways = false;
+        });
+    }
     void Promise.all([detectAcpAdapters(), acpGetSessionStatus()])
       .then(([adapters, sess]) => {
         const cur = getState();
@@ -636,6 +681,7 @@ export function openPaperInReader(paperId: string, mode: ReadMode = "notes"): vo
   s.readMode = mode;
   void recordActivityDelta(8, paperId, 0);
   switchView("reading");
+  callbacks.syncChatScope?.();
 }
 
 export function navigateStudioBack(): void {

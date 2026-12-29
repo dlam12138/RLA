@@ -761,6 +761,7 @@ fn demo_paper(
         venue: venue.to_string(),
         year,
         doi: doi.to_string(),
+        url: String::new(),
         categories: categories.iter().map(|c| CategoryId(c.to_string())).collect(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
         reading,
