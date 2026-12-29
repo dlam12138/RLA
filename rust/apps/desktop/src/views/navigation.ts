@@ -2,12 +2,12 @@ import {
   acpGetSessionStatus,
   detectAcpAdapters,
   getDiagnosticsSummary,
-  probeLocalGateways,
   recordReadingActivity as recordReadingActivityIpc,
   savePreferences,
   type Category,
   type Paper,
 } from "../ipc";
+import { autoSyncActiveModels } from "./agentControls";
 import { getSystemPolarity, THEME_TOKENS } from "../renderers/themeTokens";
 import { applyGlobalAppearanceVars, syncAllThemeEngines } from "../renderers/themeManager";
 import { ASCII_THEME_KEYS, syncPreviewAscii } from "../renderers/livingAscii";
@@ -209,7 +209,9 @@ export function syncDockPrivacyBadgeText(): void {
     const backendLabel = runnerLabels[ag.acp_agent] ?? "ACP";
     const effortLbl = effortLabels[ag.thinking_effort] ?? "均衡";
     const permLbl = permLabels[ag.approval_mode] ?? "提议";
-    badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelLabel)} · ${effortLbl} · ${permLbl}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
+    const fullText = `${backendLabel} · ${modelLabel} · ${effortLbl} · ${permLbl}`;
+    badgeEl.title = `${fullText}（点击配置）`;
+    badgeEl.innerHTML = `<span class="dock-model-label">${escapeHtml(fullText)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><polyline points="6 9 12 15 18 9"/></svg>`;
   } else {
     const backendLabel =
       ag.mode === "gateway"
@@ -219,7 +221,9 @@ export function syncDockPrivacyBadgeText(): void {
           : ag.custom_protocol === "anthropic"
             ? "Anthropic"
             : "API";
-    badgeEl.innerHTML = `<span>${escapeHtml(backendLabel)} · ${escapeHtml(modelLabel)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>`;
+    const fullText = `${backendLabel} · ${modelLabel}`;
+    badgeEl.title = `${fullText}（点击切换模型与配置）`;
+    badgeEl.innerHTML = `<span class="dock-model-label">${escapeHtml(fullText)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><polyline points="6 9 12 15 18 9"/></svg>`;
   }
 }
 
@@ -316,19 +320,28 @@ export function updateGlobalBadges(): void {
   }
 
   let scopeText: string;
+  let scopeShort: string;
   const curPaper = currentPaper();
   if (s.view === "reading" && curPaper) {
     if (s.readingAgentScope === "current") {
-      scopeText = `当前文献 · ${shortTitleForBadge(curPaper.title_zh || curPaper.title, 16)}`;
+      scopeText = `当前文献 · ${shortTitleForBadge(curPaper.title_zh || curPaper.title, 28)}`;
+      scopeShort = "本文";
     } else if (s.readingAgentScope === "tray") {
       scopeText = `精读 ${tray} 篇`;
+      scopeShort = `精读 ${tray}`;
     } else {
       scopeText = `全库 ${total} 篇`;
+      scopeShort = `全库 ${total}`;
     }
   } else {
     scopeText = s.agentScope === "tray" ? `精读 ${tray} 篇` : `全库 ${total} 篇`;
+    scopeShort = s.agentScope === "tray" ? `精读 ${tray}` : `全库 ${total}`;
   }
-  setTxt("scope-toggle", `上下文：${scopeText}`);
+  const scopeBtn = document.getElementById("scope-toggle");
+  if (scopeBtn) {
+    scopeBtn.textContent = scopeShort;
+    scopeBtn.title = `上下文范围：${scopeText}（点击切换）`;
+  }
   setTxt("flap-ctx-badge", scopeText);
 
   const quickChips = document.querySelectorAll<HTMLElement>(".agent-quick-prompt");
@@ -354,8 +367,8 @@ export function updateGlobalBadges(): void {
   if (agentInp) {
     agentInp.placeholder =
       s.view === "reading" && curPaper
-        ? `围绕当前文献（${shortTitleForBadge(curPaper.title_zh || curPaper.title, 20)}）提问……`
-        : "基于本地文献提问、对比精读文献，或整理待整理文献……";
+        ? "围绕当前文献提问，支持 @P12 指定页码…"
+        : "基于本地文献提问、对比或整理…";
   }
 
   syncDockPrivacyBadgeText();
@@ -600,26 +613,15 @@ export function openSettingsDetail(tab: SettingsTab): void {
       .catch(() => {});
   } else if (tab === "ai") {
     const curState = getState();
-    if (!curState.gatewayProbe && !curState.probingGateways) {
-      curState.probingGateways = true;
-      void probeLocalGateways(curState.sessionGatewayToken.trim() || null)
-        .then((report) => {
-          const st = getState();
-          st.gatewayProbe = report;
-          st.probingGateways = false;
-          for (const g of report.gateways) {
-            if (g.models.length > 0) {
-              st.fetchedModels[`gateway:${g.kind}`] = g.models;
-            }
-          }
-          if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "ai") {
-            callbacks.renderFieldStageOnly?.();
-          }
-        })
-        .catch(() => {
-          getState().probingGateways = false;
-        });
-    }
+    void autoSyncActiveModels(
+      () => {
+        const st = getState();
+        if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "ai") {
+          callbacks.renderFieldStageOnly?.();
+        }
+      },
+      { force: !curState.gatewayProbe },
+    );
     void Promise.all([detectAcpAdapters(), acpGetSessionStatus()])
       .then(([adapters, sess]) => {
         const cur = getState();

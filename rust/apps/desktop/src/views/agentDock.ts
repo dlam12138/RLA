@@ -44,6 +44,7 @@ import {
 import { healStreamingMarkdown, StreamPaceBuffer } from "../utils/streamRenderer";
 import {
   alignModelToBucket,
+  autoSyncActiveModels,
   bindModelAndEffortEvents,
   buildEffortSliderHtml,
   buildModelPickerHtml,
@@ -354,7 +355,10 @@ export function syncAgentStreamingControls(): void {
       const curPage = getCurrentReadingPdfPage();
       imgBtn.classList.toggle("toggled", s.attachCurrentPdfPageImage);
       imgBtn.setAttribute("aria-pressed", String(s.attachCurrentPdfPageImage));
-      imgBtn.textContent = s.attachCurrentPdfPageImage ? `已附 P${curPage} 图` : "当前页图";
+      imgBtn.textContent = s.attachCurrentPdfPageImage ? `P${curPage} 图` : "页图";
+      imgBtn.title = s.attachCurrentPdfPageImage
+        ? `下次发送将附带第 ${curPage} 页截图（点击取消）`
+        : "将当前 PDF 页面截图发给视觉模型解读图表/公式";
     }
   }
   if (statusEl) {
@@ -693,6 +697,18 @@ export function renderChat(): void {
   if (!feed) return;
   const s = getState();
   scheduleSaveUiSessionState();
+  const quickRow = document.getElementById("dock-quick-row");
+  if (quickRow) {
+    quickRow.hidden = s.messages.length > 0;
+  }
+  if (s.messages.length === 0) {
+    const emptyHint =
+      s.view === "reading"
+        ? "支持当前 PDF 全文伴读、输入 @P12 引用指定页，或点「页图」解读图表与公式。"
+        : "可基于精读/全库文献提问，或一键整理待整理区。";
+    feed.innerHTML = `<div class="agent-empty-hint">${escapeHtml(emptyHint)}</div>`;
+    return;
+  }
   feed.innerHTML = s.messages
     .map((m, idx) => {
       if (m.role === "user") {
@@ -764,8 +780,11 @@ export function renderChat(): void {
               )
               .join("")}</div>`
           : "";
+      const thoughtLabel = m.streaming && !m.text
+        ? `深度思考中…${elapsedVal > 0 ? `（${elapsedVal}s）` : ""}`
+        : `深度思考${elapsedVal > 0 ? `（${elapsedVal}s）` : ""}`;
       const thoughtHtml = m.thoughtSummary
-        ? `<details style="margin-bottom:6px; font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--ink-muted);" ${m.streaming ? "open" : ""}><summary style="cursor:pointer;">深度思考${elapsedVal > 0 && !m.streaming ? `（${elapsedVal}s）` : ""}</summary><div style="margin-top:4px; white-space:pre-wrap;">${escapeHtml(m.thoughtSummary)}</div></details>`
+        ? `<details class="agent-thought-box" data-thought-msg-idx="${idx}"${m.thoughtExpanded ? " open" : ""}><summary>${escapeHtml(thoughtLabel)}</summary><div class="agent-thought-body">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
       const iuiCheck = extractIuiSource(m.text, Boolean(m.iuiMode));
       const iuiKey = m.turnId || `msg-${idx}`;
@@ -1289,7 +1308,24 @@ export function bindAgentDockEvents(): void {
       } else if (ev.kind === "thought_delta") {
         msg.thoughtSummary = `${msg.thoughtSummary ?? ""}${ev.text}`;
         msg.loaderPhase = "thinking";
-        renderChat();
+        const turnCard = document.querySelector<HTMLElement>(
+          `[data-streaming-turn="${ev.turn_id}"]`,
+        );
+        const existingBox = turnCard?.querySelector<HTMLDetailsElement>(".agent-thought-box");
+        const existingBody = existingBox?.querySelector<HTMLElement>(".agent-thought-body");
+        if (existingBox && existingBody) {
+          existingBody.textContent = msg.thoughtSummary;
+          const sumEl = existingBox.querySelector("summary");
+          if (sumEl) {
+            const secs = msg.elapsedSecs ?? 0;
+            sumEl.textContent = `深度思考中…${secs > 0 ? `（${secs}s）` : ""}`;
+          }
+          if (existingBox.open) {
+            existingBody.scrollTop = existingBody.scrollHeight;
+          }
+        } else {
+          renderChat();
+        }
       } else if (ev.kind === "text_delta") {
         msg.text += ev.text;
         msg.statusText = "正在流式回复…";
@@ -1498,6 +1534,11 @@ export function bindAgentDockEvents(): void {
     const s = getState();
     s.agentConfigOpen = !s.agentConfigOpen;
     renderAgentConfigPopover();
+    if (s.agentConfigOpen) {
+      void autoSyncActiveModels(() => {
+        if (getState().agentConfigOpen) renderAgentConfigPopover();
+      });
+    }
   });
 
   document.getElementById("agent-send-btn")?.addEventListener("click", () => {
@@ -1517,6 +1558,18 @@ export function bindAgentDockEvents(): void {
       if (p) triggerPrompt(p);
     });
   });
+
+  document.getElementById("agent-feed")?.addEventListener(
+    "toggle",
+    (e) => {
+      const det = e.target as HTMLDetailsElement | null;
+      if (!det?.classList?.contains("agent-thought-box")) return;
+      const idx = Number(det.dataset.thoughtMsgIdx ?? "-1");
+      const msg = getState().messages[idx];
+      if (msg) msg.thoughtExpanded = det.open;
+    },
+    true,
+  );
 
   document.getElementById("agent-feed")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-chat-action]");

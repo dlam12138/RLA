@@ -65,10 +65,13 @@ import { getBundledChangelogEntries, renderReleaseNotesHtml } from "../utils/rel
 import { renderProgressBarHtml } from "../utils/uiComponents";
 import {
   alignModelToBucket,
+  autoSyncActiveModels,
   bindModelAndEffortEvents,
   buildEffortSliderHtml,
   buildModelPickerHtml,
+  getBucketModels,
   pushActiveAcpConfigOption,
+  syncGatewayProbeToState,
 } from "./agentControls";
 import {
   backToSettingsOverview,
@@ -687,7 +690,6 @@ function buildSettingsTabBody(tab: SettingsTab): string {
                 bucket: activeBucket,
                 selectedId: ag.gateway_model || "gpt-4.1-mini",
                 targetField: "agent",
-                buttonText: "拉取网关模型",
               })}
             </div>
           </div>
@@ -696,7 +698,12 @@ function buildSettingsTabBody(tab: SettingsTab): string {
               <label class="form-label" style="margin:0;">可选：论文整理专用模型（留空则复用主模型）</label>
               ${ag.triage_model ? `<button type="button" class="btn sm ghost" data-action="ai-triage-model-clear">清空（复用主模型）</button>` : ""}
             </div>
-            <input type="text" class="field-input" spellcheck="false" placeholder="例如 gpt-4.1-mini / deepseek-chat（留空自动复用伴读主模型）" value="${escapeAttr(ag.triage_model)}" data-action="ai-triage-model" />
+            <input type="text" class="field-input" list="gateway-models-datalist" spellcheck="false" placeholder="例如 gpt-4.1-mini / deepseek-chat（留空自动复用伴读主模型）" value="${escapeAttr(ag.triage_model)}" data-action="ai-triage-model" />
+            <datalist id="gateway-models-datalist">
+              ${getBucketModels(activeBucket)
+                .map((m) => `<option value="${escapeAttr(m.id)}"></option>`)
+                .join("")}
+            </datalist>
           </div>
           <div class="form-field">
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
@@ -2062,28 +2069,33 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             ag.gateway_model || "gpt-4.1-mini",
             `gateway:${ag.gateway_kind || "auto"}`,
           );
-          if (!s.gatewayProbe && !s.probingGateways) {
-            s.probingGateways = true;
-            void probeLocalGateways(s.sessionGatewayToken.trim() || null)
-              .then((report) => {
-                const st = getState();
-                st.gatewayProbe = report;
-                st.probingGateways = false;
-                for (const g of report.gateways) {
-                  if (g.models.length > 0) st.fetchedModels[`gateway:${g.kind}`] = g.models;
-                }
-                rerenderStage();
-              })
-              .catch(() => {
-                getState().probingGateways = false;
-              });
-          }
+          void autoSyncActiveModels(
+            () => {
+              rerenderStage();
+              refreshAgentConfigPopoverUi();
+            },
+            { force: !s.gatewayProbe },
+          );
         } else if (nextMode === "acp") {
           ag.acp_model = alignModelToBucket(ag.acp_model, `acp:${ag.acp_agent}`);
         } else if (nextMode === "local") {
           ag.local_model = alignModelToBucket(ag.local_model, `local:${ag.local_engine}`);
+          void autoSyncActiveModels(
+            () => {
+              rerenderStage();
+              refreshAgentConfigPopoverUi();
+            },
+            { force: true },
+          );
         } else {
           ag.custom_model = alignModelToBucket(ag.custom_model, getActiveAgentBucket());
+          void autoSyncActiveModels(
+            () => {
+              rerenderStage();
+              refreshAgentConfigPopoverUi();
+            },
+            { force: true },
+          );
         }
         s.testStatusAgent = "";
         updateGlobalBadges();
@@ -2097,13 +2109,11 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         void probeLocalGateways(s.sessionGatewayToken.trim() || null)
           .then((report) => {
-            const st = getState();
-            st.gatewayProbe = report;
-            st.probingGateways = false;
-            for (const g of report.gateways) {
-              if (g.models.length > 0) st.fetchedModels[`gateway:${g.kind}`] = g.models;
-            }
+            getState().probingGateways = false;
+            syncGatewayProbeToState(report, { autoSelectModel: true });
+            updateGlobalBadges();
             rerenderStage();
+            refreshAgentConfigPopoverUi();
             showToast(report.message);
           })
           .catch((err) => {
@@ -2143,6 +2153,13 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
         rerenderStage();
         refreshAgentConfigPopoverUi();
         void persistPreferencesSafe();
+        void autoSyncActiveModels(
+          () => {
+            rerenderStage();
+            refreshAgentConfigPopoverUi();
+          },
+          { force: true },
+        );
         break;
       }
       case "ai-toggle-gateway-token":
@@ -3187,7 +3204,29 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       } else {
         rerenderStage();
       }
-    } else if (action === "ai-gateway-url" || action === "ai-triage-model") {
+    } else if (action === "ai-gateway-url") {
+      updateGlobalBadges();
+      refreshAgentConfigPopoverUi();
+      void persistPreferencesSafe();
+      void autoSyncActiveModels(
+        () => {
+          rerenderStage();
+          refreshAgentConfigPopoverUi();
+        },
+        { force: true },
+      );
+    } else if (action === "ai-local-url") {
+      updateGlobalBadges();
+      refreshAgentConfigPopoverUi();
+      void persistPreferencesSafe();
+      void autoSyncActiveModels(
+        () => {
+          rerenderStage();
+          refreshAgentConfigPopoverUi();
+        },
+        { force: true },
+      );
+    } else if (action === "ai-triage-model") {
       updateGlobalBadges();
       refreshAgentConfigPopoverUi();
       void persistPreferencesSafe();
@@ -3202,6 +3241,13 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
       rerenderStage();
       refreshAgentConfigPopoverUi();
       void persistPreferencesSafe();
+      void autoSyncActiveModels(
+        () => {
+          rerenderStage();
+          refreshAgentConfigPopoverUi();
+        },
+        { force: true },
+      );
     } else if (action === "ai-custom-key") {
       void persistEncryptedSecretSlot("agent:custom", target.value, rerenderStage, true);
     } else if (action === "tr-session-key") {

@@ -1511,8 +1511,11 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
         : `已完成 HTTP 模型问答预览「${q}」（共引用 ${pids.length} 篇文献，已隔离私密笔记${pdfNote}）。`;
       return {
         answer,
+        thought_summary: "浏览器预览：已检索上下文并定位关键页码。",
         cited_papers: pids.slice(0, 6),
         grounding_mode: "browser-preview",
+        model_id: "gpt-4.1-mini",
+        cancelled: false,
       } as T;
     }
     case "detect_science_skills": {
@@ -1716,17 +1719,6 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       mockChatSessions.delete(sid);
       mockChatMessages.delete(sid);
       return undefined as T;
-    }
-    case "http_ask_grounded": {
-      const q = String(args.question ?? "");
-      const pids = (args.paperIds as string[]) ?? [];
-      return {
-        answer: `浏览器预览模式回复：已收到关于「${q}」的多轮伴读提问（模拟流式响应）。[P1]`,
-        thought_summary: "浏览器预览：已检索上下文并定位关键页码。",
-        cited_papers: pids.slice(0, 3),
-        model_id: "gpt-4.1-mini",
-        cancelled: false,
-      } as T;
     }
     case "export_diagnostic_log": {
       const mods = (args.modules as string[]) ?? [];

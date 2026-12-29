@@ -145,33 +145,31 @@
 
         <div class="agent-dock">
           <div class="agent-config-popover" id="agent-config-popover"></div>
-          <div class="dock-meta">
-            <div class="dock-meta-left">
-              <button type="button" class="btn sm toggled" id="scope-toggle">上下文：精读 0 篇</button>
-              <button type="button" class="btn sm ghost" id="dock-iui-toggle" title="开启后 AI 伴读支持生成可交互卡片、图表与控件（Open Intelligent UI）">交互界面</button>
-              <button type="button" class="pill sage dock-model-btn" id="dock-privacy-badge" title="配置模型、思考强度与操作权限">DSH · 均衡 · 提议</button>
-            </div>
-            <div class="dock-meta-center">
-              <button type="button" class="icon-btn dock-collapse-icon" id="agent-collapse-btn" title="收起对话台（Esc）">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-            </div>
-            <div class="dock-meta-right">
-              <button type="button" class="chip agent-quick-prompt" data-prompt="请结合已有分类标准，联合整理待整理文献">整理待整理</button>
-              <button type="button" class="chip agent-quick-prompt" data-prompt="对比精读文献的催化剂与核心机制">对比文献</button>
-              <button type="button" class="chip agent-quick-prompt" data-prompt="总结过电位与反应能垒证据">查关键证据</button>
-            </div>
+          <div class="dock-quick-row" id="dock-quick-row">
+            <button type="button" class="chip agent-quick-prompt" data-prompt="请结合已有分类标准，联合整理待整理文献">整理待整理</button>
+            <button type="button" class="chip agent-quick-prompt" data-prompt="对比精读文献的催化剂与核心机制">对比文献</button>
+            <button type="button" class="chip agent-quick-prompt" data-prompt="总结过电位与反应能垒证据">查关键证据</button>
           </div>
           <div class="dock-input-row">
-            <button type="button" class="btn sm ghost dock-img-btn" id="dock-attach-page-btn" style="display:none;" aria-pressed="false" title="将当前 PDF 页面截图一并发给支持视觉的模型（解读图表/公式/谱图）">当前页图</button>
             <input
               type="text"
               class="dock-input"
               id="agent-input"
-              placeholder="基于本地文献提问、对比精读文献，或整理待整理文献……"
+              placeholder="基于本地文献提问、对比或整理…"
             />
-            <button type="button" class="btn danger" id="agent-stop-btn" style="display:none;">停止</button>
-            <button type="button" class="btn primary" id="agent-send-btn">发送</button>
+            <button type="button" class="btn sm danger" id="agent-stop-btn" style="display:none;">停止</button>
+            <button type="button" class="btn sm primary" id="agent-send-btn">发送</button>
+          </div>
+          <div class="dock-toolbar">
+            <div class="dock-toolbar-left">
+              <button type="button" class="pill sage dock-model-btn" id="dock-privacy-badge" title="配置模型与网关">网关 · 未选模型</button>
+              <button type="button" class="btn sm ghost dock-mini-btn toggled" id="scope-toggle" title="点击切换上下文范围">精读 0</button>
+              <button type="button" class="btn sm ghost dock-mini-btn dock-img-btn" id="dock-attach-page-btn" style="display:none;" aria-pressed="false" title="将当前 PDF 页面截图发给视觉模型解读图表/公式">页图</button>
+              <button type="button" class="btn sm ghost dock-mini-btn" id="dock-iui-toggle" title="开启后支持生成可交互卡片与图表（Open Intelligent UI）">交互</button>
+            </div>
+            <button type="button" class="icon-btn dock-collapse-icon" id="agent-collapse-btn" title="收起对话台（Esc）">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
           </div>
         </div>
       </div>

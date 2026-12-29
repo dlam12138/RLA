@@ -35,6 +35,7 @@ import {
   syncDraftFromApplied,
 } from "./state/store";
 import type { WorkspaceSnapshot } from "./ipc";
+import { autoSyncActiveModels } from "./views/agentControls";
 import {
   bindAgentDockEvents,
   closeAgentChatOnly,
@@ -400,6 +401,14 @@ async function bootstrap(): Promise<void> {
   void initAppVersion().then(() => {
     const st = getState();
     if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "about") {
+      renderFieldStageOnly();
+    }
+  });
+
+  void autoSyncActiveModels(() => {
+    updateGlobalBadges();
+    const st = getState();
+    if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "ai") {
       renderFieldStageOnly();
     }
   });

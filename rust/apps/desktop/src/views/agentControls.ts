@@ -3,8 +3,10 @@ import {
   acpSetConfigOption,
   fetchRemoteModels,
   isTauriRuntime,
+  probeLocalGateways,
   type AcpConfigOptionDto,
   type AcpProbeResultDto,
+  type LocalGatewayProbeReportDto,
 } from "../ipc";
 import { getState, showToast } from "../state/store";
 import { escapeAttr, escapeHtml } from "../utils/html";
@@ -531,6 +533,205 @@ export async function refreshBucketModels(
   showToast(toastText || sourceLabel);
 }
 
+const AUTO_SYNC_COOLDOWN_MS = 25_000;
+const autoSyncTimestamps = new Map<string, number>();
+let autoSyncInFlight = false;
+
+function normalizeGatewayUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+function extractLoopbackPort(raw: string): number | null {
+  const m = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i.exec(raw.trim());
+  if (!m) return null;
+  const p = Number(m[1]);
+  return Number.isFinite(p) && p > 0 ? p : null;
+}
+
+/**
+ * Applies a gateway probe report to state, aligning `gateway_kind` and populating both
+ * `gateway:<kind>` and `gateway:auto` model caches so dropdowns update without manual pulls.
+ */
+export function syncGatewayProbeToState(
+  report: LocalGatewayProbeReportDto,
+  opts?: { autoSelectModel?: boolean },
+): boolean {
+  const s = getState();
+  const ag = s.preferences.agent_config;
+  s.gatewayProbe = report;
+
+  const clock = nowClock();
+  let changed = false;
+  for (const g of report.gateways) {
+    if (g.models.length > 0) {
+      const bKey = `gateway:${g.kind}`;
+      s.fetchedModels[bKey] = g.models;
+      s.modelFetchMeta[bKey] = `已自动同步 (${g.models.length} 项 · ${clock})`;
+      changed = true;
+    }
+  }
+
+  const curUrl = normalizeGatewayUrl(ag.gateway_base_url);
+  const curPort = extractLoopbackPort(curUrl);
+  let matched =
+    report.gateways.find((g) => normalizeGatewayUrl(g.base_url) === curUrl) ??
+    (curPort !== null ? report.gateways.find((g) => g.port === curPort) : undefined) ??
+    (ag.gateway_kind === "auto" ? report.gateways.find((g) => g.running) : undefined);
+
+  if (!matched && report.gateways.length === 1 && report.gateways[0].running) {
+    matched = report.gateways[0];
+  }
+
+  if (matched) {
+    if (ag.gateway_kind === "auto" && matched.kind) {
+      ag.gateway_kind = matched.kind;
+      changed = true;
+    }
+    if (matched.running && (!curUrl || ag.gateway_kind === matched.kind) && matched.base_url) {
+      if (normalizeGatewayUrl(ag.gateway_base_url) !== normalizeGatewayUrl(matched.base_url) && curPort === matched.port) {
+        ag.gateway_base_url = matched.base_url;
+        changed = true;
+      }
+    }
+    if (matched.models.length > 0) {
+      s.fetchedModels[`gateway:${matched.kind}`] = matched.models;
+      s.fetchedModels["gateway:auto"] = matched.models;
+      const meta = `已自动同步 (${matched.models.length} 项 · ${clock})`;
+      s.modelFetchMeta[`gateway:${matched.kind}`] = meta;
+      s.modelFetchMeta["gateway:auto"] = meta;
+      const curModel = ag.gateway_model.trim();
+      const shouldReplaceDefault =
+        opts?.autoSelectModel !== false &&
+        (!curModel || (curModel === "gpt-4.1-mini" && !matched.models.includes(curModel)));
+      if (shouldReplaceDefault) {
+        ag.gateway_model = matched.models[0];
+        changed = true;
+        void persistPreferencesSafe();
+      }
+    }
+  }
+
+  return changed;
+}
+
+/**
+ * Silently syncs models for the active HTTP/local-gateway backend with cooldown throttling.
+ */
+export async function autoSyncActiveModels(
+  onAfterRefresh?: () => void,
+  opts?: { force?: boolean },
+): Promise<void> {
+  const s = getState();
+  const ag = s.preferences.agent_config;
+  if (ag.mode === "acp") return;
+
+  const activeUrl =
+    ag.mode === "gateway"
+      ? ag.gateway_base_url
+      : ag.mode === "local"
+        ? ag.local_endpoint_url
+        : ag.custom_base_url;
+  const activeProto =
+    ag.mode === "gateway"
+      ? ag.gateway_protocol
+      : ag.mode === "local"
+        ? ag.local_engine
+        : ag.custom_protocol;
+  const syncKey = `${ag.mode}|${normalizeGatewayUrl(activeUrl)}|${activeProto}`;
+  const lastAt = autoSyncTimestamps.get(syncKey) ?? 0;
+  if (!opts?.force && Date.now() - lastAt < AUTO_SYNC_COOLDOWN_MS) {
+    return;
+  }
+  if (autoSyncInFlight) return;
+  autoSyncInFlight = true;
+  autoSyncTimestamps.set(syncKey, Date.now());
+
+  try {
+    if (ag.mode === "gateway") {
+      s.probingGateways = true;
+      let report: LocalGatewayProbeReportDto | null = null;
+      try {
+        report = await probeLocalGateways(s.sessionGatewayToken.trim() || null);
+      } catch {
+        report = null;
+      } finally {
+        s.probingGateways = false;
+      }
+      if (report) {
+        syncGatewayProbeToState(report, { autoSelectModel: true });
+      }
+      const bucket = getActiveAgentBucket();
+      const baseUrl = ag.gateway_base_url.trim();
+      const hasLiveModels =
+        Boolean(s.fetchedModels[bucket]?.length) &&
+        Boolean(s.modelFetchMeta[bucket]?.includes("自动同步") || s.modelFetchMeta[bucket]?.includes("实时拉取"));
+      if ((!hasLiveModels || opts?.force) && baseUrl) {
+        try {
+          const res = await fetchRemoteModels(
+            baseUrl,
+            s.sessionGatewayToken.trim() || null,
+            ag.gateway_protocol || "openai",
+            "agent:gateway",
+          );
+          if (res.ok && res.models.length > 0) {
+            const meta = `已自动同步 (${res.models.length} 项 · ${nowClock()})`;
+            s.fetchedModels[bucket] = res.models;
+            s.fetchedModels["gateway:auto"] = res.models;
+            s.modelFetchMeta[bucket] = meta;
+            s.modelFetchMeta["gateway:auto"] = meta;
+            if (
+              !ag.gateway_model.trim() ||
+              (ag.gateway_model.trim() === "gpt-4.1-mini" && !res.models.includes("gpt-4.1-mini"))
+            ) {
+              ag.gateway_model = res.models[0];
+              void persistPreferencesSafe();
+            }
+          }
+        } catch {
+          // Silent background sync
+        }
+      }
+    } else if (ag.mode === "local") {
+      const base = ag.local_endpoint_url.trim().replace(/\/$/, "");
+      if (isLoopbackUrl(base)) {
+        const proto = ag.local_engine === "ollama" ? "ollama" : "openai";
+        const res = await fetchRemoteModels(base, null, proto, undefined).catch(() => null);
+        if (res?.ok && res.models.length > 0) {
+          const bucket = `local:${ag.local_engine}`;
+          s.fetchedModels[bucket] = res.models;
+          s.modelFetchMeta[bucket] = `已自动同步 (${res.models.length} 项 · ${nowClock()})`;
+        }
+      }
+    } else if (ag.mode === "custom") {
+      const base = ag.custom_base_url.trim();
+      const hasKey = s.sessionCustomApiKey.trim().length > 0 || Boolean(s.savedSecrets["agent:custom"]);
+      if (base && (hasKey || isLoopbackUrl(base))) {
+        const proto =
+          ag.custom_protocol === "anthropic"
+            ? "anthropic"
+            : base.toLowerCase().includes("deepseek")
+              ? "deepseek"
+              : "openai";
+        const res = await fetchRemoteModels(
+          base,
+          s.sessionCustomApiKey.trim() || null,
+          proto,
+          "agent:custom",
+        ).catch(() => null);
+        if (res?.ok && res.models.length > 0) {
+          const bucket = getActiveAgentBucket();
+          s.fetchedModels[bucket] = res.models;
+          s.modelFetchMeta[bucket] = `已自动同步 (${res.models.length} 项 · ${nowClock()})`;
+        }
+      }
+    }
+    updateGlobalBadges();
+    onAfterRefresh?.();
+  } finally {
+    autoSyncInFlight = false;
+  }
+}
+
 export function buildModelPickerHtml(opts: {
   bucket: string;
   selectedId: string;
@@ -546,13 +747,13 @@ export function buildModelPickerHtml(opts: {
   const isGateway = bucket.startsWith("gateway:");
   const isLocal = bucket.startsWith("local:") || bucket === "translator:ollama";
   const btnLbl =
-    buttonText || (isAcp ? "同步 Agent 模型" : isGateway ? "拉取网关模型" : isLocal ? "拉取本地列表" : "同步模型");
+    buttonText || (isAcp ? "同步 Agent 模型" : isGateway ? "刷新" : isLocal ? "拉取本地列表" : "同步模型");
   const metaText =
     s.modelFetchMeta[bucket] ||
     (isAcp
       ? "由当前 ACP Agent 运行时提供（点击同步）"
       : isGateway
-        ? "由当前本地网关提供（可先点击「探测本机网关」）"
+        ? "自动同步本机网关模型（点击可手动刷新）"
         : "内置官方目录（填 Key 可实时拉取）");
   const curMeta = getModelMeta(bucket, selectedId);
   const manualOpen = Boolean(s.customModelInputOpen[bucket]);
@@ -602,106 +803,89 @@ export function buildEffortSliderHtml(idPrefix: "popover" | "settings"): string 
   const acpManaged =
     s.preferences.agent_config.mode === "acp" && Boolean(findNegotiatedThoughtOption(negotiatedOpts));
 
+  const pillsHtml = `
+    <span class="pill ${curMeta.reasoning ? "sage" : ""}">${curMeta.reasoning ? "支持推理" : "透传提示"}</span>
+    ${acpManaged ? '<span class="pill sage">ACP 已接管</span>' : ""}
+  `;
+
+  const segHtml = `
+    <div
+      class="effort-seg"
+      id="${idPrefix}-effort-seg"
+      role="radiogroup"
+      aria-label="思考强度"
+      data-effort-idx="${idx}"
+      style="--effort-idx:${idx};"
+    >
+      <span class="effort-seg-thumb" aria-hidden="true"></span>
+      ${EFFORT_STOPS.map(
+        (st, i) =>
+          `<button type="button" class="effort-seg-btn ${i === idx ? "active" : ""}" role="radio" aria-checked="${i === idx ? "true" : "false"}" tabindex="${i === idx ? "0" : "-1"}" data-effort-tick="${i}">${st.label}</button>`,
+      ).join("")}
+    </div>
+  `;
+
+  if (idPrefix === "settings") {
+    return `
+      <div class="setting-row effort-setting-row">
+        <div class="effort-setting-info">
+          <div class="effort-setting-title">
+            <span class="setting-label">思考强度</span>
+            ${pillsHtml}
+          </div>
+          <div class="setting-desc">
+            当前参数 <code class="effort-param-code" id="${idPrefix}-effort-val">reasoning_effort=${stop.param}</code>
+          </div>
+        </div>
+        ${segHtml}
+      </div>
+    `;
+  }
+
   return `
-    <div class="effort-slider-wrap">
-      <div class="effort-slider-head">
-        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <span class="form-label" style="margin:0; font-weight:600; color:var(--ink);">思考强度</span>
-          <span class="pill ${curMeta.reasoning ? "sage" : ""}">${curMeta.reasoning ? "支持推理" : "透传提示"}</span>
-          ${acpManaged ? '<span class="pill sage">ACP 已接管</span>' : ""}
+    <div class="effort-popover-block">
+      <div class="effort-popover-head">
+        <div class="effort-setting-title">
+          <span class="popover-sec-label" style="margin:0;">思考强度</span>
+          ${pillsHtml}
         </div>
-        <span class="effort-readout" id="${idPrefix}-effort-val">${stop.label} · reasoning_effort=${stop.param}</span>
+        <code class="effort-param-code" id="${idPrefix}-effort-val">reasoning_effort=${stop.param}</code>
       </div>
-      <div class="effort-track-shell">
-        <div class="effort-notches" aria-hidden="true">
-          <span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span><span class="effort-notch"></span>
-        </div>
-        <input
-          type="range"
-          id="${idPrefix}-effort-range"
-          class="effort-slider"
-          data-effort-range="${idPrefix}"
-          min="0"
-          max="4"
-          step="0.01"
-          value="${idx}"
-          style="--pct:${idx * 25}%;"
-        />
-      </div>
-      <div class="effort-ticks" id="${idPrefix}-effort-ticks">
-        ${EFFORT_STOPS.map(
-          (st, i) =>
-            `<button type="button" class="effort-tick ${i === idx ? "active" : ""}" data-effort-tick="${i}">${st.label}</button>`,
-        ).join("")}
-      </div>
+      ${segHtml}
     </div>
   `;
 }
 
-let effortSettleRaf: number | null = null;
-
 export function syncEffortVisuals(
   val: number,
-  sourcePrefix: "popover" | "settings" | null = null,
+  _sourcePrefix: "popover" | "settings" | null = null,
   updateStateValue = true,
 ): void {
   const s = getState();
-  const clamped = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(val) || 0));
-  const idx = Math.round(clamped);
+  const idx = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Math.round(Number(val) || 0)));
   const stop = EFFORT_STOPS[idx] ?? EFFORT_STOPS[2];
   if (updateStateValue) {
     s.preferences.agent_config.thinking_effort = idx;
   }
-  const pct = (clamped / (EFFORT_STOPS.length - 1)) * 100;
 
   (["popover", "settings"] as const).forEach((prefix) => {
-    const range = document.getElementById(`${prefix}-effort-range`) as HTMLInputElement | null;
-    if (range) {
-      if (sourcePrefix !== prefix) range.value = String(clamped);
-      range.style.setProperty("--pct", `${pct.toFixed(2)}%`);
+    const seg = document.getElementById(`${prefix}-effort-seg`);
+    if (seg) {
+      seg.style.setProperty("--effort-idx", String(idx));
+      seg.dataset.effortIdx = String(idx);
+      seg.querySelectorAll<HTMLElement>(".effort-seg-btn").forEach((btn) => {
+        const isActive = Number(btn.dataset.effortTick) === idx;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-checked", isActive ? "true" : "false");
+        btn.setAttribute("tabindex", isActive ? "0" : "-1");
+      });
     }
     const readout = document.getElementById(`${prefix}-effort-val`);
     if (readout) {
-      readout.textContent = `${stop.label} · reasoning_effort=${stop.param}`;
-    }
-    const ticks = document.getElementById(`${prefix}-effort-ticks`);
-    if (ticks) {
-      ticks.querySelectorAll<HTMLElement>(".effort-tick").forEach((btn) => {
-        btn.classList.toggle("active", Number(btn.dataset.effortTick) === idx);
-      });
+      readout.textContent = `reasoning_effort=${stop.param}`;
     }
   });
   syncDockPrivacyBadgeText();
-}
-
-export function animateEffortToStop(fromVal: number, targetIdx: number): void {
-  if (effortSettleRaf !== null) {
-    window.cancelAnimationFrame(effortSettleRaf);
-    effortSettleRaf = null;
-  }
-  const clampedTarget = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Math.round(targetIdx)));
-  getState().preferences.agent_config.thinking_effort = clampedTarget;
-  syncDockPrivacyBadgeText();
-  const startVal = Number(fromVal);
-  if (!Number.isFinite(startVal) || Math.abs(startVal - clampedTarget) < 0.005) {
-    syncEffortVisuals(clampedTarget, null, true);
-    return;
-  }
-  const startTime = performance.now();
-  const duration = 150;
-  const stepFrame = (now: number) => {
-    const p = Math.min(1, (now - startTime) / duration);
-    const eased = 1 - Math.pow(1 - p, 3);
-    const cur = startVal + (clampedTarget - startVal) * eased;
-    syncEffortVisuals(cur, null, false);
-    if (p < 1) {
-      effortSettleRaf = window.requestAnimationFrame(stepFrame);
-    } else {
-      effortSettleRaf = null;
-      syncEffortVisuals(clampedTarget, null, true);
-    }
-  };
-  effortSettleRaf = window.requestAnimationFrame(stepFrame);
 }
 
 export function bindModelAndEffortEvents(
@@ -729,14 +913,39 @@ export function bindModelAndEffortEvents(
 
     const tickBtn = el.closest<HTMLElement>("[data-effort-tick]");
     if (tickBtn && tickBtn.dataset.effortTick !== undefined) {
-      const targetIdx = Math.max(0, Math.min(4, Number(tickBtn.dataset.effortTick) || 0));
-      const wrap = tickBtn.closest(".effort-slider-wrap");
-      const range = wrap?.querySelector<HTMLInputElement>("[data-effort-range]");
-      const fromVal = range ? Number(range.value) : getState().preferences.agent_config.thinking_effort;
-      animateEffortToStop(fromVal, targetIdx);
+      const targetIdx = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(tickBtn.dataset.effortTick) || 0));
+      syncEffortVisuals(targetIdx);
       pushActiveAcpConfigOption("effort", targetIdx);
       void persistPreferencesSafe();
     }
+  });
+
+  container.addEventListener("keydown", (e) => {
+    const el = e.target as HTMLElement | null;
+    const tickBtn = el?.closest<HTMLElement>("[data-effort-tick]");
+    if (!tickBtn || tickBtn.dataset.effortTick === undefined) return;
+    const seg = tickBtn.closest<HTMLElement>(".effort-seg");
+    if (!seg) return;
+
+    const cur = Math.max(0, Math.min(EFFORT_STOPS.length - 1, Number(tickBtn.dataset.effortTick) || 0));
+    const count = EFFORT_STOPS.length;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIdx = (cur + 1) % count;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIdx = (cur - 1 + count) % count;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = count - 1;
+    }
+    if (nextIdx === null) return;
+
+    e.preventDefault();
+    syncEffortVisuals(nextIdx);
+    pushActiveAcpConfigOption("effort", nextIdx);
+    void persistPreferencesSafe();
+    seg.querySelector<HTMLElement>(`[data-effort-tick="${nextIdx}"]`)?.focus();
   });
 
   container.addEventListener("change", (e) => {
@@ -751,15 +960,6 @@ export function bindModelAndEffortEvents(
       updateGlobalBadges();
       onStructureRender();
       void persistPreferencesSafe();
-      return;
-    }
-
-    if (target.dataset.effortRange) {
-      const raw = Number(target.value);
-      const rounded = Math.round(raw);
-      animateEffortToStop(raw, rounded);
-      pushActiveAcpConfigOption("effort", rounded);
-      void persistPreferencesSafe();
     }
   });
 
@@ -771,28 +971,6 @@ export function bindModelAndEffortEvents(
       setModelForTargetField(target.dataset.modelManualInput, target.value);
       updateGlobalBadges();
       void persistPreferencesSafe();
-      return;
     }
-
-    if (target.dataset.effortRange) {
-      if (effortSettleRaf !== null) {
-        window.cancelAnimationFrame(effortSettleRaf);
-        effortSettleRaf = null;
-      }
-      const prefix = target.dataset.effortRange as "popover" | "settings";
-      syncEffortVisuals(Number(target.value), prefix);
-    }
-  });
-
-  container.addEventListener("pointerup", (e) => {
-    const target = (e.target as HTMLElement | null)?.closest<HTMLInputElement>(
-      "[data-effort-range]",
-    );
-    if (!target) return;
-    const raw = Number(target.value);
-    const rounded = Math.round(raw);
-    animateEffortToStop(raw, rounded);
-    pushActiveAcpConfigOption("effort", rounded);
-    void persistPreferencesSafe();
   });
 }
