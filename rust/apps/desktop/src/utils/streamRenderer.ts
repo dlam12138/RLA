@@ -20,8 +20,28 @@ export function healStreamingMarkdown(raw: string): string {
     return `${text}\n\`\`\``;
   }
 
+  // Defer unclosed trailing display math blocks ($$ ... or \[ ...) outside code fences/spans
+  const outsideCode = text.replace(/```[\s\S]*?```/g, (m) => " ".repeat(m.length));
+  const ddMatches = [...outsideCode.matchAll(/\$\$/g)];
+  if (ddMatches.length % 2 === 1) {
+    const lastIdx = ddMatches[ddMatches.length - 1].index ?? -1;
+    if (lastIdx >= 0) {
+      const before = text.slice(0, lastIdx);
+      const pending = text.slice(lastIdx + 2).replace(/\r/g, "");
+      if (!pending.trim()) {
+        text = before;
+      } else {
+        // Keep streaming math visible as calm plain preformatted text until closing $$ arrives
+        text = `${before}\n\n\`\`\`text\n${pending}\n\`\`\``;
+      }
+      return text;
+    }
+  }
+
   // Hide lone dangling marker at very tail outside fences
-  if (text.endsWith("**") || text.endsWith("``")) {
+  if (text.endsWith("\\(") || text.endsWith("\\[")) {
+    text = text.slice(0, -2);
+  } else if (text.endsWith("**") || text.endsWith("``") || text.endsWith("$$")) {
     text = text.slice(0, -2);
   } else if (text.endsWith("`") || text.endsWith("*")) {
     const prev = text.slice(-2, -1);

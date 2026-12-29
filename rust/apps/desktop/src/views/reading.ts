@@ -136,12 +136,17 @@ function syncSegmentedThumb(container: HTMLElement | null, animate = true): void
   }
 }
 
-function syncAllReadingSegmentedThumbs(animate = false): void {
-  const root = document.getElementById("view-reading");
-  if (!root) return;
-  root.querySelectorAll<HTMLElement>(".segmented.has-thumb").forEach((seg) => {
+function syncSegmentedThumbsIn(container: HTMLElement | null, animate = false): void {
+  if (!container) return;
+  container.querySelectorAll<HTMLElement>(".segmented.has-thumb").forEach((seg) => {
     syncSegmentedThumb(seg, animate);
   });
+}
+
+export function syncAllReadingSegmentedThumbs(animate = false): void {
+  const root = document.getElementById("view-reading");
+  if (!root) return;
+  syncSegmentedThumbsIn(root, animate);
 }
 
 function animateSegmentedThumbFrom(
@@ -157,7 +162,10 @@ function animateSegmentedThumbFrom(
     syncSegmentedThumb(seg, true);
     return;
   }
-  if (fromBtn && fromBtn !== toBtn) {
+  seg.querySelectorAll<HTMLElement>(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b === toBtn);
+  });
+  if (fromBtn && fromBtn !== toBtn && fromBtn.offsetWidth > 0) {
     thumb.style.transition = "none";
     thumb.style.width = `${fromBtn.offsetWidth}px`;
     thumb.style.transform = `translate3d(${fromBtn.offsetLeft}px, 0, 0)`;
@@ -165,10 +173,21 @@ function animateSegmentedThumbFrom(
     void thumb.offsetWidth;
     thumb.style.transition = "";
   }
-  seg.querySelectorAll<HTMLElement>(".seg-btn").forEach((b) => {
-    b.classList.toggle("active", b === toBtn);
+  requestAnimationFrame(() => {
+    if (!seg.isConnected) return;
+    if (fromBtn && fromBtn !== toBtn && fromBtn.offsetWidth > 0) {
+      thumb.style.transition = "none";
+      thumb.style.width = `${fromBtn.offsetWidth}px`;
+      thumb.style.transform = `translate3d(${fromBtn.offsetLeft}px, 0, 0)`;
+      thumb.style.opacity = "1";
+      void thumb.offsetWidth;
+      thumb.style.transition = "";
+    }
+    requestAnimationFrame(() => {
+      if (!seg.isConnected) return;
+      syncSegmentedThumb(seg, true);
+    });
   });
-  requestAnimationFrame(() => syncSegmentedThumb(seg, true));
 }
 
 function getPrimarySideForCurrentMode(p: Paper): HighlightSide {
@@ -1419,7 +1438,10 @@ export function bindStaticReadingEvents(): void {
           }
           if (mode === "bilingual") {
             slot.innerHTML = buildBilingualSecondaryHtml(p);
-            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+            requestAnimationFrame(() => {
+              syncSegmentedThumbsIn(slot, false);
+              syncSegmentedThumbsIn(document.getElementById("orig-pdf-toolbar"), false);
+            });
             if (needPrimaryRemount && s.bilingualPaneMode !== "translated") {
               void mountSidePdfs(p, true, s.bilingualPaneMode !== "original" && Boolean(p.translated_pdf_path));
             } else {
@@ -1445,7 +1467,10 @@ export function bindStaticReadingEvents(): void {
                 if (getState().readMode === "focus") slot.innerHTML = "";
               }, 320);
             }
-            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+            requestAnimationFrame(() => {
+              syncSegmentedThumbsIn(slot, false);
+              syncSegmentedThumbsIn(document.getElementById("orig-pdf-toolbar"), false);
+            });
           }
           toggleReadingAiViaHost(s.readingAiOpen);
         } else {
@@ -1568,7 +1593,9 @@ export function bindStaticReadingEvents(): void {
           const origToolbarEl = document.getElementById("orig-pdf-toolbar");
           if (origToolbarEl) {
             origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
-            requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+            requestAnimationFrame(() => {
+              syncSegmentedThumbsIn(document.getElementById("orig-pdf-toolbar"), false);
+            });
             void mountSidePdfs(p, true, false);
           } else {
             renderReadingView();
@@ -1795,7 +1822,9 @@ export function bindStaticReadingEvents(): void {
               const origToolbarEl = document.getElementById("orig-pdf-toolbar");
               if (origToolbarEl) {
                 origToolbarEl.outerHTML = buildOrigPdfToolbarHtml(p);
-                requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+                requestAnimationFrame(() => {
+                  syncSegmentedThumbsIn(document.getElementById("orig-pdf-toolbar"), false);
+                });
               }
             }
             void (async () => {

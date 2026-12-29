@@ -11,6 +11,7 @@ import {
   httpAskGrounded,
   httpCancelTurn,
   listChatSessions,
+  openExternalUrl,
   parseIpcError,
   planInboxClassification,
   saveChatSession,
@@ -36,12 +37,18 @@ import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state
 import { syncMountedAgentLoaders, type AgentLoaderPhase } from "../utils/agentLoader";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
+  openMermaidLightbox,
+  patchMessageBodyInPlace,
+  renderHybridMessageBodyHtml,
+  syncMermaidDiagramsInFeed,
+} from "../utils/chatMarkdown";
+import {
   buildRlaIuiInstructions,
   extractIuiSource,
   syncIuiMountsInFeed,
   unmountAllIuiSurfaces,
 } from "../utils/intelligentUi";
-import { healStreamingMarkdown, StreamPaceBuffer } from "../utils/streamRenderer";
+import { StreamPaceBuffer } from "../utils/streamRenderer";
 import {
   alignModelToBucket,
   autoSyncActiveModels,
@@ -137,30 +144,33 @@ function ensureStreamPace(turnId: string): StreamPaceBuffer {
       `[data-streaming-turn="${turnId}"] .agent-md-body`,
     );
     if (bodyEl) {
-      const msg = getState().messages.find((m) => m.turnId === turnId);
-      const iuiCheck = extractIuiSource(displayed, Boolean(msg?.iuiMode));
-      if (iuiCheck.isIui) {
-        if (msg) msg.iuiMode = true;
-        let host = bodyEl.querySelector<HTMLElement>(".agent-iui-host");
-        if (!host) {
-          bodyEl.innerHTML = `<div class="agent-iui-host" data-iui-key="${escapeAttr(turnId)}" data-msg-idx="${getState().messages.findIndex((m) => m.turnId === turnId)}"></div>`;
-          host = bodyEl.querySelector<HTMLElement>(".agent-iui-host");
-        }
-        if (host && feed) {
-          syncIuiMountsInFeed(feed, getState().messages, {
-            onSendFollowup: (text) => {
-              void submitAgentPrompt(text);
-            },
-            onOpenPaper: (paperId) => {
-              openPaperInReader(paperId);
-            },
-          });
-        }
-      } else {
-        const rendered = fullyDrained ? displayed : healStreamingMarkdown(displayed);
-        bodyEl.innerHTML = rendered
-          ? renderSafeAgentMarkdown(rendered)
-          : '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>';
+      const msgIdx = getState().messages.findIndex((m) => m.turnId === turnId);
+      const msg = msgIdx >= 0 ? getState().messages[msgIdx] : undefined;
+      if (msg && extractIuiSource(displayed, Boolean(msg.iuiMode)).isIui) {
+        msg.iuiMode = true;
+      }
+      const nextHtml = displayed
+        ? renderHybridMessageBodyHtml(displayed, {
+            msgKey: turnId,
+            msgIdx,
+            iuiMode: Boolean(msg?.iuiMode),
+            streaming: !fullyDrained,
+            linkifyPages: getState().view === "reading",
+          })
+        : '<span style="color:var(--ink-faint);">正在等待 Agent 输出…</span>';
+      patchMessageBodyInPlace(bodyEl, nextHtml);
+      if (feed && bodyEl.querySelector(".agent-iui-host")) {
+        syncIuiMountsInFeed(feed, getState().messages, {
+          onSendFollowup: (text) => {
+            void submitAgentPrompt(text);
+          },
+          onOpenPaper: (paperId) => {
+            openPaperInReader(paperId);
+          },
+        });
+      }
+      if (feed && bodyEl.querySelector(".chat-mermaid-card")) {
+        syncMermaidDiagramsInFeed(feed);
       }
       bodyEl.setAttribute("aria-busy", fullyDrained ? "false" : "true");
       if (feed) maybeStickFeedToBottom(feed);
@@ -586,112 +596,6 @@ export function renderAgentConfigPopover(): void {
   `;
 }
 
-function linkifyPageRefs(escapedPlain: string): string {
-  if (getState().view !== "reading") return escapedPlain;
-  return escapedPlain
-    .replace(
-      /\[P(\d{1,3})\]/g,
-      `<button type="button" class="agent-page-ref" data-chat-action="jump-page" data-page="$1" title="跳转到 PDF 第 $1 页">P$1</button>`,
-    )
-    .replace(
-      /(^|[\s(（，,。；;、])P(\d{1,3})(?=$|[\s)），,。；;、:：])/g,
-      `$1<button type="button" class="agent-page-ref" data-chat-action="jump-page" data-page="$2" title="跳转到 PDF 第 $2 页">P$2</button>`,
-    );
-}
-
-function formatInlineAgentMd(escaped: string): string {
-  const parts = escaped.split(/(`[^`\n]+`)/g);
-  return parts
-    .map((seg) => {
-      if (seg.startsWith("`") && seg.endsWith("`") && seg.length >= 2) {
-        return `<code>${seg.slice(1, -1)}</code>`;
-      }
-      return linkifyPageRefs(seg.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>"));
-    })
-    .join("");
-}
-
-function renderMarkdownLinesSegment(rawSeg: string): string {
-  const lines = rawSeg.replace(/\r\n/g, "\n").split("\n");
-  const html: string[] = [];
-  let listType: "ul" | "ol" | null = null;
-  let paraLines: string[] = [];
-
-  const flushPara = () => {
-    if (!paraLines.length) return;
-    html.push(`<p>${paraLines.map((l) => formatInlineAgentMd(escapeHtml(l))).join("<br />")}</p>`);
-    paraLines = [];
-  };
-  const flushList = () => {
-    if (!listType) return;
-    html.push(`</${listType}>`);
-    listType = null;
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flushPara();
-      flushList();
-      continue;
-    }
-    const hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-    if (hMatch) {
-      flushPara();
-      flushList();
-      const tag = hMatch[1].length <= 2 ? "h3" : "h4";
-      html.push(`<${tag}>${formatInlineAgentMd(escapeHtml(hMatch[2]))}</${tag}>`);
-      continue;
-    }
-    const ulMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
-    if (ulMatch) {
-      flushPara();
-      if (listType !== "ul") {
-        flushList();
-        listType = "ul";
-        html.push("<ul>");
-      }
-      html.push(`<li>${formatInlineAgentMd(escapeHtml(ulMatch[1]))}</li>`);
-      continue;
-    }
-    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
-    if (olMatch) {
-      flushPara();
-      if (listType !== "ol") {
-        flushList();
-        listType = "ol";
-        html.push("<ol>");
-      }
-      html.push(`<li>${formatInlineAgentMd(escapeHtml(olMatch[1]))}</li>`);
-      continue;
-    }
-    flushList();
-    paraLines.push(line);
-  }
-  flushPara();
-  flushList();
-  return html.join("");
-}
-
-function renderSafeAgentMarkdown(raw: string): string {
-  const normalized = raw.replace(/\r\n/g, "\n");
-  const fenceRe = /```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
-  const parts: string[] = [];
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  while ((match = fenceRe.exec(normalized)) !== null) {
-    if (match.index > cursor) {
-      parts.push(renderMarkdownLinesSegment(normalized.slice(cursor, match.index)));
-    }
-    parts.push(`<pre><code>${escapeHtml(match[1])}</code></pre>`);
-    cursor = match.index + match[0].length;
-  }
-  if (cursor < normalized.length) {
-    parts.push(renderMarkdownLinesSegment(normalized.slice(cursor)));
-  }
-  return parts.join("");
-}
-
 export function renderChat(): void {
   const feed = document.getElementById("agent-feed");
   if (!feed) return;
@@ -786,16 +690,18 @@ export function renderChat(): void {
       const thoughtHtml = m.thoughtSummary
         ? `<details class="agent-thought-box" data-thought-msg-idx="${idx}"${m.thoughtExpanded ? " open" : ""}><summary>${escapeHtml(thoughtLabel)}</summary><div class="agent-thought-body">${escapeHtml(m.thoughtSummary)}</div></details>`
         : "";
-      const iuiCheck = extractIuiSource(m.text, Boolean(m.iuiMode));
-      const iuiKey = m.turnId || `msg-${idx}`;
-      const displayMd = m.streaming ? healStreamingMarkdown(m.text) : m.text;
-      const bodyHtml = iuiCheck.isIui
-        ? `<div class="agent-iui-host" data-iui-key="${escapeAttr(iuiKey)}" data-msg-idx="${idx}"></div>`
-        : displayMd
-          ? renderSafeAgentMarkdown(displayMd)
-          : m.streaming
-            ? '<span style="color:var(--ink-faint);">正在等待模型输出…</span>'
-            : "";
+      const msgKey = m.turnId || `msg-${idx}`;
+      const bodyHtml = m.text
+        ? renderHybridMessageBodyHtml(m.text, {
+            msgKey,
+            msgIdx: idx,
+            iuiMode: Boolean(m.iuiMode),
+            streaming: Boolean(m.streaming),
+            linkifyPages: s.view === "reading",
+          })
+        : m.streaming
+          ? '<span style="color:var(--ink-faint);">正在等待模型输出…</span>'
+          : "";
       const turnMetaHtml =
         !isLive && m.text
           ? `<div class="agent-turn-meta">
@@ -819,6 +725,7 @@ export function renderChat(): void {
       openPaperInReader(paperId);
     },
   });
+  syncMermaidDiagramsInFeed(feed);
   maybeStickFeedToBottom(feed);
 }
 
@@ -1577,6 +1484,51 @@ export function bindAgentDockEvents(): void {
     const act = btn.dataset.chatAction;
     if (act === "open-cited" && btn.dataset.paperId) {
       openPaperInReader(btn.dataset.paperId);
+    } else if (act === "open-ext-link" && btn.dataset.href) {
+      e.preventDefault();
+      void openExternalUrl(btn.dataset.href).catch((err) => {
+        showToast(`无法打开外部链接：${parseIpcError(err).message}`);
+      });
+    } else if (act === "copy-code") {
+      const codeEl = btn.closest(".chat-code-card")?.querySelector("pre code");
+      if (!codeEl) return;
+      const text = codeEl.textContent || "";
+      void navigator.clipboard
+        ?.writeText(text)
+        .then(() => {
+          btn.textContent = "已复制";
+          window.setTimeout(() => {
+            if (btn.isConnected) btn.textContent = "复制";
+          }, 1500);
+          showToast("已复制代码");
+        })
+        .catch(() => showToast("当前环境不支持自动复制"));
+    } else if (act === "copy-mermaid") {
+      const card = btn.closest<HTMLElement>(".chat-mermaid-card");
+      const rawEnc = card?.dataset.mermaidSrc || "";
+      let src = "";
+      try {
+        src = decodeURIComponent(rawEnc);
+      } catch {
+        src = rawEnc;
+      }
+      if (!src) return;
+      void navigator.clipboard
+        ?.writeText(src)
+        .then(() => showToast("已复制 Mermaid 源码"))
+        .catch(() => showToast("当前环境不支持自动复制"));
+    } else if (act === "mermaid-toggle") {
+      const card = btn.closest<HTMLElement>(".chat-mermaid-card");
+      const stage = card?.querySelector<HTMLElement>(".chat-mermaid-stage");
+      const srcPre = card?.querySelector<HTMLElement>(".chat-mermaid-source");
+      if (!stage || !srcPre) return;
+      const showingSource = !srcPre.hidden;
+      srcPre.hidden = showingSource;
+      stage.hidden = !showingSource;
+      btn.textContent = showingSource ? "源码" : "图表";
+    } else if (act === "mermaid-zoom") {
+      const svgEl = btn.closest(".chat-mermaid-card")?.querySelector(".chat-mermaid-stage svg");
+      if (svgEl) openMermaidLightbox(svgEl.outerHTML);
     } else if (act === "jump-page" && btn.dataset.page) {
       const pageNo = Number(btn.dataset.page);
       if (Number.isFinite(pageNo) && pageNo >= 1) {

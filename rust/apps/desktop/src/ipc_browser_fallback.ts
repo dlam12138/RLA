@@ -1503,12 +1503,61 @@ export async function fallbackInvoke<T>(cmd: string, args: Record<string, unknow
       const pdfText = typeof args.paperFullText === "string" ? args.paperFullText.trim() : "";
       const pdfNote = pdfText.length > 0 ? `，已附带 PDF 正文 ${pdfText.length} 字` : "";
       const isIui = Boolean(args.extraInstructions);
+      const safeQ = q.replace(/["<>]/g, "");
       const answer = isIui
-        ? "```iui\n<card padding={3}>\n  <text weight=\"medium\">HTTP 模式交互回答预览</text>\n  <text size=\"sm\" color=\"muted\">已接收到问题：" +
-          q.replace(/["<>]/g, "") +
-          (pdfNote ? `（${pdfNote.slice(1)}）` : "") +
-          "</text>\n</card>\n```"
-        : `已完成 HTTP 模型问答预览「${q}」（共引用 ${pids.length} 篇文献，已隔离私密笔记${pdfNote}）。`;
+        ? [
+            `### 核心结论与反应机理`,
+            ``,
+            `针对「${safeQ}」，本文围绕**配体电子效应**与**双金属协同限域**实现高选择性丙烯活化 [P2]，结论汇总见 [P21–P22]${pdfNote}。`,
+            ``,
+            `典型加氢转化反应（支持 \`mhchem\` 化学式与 \`KaTeX\`）：`,
+            ``,
+            `$$\\ce{C3H6 + H2 ->[Pd-Zn/SiO2][323\\,K] C3H8}, \\qquad \\Delta G^\\ddagger = RT \\ln\\!\\left(\\frac{k_B T}{h k}\\right)$$`,
+            ``,
+            `| 调控策略 | 转化率 | 区域选择性 | 稳定性 | 出处 |`,
+            `| :--- | :---: | :---: | :---: | :---: |`,
+            `| 配体工程 | 94.2% | 96.5% | 120 h | [P8] |`,
+            `| 载体限域 | 89.7% | 98.1% | 200 h | [P14] |`,
+            `| 双金属协同 | 96.8% | 99.0% | 240 h | [P19] |`,
+            ``,
+            `\`\`\`mermaid`,
+            `flowchart LR`,
+            `  A[配体电子调控] --> C[活性位点优化]`,
+            `  B[双金属协同] --> C`,
+            `  C --> D[高选择性 C3H6 转化]`,
+            `\`\`\``,
+            ``,
+            `\`\`\`python`,
+            `def tof(rate_mol_s: float, active_sites: float) -> float:`,
+            `    return rate_mol_s / max(active_sites, 1e-12)`,
+            `\`\`\``,
+            ``,
+            `以下交互组件内联嵌入在 Markdown 正文中，并自动继承当前 RLA 主题配色：`,
+            ``,
+            `\`\`\`iui`,
+            `<card padding={3}>`,
+            `  <row justify="between" align="center">`,
+            `    <text weight="medium">催化策略交互对比</text>`,
+            `    <Badge tone="accent">C3H6</Badge>`,
+            `  </row>`,
+            `  <Tabs defaultValue="synergy">`,
+            `    <TabsList aria-label="策略切换">`,
+            `      <TabsTab value="ligand">配体工程</TabsTab>`,
+            `      <TabsTab value="synergy">双金属协同</TabsTab>`,
+            `    </TabsList>`,
+            `    <TabsPanel value="ligand">`,
+            `      <text size="sm" color="muted">配体位阻调控可显著抑制过度加氢副反应，选择性提升至 96.5%。</text>`,
+            `    </TabsPanel>`,
+            `    <TabsPanel value="synergy">`,
+            `      <text size="sm" color="muted">双金属协同可使活化能降低约 14 kJ/mol，稳定性提升 2×（240 h）。</text>`,
+            `    </TabsPanel>`,
+            `  </Tabs>`,
+            `</card>`,
+            `\`\`\``,
+            ``,
+            `> 提示：点击正文中的 \`P2\`、\`P21–P22\` 角标可跳转左侧 PDF 对应页面。`,
+          ].join("\n")
+        : `已完成 HTTP 模型问答预览「${safeQ}」（共引用 ${pids.length} 篇文献，已隔离私密笔记${pdfNote}）。`;
       return {
         answer,
         thought_summary: "浏览器预览：已检索上下文并定位关键页码。",

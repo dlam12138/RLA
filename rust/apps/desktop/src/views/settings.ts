@@ -174,6 +174,49 @@ export function syncSettingsNavThumb(animate = true): void {
   }
 }
 
+export function patchSettingsTabContentInPlace(): boolean {
+  const s = getState();
+  if (s.fieldMode !== "settings" || s.settingsTab === null || s.search.trim().length > 0) {
+    return false;
+  }
+  const nav = document.getElementById("settings-detail-nav");
+  const content = document.getElementById("settings-content");
+  if (!nav || !content || nav.offsetWidth === 0) return false;
+
+  const hasReturnBtn = Boolean(
+    document.querySelector('#field-stage-body [data-action="return-reading"]'),
+  );
+  if (Boolean(s.returnToReading) !== hasReturnBtn) return false;
+
+  const activeBtn = nav.querySelector<HTMLElement>(".settings-nav-btn.active");
+  const prevTab = (activeBtn?.getAttribute("data-settings-tab") || null) as SettingsTab | null;
+
+  if (prevTab !== s.settingsTab) {
+    nav.querySelectorAll(".settings-nav-btn[data-settings-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === s.settingsTab);
+    });
+    syncSettingsNavThumb(true);
+  }
+
+  const chipSpan = document.querySelector("#field-mode-chips .mode-filter-chip span");
+  if (chipSpan) chipSpan.textContent = `设置 · ${TAB_LABELS[s.settingsTab]}`;
+
+  const existingPane = content.querySelector<HTMLElement>(":scope > .settings-tab-pane");
+  if (prevTab === s.settingsTab && existingPane) {
+    existingPane.innerHTML = buildSettingsTabBody(s.settingsTab);
+  } else {
+    const oldIdx = prevTab ? SETTINGS_TAB_ORDER.indexOf(prevTab) : 0;
+    const newIdx = SETTINGS_TAB_ORDER.indexOf(s.settingsTab);
+    const dir = newIdx >= oldIdx ? "forward" : "backward";
+    content.innerHTML = `<div class="settings-tab-pane slide-${dir}">${buildSettingsTabBody(s.settingsTab)}</div>`;
+  }
+
+  if (s.settingsTab === "appearance") {
+    refreshAppearancePreviewOnly();
+  }
+  return true;
+}
+
 export function refreshAppearancePreviewOnly(): void {
   const s = getState();
   const d = s.draftAppearance;
@@ -1934,7 +1977,7 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
             const chipSpan = document.querySelector("#field-mode-chips .mode-filter-chip span");
             if (chipSpan) chipSpan.textContent = `设置 · ${TAB_LABELS[nextTab]}`;
             content.innerHTML = `<div class="settings-tab-pane slide-${dir}">${buildSettingsTabBody(nextTab)}</div>`;
-            refreshAppearancePreviewOnly();
+            if (nextTab === "appearance") refreshAppearancePreviewOnly();
           } else {
             rerenderStage();
           }
@@ -1946,6 +1989,15 @@ export function bindSettingsEvents(root: HTMLElement, rerenderStage: () => void)
               })
               .catch(() => {});
           } else if (nextTab === "ai") {
+            void autoSyncActiveModels(
+              () => {
+                const st = getState();
+                if (st.view === "studio" && st.fieldMode === "settings" && st.settingsTab === "ai") {
+                  rerenderStage();
+                }
+              },
+              { force: !getState().gatewayProbe },
+            );
             void Promise.all([detectAcpAdapters(), acpGetSessionStatus(), detectScienceSkills()])
               .then(([adapters, sess, skStatus]) => {
                 const cur = getState();

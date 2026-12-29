@@ -59,7 +59,7 @@ import {
   updateGlobalBadges,
 } from "./views/navigation";
 import { checkForAppUpdate, initAppVersion } from "./updater";
-import { refreshAppearancePreviewOnly } from "./views/settings";
+import { refreshAppearancePreviewOnly, syncSettingsNavThumb } from "./views/settings";
 import {
   bindStaticOnboardingEvents,
   closeOnboarding,
@@ -72,6 +72,7 @@ import {
   renderReadingView,
   resyncReadingPdfLayout,
   stopReadingTimer,
+  syncAllReadingSegmentedThumbs,
   syncReadingAiButtons,
 } from "./views/reading";
 import {
@@ -87,7 +88,11 @@ import {
   closeLiteratureSearchModal,
   openLiteratureSearchModal,
 } from "./views/literatureSearchModal";
-import { bindStaticShareReportModalEvents, closeShareReportModal } from "./views/tools";
+import {
+  bindStaticShareReportModalEvents,
+  closeShareReportModal,
+  syncStatsPeriodThumb,
+} from "./views/tools";
 import { bindStaticZoteroModalEvents, closeZoteroImportModal } from "./views/zoteroImportModal";
 
 registerViewCallbacks({
@@ -344,6 +349,20 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) scheduleSaveUiSessionState(true);
   });
+  const resyncVisibleThumbs = () => {
+    syncSettingsNavThumb(false);
+    syncStatsPeriodThumb(false);
+    syncAllReadingSegmentedThumbs(false);
+  };
+  let thumbResizeRafId: number | null = null;
+  window.addEventListener("resize", () => {
+    if (thumbResizeRafId !== null) return;
+    thumbResizeRafId = requestAnimationFrame(() => {
+      thumbResizeRafId = null;
+      resyncVisibleThumbs();
+    });
+  });
+  document.fonts?.ready.then(() => resyncVisibleThumbs()).catch(() => {});
   window.addEventListener("blur", () => {
     scheduleSaveUiSessionState(true);
   });

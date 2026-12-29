@@ -49,12 +49,15 @@ export async function buildRlaIuiInstructions(): Promise<string> {
           ],
           instructions: [
             "你运行在本地科研文献工作台 RLA 的 AI 伴读侧栏（宽度约 400px，空间紧凑）。",
-            "当用户希望对比文献参数、探索变量关系、查看图表、筛选指标或使用小工具时，请直接用 ```iui 代码块包裹完整的 IUI 标记输出（或直接输出 IUI 标记）；短问答仍可只用精炼 Markdown。",
+            "请采用「精炼 Markdown 正文 + 按需内联 ```iui 交互块」的混排模式：",
+            "1) 论文综述、核心观点总结、实验对比、公式推导与引用分析请直接用高质量 Markdown 输出（支持 GFM 表格、KaTeX `$...$` / `$$...$$` / `\\ce{...}` 化学式、代码块与可点击 `[P2]` 页码角标），切勿把普通文字总结硬塞进大图标 PPT 卡片。",
+            "2) 仅当确实需要可交互视图时（如分子结构视图切换、变量滑块探索、交互图表/筛选器/计算小工具），在正文合适位置插入 ```iui ... ``` 代码块，前后文字照常保留。",
+            "3) 静态机理路线图或流程图优先使用 ```mermaid 代码块。",
             "严禁使用 <script>、<iframe> 或外链图片；不要使用 emoji 当图标；如需引导继续追问或打开某篇文献，可使用 send(\"问题文本\")。",
             "配色会自动继承宿主 RLA 主题变量，不要写死深浅背景色。",
           ].join("\n"),
         });
-        return `## 交互界面模式（Open Intelligent UI）\n请将交互界面内容放在 \`\`\`iui ... \`\`\` 代码块中返回；若只是简短文字解释，可直接回复 Markdown。\n\n${base}`;
+        return `## 混排交互界面模式（Markdown + Open Intelligent UI）\n正文分析请用精炼 Markdown / KaTeX / 表格 / Mermaid；仅将可交互组件放在 \`\`\`iui ... \`\`\` 代码块中内联嵌入，不要用 IUI 包裹整篇回答。\n\n${base}`;
       })
       .catch((err) => {
         promptPromise = null;
@@ -64,8 +67,12 @@ export async function buildRlaIuiInstructions(): Promise<string> {
   return promptPromise;
 }
 
-const IUI_TAG_HINT_RE =
-  /<(?:state|derive|card|row|col|box|grid|stack|spacer|text|divider|Chart|Stat|DataTable|Tabs|TabList|TabPanel|Slider|Button|Switch|Checkbox|Select|Input|Progress|Badge|svg)\b/;
+const IUI_ROOT_TAG_RE =
+  /^\s*<(?:state|derive|card|row|col|box|grid|stack|spacer|text|divider|Chart|Stat|DataTable|Tabs|TabList|TabPanel|Slider|Button|Switch|Checkbox|Select|Input|Progress|Badge|svg)\b/;
+
+export type MessageSegment =
+  | { kind: "markdown"; text: string }
+  | { kind: "iui"; source: string; index: number };
 
 export interface ExtractedIui {
   isIui: boolean;
@@ -73,20 +80,68 @@ export interface ExtractedIui {
 }
 
 /**
- * Detects explicit ```iui fenced replies (including unclosed streaming fences)
- * or raw IUI markup when `iuiModeHint` is enabled for the turn.
+ * Splits an assistant message into alternating Markdown segments and inline ```iui blocks
+ * (supporting multiple blocks per turn as well as an unclosed trailing streaming fence).
+ */
+export function splitMessageSegments(rawText: string, iuiModeHint: boolean): MessageSegment[] {
+  const normalized = (rawText ?? "").replace(/\r\n/g, "\n");
+  if (!normalized) return [];
+
+  const segments: MessageSegment[] = [];
+  const openRe = /```iui[ \t]*\n/gi;
+  let cursor = 0;
+  let iuiIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = openRe.exec(normalized)) !== null) {
+    if (match.index > cursor) {
+      const before = normalized.slice(cursor, match.index);
+      if (before.trim()) {
+        segments.push({ kind: "markdown", text: before });
+      }
+    }
+    const contentStart = match.index + match[0].length;
+    const closeIdx = normalized.indexOf("```", contentStart);
+    if (closeIdx >= 0) {
+      const body = normalized.slice(contentStart, closeIdx).trim();
+      if (body) {
+        segments.push({ kind: "iui", source: body, index: iuiIndex++ });
+      }
+      let nextCursor = closeIdx + 3;
+      if (normalized[nextCursor] === "\n") nextCursor += 1;
+      cursor = nextCursor;
+      openRe.lastIndex = cursor;
+    } else {
+      const body = normalized.slice(contentStart).trim();
+      if (body) {
+        segments.push({ kind: "iui", source: body, index: iuiIndex++ });
+      }
+      cursor = normalized.length;
+      break;
+    }
+  }
+
+  if (cursor < normalized.length) {
+    const rest = normalized.slice(cursor);
+    if (rest.trim()) {
+      segments.push({ kind: "markdown", text: rest });
+    }
+  }
+
+  if (iuiIndex === 0 && iuiModeHint && IUI_ROOT_TAG_RE.test(normalized)) {
+    return [{ kind: "iui", source: normalized.trim(), index: 0 }];
+  }
+
+  return segments.length > 0 ? segments : [{ kind: "markdown", text: normalized }];
+}
+
+/**
+ * Backward-compatible helper returning the first IUI block source if present.
  */
 export function extractIuiSource(rawText: string, iuiModeHint: boolean): ExtractedIui {
-  const normalized = (rawText ?? "").replace(/\r\n/g, "\n");
-  const openFence = /```iui[ \t]*\n/i.exec(normalized);
-  if (openFence) {
-    const afterOpen = normalized.slice(openFence.index + openFence[0].length);
-    const closeIdx = afterOpen.indexOf("```");
-    const body = closeIdx >= 0 ? afterOpen.slice(0, closeIdx) : afterOpen;
-    return { isIui: true, source: body.trim() };
-  }
-  if (iuiModeHint && IUI_TAG_HINT_RE.test(normalized)) {
-    return { isIui: true, source: normalized.trim() };
+  const first = splitMessageSegments(rawText, iuiModeHint).find((seg) => seg.kind === "iui");
+  if (first && first.kind === "iui") {
+    return { isIui: true, source: first.source };
   }
   return { isIui: false, source: "" };
 }
@@ -177,24 +232,27 @@ export function syncIuiMountsInFeed(
   hosts.forEach((hostEl) => {
     const key = hostEl.dataset.iuiKey || "";
     const msgIdx = Number(hostEl.dataset.msgIdx || "-1");
+    const iuiIdx = Number(hostEl.dataset.iuiIndex || "0");
     const msg = messages[msgIdx];
     if (!key || !msg) return;
-    const extracted = extractIuiSource(msg.text, Boolean(msg.iuiMode));
-    if (!extracted.isIui) return;
+    const segs = splitMessageSegments(msg.text, Boolean(msg.iuiMode));
+    const matched = segs.find((seg) => seg.kind === "iui" && seg.index === iuiIdx);
+    if (!matched || matched.kind !== "iui") return;
+    const source = matched.source;
     activeKeys.add(key);
 
     const existing = mountedMap.get(key);
     if (existing && existing.hostEl === hostEl) {
       if (
-        existing.source !== extracted.source ||
+        existing.source !== source ||
         existing.streaming !== Boolean(msg.streaming) ||
         existing.scheme !== scheme
       ) {
-        existing.source = extracted.source;
+        existing.source = source;
         existing.streaming = Boolean(msg.streaming);
         existing.scheme = scheme;
         existing.mounted.update({
-          source: extracted.source,
+          source,
           streaming: Boolean(msg.streaming),
           scheme,
         });
@@ -213,7 +271,7 @@ export function syncIuiMountsInFeed(
     pendingMounts.push({
       key,
       hostEl,
-      source: extracted.source,
+      source,
       streaming: Boolean(msg.streaming),
     });
   });

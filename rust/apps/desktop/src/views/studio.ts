@@ -51,7 +51,12 @@ import {
   triggerAgentPrompt,
   updateGlobalBadges,
 } from "./navigation";
-import { bindSettingsEvents, buildSettingsFieldHtml, syncSettingsNavThumb } from "./settings";
+import {
+  bindSettingsEvents,
+  buildSettingsFieldHtml,
+  patchSettingsTabContentInPlace,
+  syncSettingsNavThumb,
+} from "./settings";
 import {
   bindToolsEvents,
   buildExportFieldHtml,
@@ -678,44 +683,55 @@ export function renderFieldStageOnly(searchResultPool?: Paper[]): void {
       : s.fieldMode === "settings"
         ? `settings:${s.settingsTab === null ? "overview" : "detail"}`
         : s.fieldMode;
+    const prevPaneKey = lastFieldPaneKey;
     const enterDir = getSpatialEnterClass(s.fieldMode, isPureSearch);
     const paneClass =
       paneKey !== lastFieldPaneKey ? `field-animated-pane ${enterDir}` : "field-static-pane";
     lastFieldPaneKey = paneKey;
 
-    const wrapper = document.createElement("div");
-    wrapper.className = paneClass;
-    if (s.fieldMode === "settings") {
-      wrapper.innerHTML = buildSettingsFieldHtml();
-      bindSettingsEvents(wrapper, () => renderFieldStageOnly());
-    } else if (s.fieldMode === "tools") {
-      wrapper.innerHTML = buildToolsFieldHtml();
-      bindToolsEvents(wrapper, () => renderFieldStageOnly());
-    } else if (s.fieldMode === "stats") {
-      wrapper.innerHTML = buildStatsFieldHtml();
-      bindToolsEvents(wrapper, () => renderFieldStageOnly());
-    } else if (s.fieldMode === "export") {
-      wrapper.innerHTML = buildExportFieldHtml();
-      bindToolsEvents(wrapper, () => renderFieldStageOnly());
-    } else if (s.fieldMode === "history") {
-      wrapper.innerHTML = buildHistoryFieldHtml();
-      bindToolsEvents(wrapper, () => renderFieldStageOnly());
+    if (
+      prevPaneKey === "settings:detail" &&
+      paneKey === "settings:detail" &&
+      !s.search.trim() &&
+      patchSettingsTabContentInPlace()
+    ) {
+      if (scrollEl) scrollEl.scrollTop = prevScrollTop;
+      syncPreviewAscii();
     } else {
-      wrapper.innerHTML = renderCollectionStageHtml(searchResultPool);
-      bindCollectionStageEvents(wrapper);
-    }
-    stage.replaceChildren(wrapper);
+      const wrapper = document.createElement("div");
+      wrapper.className = paneClass;
+      if (s.fieldMode === "settings") {
+        wrapper.innerHTML = buildSettingsFieldHtml();
+        bindSettingsEvents(wrapper, () => renderFieldStageOnly());
+      } else if (s.fieldMode === "tools") {
+        wrapper.innerHTML = buildToolsFieldHtml();
+        bindToolsEvents(wrapper, () => renderFieldStageOnly());
+      } else if (s.fieldMode === "stats") {
+        wrapper.innerHTML = buildStatsFieldHtml();
+        bindToolsEvents(wrapper, () => renderFieldStageOnly());
+      } else if (s.fieldMode === "export") {
+        wrapper.innerHTML = buildExportFieldHtml();
+        bindToolsEvents(wrapper, () => renderFieldStageOnly());
+      } else if (s.fieldMode === "history") {
+        wrapper.innerHTML = buildHistoryFieldHtml();
+        bindToolsEvents(wrapper, () => renderFieldStageOnly());
+      } else {
+        wrapper.innerHTML = renderCollectionStageHtml(searchResultPool);
+        bindCollectionStageEvents(wrapper);
+      }
+      stage.replaceChildren(wrapper);
 
-    if (scrollEl && s.fieldMode === "settings" && s.settingsTab !== null) {
-      scrollEl.scrollTop = prevScrollTop;
-      syncSettingsNavThumb(false);
-      requestAnimationFrame(() => syncSettingsNavThumb(false));
+      if (scrollEl && s.fieldMode === "settings" && s.settingsTab !== null) {
+        scrollEl.scrollTop = prevScrollTop;
+        syncSettingsNavThumb(false);
+        requestAnimationFrame(() => syncSettingsNavThumb(false));
+      }
+      if (s.fieldMode === "stats") {
+        syncStatsPeriodThumb(false);
+        requestAnimationFrame(() => syncStatsPeriodThumb(false));
+      }
+      syncPreviewAscii();
     }
-    if (s.fieldMode === "stats") {
-      syncStatsPeriodThumb(false);
-      requestAnimationFrame(() => syncStatsPeriodThumb(false));
-    }
-    syncPreviewAscii();
   }
 
   if (modeChanged && prevSearchRect && searchBar && prevSearchRect.width > 0) {
