@@ -531,82 +531,124 @@ impl DesktopController {
             )),
         }
     }
+}
 
-    pub fn import_local_paper(&mut self, source_pdf_path: PathBuf) -> Result<Paper, RlaError> {
-        let bytes = read_bounded_pdf_bytes(&source_pdf_path)?;
-        let sha = compute_sha256_hex(&bytes);
-        let short = &sha[..10];
-        let raw_stem = source_pdf_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("imported-paper");
-        let safe_stem: String = raw_stem
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let safe_stem = safe_stem.trim().trim_matches('_');
-        let title = if safe_stem.is_empty() {
-            format!("导入文献 {short}")
-        } else {
-            safe_stem.to_string()
-        };
+struct PreparedLocalImport {
+    short: String,
+    fallback_title: String,
+    dest_pdf: PathBuf,
+    extracted: rla_app::ExtractedPdfMetadata,
+}
 
-        let pdfs_dir = self.workspace_dir.join("pdfs");
-        fs::create_dir_all(&pdfs_dir).map_err(|e| {
-            RlaError::new(
-                ErrorCode::IoError,
-                format!("failed creating pdfs directory: {e}"),
-                "Check workspace write permissions.",
-            )
-        })?;
-        let dest_pdf = pdfs_dir.join(format!("{short}-{}.pdf", title.replace(' ', "_")));
-        if !dest_pdf.exists() {
+const MAX_DEST_PDF_STEM_CHARS: usize = 72;
+
+fn prepare_local_paper_import(
+    workspace_dir: &Path,
+    source_pdf_path: &Path,
+) -> Result<PreparedLocalImport, RlaError> {
+    let bytes = read_bounded_pdf_bytes(source_pdf_path)?;
+    let sha = compute_sha256_hex(&bytes);
+    let short = sha[..10].to_string();
+    let raw_stem = source_pdf_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("imported-paper");
+    let safe_stem: String = raw_stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_stem = safe_stem.trim().trim_matches('_');
+    let fallback_title = if safe_stem.is_empty() {
+        format!("导入文献 {short}")
+    } else {
+        safe_stem.to_string()
+    };
+
+    let bounded_stem: String = fallback_title
+        .replace(' ', "_")
+        .chars()
+        .take(MAX_DEST_PDF_STEM_CHARS)
+        .collect();
+    let bounded_stem = bounded_stem.trim_end_matches(['_', '-', '.']);
+    let dest_stem = if bounded_stem.is_empty() {
+        "paper"
+    } else {
+        bounded_stem
+    };
+
+    let pdfs_dir = workspace_dir.join("pdfs");
+    fs::create_dir_all(&pdfs_dir).map_err(|e| {
+        RlaError::new(
+            ErrorCode::IoError,
+            format!("failed creating pdfs directory: {e}"),
+            "Check workspace write permissions.",
+        )
+    })?;
+    let dest_pdf = pdfs_dir.join(format!("{short}-{dest_stem}.pdf"));
+    let needs_write = match fs::metadata(&dest_pdf) {
+        Ok(meta) => meta.len() != bytes.len() as u64,
+        Err(_) => true,
+    };
+    if needs_write {
+        let tmp_pdf = pdfs_dir.join(format!("{short}-{dest_stem}.{}.tmp", std::process::id()));
+        let write_result = (|| -> std::io::Result<()> {
             let mut file = OpenOptions::new()
                 .write(true)
-                .create_new(true)
-                .open(&dest_pdf)
-                .map_err(|e| {
-                    RlaError::new(
-                        ErrorCode::IoError,
-                        format!("failed creating PDF copy {}: {e}", dest_pdf.display()),
-                        "Verify workspace storage health.",
-                    )
-                })?;
-            file.write_all(&bytes).map_err(|e| {
-                RlaError::new(
-                    ErrorCode::IoError,
-                    format!("failed writing PDF copy: {e}"),
-                    "Check disk space.",
-                )
-            })?;
-            file.sync_all().map_err(|e| {
-                RlaError::new(
-                    ErrorCode::IoError,
-                    format!("failed syncing PDF copy: {e}"),
-                    "Verify filesystem health.",
-                )
-            })?;
+                .create(true)
+                .truncate(true)
+                .open(&tmp_pdf)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            if fs::rename(&tmp_pdf, &dest_pdf).is_err() {
+                fs::write(&dest_pdf, &bytes)?;
+                let _ = fs::remove_file(&tmp_pdf);
+            }
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp_pdf);
+            return Err(RlaError::new(
+                ErrorCode::IoError,
+                format!("failed writing PDF copy {}: {e}", dest_pdf.display()),
+                "Verify workspace storage health and disk space.",
+            ));
         }
+    }
 
+    let extracted = extract_pdf_metadata(&bytes);
+    Ok(PreparedLocalImport {
+        short,
+        fallback_title,
+        dest_pdf,
+        extracted,
+    })
+}
+
+impl DesktopController {
+    fn finalize_local_paper_import(
+        &mut self,
+        prepared: PreparedLocalImport,
+    ) -> Result<Paper, RlaError> {
         let existing = self.app.storage.list_papers()?;
-        let mut paper_id = format!("p-{short}");
+        let mut paper_id = format!("p-{}", prepared.short);
         let mut suffix = 1usize;
         while existing.iter().any(|p| p.id.0 == paper_id) {
-            paper_id = format!("p-{short}-{suffix}");
+            paper_id = format!("p-{}-{suffix}", prepared.short);
             suffix += 1;
         }
 
-        let extracted = extract_pdf_metadata(&bytes);
+        let extracted = prepared.extracted;
         let title = if !extracted.title.is_empty() {
-            extracted.title.clone()
+            extracted.title
         } else {
-            title
+            prepared.fallback_title
         };
         let authors = if !extracted.authors.is_empty() {
             extracted.authors
@@ -640,7 +682,7 @@ impl DesktopController {
             starred: false,
             in_reading: false,
             in_deep_read: false,
-            pdf_path: Some(dest_pdf.to_string_lossy().into_owned()),
+            pdf_path: Some(prepared.dest_pdf.to_string_lossy().into_owned()),
             translated_pdf_path: None,
             abstract_text,
             keywords: extracted.keywords,
@@ -652,6 +694,13 @@ impl DesktopController {
             paper: Box::new(paper),
         })?;
         self.app.storage.get_paper(&created_id)
+    }
+}
+
+impl DesktopController {
+    pub fn import_local_paper(&mut self, source_pdf_path: PathBuf) -> Result<Paper, RlaError> {
+        let prepared = prepare_local_paper_import(&self.workspace_dir, &source_pdf_path)?;
+        self.finalize_local_paper_import(prepared)
     }
 
     pub fn update_paper_metadata(
@@ -1310,13 +1359,29 @@ fn toggle_in_deep_read(
 }
 
 #[tauri::command]
-fn import_local_paper(
+async fn import_local_paper(
     state: State<'_, ManagedWorkbench>,
     pdf_path: String,
 ) -> Result<Paper, String> {
+    let workspace_dir = {
+        let ctrl = lock_ctrl(&state)?;
+        ctrl.workspace_dir.clone()
+    };
+    let source_path = PathBuf::from(pdf_path);
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        prepare_local_paper_import(&workspace_dir, &source_path)
+    })
+    .await
+    .map_err(|e| {
+        err_str(RlaError::new(
+            ErrorCode::IoError,
+            format!("导入 PDF 后台任务异常：{e}"),
+            "Retry importing the PDF file.",
+        ))
+    })?
+    .map_err(err_str)?;
     let mut ctrl = lock_ctrl(&state)?;
-    ctrl.import_local_paper(PathBuf::from(pdf_path))
-        .map_err(err_str)
+    ctrl.finalize_local_paper_import(prepared).map_err(err_str)
 }
 
 #[tauri::command]
@@ -3670,6 +3735,68 @@ endstream endobj
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, imported.id);
+    }
+
+    #[test]
+    fn import_local_paper_handles_binary_pdf_and_long_windows_filename() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().join("bin-ws");
+        let mut ctrl = DesktopController::open_or_init_dir(ws.clone()).unwrap();
+
+        let long_stem = "A_Very_Long_Academic_Paper_Filename_".repeat(6);
+        assert!(long_stem.len() > 180);
+        let pdf_path = dir.path().join(format!("{long_stem}.pdf"));
+
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+        pdf.extend_from_slice(
+            b"1 0 obj << /Type /ObjStm /Filter /FlateDecode /Length 401 >>\nstream\n",
+        );
+        for i in 0..401u16 {
+            pdf.push((0x80 + (i % 128)) as u8);
+        }
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        pdf.extend_from_slice(
+            b"2 0 obj << /Title (Binary Safe Import Test Paper) /Author (Alice Chen) /DOI (https://doi.org/10.48550/arXiv.2612.99999) >> endobj\n%%EOF\n",
+        );
+        fs::write(&pdf_path, &pdf).unwrap();
+
+        // First import verifies bounded destination filename and binary-safe metadata extraction
+        let imported = ctrl.import_local_paper(pdf_path.clone()).unwrap();
+        assert_eq!(imported.title, "Binary Safe Import Test Paper");
+        assert_eq!(imported.authors, "Alice Chen");
+        assert_eq!(imported.doi, "10.48550/arXiv.2612.99999");
+        assert_eq!(imported.venue, "arXiv");
+
+        let dest_pdf = PathBuf::from(imported.pdf_path.as_ref().unwrap());
+        let dest_name = dest_pdf.file_name().unwrap().to_str().unwrap();
+        assert!(
+            dest_name.len() <= 10 + 1 + MAX_DEST_PDF_STEM_CHARS + 4,
+            "destination filename should stay bounded for Windows MAX_PATH, got len {}: {dest_name}",
+            dest_name.len()
+        );
+        assert_eq!(fs::metadata(&dest_pdf).unwrap().len(), pdf.len() as u64);
+
+        // Simulate a partial 0-byte leftover file and re-import; it should be repaired cleanly
+        fs::write(&dest_pdf, b"").unwrap();
+        assert_eq!(fs::metadata(&dest_pdf).unwrap().len(), 0);
+        let reimported = ctrl.import_local_paper(pdf_path).unwrap();
+        assert_ne!(reimported.id, imported.id);
+        assert_eq!(fs::metadata(&dest_pdf).unwrap().len(), pdf.len() as u64);
+
+        if let Ok(real_pdf) = std::env::var("RLA_VERIFY_REAL_PDF") {
+            let real_path = PathBuf::from(real_pdf);
+            let real_imported = ctrl.import_local_paper(real_path).unwrap();
+            assert!(!real_imported.title.is_empty());
+            assert_eq!(
+                real_imported.title,
+                "Chemically Grounded Agentic Molecular Structure Elucidation from Experimental NMR Data"
+            );
+            assert!(!real_imported.authors.is_empty());
+            assert_eq!(real_imported.doi, "10.48550/arXiv.2612.28288");
+            assert_eq!(real_imported.venue, "arXiv");
+            assert_eq!(real_imported.year, 2026);
+        }
     }
 
     #[test]

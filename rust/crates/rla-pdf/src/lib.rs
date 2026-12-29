@@ -107,10 +107,16 @@ pub fn classify_page_blocks(page_width: i32, blocks: &[TextBlock]) -> LayoutClas
 
 /// Pure-Rust offline PDF metadata and fallback excerpt extractor (zero external crates).
 ///
-/// Parses uncompressed XMP XML packets, PDF Info dictionaries (literal escapes, octal escapes,
-/// UTF-16BE BOM, hex strings), DOI patterns with journal prefix inference, and uncompressed
-/// `Tj`/`TJ` content stream text as fallback excerpt. Compressed `/ObjStm` or CIDFont PDFs are
-/// further enriched by the desktop frontend's bundled `pdfjs-dist` worker.
+/// Scans raw PDF bytes directly so binary/compressed `/ObjStm` streams cannot trigger UTF-8
+/// boundary panics or offset mismatches. Parses uncompressed XMP XML packets, PDF Info
+/// dictionaries (literal escapes, octal escapes, UTF-16BE BOM, hex strings), DOI patterns
+/// with journal prefix inference, and uncompressed `Tj`/`TJ` content stream text as fallback
+/// excerpt. Compressed `/ObjStm` or CIDFont PDFs are further enriched by the desktop
+/// frontend's bundled `pdfjs-dist` worker.
+const MAX_XMP_SCAN_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PDF_STRING_BYTES: usize = 65_536;
+const MAX_UNCOMPRESSED_STREAM_SCAN_BYTES: usize = 512 * 1024;
+
 pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
     let mut meta = ExtractedPdfMetadata::default();
     if bytes.is_empty() {
@@ -118,26 +124,25 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
     }
 
     let mut sources: Vec<&'static str> = Vec::new();
-    let latin = bytes_to_latin1(bytes);
 
     // 1. Parse uncompressed XMP metadata packet (`<x:xmpmeta>...</x:xmpmeta>`)
-    if let Some(xmp_xml) = extract_xmp_slice(&latin) {
+    if let Some(xmp_xml) = extract_xmp_slice(bytes) {
         let mut hit_xmp = false;
-        if let Some(t) = extract_xml_tag_text(xmp_xml, "dc:title") {
+        if let Some(t) = extract_xml_tag_text(&xmp_xml, "dc:title") {
             let clean = clean_meta_text(&t);
             if is_useful_title(&clean) {
                 meta.title = clean;
                 hit_xmp = true;
             }
         }
-        if let Some(authors) = extract_xml_list_text(xmp_xml, "dc:creator") {
+        if let Some(authors) = extract_xml_list_text(&xmp_xml, "dc:creator") {
             let clean = clean_meta_text(&authors.join(", "));
             if !clean.is_empty() {
                 meta.authors = clean;
                 hit_xmp = true;
             }
         }
-        if let Some(venue) = extract_xml_tag_text(xmp_xml, "prism:publicationName") {
+        if let Some(venue) = extract_xml_tag_text(&xmp_xml, "prism:publicationName") {
             let clean = clean_meta_text(&venue);
             if !clean.is_empty() {
                 meta.venue = clean;
@@ -146,7 +151,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
         for doi_tag in ["prism:doi", "pdfx:doi", "pdfx:DOI", "dc:identifier"] {
             if meta.doi.is_empty() {
-                if let Some(raw_id) = extract_xml_tag_text(xmp_xml, doi_tag) {
+                if let Some(raw_id) = extract_xml_tag_text(&xmp_xml, doi_tag) {
                     if let Some(doi) = find_doi(&raw_id) {
                         meta.doi = doi;
                         hit_xmp = true;
@@ -154,9 +159,15 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
                 }
             }
         }
-        for date_tag in ["prism:coverDate", "xmp:CreateDate", "dc:date", "xmp:ModifyDate"] {
+        for date_tag in [
+            "prism:coverDate",
+            "xmp:CreateDate",
+            "dc:date",
+            "xmp:ModifyDate",
+            "xmp:MetadataDate",
+        ] {
             if meta.year.is_none() {
-                if let Some(raw_date) = extract_xml_tag_text(xmp_xml, date_tag) {
+                if let Some(raw_date) = extract_xml_tag_text(&xmp_xml, date_tag) {
                     if let Some(yr) = extract_valid_year(&raw_date) {
                         meta.year = Some(yr);
                         hit_xmp = true;
@@ -164,21 +175,21 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
                 }
             }
         }
-        if let Some(desc) = extract_xml_tag_text(xmp_xml, "dc:description") {
+        if let Some(desc) = extract_xml_tag_text(&xmp_xml, "dc:description") {
             let clean = clean_meta_text(&desc);
             if is_useful_abstract(&clean) {
                 meta.abstract_text = truncate_chars(&clean, 1200);
                 hit_xmp = true;
             }
         }
-        if let Some(kw_list) = extract_xml_list_text(xmp_xml, "dc:subject") {
+        if let Some(kw_list) = extract_xml_list_text(&xmp_xml, "dc:subject") {
             push_keywords(&mut meta.keywords, &kw_list.join(", "));
             if !meta.keywords.is_empty() {
                 hit_xmp = true;
             }
         }
         if meta.keywords.is_empty() {
-            if let Some(raw_kw) = extract_xml_tag_text(xmp_xml, "pdf:Keywords") {
+            if let Some(raw_kw) = extract_xml_tag_text(&xmp_xml, "pdf:Keywords") {
                 push_keywords(&mut meta.keywords, &raw_kw);
                 if !meta.keywords.is_empty() {
                     hit_xmp = true;
@@ -193,7 +204,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
     // 2. Parse classic PDF Info dictionary entries
     let mut hit_info = false;
     if meta.title.is_empty() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Title") {
+        if let Some(val) = extract_pdf_info_field(bytes, "Title") {
             let clean = clean_meta_text(&val);
             if is_useful_title(&clean) {
                 meta.title = clean;
@@ -202,7 +213,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
     }
     if meta.authors.is_empty() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Author") {
+        if let Some(val) = extract_pdf_info_field(bytes, "Author") {
             let clean = clean_meta_text(&val);
             if is_useful_author(&clean) {
                 meta.authors = clean;
@@ -210,8 +221,16 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
             }
         }
     }
+    if meta.doi.is_empty() {
+        if let Some(val) = extract_pdf_info_field(bytes, "DOI") {
+            if let Some(doi) = find_doi(&val) {
+                meta.doi = doi;
+                hit_info = true;
+            }
+        }
+    }
     if meta.abstract_text.is_empty() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Subject") {
+        if let Some(val) = extract_pdf_info_field(bytes, "Subject") {
             let clean = clean_meta_text(&val);
             if meta.doi.is_empty() {
                 if let Some(doi) = find_doi(&clean) {
@@ -237,7 +256,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
     }
     if meta.keywords.is_empty() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "Keywords") {
+        if let Some(val) = extract_pdf_info_field(bytes, "Keywords") {
             push_keywords(&mut meta.keywords, &val);
             if !meta.keywords.is_empty() {
                 hit_info = true;
@@ -245,7 +264,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
     }
     if meta.year.is_none() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "CreationDate") {
+        if let Some(val) = extract_pdf_info_field(bytes, "CreationDate") {
             if let Some(yr) = extract_valid_year(&val) {
                 meta.year = Some(yr);
                 hit_info = true;
@@ -253,7 +272,7 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
         }
     }
     if meta.year.is_none() {
-        if let Some(val) = extract_pdf_info_field(bytes, &latin, "ModDate") {
+        if let Some(val) = extract_pdf_info_field(bytes, "ModDate") {
             if let Some(yr) = extract_valid_year(&val) {
                 meta.year = Some(yr);
                 hit_info = true;
@@ -265,9 +284,9 @@ pub fn extract_pdf_metadata(bytes: &[u8]) -> ExtractedPdfMetadata {
     }
 
     // 3. Scan uncompressed content streams for DOI / fallback abstract excerpt
-    let stream_text = extract_uncompressed_stream_text(bytes, &latin);
+    let stream_text = extract_uncompressed_stream_text(bytes);
     if meta.doi.is_empty() {
-        if let Some(doi) = find_doi(&stream_text).or_else(|| find_doi(&latin)) {
+        if let Some(doi) = find_doi(&stream_text).or_else(|| find_doi_in_bytes(bytes)) {
             meta.doi = doi;
             sources.push("doi-scan");
         }
@@ -445,18 +464,37 @@ pub fn infer_venue_from_doi(doi: &str) -> Option<&'static str> {
     }
 }
 
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    if needle.len() > haystack.len() {
+        return None;
+    }
+    let limit = haystack.len() - needle.len();
+    let mut i = 0usize;
+    while i <= limit {
+        let rel = haystack[i..=limit].iter().position(|&b| b == first)?;
+        let pos = i + rel;
+        if haystack[pos + 1..pos + needle.len()] == *rest {
+            return Some(pos);
+        }
+        i = pos + 1;
+    }
+    None
+}
+
 fn bytes_to_latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-fn extract_xmp_slice(latin: &str) -> Option<&str> {
-    let start = latin.find("<x:xmpmeta").or_else(|| latin.find("<xmpmeta"))?;
-    let rest = &latin[start..];
-    let end = rest
-        .find("</x:xmpmeta>")
-        .map(|i| i + "</x:xmpmeta>".len())
-        .or_else(|| rest.find("</xmpmeta>").map(|i| i + "</xmpmeta>".len()))?;
-    Some(&rest[..end])
+fn extract_xmp_slice(bytes: &[u8]) -> Option<String> {
+    let start = find_bytes(bytes, b"<x:xmpmeta")
+        .or_else(|| find_bytes(bytes, b"<xmpmeta"))?;
+    let rest_end = start.saturating_add(MAX_XMP_SCAN_BYTES).min(bytes.len());
+    let rest = &bytes[start..rest_end];
+    let end = find_bytes(rest, b"</x:xmpmeta>")
+        .map(|i| i + b"</x:xmpmeta>".len())
+        .or_else(|| find_bytes(rest, b"</xmpmeta>").map(|i| i + b"</xmpmeta>".len()))?;
+    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
 fn extract_xml_tag_body<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
@@ -579,12 +617,13 @@ fn decode_xml_entities(s: &str) -> String {
     out
 }
 
-fn extract_pdf_info_field(bytes: &[u8], latin: &str, key: &str) -> Option<String> {
+fn extract_pdf_info_field(bytes: &[u8], key: &str) -> Option<String> {
     let needle = format!("/{key}");
+    let needle_bytes = needle.as_bytes();
     let mut search_from = 0usize;
-    while let Some(rel) = latin[search_from..].find(&needle) {
+    while let Some(rel) = find_bytes(&bytes[search_from..], needle_bytes) {
         let start = search_from + rel;
-        let after = start + needle.len();
+        let after = start + needle_bytes.len();
         if let Some(next_b) = bytes.get(after) {
             // Ensure we matched the exact key name, not `/TitleFoo`
             if !matches!(*next_b, b' ' | b'\t' | b'\r' | b'\n' | b'(' | b'<') {
@@ -599,16 +638,19 @@ fn extract_pdf_info_field(bytes: &[u8], latin: &str, key: &str) -> Option<String
         if idx >= bytes.len() {
             return None;
         }
-        let decoded = if bytes[idx] == b'(' {
-            let (raw, _) = parse_pdf_literal_string(bytes, idx)?;
-            decode_pdf_string_bytes(&raw)
+        let parsed = if bytes[idx] == b'(' {
+            parse_pdf_literal_string(bytes, idx)
         } else if bytes[idx] == b'<' && bytes.get(idx + 1) != Some(&b'<') {
-            let (raw, _) = parse_pdf_hex_string(bytes, idx)?;
-            decode_pdf_string_bytes(&raw)
+            parse_pdf_hex_string(bytes, idx)
         } else {
             search_from = after;
             continue;
         };
+        let Some((raw, _)) = parsed else {
+            search_from = after;
+            continue;
+        };
+        let decoded = decode_pdf_string_bytes(&raw);
         if !decoded.trim().is_empty() {
             return Some(decoded);
         }
@@ -625,6 +667,9 @@ fn parse_pdf_literal_string(bytes: &[u8], start: usize) -> Option<(Vec<u8>, usiz
     let mut depth = 1usize;
     let mut i = start + 1;
     while i < bytes.len() {
+        if out.len() > MAX_PDF_STRING_BYTES {
+            return None;
+        }
         let b = bytes[i];
         if b == b'\\' {
             i += 1;
@@ -690,6 +735,9 @@ fn parse_pdf_hex_string(bytes: &[u8], start: usize) -> Option<(Vec<u8>, usize)> 
         let b = bytes[i];
         if !matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
             if b.is_ascii_hexdigit() {
+                if hex_digits.len() >= MAX_PDF_STRING_BYTES * 2 {
+                    return None;
+                }
                 hex_digits.push(b);
             } else {
                 return None;
@@ -741,21 +789,35 @@ fn decode_pdf_string_bytes(raw: &[u8]) -> String {
     bytes_to_latin1(raw)
 }
 
-fn extract_uncompressed_stream_text(bytes: &[u8], latin: &str) -> String {
+fn extract_uncompressed_stream_text(bytes: &[u8]) -> String {
+    const SKIP_MARKERS: [&[u8]; 10] = [
+        b"/FlateDecode",
+        b"/DCTDecode",
+        b"/JPXDecode",
+        b"/JBIG2Decode",
+        b"/CCITTFaxDecode",
+        b"/LZWDecode",
+        b"/ASCII85Decode",
+        b"/ObjStm",
+        b"/XRef",
+        b"/Metadata",
+    ];
     let mut out = String::new();
     let mut pos = 0usize;
     let mut streams_scanned = 0usize;
     while streams_scanned < 12 && out.len() < 8000 {
-        let Some(rel) = latin[pos..].find("stream") else {
+        let Some(rel) = find_bytes(&bytes[pos..], b"stream") else {
             break;
         };
         let kw = pos + rel;
-        // Skip false matches like `endstream`
-        if kw >= 3 && &latin[kw - 3..kw] == "end" {
+        // Skip false matches like `endstream` or words ending in `stream`
+        if (kw >= 3 && &bytes[kw - 3..kw] == b"end")
+            || (kw > 0 && bytes[kw - 1].is_ascii_alphanumeric())
+        {
             pos = kw + 6;
             continue;
         }
-        let dict_head = &latin[kw.saturating_sub(260)..kw];
+        let dict_head = &bytes[kw.saturating_sub(260)..kw];
         let mut s_start = kw + 6;
         if bytes.get(s_start) == Some(&b'\r') && bytes.get(s_start + 1) == Some(&b'\n') {
             s_start += 2;
@@ -765,19 +827,20 @@ fn extract_uncompressed_stream_text(bytes: &[u8], latin: &str) -> String {
             pos = kw + 6;
             continue;
         }
-        let Some(end_rel) = latin[s_start..].find("endstream") else {
+        let Some(end_rel) = find_bytes(&bytes[s_start..], b"endstream") else {
             break;
         };
         let s_end = s_start + end_rel;
         pos = s_end + 9;
         streams_scanned += 1;
-        if dict_head.contains("/FlateDecode")
-            || dict_head.contains("/DCTDecode")
-            || dict_head.contains("/JPXDecode")
+        if SKIP_MARKERS
+            .iter()
+            .any(|marker| find_bytes(dict_head, marker).is_some())
         {
             continue;
         }
-        let slice = &bytes[s_start..s_end];
+        let slice_end = s_end.min(s_start.saturating_add(MAX_UNCOMPRESSED_STREAM_SCAN_BYTES));
+        let slice = &bytes[s_start..slice_end];
         let mut i = 0usize;
         while i < slice.len() && out.len() < 8000 {
             if slice[i] == b'(' {
@@ -845,10 +908,14 @@ fn extract_abstract_or_excerpt(text: &str) -> String {
 }
 
 fn find_doi(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
+    find_doi_in_bytes(text.as_bytes())
+}
+
+fn find_doi_in_bytes(bytes: &[u8]) -> Option<String> {
     let mut i = 0usize;
     while i + 8 < bytes.len() {
-        if bytes[i] == b'1' && bytes[i + 1] == b'0' && bytes[i + 2] == b'.' {
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+        if prev_ok && bytes[i] == b'1' && bytes[i + 1] == b'0' && bytes[i + 2] == b'.' {
             let mut j = i + 3;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
                 j += 1;
@@ -856,18 +923,23 @@ fn find_doi(text: &str) -> Option<String> {
             let reg_len = j - (i + 3);
             if (4..=9).contains(&reg_len) && bytes.get(j) == Some(&b'/') {
                 let mut k = j + 1;
-                while k < bytes.len() {
+                while k < bytes.len() && k - i < 160 {
                     let b = bytes[k];
-                    if b.is_ascii_whitespace()
-                        || matches!(b, b'<' | b'>' | b'"' | b'\'' | b'(' | b')' | b'[' | b']' | b'{' | b'}')
+                    if !b.is_ascii_graphic()
+                        || matches!(
+                            b,
+                            b'<' | b'>' | b'"' | b'\'' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'\\'
+                        )
                     {
                         break;
                     }
                     k += 1;
                 }
-                let raw = text[i..k].trim_end_matches(['.', ',', ';', ':', '!', '?', '/']);
-                if raw.len() > (j + 1 - i) + 2 {
-                    return Some(raw.to_string());
+                if let Ok(slice_str) = std::str::from_utf8(&bytes[i..k]) {
+                    let raw = slice_str.trim_end_matches(['.', ',', ';', ':', '!', '?', '/']);
+                    if raw.len() > (j + 1 - i) + 2 {
+                        return Some(raw.to_string());
+                    }
                 }
             }
         }
@@ -1094,5 +1166,52 @@ endstream endobj
             "Wiley citation string must not become abstract_text, got: {}",
             meta.abstract_text
         );
+    }
+
+    #[test]
+    fn handles_binary_streams_objstm_and_utf8_xmp_without_panicking() {
+        let mut pdf = Vec::new();
+        // Standard binary PDF header marker with bytes >= 0x80
+        pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+        // FlateDecode ObjStm containing an odd run of high bytes (>= 0x80) so legacy
+        // UTF-8 Latin-1 slicing (`kw - 260` / `kw - 3`) lands inside a continuation byte.
+        pdf.extend_from_slice(
+            b"1 0 obj << /Type /ObjStm /Filter /FlateDecode /Length 401 >>\nstream\n",
+        );
+        for i in 0..401u16 {
+            pdf.push((0x80 + (i % 128)) as u8);
+        }
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        // Fake stream keyword right after high bytes to trigger the legacy `kw - 260` panic
+        pdf.extend_from_slice(b"2 0 obj << /Filter /FlateDecode >>\nstream\n");
+        pdf.extend_from_slice(&[0xc5, 0xb5, 0x8a, 0xa2, 0xfe]);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        // Info dictionary positioned after binary bytes (legacy offset mismatch broke extraction)
+        pdf.extend_from_slice(
+            b"86 0 obj\n<< /Author (Hadi Tavassol; Wujing Xian) /DOI (https://doi.org/10.48550/arXiv.2612.28288) /Title (Chemically Grounded Agentic Molecular Structure Elucidation) >>\nendobj\n",
+        );
+        // UTF-8 XMP packet with non-ASCII character (em-dash) and xmp:MetadataDate
+        let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+<rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:MetadataDate=\"2026-12-21T02:13:40.838807+00:00\">\
+<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Chemically Grounded \u{2014} Agentic NMR Elucidation</rdf:li></rdf:Alt></dc:title>\
+</rdf:Description></rdf:RDF></x:xmpmeta>";
+        pdf.extend_from_slice(
+            format!("87 0 obj << /Type /Metadata /Subtype /XML /Length {} >>\nstream\n", xmp.len())
+                .as_bytes(),
+        );
+        pdf.extend_from_slice(xmp.as_bytes());
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        // Trailing uncompressed content stream after >400 high bytes (latin.len() > bytes.len())
+        pdf.extend_from_slice(b"88 0 obj << /Length 140 >>\nstream\nBT (Abstract) Tj (We present a chemically grounded agentic nuclear magnetic resonance pipeline for molecular structure elucidation.) Tj ET\nendstream\nendobj\n%%EOF\n");
+
+        let meta = extract_pdf_metadata(&pdf);
+        assert_eq!(meta.title, "Chemically Grounded \u{2014} Agentic NMR Elucidation");
+        assert_eq!(meta.authors, "Hadi Tavassol; Wujing Xian");
+        assert_eq!(meta.doi, "10.48550/arXiv.2612.28288");
+        assert_eq!(meta.venue, "arXiv");
+        assert_eq!(meta.year, Some(2026));
+        assert!(meta
+            .abstract_text
+            .contains("chemically grounded agentic nuclear magnetic resonance"));
     }
 }
