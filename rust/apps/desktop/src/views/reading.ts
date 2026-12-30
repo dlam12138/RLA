@@ -95,6 +95,50 @@ let pendingWheelZoomSteps = 0;
 let lastPrimaryMountedSide: HighlightSide = "Original";
 let staticReadingBound = false;
 let bilingualDisposeTimer: number | null = null;
+let focusClearTimer: number | null = null;
+const expandedAbstractPaperIds = new Set<string>();
+
+function buildReadingAbstractHtml(p: Paper): string {
+  if (!p.abstract_text) return "";
+  const expanded = expandedAbstractPaperIds.has(p.id);
+  return `
+    <div class="rs-abstract-wrap${expanded ? " is-expanded" : ""}" id="rs-abstract-wrap" data-paper-id="${escapeAttr(p.id)}">
+      <div class="rs-abstract" id="rs-abstract-content">${escapeHtml(p.abstract_text)}</div>
+      <button type="button" class="rs-abstract-toggle" id="rs-abstract-toggle" data-action="toggle-reading-abstract" aria-expanded="${expanded}" aria-controls="rs-abstract-content" hidden>
+        <span>${expanded ? "收起摘要" : "展开完整摘要"}</span>
+        <svg class="rs-collapse-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+  `;
+}
+
+export function syncReadingAbstractFold(): void {
+  const wrap = document.getElementById("rs-abstract-wrap");
+  const content = document.getElementById("rs-abstract-content");
+  const toggle = document.getElementById("rs-abstract-toggle") as HTMLButtonElement | null;
+  if (!wrap || !content || !toggle) return;
+  const uiScale = Math.max(12, Math.min(20, getState().preferences.ui_size || 14)) / 14;
+  const foldPx = Math.round(118 * uiScale);
+  const minOverflowPx = Math.round(42 * uiScale);
+  content.style.maxHeight = "none";
+  const fullH = content.scrollHeight;
+  content.style.maxHeight = "";
+  const foldable = fullH > foldPx + minOverflowPx;
+  wrap.classList.toggle("is-foldable", foldable);
+  wrap.style.setProperty("--rs-abstract-collapsed-h", `${foldPx}px`);
+  wrap.style.setProperty("--rs-abstract-full-h", `${fullH}px`);
+  toggle.hidden = !foldable;
+}
+
+export function toggleReadingNotesFocusMode(): void {
+  const s = getState();
+  if (s.view !== "reading") return;
+  const targetMode: ReadMode = s.readMode === "focus" ? "notes" : "focus";
+  const btn = document.querySelector<HTMLButtonElement>(
+    `#reading-mode-segmented .seg-btn[data-mode="${targetMode}"]`,
+  );
+  btn?.click();
+}
 
 export function stopReadingTimer(): void {
   if (readingTimerId !== null) {
@@ -262,6 +306,7 @@ function refreshHighlightLayersAndSidebar(p: Paper): void {
     slot.innerHTML = buildReadingSidebarHtml(p, false);
     const nextSide = slot.querySelector<HTMLElement>(".reading-sidebar");
     if (nextSide) nextSide.scrollTop = prevScroll;
+    syncReadingAbstractFold();
   }
 }
 
@@ -698,7 +743,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
   const hlCollapsed = Boolean(s.readingHighlightsCollapsed);
 
   return `
-    <div class="${animate ? "reading-pane-anim" : ""}" style="display:flex; flex-direction:column; width:100%; height:100%; min-height:0;">
+    <div class="reading-side-inner${animate ? " reading-pane-anim" : ""}">
       <div class="reading-side-tabs" id="reading-side-tabs" data-active-tab="${s.readingAiOpen ? "ai" : "notes"}" role="tablist">
         <span class="reading-side-tab-thumb" aria-hidden="true"></span>
         <button type="button" class="reading-side-tab ${!s.readingAiOpen ? "active" : ""}" id="reading-tab-notes" data-action="reading-side-tab" data-tab="notes">笔记与摘要</button>
@@ -739,7 +784,7 @@ function buildReadingSidebarHtml(p: Paper, animate = true): string {
           </div>
           ${p.doi ? `<div style="font-size:calc(11.5px * var(--ui-scale, 1)); color:var(--accent); font-family:var(--font-mono); word-break:break-all;"><button type="button" class="rs-doi-link" data-action="open-paper-doi" title="在默认浏览器打开 DOI 链接">DOI: ${escapeHtml(p.doi)} ↗</button></div>` : ""}
           ${p.keywords.length ? `<div class="chip-row">${p.keywords.map((k) => `<span class="pill">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
-          ${p.abstract_text ? `<div class="rs-abstract">${escapeHtml(p.abstract_text)}</div>` : ""}
+          ${buildReadingAbstractHtml(p)}
         </section>
 
         <section class="rs-section">
@@ -930,9 +975,9 @@ export function renderReadingView(): void {
 
         <div class="segmented has-thumb" id="reading-mode-segmented" role="tablist">
           <span class="seg-thumb" aria-hidden="true"></span>
-          <button type="button" class="seg-btn ${s.readMode === "notes" ? "active" : ""}" data-action="set-read-mode" data-mode="notes">原文 + 笔记</button>
+          <button type="button" class="seg-btn ${s.readMode === "notes" ? "active" : ""}" data-action="set-read-mode" data-mode="notes" title="原文与笔记分栏 (⌘\\ / Ctrl+\\ 折叠侧栏)">原文 + 笔记</button>
           <button type="button" class="seg-btn ${s.readMode === "bilingual" ? "active" : ""}" data-action="set-read-mode" data-mode="bilingual">双语对照</button>
-          <button type="button" class="seg-btn ${s.readMode === "focus" ? "active" : ""}" data-action="set-read-mode" data-mode="focus">专注阅读</button>
+          <button type="button" class="seg-btn ${s.readMode === "focus" ? "active" : ""}" data-action="set-read-mode" data-mode="focus" title="专注全宽阅读 (⌘\\ / Ctrl+\\ 切换侧栏)">专注阅读</button>
         </div>
 
         <div class="reading-top-right">
@@ -964,7 +1009,11 @@ export function renderReadingView(): void {
   `;
 
   syncAllReadingSegmentedThumbs(false);
-  requestAnimationFrame(() => syncAllReadingSegmentedThumbs(false));
+  syncReadingAbstractFold();
+  requestAnimationFrame(() => {
+    syncAllReadingSegmentedThumbs(false);
+    syncReadingAbstractFold();
+  });
   syncReadingAiButtons();
 
   const shouldMountOrig = !(s.readMode === "bilingual" && s.bilingualPaneMode === "translated");
@@ -1413,6 +1462,10 @@ export function bindStaticReadingEvents(): void {
       case "set-read-mode": {
         const mode = (target.dataset.mode || "notes") as ReadMode;
         if (s.readMode === mode || !p) return;
+        if (focusClearTimer !== null) {
+          window.clearTimeout(focusClearTimer);
+          focusClearTimer = null;
+        }
         clearFloatingOverlays();
         s.readMode = mode;
         document.body.dataset.readMode = mode;
@@ -1461,11 +1514,14 @@ export function bindStaticReadingEvents(): void {
               void origHandle?.setScale(pdfViewerState.scale, false).then(() => syncPdfStatusBadge());
             }
             if (mode === "notes") {
-              slot.innerHTML = buildReadingSidebarHtml(p);
+              slot.innerHTML = buildReadingSidebarHtml(p, false);
+              syncReadingAbstractFold();
+              requestAnimationFrame(() => syncReadingAbstractFold());
             } else {
-              window.setTimeout(() => {
+              focusClearTimer = window.setTimeout(() => {
+                focusClearTimer = null;
                 if (getState().readMode === "focus") slot.innerHTML = "";
-              }, 320);
+              }, 450);
             }
             requestAnimationFrame(() => {
               syncSegmentedThumbsIn(slot, false);
@@ -1600,6 +1656,24 @@ export function bindStaticReadingEvents(): void {
           } else {
             renderReadingView();
           }
+        }
+        break;
+      }
+      case "toggle-reading-abstract": {
+        if (!p) break;
+        const wrap = document.getElementById("rs-abstract-wrap");
+        const toggle = document.getElementById("rs-abstract-toggle");
+        const label = toggle?.querySelector("span");
+        const sidebar = wrap?.closest<HTMLElement>(".reading-sidebar");
+        const expanded = !expandedAbstractPaperIds.has(p.id);
+        if (expanded) expandedAbstractPaperIds.add(p.id);
+        else expandedAbstractPaperIds.delete(p.id);
+        syncReadingAbstractFold();
+        wrap?.classList.toggle("is-expanded", expanded);
+        toggle?.setAttribute("aria-expanded", String(expanded));
+        if (label) label.textContent = expanded ? "收起摘要" : "展开完整摘要";
+        if (!expanded && sidebar && wrap && sidebar.scrollTop > wrap.offsetTop) {
+          sidebar.scrollTop = Math.max(0, wrap.offsetTop - 8);
         }
         break;
       }

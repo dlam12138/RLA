@@ -28,8 +28,10 @@ import {
 } from "../state/store";
 import type { ExportUiFormat } from "../state/types";
 import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../utils/html";
+import { clampPage, renderPagerHtml } from "../utils/pagination";
 import { generateShareReportPng, type GeneratedShareReport } from "../utils/shareReportPng";
 import { openLiteratureSearchModal } from "./literatureSearchModal";
+import { scrollStudioToTop } from "./studio";
 import { renderProgressBarHtml, renderStackedBarHtml } from "../utils/uiComponents";
 import {
   closeToolsThemeBranch,
@@ -1336,8 +1338,17 @@ export function buildExportFieldHtml(): string {
   `;
 }
 
+const HISTORY_PAGE_SIZE = 25;
+let historyPage = 1;
+
 export function buildHistoryFieldHtml(): string {
   const s = getState();
+  const total = s.opLogs.length;
+  historyPage = clampPage(historyPage, total, HISTORY_PAGE_SIZE);
+  const isPaginated = total > HISTORY_PAGE_SIZE;
+  const pageLogs = isPaginated
+    ? s.opLogs.slice((historyPage - 1) * HISTORY_PAGE_SIZE, historyPage * HISTORY_PAGE_SIZE)
+    : s.opLogs;
   return `
     <div class="field-toolbar">
       <div style="display:flex; align-items:center; gap:8px;">
@@ -1347,10 +1358,10 @@ export function buildHistoryFieldHtml(): string {
       <button type="button" class="btn sm ghost" data-action="goto-home">回到主页</button>
     </div>
     ${
-      s.opLogs.length === 0
+      total === 0
         ? `<div class="card" style="text-align:center; padding:28px; color:var(--ink-muted);">当前工作区暂无写操作审计记录</div>`
         : `<div class="card">
-            ${s.opLogs
+            ${pageLogs
               .map(
                 (log) => `
               <div class="history-row">
@@ -1369,13 +1380,37 @@ export function buildHistoryFieldHtml(): string {
               </div>`,
               )
               .join("")}
-          </div>`
+          </div>
+          ${
+            isPaginated
+              ? renderPagerHtml({
+                  currentPage: historyPage,
+                  totalItems: total,
+                  pageSize: HISTORY_PAGE_SIZE,
+                  pageAttr: "data-history-page",
+                  navLabel: "操作历史分页",
+                  unitLabel: "条",
+                })
+              : total > 10
+                ? `<div class="list-end-note">已显示全部 ${total} 条审计记录</div>`
+                : ""
+          }`
     }
   `;
 }
 
 export function bindToolsEvents(root: HTMLElement, rerenderStage: () => void): void {
   root.addEventListener("click", (e) => {
+    const pageBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-history-page]");
+    if (pageBtn && !pageBtn.disabled) {
+      const nextPage = Number(pageBtn.dataset.historyPage || 1);
+      if (Number.isFinite(nextPage) && nextPage >= 1 && nextPage !== historyPage) {
+        historyPage = nextPage;
+        scrollStudioToTop();
+        rerenderStage();
+      }
+      return;
+    }
     const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-action]");
     if (!target) return;
     const action = target.dataset.action;

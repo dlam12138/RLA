@@ -73,10 +73,13 @@ import {
   resyncReadingPdfLayout,
   stopReadingTimer,
   syncAllReadingSegmentedThumbs,
+  syncReadingAbstractFold,
   syncReadingAiButtons,
+  toggleReadingNotesFocusMode,
 } from "./views/reading";
 import {
   bindStaticStudioShellEvents,
+  captureStudioScroll,
   handleImportPaperClick,
   onFieldSearchInput,
   renderFieldStageOnly,
@@ -98,6 +101,7 @@ import { bindStaticZoteroModalEvents, closeZoteroImportModal } from "./views/zot
 registerViewCallbacks({
   renderStudioField,
   renderFieldStageOnly,
+  captureStudioScroll,
   renderReadingView,
   disposeReadingViewPdfs,
   renderAgentConfigPopover,
@@ -230,6 +234,7 @@ function bindGlobalStaticEvents(): void {
             btn.classList.toggle("primary", Number(btn.dataset.val) === next);
           });
         refreshAppearancePreviewOnly();
+        syncReadingAbstractFold();
         void savePreferences(s.preferences)
           .then((saved) => {
             s.preferences = saved;
@@ -239,6 +244,16 @@ function bindGlobalStaticEvents(): void {
           });
       }
       showToast(`界面字号：${next} px（${Math.round((next / 14) * 100)}%）`);
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !inInput &&
+      e.key === "\\" &&
+      s.view === "reading"
+    ) {
+      e.preventDefault();
+      toggleReadingNotesFocusMode();
     } else if (e.key === "/" && !inInput) {
       e.preventDefault();
       expandAgentDock();
@@ -353,6 +368,7 @@ async function bootstrap(): Promise<void> {
     syncSettingsNavThumb(false);
     syncStatsPeriodThumb(false);
     syncAllReadingSegmentedThumbs(false);
+    syncReadingAbstractFold();
   };
   let thumbResizeRafId: number | null = null;
   window.addEventListener("resize", () => {

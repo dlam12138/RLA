@@ -174,7 +174,7 @@ export function createInitialState(snap: WorkspaceSnapshot): DesktopState {
     diagnosticsSummary: null,
     diagnosticExportModules: [],
     lastDiagnosticExport: null,
-    appVersion: "0.1.27",
+    appVersion: "0.1.28",
     updaterStatus: "idle",
     updaterMessage: "",
     updaterVersion: null,

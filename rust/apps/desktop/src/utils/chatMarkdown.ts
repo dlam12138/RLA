@@ -645,6 +645,31 @@ export function syncMermaidDiagramsInFeed(feed: HTMLElement): void {
 }
 
 let mermaidLightboxEscapeBound = false;
+let lightboxState: {
+  svgEl: SVGSVGElement | null;
+  baseW: number;
+  baseH: number;
+  scale: number;
+  applyScale: (nextScale: number) => void;
+  fitToViewport: () => void;
+} | null = null;
+
+function parseSvgIntrinsicSize(svgEl: SVGSVGElement): { width: number; height: number } {
+  const vb = svgEl.viewBox?.baseVal;
+  if (vb && vb.width > 0 && vb.height > 0) {
+    return { width: vb.width, height: vb.height };
+  }
+  const attrW = parseFloat(svgEl.getAttribute("width") || "");
+  const attrH = parseFloat(svgEl.getAttribute("height") || "");
+  if (Number.isFinite(attrW) && attrW > 0 && Number.isFinite(attrH) && attrH > 0) {
+    return { width: attrW, height: attrH };
+  }
+  const rect = svgEl.getBoundingClientRect();
+  return {
+    width: Math.max(120, rect.width || 640),
+    height: Math.max(80, rect.height || 400),
+  };
+}
 
 export function openMermaidLightbox(svgMarkup: string): void {
   if (!svgMarkup.trim()) return;
@@ -660,18 +685,97 @@ export function openMermaidLightbox(svgMarkup: string): void {
       <div class="chat-mermaid-lightbox-card">
         <div class="chat-mermaid-lightbox-head">
           <span>Mermaid 图表预览</span>
-          <button type="button" class="btn sm ghost" data-lightbox-close>关闭</button>
+          <div class="chat-mermaid-lightbox-tools">
+            <button type="button" class="btn sm ghost" data-lb-action="fit">自适应</button>
+            <button type="button" class="btn sm ghost" data-lb-action="zoom-out" title="缩小">−</button>
+            <button type="button" class="btn sm ghost chat-lb-zoom-readout" data-lb-action="zoom-100" title="恢复 100%">100%</button>
+            <button type="button" class="btn sm ghost" data-lb-action="zoom-in" title="放大">+</button>
+            <button type="button" class="btn sm ghost" data-lightbox-close>关闭</button>
+          </div>
         </div>
-        <div class="chat-mermaid-lightbox-body"></div>
+        <div class="chat-mermaid-lightbox-body">
+          <div class="chat-mermaid-lightbox-canvas"></div>
+        </div>
       </div>`;
+
+    const bodyEl = overlay.querySelector<HTMLElement>(".chat-mermaid-lightbox-body");
+
     overlay.addEventListener("click", (e) => {
       const target = e.target as HTMLElement | null;
       if (target === overlay || target?.closest("[data-lightbox-close]")) {
         overlay?.classList.remove("open");
+        return;
+      }
+      const actBtn = target?.closest<HTMLElement>("[data-lb-action]");
+      if (!actBtn || !lightboxState) return;
+      const act = actBtn.dataset.lbAction;
+      if (act === "fit") {
+        lightboxState.fitToViewport();
+      } else if (act === "zoom-in") {
+        lightboxState.applyScale(lightboxState.scale * 1.25);
+      } else if (act === "zoom-out") {
+        lightboxState.applyScale(lightboxState.scale * 0.8);
+      } else if (act === "zoom-100") {
+        lightboxState.applyScale(1);
+        if (bodyEl) {
+          bodyEl.scrollTop = 0;
+          bodyEl.scrollLeft = 0;
+        }
       }
     });
+
+    if (bodyEl) {
+      bodyEl.addEventListener(
+        "wheel",
+        (e) => {
+          if (!(e.ctrlKey || e.metaKey) || !lightboxState) return;
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+          lightboxState.applyScale(lightboxState.scale * factor);
+        },
+        { passive: false },
+      );
+
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let startScrollL = 0;
+      let startScrollT = 0;
+
+      bodyEl.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || !bodyEl.classList.contains("is-pannable")) return;
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        startScrollL = bodyEl.scrollLeft;
+        startScrollT = bodyEl.scrollTop;
+        bodyEl.classList.add("dragging");
+        bodyEl.setPointerCapture(e.pointerId);
+      });
+
+      bodyEl.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        bodyEl.scrollLeft = startScrollL - (e.clientX - startX);
+        bodyEl.scrollTop = startScrollT - (e.clientY - startY);
+      });
+
+      const endDrag = (e: PointerEvent) => {
+        if (!dragging) return;
+        dragging = false;
+        bodyEl.classList.remove("dragging");
+        try {
+          bodyEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore already released pointer
+        }
+      };
+      bodyEl.addEventListener("pointerup", endDrag);
+      bodyEl.addEventListener("pointercancel", endDrag);
+    }
+
     document.body.appendChild(overlay);
   }
+
   if (!mermaidLightboxEscapeBound) {
     mermaidLightboxEscapeBound = true;
     document.addEventListener("keydown", (e) => {
@@ -680,7 +784,50 @@ export function openMermaidLightbox(svgMarkup: string): void {
       }
     });
   }
-  const body = overlay.querySelector<HTMLElement>(".chat-mermaid-lightbox-body");
-  if (body) body.innerHTML = svgMarkup;
+
+  const bodyEl = overlay.querySelector<HTMLElement>(".chat-mermaid-lightbox-body");
+  const canvasEl = overlay.querySelector<HTMLElement>(".chat-mermaid-lightbox-canvas");
+  const readoutEl = overlay.querySelector<HTMLElement>(".chat-lb-zoom-readout");
+  if (!bodyEl || !canvasEl) return;
+
+  canvasEl.innerHTML = svgMarkup;
+  const svgEl = canvasEl.querySelector<SVGSVGElement>("svg");
+  if (!svgEl) return;
+
+  svgEl.style.maxWidth = "none";
+  svgEl.style.maxHeight = "none";
+  const size = parseSvgIntrinsicSize(svgEl);
+
+  const state = {
+    svgEl,
+    baseW: size.width,
+    baseH: size.height,
+    scale: 1,
+    applyScale(nextScale: number) {
+      const clamped = Math.max(0.25, Math.min(3.0, nextScale));
+      state.scale = clamped;
+      svgEl.style.width = `${Math.round(state.baseW * clamped)}px`;
+      svgEl.style.height = `${Math.round(state.baseH * clamped)}px`;
+      if (readoutEl) readoutEl.textContent = `${Math.round(clamped * 100)}%`;
+      const overflow =
+        bodyEl.scrollWidth > bodyEl.clientWidth + 2 ||
+        bodyEl.scrollHeight > bodyEl.clientHeight + 2;
+      bodyEl.classList.toggle("is-pannable", overflow);
+    },
+    fitToViewport() {
+      const availW = Math.max(120, bodyEl.clientWidth - 40);
+      const availH = Math.max(120, bodyEl.clientHeight - 40);
+      const fitScale = Math.max(0.25, Math.min(1.5, availW / state.baseW, availH / state.baseH));
+      state.applyScale(fitScale);
+      bodyEl.scrollTop = 0;
+      bodyEl.scrollLeft = 0;
+    },
+  };
+  lightboxState = state;
+
   overlay.classList.add("open");
+  requestAnimationFrame(() => {
+    if (!overlay?.classList.contains("open") || lightboxState !== state) return;
+    state.fitToViewport();
+  });
 }

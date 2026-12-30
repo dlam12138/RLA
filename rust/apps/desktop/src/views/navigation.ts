@@ -24,6 +24,7 @@ import { escapeAttr, escapeHtml, formatLocalYmd, readingStatusLabel } from "../u
 export interface ViewCallbacks {
   renderStudioField: () => void;
   renderFieldStageOnly: () => void;
+  captureStudioScroll: () => void;
   renderReadingView: () => void;
   disposeReadingViewPdfs: (clearDom?: boolean) => void;
   renderAgentConfigPopover: () => void;
@@ -520,6 +521,9 @@ export function syncAgentVisibility(): void {
 
 export function switchView(next: ViewKind | FieldMode): void {
   const s = getState();
+  if (s.view === "studio") {
+    callbacks.captureStudioScroll?.();
+  }
   let targetView: ViewKind;
   if (next !== "reading" && next !== "studio") {
     if (next === "settings") syncDraftFromApplied();
@@ -560,6 +564,9 @@ export function switchView(next: ViewKind | FieldMode): void {
 
 export function selectFieldMode(mode: FieldMode): void {
   const s = getState();
+  if (s.view === "studio") {
+    callbacks.captureStudioScroll?.();
+  }
   if (["home", "library", "inbox", "desk", "tray"].includes(mode)) {
     s.returnToReading = null;
   }

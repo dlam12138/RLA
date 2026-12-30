@@ -6,6 +6,7 @@ import {
   undoOperation,
 } from "../ipc";
 import { applyWorkspaceSnapshot, getState, showToast, SVG_CLOSE } from "../state/store";
+import { clampPage, renderPagerHtml } from "../utils/pagination";
 import { escapeAttr, escapeHtml } from "../utils/html";
 import {
   persistPreferencesSafe,
@@ -13,6 +14,9 @@ import {
   updateGlobalBadges,
 } from "./navigation";
 import { renderFieldStageOnly } from "./studio";
+
+const ZOTERO_PAGE_SIZE = 25;
+let zoteroItemsPage = 1;
 
 export function closeZoteroImportModal(): void {
   const s = getState();
@@ -33,6 +37,7 @@ export async function openZoteroImportModal(explicitPort?: number): Promise<void
       : 23119);
   s.zoteroModalOpen = true;
   s.zoteroPreview = null;
+  zoteroItemsPage = 1;
   renderZoteroImportModal();
 
   try {
@@ -79,6 +84,8 @@ export function renderZoteroImportModal(): void {
     return;
   }
 
+  const prevColsScroll = el.querySelector<HTMLElement>(".zotero-pane-collections")?.scrollTop ?? 0;
+
   const colSet = new Set(s.zoteroSelectedCollections);
   const itemSet = new Set(s.zoteroSelectedItems);
   const filteredCount =
@@ -91,6 +98,14 @@ export function renderZoteroImportModal(): void {
         it.collection_keys.length === 0 ||
         it.collection_keys.some((k) => colSet.has(k))),
   );
+  zoteroItemsPage = clampPage(zoteroItemsPage, visibleItems.length, ZOTERO_PAGE_SIZE);
+  const isPaginated = visibleItems.length > ZOTERO_PAGE_SIZE;
+  const pageItems = isPaginated
+    ? visibleItems.slice(
+        (zoteroItemsPage - 1) * ZOTERO_PAGE_SIZE,
+        zoteroItemsPage * ZOTERO_PAGE_SIZE,
+      )
+    : visibleItems;
   const colNameMap = new Map(pv.collections.map((c) => [c.key, c.name]));
 
   el.innerHTML = `
@@ -114,13 +129,11 @@ export function renderZoteroImportModal(): void {
                    <button type="button" class="btn sm ghost" data-zot-action="toggle-show-filtered">${s.zoteroShowFiltered ? "隐藏已过滤项" : "显示已过滤项"}</button>`
                 : ""
             }
-            <button type="button" class="btn sm" data-zot-action="select-all">全选当前</button>
-            <button type="button" class="btn sm" data-zot-action="select-none">全不选</button>
           </div>
         </div>
 
         <div class="zotero-split-grid">
-          <div class="zotero-pane">
+          <div class="zotero-pane zotero-pane-collections">
             <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600; margin-bottom:2px;">专题集合 (${pv.collections.length})</div>
             ${
               pv.collections.length === 0
@@ -138,38 +151,64 @@ export function renderZoteroImportModal(): void {
             }
           </div>
 
-          <div class="zotero-pane">
-            <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600; margin-bottom:2px;">文献条目（筛选可见 ${visibleItems.length} / 有效 ${cleanTotal}${filteredCount > 0 ? ` · 已过滤 ${filteredCount}` : ""} · 已选 ${itemSet.size}）</div>
-            ${
-              visibleItems.length === 0
-                ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint);">当前勾选集合内暂无文献条目</div>`
-                : visibleItems
-                    .map(
-                      (it) => `
-                  <label class="zotero-check-row">
-                    <input type="checkbox" data-zot-item="${escapeAttr(it.key)}" ${itemSet.has(it.key) ? "checked" : ""} />
-                    <div style="flex:1; min-width:0;">
-                      <div style="font-weight:600;">${escapeHtml(it.title)}</div>
-                      <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">
-                        ${escapeHtml(it.authors || "未知作者")} · ${escapeHtml(it.venue || "期刊未知")} (${it.year})
-                        ${it.collection_keys.map((k) => ` · ${escapeHtml(colNameMap.get(k) ?? k)}`).join("")}
+          <div class="zotero-pane zotero-pane-items">
+            <div class="zotero-pane-head">
+              <div style="font-size:calc(12px * var(--ui-scale, 1)); font-weight:600;">文献条目（可见 ${visibleItems.length} / 有效 ${cleanTotal}${filteredCount > 0 ? ` · 已过滤 ${filteredCount}` : ""} · 已选 ${itemSet.size}）</div>
+              <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                ${
+                  isPaginated
+                    ? `<button type="button" class="btn sm ghost" data-zot-action="select-page">全选本页 (${pageItems.length})</button>`
+                    : ""
+                }
+                <button type="button" class="btn sm ghost" data-zot-action="select-all">全选全部 (${visibleItems.length})</button>
+                <button type="button" class="btn sm ghost" data-zot-action="select-none">清空</button>
+              </div>
+            </div>
+            <div class="zotero-pane-body">
+              ${
+                pageItems.length === 0
+                  ? `<div style="font-size:calc(12px * var(--ui-scale, 1)); color:var(--ink-faint); padding:12px 4px;">当前勾选集合内暂无文献条目</div>`
+                  : pageItems
+                      .map(
+                        (it) => `
+                    <label class="zotero-check-row">
+                      <input type="checkbox" data-zot-item="${escapeAttr(it.key)}" ${itemSet.has(it.key) ? "checked" : ""} />
+                      <div style="flex:1; min-width:0;">
+                        <div style="font-weight:600;">${escapeHtml(it.title)}</div>
+                        <div style="font-size:calc(11px * var(--ui-scale, 1)); color:var(--ink-muted); margin-top:2px;">
+                          ${escapeHtml(it.authors || "未知作者")} · ${escapeHtml(it.venue || "期刊未知")} (${it.year})
+                          ${it.collection_keys.map((k) => ` · ${escapeHtml(colNameMap.get(k) ?? k)}`).join("")}
+                        </div>
                       </div>
-                    </div>
-                    <div style="display:flex; gap:4px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
-                      ${
-                        it.non_paper_reason
-                          ? `<span class="pill" title="${escapeAttr(it.non_paper_reason)}">${escapeHtml(it.non_paper_reason)}</span>`
-                          : ""
-                      }
-                      ${
-                        it.pdf_attachments.length > 0
-                          ? `<span class="pill sage">${it.pdf_attachments.length} PDF</span>`
-                          : `<span class="pill">无 PDF</span>`
-                      }
-                    </div>
-                  </label>`,
-                    )
-                    .join("")
+                      <div style="display:flex; gap:4px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+                        ${
+                          it.non_paper_reason
+                            ? `<span class="pill" title="${escapeAttr(it.non_paper_reason)}">${escapeHtml(it.non_paper_reason)}</span>`
+                            : ""
+                        }
+                        ${
+                          it.pdf_attachments.length > 0
+                            ? `<span class="pill sage">${it.pdf_attachments.length} PDF</span>`
+                            : `<span class="pill">无 PDF</span>`
+                        }
+                      </div>
+                    </label>`,
+                      )
+                      .join("")
+              }
+            </div>
+            ${
+              isPaginated
+                ? renderPagerHtml({
+                    currentPage: zoteroItemsPage,
+                    totalItems: visibleItems.length,
+                    pageSize: ZOTERO_PAGE_SIZE,
+                    pageAttr: "data-zot-page",
+                    navLabel: "Zotero 文献条目分页",
+                    unitLabel: "篇",
+                    compact: true,
+                  })
+                : ""
             }
           </div>
         </div>
@@ -193,6 +232,8 @@ export function renderZoteroImportModal(): void {
 
   el.classList.add("open");
   el.setAttribute("aria-hidden", "false");
+  const nextColsPane = el.querySelector<HTMLElement>(".zotero-pane-collections");
+  if (nextColsPane && prevColsScroll > 0) nextColsPane.scrollTop = prevColsScroll;
 }
 
 export function bindStaticZoteroModalEvents(): void {
@@ -202,6 +243,17 @@ export function bindStaticZoteroModalEvents(): void {
   el.addEventListener("click", (e) => {
     if (e.target === el) {
       closeZoteroImportModal();
+      return;
+    }
+    const pageBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-zot-page]");
+    if (pageBtn && !pageBtn.disabled) {
+      const nextPage = Number(pageBtn.dataset.zotPage || 1);
+      if (Number.isFinite(nextPage) && nextPage >= 1 && nextPage !== zoteroItemsPage) {
+        zoteroItemsPage = nextPage;
+        renderZoteroImportModal();
+        const body = el.querySelector<HTMLElement>(".zotero-pane-body");
+        if (body) body.scrollTop = 0;
+      }
       return;
     }
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-zot-action]");
@@ -217,6 +269,7 @@ export function bindStaticZoteroModalEvents(): void {
       renderZoteroImportModal();
     } else if (act === "toggle-show-filtered" && pv) {
       s.zoteroShowFiltered = !s.zoteroShowFiltered;
+      zoteroItemsPage = 1;
       if (!s.zoteroShowFiltered) {
         const filteredKeys = new Set(
           pv.items.filter((it) => Boolean(it.non_paper_reason)).map((it) => it.key),
@@ -224,14 +277,34 @@ export function bindStaticZoteroModalEvents(): void {
         s.zoteroSelectedItems = s.zoteroSelectedItems.filter((k) => !filteredKeys.has(k));
       }
       renderZoteroImportModal();
+    } else if (act === "select-page" && pv) {
+      const colSet = new Set(s.zoteroSelectedCollections);
+      const visibleItems = pv.items.filter(
+        (it) =>
+          (s.zoteroShowFiltered || !it.non_paper_reason) &&
+          (colSet.size === 0 ||
+            it.collection_keys.length === 0 ||
+            it.collection_keys.some((k) => colSet.has(k))),
+      );
+      const page = clampPage(zoteroItemsPage, visibleItems.length, ZOTERO_PAGE_SIZE);
+      const pageItems = visibleItems.slice((page - 1) * ZOTERO_PAGE_SIZE, page * ZOTERO_PAGE_SIZE);
+      const selected = new Set(s.zoteroSelectedItems);
+      for (const it of pageItems) selected.add(it.key);
+      s.zoteroSelectedItems = Array.from(selected);
+      renderZoteroImportModal();
     } else if (act === "select-all" && pv) {
-      s.zoteroSelectedCollections = pv.collections.map((c) => c.key);
+      const colSet = new Set(s.zoteroSelectedCollections);
       s.zoteroSelectedItems = pv.items
-        .filter((it) => s.zoteroShowFiltered || !it.non_paper_reason)
+        .filter(
+          (it) =>
+            (s.zoteroShowFiltered || !it.non_paper_reason) &&
+            (colSet.size === 0 ||
+              it.collection_keys.length === 0 ||
+              it.collection_keys.some((k) => colSet.has(k))),
+        )
         .map((it) => it.key);
       renderZoteroImportModal();
     } else if (act === "select-none") {
-      s.zoteroSelectedCollections = [];
       s.zoteroSelectedItems = [];
       renderZoteroImportModal();
     } else if (act === "confirm-import" && pv && !s.zoteroImporting) {
@@ -286,6 +359,7 @@ export function bindStaticZoteroModalEvents(): void {
 
     if (inp.dataset.zotCol) {
       const colKey = inp.dataset.zotCol;
+      zoteroItemsPage = 1;
       if (inp.checked) {
         if (!s.zoteroSelectedCollections.includes(colKey)) {
           s.zoteroSelectedCollections.push(colKey);

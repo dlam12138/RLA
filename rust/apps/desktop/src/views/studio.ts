@@ -74,6 +74,40 @@ let searchFlipTimer: number | null = null;
 let heroReturnTimer: number | null = null;
 let remoteSearchSeq = 0;
 
+const COLLECTION_BATCH_SIZE = 48;
+const COLLECTION_SHOW_ALL_THRESHOLD = 60;
+const savedStudioScrollByKey = new Map<string, number>();
+const savedSearchScrollByKey = new Map<string, number>();
+const collectionVisibleCountByKey = new Map<string, number>();
+let pendingScrollOverride: number | null = null;
+let pendingFocusPaperIndex: number | null = null;
+let pendingLiveAnnouncement = "";
+
+function getStudioScrollKey(s = getState()): string {
+  const q = s.search.trim().toLowerCase();
+  if (s.fieldMode === "home" && q) return `home:search:${q}`;
+  if (s.fieldMode === "library") return `library:${s.activeCategory}:${q}`;
+  if (s.fieldMode === "settings") return `settings:${s.settingsTab ?? "overview"}`;
+  return `${s.fieldMode}:${q}`;
+}
+
+export function captureStudioScroll(): void {
+  const s = getState();
+  if (!isFieldActive()) return;
+  const key = getStudioScrollKey(s);
+  const scrollEl = document.getElementById("studio-scroll");
+  if (scrollEl) savedStudioScrollByKey.set(key, scrollEl.scrollTop);
+  const searchScroll = document.getElementById("search-results-scroll");
+  if (searchScroll) savedSearchScrollByKey.set(key, searchScroll.scrollTop);
+}
+
+export function scrollStudioToTop(): void {
+  pendingScrollOverride = 0;
+  savedStudioScrollByKey.set(getStudioScrollKey(), 0);
+  const scrollEl = document.getElementById("studio-scroll");
+  if (scrollEl) scrollEl.scrollTop = 0;
+}
+
 function getSpatialEnterClass(mode: string, isPureSearch: boolean): string {
   if (isPureSearch) return "enter-search";
   if (mode === "library" || mode === "inbox") return "enter-from-left";
@@ -159,6 +193,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                        </div>`;
                    })
                    .join("")}
+                 ${filtered.length > 10 ? `<div class="list-end-note compact">已显示全部 ${filtered.length} 篇匹配文献</div>` : ""}
                </div>`
         }
       </div>
@@ -312,8 +347,25 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                   description: "在文献库卡片上点击「在读」或「精读架」，即可快速加入此处。",
                   actions: [{ label: "前往文献库", action: "goto-library", variant: "primary" }],
                 })
-          : `<div class="field-grid">
-            ${filtered
+          : (() => {
+              const filterKey = getStudioScrollKey(s);
+              const isBatched = filtered.length > COLLECTION_SHOW_ALL_THRESHOLD;
+              const visibleLimit = isBatched
+                ? (collectionVisibleCountByKey.get(filterKey) ?? COLLECTION_BATCH_SIZE)
+                : filtered.length;
+              const visiblePapers = isBatched ? filtered.slice(0, visibleLimit) : filtered;
+              const remaining = Math.max(0, filtered.length - visiblePapers.length);
+              const footerHtml =
+                remaining > 0
+                  ? `<div class="list-show-more-bar">
+                       <button type="button" class="btn sm list-show-more-btn" data-action="collection-show-more" data-filter-key="${escapeAttr(filterKey)}" data-prev-count="${visiblePapers.length}" data-step="${Math.min(COLLECTION_BATCH_SIZE, remaining)}">显示更多（还有 ${remaining} 篇）</button>
+                       <span class="list-show-more-meta">当前显示 ${visiblePapers.length} / 共 ${filtered.length} 篇</span>
+                     </div>`
+                  : filtered.length > 12
+                    ? `<div class="list-end-note">已显示全部 ${filtered.length} 篇文献</div>`
+                    : "";
+              return `<div class="field-grid">
+            ${visiblePapers
               .map((p) => {
                 const colKeys = p.categories.filter((k) => k !== "inbox");
                 const cornerTlHtml = colKeys.length
@@ -329,7 +381,7 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                 if (signals.length === 0) signals.push(`<span class="signal-tag muted">仅题录</span>`);
 
                 return `
-                  <article class="paper-item" data-paper-card="${escapeAttr(p.id)}">
+                  <article class="paper-item" tabindex="-1" data-paper-card="${escapeAttr(p.id)}">
                     <div class="paper-card-top">
                       <div class="paper-corner-tl">${cornerTlHtml}</div>
                       <div class="paper-corner-tr">
@@ -359,7 +411,10 @@ function renderCollectionStageHtml(poolOverride?: Paper[]): string {
                   </article>`;
               })
               .join("")}
-          </div>`
+          </div>
+          ${footerHtml}
+          <div class="sr-only" aria-live="polite" id="collection-live-status"></div>`;
+            })()
     }
   `;
 }
@@ -442,6 +497,7 @@ function bindCollectionStageEvents(root: HTMLElement): void {
         break;
       case "clear-search": {
         s.search = "";
+        pendingScrollOverride = 0;
         const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
         if (inp) inp.value = "";
         renderFieldStageOnly();
@@ -450,6 +506,7 @@ function bindCollectionStageEvents(root: HTMLElement): void {
       case "reset-filter": {
         s.search = "";
         s.activeCategory = "all";
+        pendingScrollOverride = 0;
         const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
         if (inp) inp.value = "";
         renderFieldStageOnly();
@@ -457,6 +514,7 @@ function bindCollectionStageEvents(root: HTMLElement): void {
       }
       case "set-category": {
         s.activeCategory = target.dataset.catId || "all";
+        pendingScrollOverride = 0;
         renderFieldStageOnly();
         break;
       }
@@ -466,9 +524,21 @@ function bindCollectionStageEvents(root: HTMLElement): void {
         s.activeCategory = catId;
         s.fieldMode = "library";
         s.search = "";
+        pendingScrollOverride = 0;
         const inp = document.getElementById("field-search-input") as HTMLInputElement | null;
         if (inp) inp.value = "";
         renderStudioField();
+        break;
+      }
+      case "collection-show-more": {
+        const filterKey = target.dataset.filterKey || getStudioScrollKey(s);
+        const prevCount = Number(target.dataset.prevCount || COLLECTION_BATCH_SIZE);
+        const step = Number(target.dataset.step || COLLECTION_BATCH_SIZE);
+        captureStudioScroll();
+        collectionVisibleCountByKey.set(filterKey, prevCount + COLLECTION_BATCH_SIZE);
+        pendingFocusPaperIndex = prevCount;
+        pendingLiveAnnouncement = `已再加载 ${step} 篇文献`;
+        renderFieldStageOnly();
         break;
       }
       case "toggle-in-reading":
@@ -698,6 +768,10 @@ export function renderFieldStageOnly(searchResultPool?: Paper[]): void {
       if (scrollEl) scrollEl.scrollTop = prevScrollTop;
       syncPreviewAscii();
     } else {
+      const currentKey = getStudioScrollKey(s);
+      if (paneKey === prevPaneKey && pendingScrollOverride === null) {
+        savedStudioScrollByKey.set(currentKey, prevScrollTop);
+      }
       const wrapper = document.createElement("div");
       wrapper.className = paneClass;
       if (s.fieldMode === "settings") {
@@ -721,8 +795,36 @@ export function renderFieldStageOnly(searchResultPool?: Paper[]): void {
       }
       stage.replaceChildren(wrapper);
 
-      if (scrollEl && s.fieldMode === "settings" && s.settingsTab !== null) {
-        scrollEl.scrollTop = prevScrollTop;
+      let restoreTop: number;
+      if (pendingScrollOverride !== null) {
+        restoreTop = pendingScrollOverride;
+        pendingScrollOverride = null;
+      } else if (paneKey === prevPaneKey) {
+        restoreTop = prevScrollTop;
+      } else {
+        restoreTop = savedStudioScrollByKey.get(currentKey) ?? 0;
+      }
+      if (scrollEl) {
+        scrollEl.scrollTop = restoreTop;
+      }
+      const nextSearchScroll = document.getElementById("search-results-scroll");
+      if (nextSearchScroll) {
+        nextSearchScroll.scrollTop =
+          restoreTop === 0 ? 0 : (savedSearchScrollByKey.get(currentKey) ?? 0);
+      }
+      if (pendingLiveAnnouncement) {
+        const liveEl = document.getElementById("collection-live-status");
+        if (liveEl) liveEl.textContent = pendingLiveAnnouncement;
+        pendingLiveAnnouncement = "";
+      }
+      if (pendingFocusPaperIndex !== null) {
+        const cards = wrapper.querySelectorAll<HTMLElement>(".field-grid .paper-item");
+        const focusCard = cards[pendingFocusPaperIndex];
+        focusCard?.focus({ preventScroll: true });
+        pendingFocusPaperIndex = null;
+      }
+
+      if (s.fieldMode === "settings" && s.settingsTab !== null) {
         syncSettingsNavThumb(false);
         requestAnimationFrame(() => syncSettingsNavThumb(false));
       }
@@ -775,6 +877,7 @@ export function renderStudioField(): void {
 export function onFieldSearchInput(val: string): void {
   const s = getState();
   s.search = val;
+  pendingScrollOverride = 0;
   renderFieldStageOnly();
   syncPreviewAscii();
   const trimmed = val.trim();
@@ -794,6 +897,18 @@ export function onFieldSearchInput(val: string): void {
 }
 
 export function bindStaticStudioShellEvents(): void {
+  const studioScroll = document.getElementById("studio-scroll");
+  studioScroll?.addEventListener(
+    "scroll",
+    () => {
+      const s = getState();
+      if (s.view === "studio" && isFieldActive()) {
+        savedStudioScrollByKey.set(getStudioScrollKey(s), studioScroll.scrollTop);
+      }
+    },
+    { passive: true },
+  );
+
   document.getElementById("hero-whisper")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-nav-mode]");
     const mode = btn?.dataset.navMode as

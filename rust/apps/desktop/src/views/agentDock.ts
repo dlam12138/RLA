@@ -1479,8 +1479,13 @@ export function bindAgentDockEvents(): void {
   );
 
   document.getElementById("agent-feed")?.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-chat-action]");
-    if (!btn) return;
+    const rawTarget = e.target as HTMLElement | null;
+    const btn = rawTarget?.closest<HTMLElement>("[data-chat-action]");
+    if (!btn) {
+      const mmdSvg = rawTarget?.closest(".chat-mermaid-stage")?.querySelector("svg");
+      if (mmdSvg) openMermaidLightbox(mmdSvg.outerHTML);
+      return;
+    }
     const act = btn.dataset.chatAction;
     if (act === "open-cited" && btn.dataset.paperId) {
       openPaperInReader(btn.dataset.paperId);
